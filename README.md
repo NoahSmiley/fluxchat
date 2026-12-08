@@ -122,6 +122,11 @@ both installers, unsigned, as artifacts of the Build workflow's run.
   up, change or remove DM keys (Athion confirms those only when Flux's server asks with it), and
   Athion counts every sign-in against the server's one address (30 a minute) instead of Flux's own
   budget (300);
+- behind a proxy on another host (Caddy), set `TRUSTED_PROXIES` to the address the server sees it
+  connect from (Docker with a published port keeps the proxy's own address; the server logs the first
+  request with `X-Forwarded-For` and its peer, to check): without it every client behind the proxy
+  shares one budget of 10 sign-ins a minute, which anyone can use up. For flux.athion.me it is
+  `192.168.0.43` (Caddy on CT 109);
 - for room music from the library, set `JELLYFIN_URL` (as the server reaches Jellyfin) and
   `JELLYFIN_TOKEN`, the access token of a Jellyfin user made for Flux: not an administrator, with the
   Music library only (`.env.example` says how to get one), and optionally `ATHION_BOOKS_URL`, where

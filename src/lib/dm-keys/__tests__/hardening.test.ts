@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, RemovalLost, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, NotSealed, RemovalLost, SendHeld, ServerBehind, setUpMark, type DMKeysApi } from "../account.js";
 import { decrypt, deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -427,7 +427,7 @@ describe("DM keys, hardened", () => {
     // Carol's 0.6 app reads v1 only: the text, after the set-up mark (invisible characters).
     const toCarol = await mac.send("dm-ac", "carol", "to Carol");
     expect(messageHeader(toCarol.ciphertext)).toBeNull();
-    expect(await carol.read(toCarol, "alice")).toBe(`${SET_UP_MARK}to Carol`);
+    expect(await carol.read(toCarol, "alice")).toBe(`${await setUpMark("alice")}to Carol`);
     // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
     expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
     expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
@@ -682,6 +682,40 @@ describe("DM keys, hardened", () => {
     await expect(mac.send(DM, "bob", "the door code")).rejects.toBeInstanceOf(SendHeld);
   });
 
+  it("puts back, with a start-over approval, a start over that a restore lost: the server named the key started over from, which this computer saw replaced", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const bob = new Computer(server, "Bob");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await bob.signIn("bob");
+    await bob.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    const alice = server.user("alice");
+    const before = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    const sessions = server.saveSessions();
+    // The Mac is lost with its recovery key; Alice starts over on a new PC.
+    const pc = new Computer(server, "PC");
+    await pc.signIn("alice");
+    await pc.account.startOver(generateRecoveryKey(), server.approve("alice"));
+    const started = pc.account.ring!.current;
+    // The server's database goes back to before that; Alice signs in again.
+    Object.assign(alice, { ...before, backups: [...before.backups], history: new Map(before.history), verifiers: new Map(before.verifiers) });
+    server.restoreSessions(sessions);
+    await pc.signIn("alice");
+    expect(pc.account.alert).toBe("server-behind");
+    await expect(pc.send(DM, "bob", "lost?")).rejects.toBeInstanceOf(NotSealed);
+    // Put mine back, as the alert offers: a start-over approval, for the key it started over to.
+    const change = await pc.account.restoreChange();
+    expect(change).toEqual({ action: "start-over", keyId: started });
+    await pc.account.restoreServer(server.approve("alice", change!));
+    await server.settle();
+    expect({ alert: pc.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: started });
+    await bob.account.theirKeyChanged("alice");
+    await bob.account.acknowledge("alice");
+    expect(await bob.read(await pc.send(DM, "bob", "back"), "alice")).toBe("back");
+  });
+
   it("keeps, when a computer joins, the keys of theirs it read and sent with before: it takes the account's key for them and still reads its own earlier message", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
@@ -785,7 +819,7 @@ describe("DM keys, hardened", () => {
     let bobKey = pc.account.ring!.keys[0];
     for (const k of pc.account.ring!.keys) if ((await keyId(k.publicKey)) === pc.account.ring!.current) bobKey = k;
     const pair = await deriveDMKey(await importPrivate(bobKey.privateKey), await importPublic(parseWireKey(server.user("alice").current!)!), DM);
-    expect(await decrypt(fromBob.ciphertext, pair)).toBe(`${SET_UP_MARK}hi`);
+    expect(await decrypt(fromBob.ciphertext, pair)).toBe(`${await setUpMark("bob")}hi`);
     // Bob's computer learns from Alice's (v2) message that she set up; his next one is v2.
     expect(await pc.read(await mac.send(DM, "bob", "hello"), "alice")).toBe("hello");
     expect(pc.account.local!.contacts.alice ?? pc.account.ring!.contacts.alice).toMatchObject({ setUp: true });
@@ -839,13 +873,14 @@ describe("DM keys, hardened", () => {
     expect({ alert: mac.account.alert, lost: mac.account.lostRemoval?.id, offer: await mac.account.restoreChange() }).toEqual({ alert: "removal-lost", lost: laptopId, offer: null });
     await expect(mac.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(RemovalLost);
     expect(await keyId_(alice.current!)).not.toBe(exposed);
-    // Removing the laptop again puts the Mac's version back without it, under new keys. (The alert
-    // left is the one the copy that dropped the laptop's removal raised, until it is dismissed.)
+    // Removing the laptop again puts the Mac's version back without it, under new keys. (No tamper
+    // alert: the copy that dropped the laptop's removal seals the laptop again, which only a version
+    // from before the removal does: a restore, which removal-lost is about.)
     await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
     await server.settle();
     const now = alice.backups[alice.backups.length - 1];
     expect({ current: await keyId_(alice.current!), alert: mac.account.alert, lost: mac.account.lostRemoval, laptopSealed: !!now.deviceKeys[laptopId], removed: alice.removedDevices.has(laptopId) })
-      .toEqual({ current: mac.account.ring!.current, alert: "tampered", lost: null, laptopSealed: false, removed: true });
+      .toEqual({ current: mac.account.ring!.current, alert: null, lost: null, laptopSealed: false, removed: true });
     expect(mac.account.ring!.current).not.toBe(exposed);
     // Bob takes her new key, as the person there does once they compare codes, and reads her.
     await bob.account.theirKeyChanged("alice");

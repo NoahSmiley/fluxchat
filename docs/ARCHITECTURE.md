@@ -60,10 +60,14 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
    approvals, counted apart), not against their address (30). So the server lets each address start
    only 10 sign-ins a minute (behind a proxy on the same machine, or one named in `TRUSTED_PROXIES`,
    the address the proxy names in `X-Forwarded-For`; another host that reaches the server directly is
-   a client like any other). Approvals are counted per computer of the account (6 a minute each), per
-   other session (6) and for all other sessions together (6), with a ceiling of 30 a minute per
-   user that a computer's first 2 a minute never wait on: nobody can use up Flux's budget at
-   Athion, and no stolen session holds off the approval that removes it.
+   a client like any other). `TRUSTED_PROXIES` is the proxy's address as the server sees it; in
+   Docker with a published port that is the proxy's own (Docker keeps the source), and the server
+   logs the first request with `X-Forwarded-For` and that address. For flux.athion.me it is
+   192.168.0.43 (Caddy on CT 109). Approvals are counted per computer (a session that said which
+   computer it is, sealed in the backup or not yet: 6 a minute each), per session that never said
+   (6) and for all of those together (6), with a ceiling of 30 a minute per user that a computer's
+   first 2 a minute never wait on: nobody can use up Flux's budget at Athion, and no stolen session
+   holds off the approval that removes it, nor setting up or starting over.
 2. The client polls `POST /api/auth/sso/poll` with the code every two seconds, for up to ten minutes. The
    server relays each poll to Athion. Once the user approves, it validates Athion's token against
    `/api/auth/ide/me`, then finds the user by email or creates one. The very first user also creates the

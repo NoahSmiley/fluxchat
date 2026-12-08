@@ -481,6 +481,22 @@ impl PutBackupRequest {
 /// The computer `session` is (it said so, touch_device), if the latest version seals the backup
 /// key for it: one of the account's computers now. None for any other session, and before the
 /// account set up.
+/// The computer `session` of `user_id` said it is (touch_device), if it said: sealed in the latest
+/// version or not (a computer locked, setting up or starting over says so too).
+pub(crate) async fn bound_device(
+    db: &sqlx::SqlitePool,
+    user_id: &str,
+    session: &str,
+) -> sqlx::Result<Option<String>> {
+    let device: Option<Option<String>> =
+        sqlx::query_scalar(r#"SELECT dm_device_id FROM "session" WHERE token = ? AND userId = ?"#)
+            .bind(session)
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+    Ok(device.flatten())
+}
+
 pub(crate) async fn sealed_device(
     db: &sqlx::SqlitePool,
     user_id: &str,

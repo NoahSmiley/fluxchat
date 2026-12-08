@@ -262,6 +262,11 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   sealing what it sends with the old account key, which the removed computer holds, until it sees a
   newer version. With an honest server, a computer that missed versions it can't check sends nothing
   until the recovery key brings it up to date.
+- A removed computer that also controls the server can read what the account's contacts send it
+  after the removal too: the server never tells them the account's key changed (it goes on handing
+  out the key from before the removal, which the removed computer holds), so they seal to that key.
+  Nothing in the contacts' apps can tell: only comparing safety codes shows it, as the account's
+  computers work out the code from its new key.
 - The webview runs under a Content Security Policy. Each computer's device keys are CryptoKeys that
   can't be exported; the ring and the backup key are readable by script running in the page.
 
@@ -319,8 +324,11 @@ leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`
 - **v1**, 0.6's: base64(12-byte IV || ciphertext || tag), with no associated data. Still read. Sent
   only to someone not set up, whose 0.6 apps read nothing else, and through a server from before key
   backups by a computer that never held the ring. A set-up account puts v2's set-up flag in the text
-  it seals: four invisible characters before it (U+2063 U+2060 U+2063 U+2060), which a 0.6 app shows
-  as nothing, and this app strips and takes as the flag. So a server that tells two set-up people
+  it seals: four invisible characters before it (U+2063 U+2060 U+2063 U+2060), then twelve more
+  (U+2060 to U+2063, two bits each) for 24 bits of SHA-256(`["flux-dm-setup-mark-v1", sender id]`),
+  all of which a 0.6 app shows as nothing. This app strips a mark at the start of a v1 message and
+  takes it as the flag only when it is the sender's own: a 0.6 contact who copies a set-up person's
+  message into a reply carries that person's mark, not his, and stays on v1. So a server that tells two set-up people
   each that the other isn't set up (keeping them on v1) doesn't keep the flag from travelling: the
   first message each reads from the other pins the other as set up, and from then on they send v2. The server could pass a v1 message off as the other
   person's, or show it twice. A computer that holds the ring never sends v1 to someone set up: if the
@@ -362,13 +370,21 @@ until the new key is accepted, with or without comparing codes. Asked anyway, th
 key accepted before, never to one only the server vouches for. A locked computer doesn't send.
 
 Once an account set up, the server takes a DM from it only from a session that is one of its computers
-the latest version seals the backup key for (`send_dm` from any other session is dropped): not from an
+the latest version seals the backup key for (`send_dm` from any other session is dropped, and that
+session is answered with an `error` naming the message's id, which the app shows). The app itself
+sends nothing from a computer the server's latest version doesn't seal ("Your Flux server's copy of
+your keys doesn't have this computer in it": after a restore that lost its joining it points to Put
+mine back, else to the recovery key), and a computer is in the account only once a version lists it:
+one whose joining write never reached the server asks for the recovery key again, as a new one does,
+keeping its keys meanwhile. Not from an
 old app (0.6), and not from a fresh sign-in on a removed computer, which still holds the account key of
 before the removal and would otherwise send what its contacts read as the account's. Removing a
 computer signs out its sessions, but a browser still signed in to Athion signs in to Flux again with
 one click; the removal dialog says to sign out of Athion there too. And a computer doesn't show a
 message sealed with one of its account's keys dated after a version replaced that key (it records when
-each was replaced, from the versions it saw): "[sealed with a key that was replaced before it was sent,
+each was replaced, by the server's clock, which dates messages too: from the versions it saw, the
+version it wrote, or the version that removed it; a key already replaced in the version it joins
+from, no later than that version's date): "[sealed with a key that was replaced before it was sent,
 so it isn't shown]": a v2 message, or a v1 message from someone set up or from this account. A 0.6
 contact's app seals v1 to the key it fetched until it restarts, so a v1 message from someone not set
 up is shown all the same (the server can pass any v1 message off as theirs anyway). The server dates
@@ -477,14 +493,25 @@ and `0` for a zero byte:
   Each computer also keeps its own record of every removal it has seen (`removedDevices`, outside
   the backup), which only grows: a version that lists a removed computer again, or drops a removal,
   brings nothing back there and raises "Your key backup was tampered with", and every ring it goes
-  on with or writes carries the removals again. So the computer the person removes can't undo an
+  on with or writes carries the removals again. One that seals that computer again is from before
+  the removal (the server seals no removed computer): a restore lost the removal, which the computer
+  says ("A computer you removed is back") rather than tampering, and removes again. One under an
+  account key new to the computer (an approved change it had no part in: a start over by a computer
+  that never knew of the removal) that drops a removal isn't tampering either: the removal stays
+  there all the same, and goes back with its next write. Nor is the version a recovery key or link
+  opens lacking a removal of a computer it doesn't list: it may be from before that computer
+  joined (a restore). So the computer the person removes can't undo an
   earlier removal, nor block, by putting a removed computer back, the writes that remove it. A
   removal is taken only from the version that made it: one that changes the account key (only an
   approved change can) and no longer seals the backup key for that computer; from the version a
   computer joins from, if it no longer seals it. A computer taken in that a version still seals
   stays, whatever its ring says. A removal any other version lists (an ordinary write of a stolen
   computer, before its removal) is tampering and isn't taken: it would drop a computer still in the
-  account for good, and every write after would leave it out, which the server refuses.
+  account for good, and every write after would leave it out, which the server refuses. Unless it
+  names a computer that version doesn't list and the one before didn't seal: that drops nobody the
+  computer counts in (a removal that a start over elsewhere didn't know of, brought back by a
+  computer that did; or one the version before only listed, waiting to write itself back in, which
+  as removed it never will), and is kept.
 
 ## Trusting a version
 
@@ -506,7 +533,9 @@ whatever a later version says: so a computer still in the account (a stolen one,
 removed) can't swap another's keys, or its own, so that versions it signs pass as another's or a
 removal seals the new backup key to it. Each version's writer is judged by those keys. A computer it
 hasn't taken in comes in only from a version that computer wrote and signed itself, its entry signed
-by itself: a computer joins by writing itself in, and no computer can add another (though a stolen
+by itself (on a walk, the version that seals it, or one the server keeps: a walk that starts past the
+version it wrote in, as after a restore, doesn't open that one): a computer joins by writing itself
+in, and no computer can add another (though a stolen
 one can link a computer of the thief's, which then writes itself in: "Computers"). On a computer's
 first look at the account (a computer that has taken in no computer but itself, unlocking or
 linking), it takes the computers the version it opened seals the backup key for. A computer already
@@ -517,9 +546,16 @@ doesn't offer the recovery key, which can't mend what it is about; Settings > Pr
 account that started over elsewhere ("Started over on another computer?"). Any other computer a version lists is left out, as is any version that changes a
 computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken), and
 the computer writes the account's own version over it, so the server holds the account's ring again.
-A version whose ring leaves out a computer it seals for was tampered with too (every version a
-computer writes lists exactly the computers it seals): a computer joining starts from an older
-version its key opens, and walks to it.
+It writes over, too, a version that lacks an account key it holds (a stolen computer's write that
+dropped the old ones): a computer joining from that version, or this one reinstalled, would lose what
+those keys open.
+One a version lists but doesn't seal for, in a version a computer this one knows wrote and signed, is
+that computer's word (one waiting to write itself back in, its joining lost by a restore): it is left
+out, and raises nothing. A version whose ring leaves out a computer it seals for was tampered with
+too (every version a computer writes seals for no computer it doesn't list), as is one that leaves
+out, without a new account key, a computer the version before sealed for: one the version before
+only listed (as signed by a computer this one knows) may go, as a computer that doesn't know it
+writes it no more. A computer joining starts from an older version its key opens, and walks to it.
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
 backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses
@@ -545,10 +581,11 @@ An approved key change needs only its approval: starting over is for someone who
 No version may seal the backup key for a computer the account removed. A version may seal it for a
 computer the latest version doesn't only if that computer is the one writing it: a computer joins by
 writing itself in, and one about to be removed can't put a computer of its own in a version (it can
-link one, which then writes itself in, as any computer joins: "Computers"). So a computer seals for,
-and lists, only the computers the latest seals and itself: one it knows that the server's copy
-doesn't seal (its joining lost by a restore, then written past) comes back by writing itself in, or
-by its recovery key, and a removal isn't refused for it. And a version leaves
+link one, which then writes itself in, as any computer joins: "Computers"). So a computer lists every
+computer it counts in, but seals the backup key only for the ones the latest seals and itself: one
+the server's copy doesn't seal (its joining lost by a restore) stays listed, so nobody takes it for
+left out, writes itself back in while it holds the backup key (it starts sending again only then),
+or comes back by its recovery key; and a removal isn't refused for it. And a version leaves
 out a computer the latest seals it for only as an approved removal or start over, so an ordinary
 write can't lock the others out. The server keeps the newest
 version each of the account's computers wrote, besides the newest eight, so a computer still in the
@@ -562,10 +599,11 @@ session can't spend what the person's computers need, nor hold off the removal t
 
 A computer keeps the hash of the version it trusts (`versionData`). The server's latest is off its
 line of versions when it is older by number, or when the server's version under its number (the
-latest, or an earlier one) isn't its own and isn't sealed with its backup key: the database was
-restored from a backup taken before, and maybe written to since. Numbers alone can't tell. A version
-under its number that is another computer's but sealed with its backup key (another computer put its
-version back) is walked like any newer one. Off its line, the computer takes nothing from the server:
+latest, or an earlier one) isn't its own and either isn't sealed with its backup key or leaves out a
+computer its own version lists: the database was restored from a backup taken before (losing that
+computer's joining), and maybe written to since. Numbers alone can't tell. A version under its number
+that is another computer's, sealed with its backup key and listing every computer its own lists
+(another computer put its version back) is walked like any newer one. Off its line, the computer takes nothing from the server:
 
 - If the server's account key is one the computer holds, the server has gone back. The computer goes
   on sending with its own account key (the server naming another current key isn't a sign that the
@@ -573,7 +611,8 @@ version back) is walked like any newer one. Off its line, the computer takes not
   computer"), and offers Put mine back. That writes the version it trusts as the next one on the
   server: its ring, keys and backup key, with the keys, people's keys and re-shared keys of the
   server's copy that it can open, sealed for the computers the server's copy seals that it has taken
-  in. Keeping the account key, it also takes in, and announces, computers that joined the server's
+  in, and listing the others it trusts (one that joined after the backup the server was restored
+  from), which write themselves back in. Keeping the account key, it also takes in, and announces, computers that joined the server's
   copy by writing themselves in, and it shows that copy's write key, as every ordinary write does:
   from a backup key it held before (the last eight are kept on the computer, never used to trust a
   version), or one the copy seals for it; with neither, it says to enter the recovery key instead.
@@ -589,14 +628,20 @@ version back) is walked like any newer one. Off its line, the computer takes not
   keeps its keys, sends nothing ("Your account has a newer encryption key"), writes nothing, never
   offers Put mine back (which would put back a key a removed computer holds), and says its backup
   changed in a way it couldn't check: its recovery key brings it in. Unlocking never takes a computer
-  back to an account key it saw replaced: that is a server gone back, which Put mine back mends.
+  back to an account key it saw replaced: that is a server gone back, which Put mine back mends. So is
+  a key it never held but saw replaced, as by its own start over (it records the key it started over
+  from): a restore from before the start over. It says the server is behind, sends nothing (the
+  server's copy doesn't seal it), and Put mine back writes its version back with a start-over approval
+  for its own key, signing the others out again.
 
 On its line, a computer whose server's latest version seals again a computer it removed (the removal
 lost by a restore, then the server written to past it) says so ("A computer you removed is back in
 your key backup", with Remove it again) and writes nothing else until the person removes it again, an
 approved removal like any other. That computer holds the version's account key, so this one keeps
 the key's id (`exposedKeys`, on the computer only): it never sends with that key, and never puts it
-back. If the server goes back again while this computer trusts such a version, it says the same
+back. Only a version it checked marks a key so: one it can't check (its seals may be any bytes a
+server made) is removed again all the same, but marks nothing for good, and once the server's latest
+is again the version this computer trusted then, its "couldn't check" alert goes too. If the server goes back again while this computer trusts such a version, it says the same
 instead of offering Put mine back. A removal on a server gone back (that one, or any other the
 person makes then) writes the version this computer trusts back on the server without the removed
 computer, under the removal's new account key, backup key and recovery key, in its one approved
@@ -706,7 +751,8 @@ linked computer isn't removed with the one it was linked from: the person remove
 
 ## Starting over
 
-For someone with no recovery key and no other computer. On a locked computer, after a fresh sign-in,
+For someone with no recovery key and no other computer. On a locked computer (or one that can't open
+the server's copy with any backup key it holds), after a fresh sign-in,
 Start over writes a new ring over the latest version: a new account key, backup key and recovery key,
 plus this computer's own keys and the people's keys it knows. The version carries `signOutOthers`: the
 server signs out every other session of the account, the lost computers' and those of old apps that
@@ -716,7 +762,11 @@ signed in again, is unlocked with the new recovery key (it merges its keys in), 
 key is added in Settings > Privacy (its version's keys are merged in), or when the other person
 re-shares them. An old computer that wasn't locked keeps its keys and says it couldn't check the
 change; the new recovery key brings it in, entered from that alert or, any time, from Settings >
-Privacy.
+Privacy. A computer that was removed comes back under a new id (the server refuses the old one), and
+keeps its old id among the removals it knows, so the ring it starts over with carries that removal as
+every other computer's does (none takes it for tampered with). Under its new id it is no member of the
+ring it trusts: a version it finds sealed for its old id only is its removal, not its being left out,
+even when it learns of the removal while walking to it.
 
 ## A fresh sign-in
 
@@ -784,12 +834,27 @@ conversation then says "Alice's encryption key changed" in place of the composer
 and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows. The
 account itself refuses meanwhile, not only the app: it seals nothing for her, to the new key or to the
 one accepted before (which a computer she removed may still hold), and re-shares nothing to her.
-A key accepted on another of the account's computers arrives with the backup, and is taken quietly
-only for someone this computer hasn't met. For someone it has, it keeps the key it accepted and, if
-the other is newer, shows the same notice: accepting on one computer doesn't accept on the others,
-so a computer about to be removed can't leave behind a key that a server could hand out later.
-Accepting it here takes that computer's keys for them too ("Reading"). Neither computer writes its
-own view of that person over the other's until it has something new to write.
+A key accepted on another of the account's computers arrives with the backup. Each entry is signed by
+the computer whose view it is (`by`, `sig` over the account, the person, the key, whether they set up,
+when it was seen and the signer: `flux-dm-contact-v1`), so a computer takes another's entry only from
+a computer of the account it knows and that wasn't removed, and, if the entry changes what it keeps,
+only for a key the server lists for that person: a key a stolen computer makes up, or writes in
+another computer's name, is taken by nobody, on a first look at the account or after. The entry is
+taken quietly only for someone this computer hasn't met. For someone it has, it keeps the key it
+accepted and, if the other is newer, asks the server again: a change of their key the server names
+waits for the person here, as any change does, so the notice's Accept new key and "The codes match"
+act on the same key, the one the server names and the code is worked out for. Accepting on one
+computer doesn't accept on the others, so a computer about to be removed can't leave behind a key
+that a server could hand out later. Once a computer is removed, what it kept for people is dropped:
+a computer that took such an entry (when the server listed its key) keeps it as its own, with the
+keys of theirs it opened messages with, whatever the server lists since (a restore can take their
+newer keys out of its list); one that never took it keeps it only while the server names that key
+as theirs, and a computer joining after takes it from nobody's word but the server's. A version that leaves someone out (a computer that couldn't take
+another's entry writes none) costs nobody what they keep: they write it back. Accepting a key here
+takes that computer's keys for them too ("Reading"). Neither computer writes its own view of that
+person over the other's until it has something new to write. Until it is removed, a stolen computer
+can still write, in its own name, a key the server lists for someone (an older one of theirs) into a
+new computer's first look: comparing codes shows it.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte
@@ -868,7 +933,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
 | `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer, a new seal only for the writer, and none the latest had left out unless an approved key change (400); 30 versions taken a minute per person, approved key changes aside, and 20 refused a minute per session, then 429 for the rest of the minute unless the session holds a live approval. `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
-| `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` (the app opens Athion's page for the code, not `loginUrl`) for an Athion approval of that change (`setup`, `start-over`, or `remove` naming the computer; the new key's id), asked for with the server's app secret; 503 without one, 502 if Athion doesn't take it or can't ask for the password; at most 6 a minute per computer of the account, 6 per other session and 6 for all of those together, and 30 per user, except that a computer's first 2 a minute never wait on that (429). |
+| `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` (the app opens Athion's page for the code, not `loginUrl`) for an Athion approval of that change (`setup`, `start-over`, or `remove` naming the computer; the new key's id), asked for with the server's app secret; 503 without one, 502 if Athion doesn't take it or can't ask for the password; at most 6 a minute per computer (a session that said which computer it is, sealed in the backup or not yet), 6 per session that never said and 6 for all of those together, and 30 per user, except that a computer's first 2 a minute never wait on that (429). |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |
 | `POST /api/auth/setup-code/approve {action: "setup", keyId, pass}` | `{status: "complete", grant}` for setting up, from a setup code's pass: only the session the code started, under 30 days, and before the account has a backup (403 for another pass or session, 409 once set up, which deletes the pass, 400 for any other change; 10 a minute per session). |

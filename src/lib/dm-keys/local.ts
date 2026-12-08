@@ -89,6 +89,12 @@ export interface LocalAccount {
   announced?: JoinedDevice[];
   /** The backup alert (account.ts alert), until the person dismisses it. */
   alert?: "untrusted-backup" | "tampered" | null;
+  /**
+   * The version this computer trusted when it said its backup had changes it couldn't check: once
+   * the server's latest is that one again, the changes are gone (the server was made honest), and
+   * so is the alert. Written over since, it stays until dismissed.
+   */
+  untrustedSince?: number;
   /** After a removal, the computers that joined while the removed one was in, until dismissed. */
   joinedWhile?: JoinedWhile | null;
 }

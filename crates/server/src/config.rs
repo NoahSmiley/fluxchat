@@ -64,17 +64,18 @@ pub struct Config {
     /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
     /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
     pub sign_in_starts_per_minute: usize,
-    /// Most key change approvals one of the account's computers may start per minute, or one
-    /// other session (routes::auth::sso).
+    /// Most key change approvals one computer (a session that said which computer it is) may
+    /// start per minute, or one session that never said (routes::auth::sso).
     pub approval_starts_per_minute: usize,
-    /// Most approvals all of a user's sessions that aren't one of its computers (fresh sign-ins,
-    /// old apps) may start per minute together.
+    /// Most approvals all of a user's sessions that never said which computer they are (fresh
+    /// sign-ins, old apps) may start per minute together.
     pub approval_starts_by_others_per_minute: usize,
     /// Most approvals one user may start per minute in all, to keep Athion's budget for everyone
     /// (it lets Flux's server start 120 a minute)...
     pub approval_starts_per_user_per_minute: usize,
-    /// ...except that each of the account's computers may start this many a minute whatever the
-    /// others started, so no other session holds off the person's own computer.
+    /// ...except that each computer may start this many a minute whatever the others started, so
+    /// no other session holds off the person's own computer (removing one, setting up, starting
+    /// over).
     pub approval_starts_reserved_per_minute: usize,
     /// The owner's music library: Jellyfin's address as the server reaches it, and the access
     /// token of the user Flux reads it as (a non-admin user whose access is the Music library).

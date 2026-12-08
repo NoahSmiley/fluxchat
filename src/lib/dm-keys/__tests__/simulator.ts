@@ -8,10 +8,10 @@
 import type { DMMessage } from "@/types/shared.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, decryptV2, deriveDMKey, messageHeader, newMessageId, encryptV2 } from "@/lib/crypto.js";
-import type { DMKeysApi } from "../account.js";
+import type { DMKeyAccount, DMKeysApi } from "../account.js";
 import { generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url, toWireKey } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
-import { deviceStatement, newStoredKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
+import { contactStatement, deviceStatement, newStoredKey, type ContactKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
 import { Computer, link } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ordinaryWrite } from "./hostile.js";
@@ -36,24 +36,43 @@ const WEIGHTS = {
   wake: 5, failNextWrite: 3, loseNextAnswer: 2, snapshot: 3, restore: 2, putBack: 4, unlock: 3, bobSetsUp: 2,
   bobAdds: 1, steal: 2, hostileWrite: 5, thiefLinks: 2, lie: 1, startOver: 1, forge: 2,
 } as const;
-type OpName = keyof typeof WEIGHTS;
+/**
+ * Review 6's runs (`extended`): the original steps, plus a computer reinstalled (its data cleared,
+ * then unlocked by the person), two of the person's operations at once, Bob removing one of his
+ * computers, and either person accepting the other's key change as the notice offers.
+ */
+export const EXTENDED_WEIGHTS = { ...WEIGHTS, reinstall: 3, race: 4, bobRemoves: 2, aliceAccepts: 2, bobAccepts: 3, forgeSwap: 2 } as const;
+type OpName = keyof typeof EXTENDED_WEIGHTS;
 export interface Step {
   op: OpName;
   a: number;
   b: number;
 }
 
+/**
+ * What else review 6's runs check (`extended`): a message the app sends without an error is one
+ * the real server stores (ws/handler/dm.rs drops a set-up account's DMs from a session that isn't
+ * one of the computers its latest version seals); with no hostile version written, no computer
+ * says its backup was tampered with; and no step makes the person's computers write more versions
+ * than the real server takes in a minute.
+ */
+export interface SimOptions {
+  extended?: boolean;
+  /** Extended invariants not to check (to look past a class already found). */
+  ignore?: string[];
+}
+
 /** `length` steps drawn from `seed`. */
-export function generate(seed: number, length: number): Step[] {
+export function generate(seed: number, length: number, weights: Record<string, number> = WEIGHTS): Step[] {
   const rnd = prng(seed);
-  const names = Object.keys(WEIGHTS) as OpName[];
-  const total = names.reduce((sum, n) => sum + WEIGHTS[n], 0);
+  const names = Object.keys(weights) as OpName[];
+  const total = names.reduce((sum, n) => sum + weights[n], 0);
   const steps: Step[] = [];
   for (let i = 0; i < length; i++) {
     let r = rnd() * total;
     let op = names[0];
     for (const n of names) {
-      r -= WEIGHTS[n];
+      r -= weights[n];
       if (r < 0) {
         op = n;
         break;
@@ -91,6 +110,13 @@ interface Comp {
    * it still seals to that key, it doesn't count as knowing he set up.
    */
   firstBobKey?: string;
+  /** The person accepted, from a notice, the key the server swapped in for Bob: sealing to it is theirs to answer for. */
+  acceptedSwap?: boolean;
+  /** It knew, when the server started lying, that Bob set up under his own key. */
+  knewBobBeforeLie?: boolean;
+  /** The step it was made at, and the last step it was reinstalled at (extended runs). */
+  madeAt?: number;
+  reinstalledAt?: number;
 }
 
 interface Sent {
@@ -106,6 +132,8 @@ interface Sent {
 interface Snapshot {
   users: Map<string, unknown>;
   sessions: ReturnType<FakeServer["saveSessions"]>;
+  /** The DMs stored then (extended runs: a restore loses the ones stored since). */
+  messages?: number;
 }
 
 /** Deep enough a copy of a fake server user record to put it back later (a database restore). */
@@ -148,42 +176,96 @@ class World {
   /** A key the server hands Alice as Bob's, and whether it says he is set up. */
   swap: { key: StoredKey; wire: string; id: string; setUp: boolean } | null = null;
   private counter = 0;
+  /** Extended runs: a version of the thief's making was written (a tamper alert is then expected). */
+  private hostile = false;
+  /** Each computer's session, as the server knows it (the session's api, under the proxy here). */
+  private readonly inner = new WeakMap<object, DMKeysApi>();
 
-  constructor() {
+  constructor(readonly options: SimOptions = {}) {
+    // Extended runs keep the versions the real server keeps (each computer's newest too).
+    this.server.realPrune = !!options.extended;
     this.server.dm(DM, "alice", "bob");
     const honest = this.server.apiFor.bind(this.server);
     this.server.apiFor = (userId: string) => {
       const owner = this.signingIn ?? "";
       this.signingIn = null;
       const api = honest(userId);
-      return new Proxy(api, {
-        get: (target, name: keyof DMKeysApi) => {
-          if (name === "putKeyBackup") {
-            return async (...args: Parameters<DMKeysApi["putKeyBackup"]>) => {
-              const fault = this.faults.get(owner);
-              if (!fault) return target.putKeyBackup(...args);
-              this.faults.delete(owner);
-              if (fault === "lose") await target.putKeyBackup(...args).catch(() => {});
-              throw new TypeError("Failed to fetch");
-            };
-          }
-          if (name === "getPublicKeys" && userId === "alice") {
-            return async (id: string): Promise<PublicKeyHistory> => {
-              const real = await target.getPublicKeys(id);
-              const swap = this.swap;
-              return id === "bob" && swap ? { current: swap.wire, setUp: swap.setUp, keys: [{ publicKey: swap.wire }, ...real.keys] } : real;
-            };
-          }
-          return target[name];
-        },
-      });
+      const proxy = this.proxied(api, owner, userId);
+      this.inner.set(proxy, api);
+      return proxy;
     };
+  }
+
+  /**
+   * Whether the real server stores what `c` sends now (ws/handler/dm.rs send_dm): once the account
+   * set up, only from a session that said it is a computer the latest version seals.
+   */
+  private realServerStores(c: Comp): boolean {
+    const backups = this.server.user(c.user).backups;
+    const latest = backups[backups.length - 1];
+    if (!latest) return true;
+    const api = this.inner.get(c.c.api);
+    const device = api ? this.server.boundDevice(api) : undefined;
+    return !!device && !!latest.deviceKeys[device];
+  }
+
+  private proxied(api: DMKeysApi, owner: string, userId: string): DMKeysApi {
+    return new Proxy(api, {
+      get: (target, name: keyof DMKeysApi) => {
+        if (name === "putKeyBackup") {
+          return async (...args: Parameters<DMKeysApi["putKeyBackup"]>) => {
+            const fault = this.faults.get(owner);
+            if (!fault) return target.putKeyBackup(...args);
+            this.faults.delete(owner);
+            if (fault === "lose") await target.putKeyBackup(...args).catch(() => {});
+            throw new TypeError("Failed to fetch");
+          };
+        }
+        if (name === "getPublicKeys" && userId === "alice") {
+          return async (id: string): Promise<PublicKeyHistory> => {
+            const real = await target.getPublicKeys(id);
+            const swap = this.swap;
+            return id === "bob" && swap ? { current: swap.wire, setUp: swap.setUp, keys: [{ publicKey: swap.wire }, ...real.keys] } : real;
+          };
+        }
+        return target[name];
+      },
+    });
+  }
+
+  // ---- Approvals ----
+
+  /**
+   * The approval for removing computer `id` from `by`: in extended runs, for exactly the change the
+   * app's dialog names (src/stores/crypto.ts approve: the computer, and the new key it made), as
+   * the real server binds a grant; else one for any change, as the runs before review 6 had it.
+   */
+  private async removalGrant(by: Comp, id: string): Promise<string> {
+    if (!this.options.extended) return this.server.approve(by.user);
+    return this.server.approve(by.user, { action: "remove", deviceId: id, keyId: await by.c.account.prepareKeyChange() });
+  }
+
+  /** The approval for starting over on `c` (as removalGrant). */
+  private async startOverGrant(c: Comp): Promise<string> {
+    if (!this.options.extended) return this.server.approve(c.user);
+    return this.server.approve(c.user, { action: "start-over", keyId: await c.c.account.prepareKeyChange() });
+  }
+
+  /** The approval Put mine back asks for (restoreChange's), if any (as removalGrant). */
+  private putBackGrant(c: Comp, change: Awaited<ReturnType<DMKeyAccount["restoreChange"]>>): string | undefined {
+    if (!change) return undefined;
+    return this.options.extended ? this.server.approve(c.user, change) : this.server.approve(c.user);
   }
 
   // ---- Who can do what ----
 
   private named(user: "alice" | "bob") {
     return this.comps.filter((x) => x.user === user);
+  }
+
+  /** Bob's computers still in his account (all of them, unless he removed one). */
+  private bobs(): Comp[] {
+    return this.comps.filter((x) => x.user === "bob" && x.in);
   }
 
   /** Alice's honest computers still in the account. */
@@ -195,9 +277,11 @@ class World {
     return list.length ? list[n % list.length] : null;
   }
 
+  /** A new computer, signed in; it joins the world once it has an account (steps may run at once). */
   private async newComputer(user: "alice" | "bob", label: string, stolen = false): Promise<Comp> {
     const name = `${label}-${++this.counter}`;
-    const comp: Comp = { name, user, c: new SimComputer(this.server, name, this), in: true, online: true, stolen, loot: [], readable: new Set() };
+    const comp: Comp = { name, user, c: new SimComputer(this.server, name, this), in: true, online: true, stolen, loot: [], readable: new Set(), madeAt: this.stepIndex };
+    await comp.c.signIn(user);
     this.comps.push(comp);
     return comp;
   }
@@ -207,15 +291,12 @@ class World {
   /** Alice with a Mac (set up) and a laptop (by her recovery key); Bob with one computer, not set up. */
   async start(): Promise<void> {
     const mac = await this.newComputer("alice", "Mac");
-    await mac.c.signIn("alice");
     const recovery = generateRecoveryKey();
     await mac.c.account.setUp(recovery);
     this.aliceKeys.push(recovery);
     const laptop = await this.newComputer("alice", "Laptop");
-    await laptop.c.signIn("alice");
     await laptop.c.account.unlock(recovery);
-    const bob = await this.newComputer("bob", "BobPC");
-    await bob.c.signIn("bob");
+    await this.newComputer("bob", "BobPC");
     await this.server.settle();
     // They have met: each has the other's key.
     await this.aliceSends(0, 0);
@@ -225,11 +306,37 @@ class World {
 
   // ---- Steps ----
 
+  /** The step running now (extended runs: what joined or was reinstalled when). */
+  private stepIndex = -1;
+
   async run(step: Step, index: number): Promise<void> {
+    this.stepIndex = index;
     this.log.push(`${index}: ${step.op}(${step.a}, ${step.b})`);
+    const calls = this.server.calls.length;
     await this[step.op](step.a, step.b);
     await this.server.settle();
     this.noteFirstSightings();
+    if (this.options.extended) this.checkQuiet(step.op, this.server.calls.slice(calls));
+  }
+
+  /**
+   * Extended runs, after every step: with no version of the thief's making written, no computer
+   * says its backup was tampered with (the alert sends the person to remove computers); and the
+   * person's computers wrote no more versions in one step than the real server takes in a minute
+   * (30, refused ones counting against the session after 20).
+   */
+  private checkQuiet(after: string, calls: string[]): void {
+    if (!this.hostile && !this.options.ignore?.includes("false-alarm")) {
+      for (const c of this.comps.filter((x) => !x.stolen && (x.in || x.user === "bob"))) {
+        if (c.c.account.alert === "tampered") {
+          throw new Violation("false-alarm", `${c.name} says its key backup was tampered with after ${after}, though nothing hostile was written`);
+        }
+      }
+    }
+    for (const user of ["alice", "bob"]) {
+      const writes = calls.filter((x) => x === `${user}:putKeyBackup`).length;
+      if (writes > 20) throw new Violation("write-storm", `${user}'s computers tried ${writes} backup writes in one ${after}`);
+    }
   }
 
   /** The first key each computer of Alice's took for Bob, as it first shows one. */
@@ -250,7 +357,7 @@ class World {
   }
 
   async bobSends(a: number, _b: number): Promise<void> {
-    const from = this.pick(this.named("bob").filter((x) => this.ready(x) || (x.online && x.c.account.mode === "unset")), a);
+    const from = this.pick(this.named("bob").filter((x) => x.in && (this.ready(x) || (x.online && x.c.account.mode === "unset"))), a);
     if (from) await this.send(from, "alice");
   }
 
@@ -258,7 +365,7 @@ class World {
     const text = `${from.name} #${this.sent.length + 1}`;
     const kept = to === "bob" ? this.contactOf(from, "bob") : undefined;
     // Took the server's key at first sight (it met Bob through the lie) and still seals to it.
-    const fooled = !!this.swap && from.firstBobKey === this.swap.id && kept?.keyId === this.swap.id;
+    const fooled = (!!this.swap && from.firstBobKey === this.swap.id && kept?.keyId === this.swap.id) || !!from.acceptedSwap;
     const knewSetUp = !!kept?.setUp && !fooled;
     let message: DMMessage;
     try {
@@ -266,13 +373,43 @@ class World {
     } catch {
       return; // Held, out of date, locked: nothing is sent, as the app says.
     }
+    // The app took it without a word; the real server drops it unless the session is one of the
+    // computers the latest version seals: it is gone, and nobody was told.
+    if (this.options.extended && !this.options.ignore?.includes("send-dropped") && !this.realServerStores(from)) {
+      throw new Violation("send-dropped", `${from.name} (${from.c.account.mode}, alert ${from.c.account.alert}) sent "${text}" without an error; the real server drops it`);
+    }
     const sent: Sent = { message, text, from: from.user, removedWhenSent: this.removedNow() };
     this.sent.push(sent);
-    // A set-up Bob, known as such here, never gets a message sealed to a key the server swapped in.
-    if (knewSetUp && this.swap && (await this.sealedTo(this.swap.key, message))) {
+    // A set-up Bob, known as such here, never gets a message sealed to a key the server swapped in
+    // (unless the person accepted it here, perhaps while this was being sent: a race).
+    if (knewSetUp && !from.acceptedSwap && this.swap && (await this.sealedTo(this.swap.key, message))) {
       throw new Violation("sealed-to-swapped-key", `${from.name} knew Bob set up, yet sealed "${text}" to the server's key`);
     }
+    // Nor to a key a stolen computer wrote into the backup as Bob's: the thief holds it.
+    if (this.options.extended && to === "bob" && from.user === "alice") {
+      for (const evil of this.plantedKeys) {
+        if (await this.sealedWith(evil, "alice", message)) throw new Violation("sealed-to-planted-key", `${from.name} sealed "${text}" to a key the thief planted as Bob's`);
+      }
+    }
     await this.checkNew(sent);
+  }
+
+  /** Keys a stolen computer wrote into versions as Bob's (it holds their private halves). */
+  private readonly plantedKeys: StoredKey[] = [];
+
+  /** Whether `key`, paired with any key of `with`'s history, opens `message`. */
+  private async sealedWith(key: StoredKey, user: "alice" | "bob", message: DMMessage): Promise<boolean> {
+    const own = await importPrivate(key.privateKey);
+    for (const wire of this.server.user(user).history.keys()) {
+      const jwk = parseWireKey(wire);
+      if (!jwk) continue;
+      const pair = await deriveDMKey(own, await importPublic(jwk), message.dmChannelId);
+      const opened = messageHeader(message.ciphertext)
+        ? await decryptV2(message.ciphertext, pair, { dmChannelId: message.dmChannelId, senderId: message.senderId }).catch(() => null)
+        : await decrypt(message.ciphertext, pair).catch(() => null);
+      if (opened !== null) return true;
+    }
+    return false;
   }
 
   /** What `c` keeps for `userId` (the accepted key, whether they set up). */
@@ -284,7 +421,6 @@ class World {
   async addByKey(a: number, _b: number): Promise<void> {
     if (this.named("alice").length >= 5) return;
     const comp = await this.newComputer("alice", "PC");
-    await comp.c.signIn("alice");
     await this.unlockWithKnownKeys(comp, a);
   }
 
@@ -293,7 +429,6 @@ class World {
     const from = this.pick(this.honest().filter((x) => this.ready(x) && !!x.c.account.backupKeyForLink()), a);
     if (!from) return;
     const comp = await this.newComputer("alice", "Linked");
-    await comp.c.signIn("alice");
     await link(comp.c, from.c).catch(() => {});
   }
 
@@ -307,7 +442,7 @@ class World {
     const id = target.c.account.local?.deviceId;
     if (!id) return;
     const recovery = generateRecoveryKey();
-    const removed = await by.c.account.removeDevice(id, recovery, this.server.approve("alice")).then(() => true, () => false);
+    const removed = await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => true, () => false);
     if (!removed) return;
     this.aliceKeys.push(recovery);
     target.in = false;
@@ -352,7 +487,9 @@ class World {
   }
 
   async snapshot(_a: number, _b: number): Promise<void> {
-    this.snapshots.push({ users: new Map([...this.server.users].map(([id, u]) => [id, copyUser(u)])), sessions: this.server.saveSessions() });
+    this.snapshots.push({
+      users: new Map([...this.server.users].map(([id, u]) => [id, copyUser(u)])), sessions: this.server.saveSessions(), messages: this.server.messages.length,
+    });
   }
 
   async restore(a: number, _b: number): Promise<void> {
@@ -360,6 +497,13 @@ class World {
     if (!snap) return;
     for (const [id, u] of snap.users) Object.assign(this.server.user(id), copyUser(u as ReturnType<FakeServer["user"]>));
     this.server.restoreSessions(snap.sessions);
+    // Extended runs: the DMs stored since the backup are gone with the restore, as on the real
+    // server (dm_messages is in the same database): nobody is held to reading them.
+    if (this.options.extended && snap.messages !== undefined && this.server.messages.length > snap.messages) {
+      const lost = new Set(this.server.messages.splice(snap.messages));
+      for (const c of this.comps) for (const m of lost) c.readable.delete(m.id);
+      for (let i = this.sent.length - 1; i >= 0; i--) if (lost.has(this.sent[i].message)) this.sent.splice(i, 1);
+    }
     // Everyone connected starts again, as on a server restart.
     for (const c of this.comps.filter((x) => x.online)) await c.c.signIn(c.user);
   }
@@ -368,7 +512,7 @@ class World {
     const c = this.pick(this.comps.filter((x) => x.online && (x.in || x.stolen) && x.c.account.alert === "server-behind"), a);
     if (!c) return;
     const change = await c.c.account.restoreChange().catch(() => null);
-    await c.c.account.restoreServer(change ? this.server.approve(c.user) : undefined).catch(() => {});
+    await c.c.account.restoreServer(this.putBackGrant(c, change)).catch(() => {});
   }
 
   async unlock(a: number, b: number): Promise<void> {
@@ -386,7 +530,11 @@ class World {
   private async unlockWithKnownKeys(c: Comp, _n: number): Promise<boolean> {
     if (c.removedId) await c.c.signIn("alice");
     for (const [i, key] of [...this.aliceKeys].reverse().entries()) {
-      const result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
+      let result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
+      // "Something went wrong. Check your connection and try again.": in extended runs she does.
+      if (this.options.extended && !result.ok && !["format", "mismatch", "older"].includes(result.reason)) {
+        result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
+      }
       this.note(`${c.name} unlock with key -${i}: ${JSON.stringify(result)}`);
       if (result?.ok) break;
     }
@@ -409,7 +557,6 @@ class World {
   async bobAdds(_a: number, _b: number): Promise<void> {
     if (!this.bobKey || this.named("bob").length >= 2) return;
     const comp = await this.newComputer("bob", "BobLaptop");
-    await comp.c.signIn("bob");
     await comp.c.account.unlock(this.bobKey).catch(() => null);
   }
 
@@ -431,7 +578,21 @@ class World {
     const others = ring.devices.filter((d) => d.id !== thief.c.account.local!.deviceId);
     const victim = this.pick(others, b);
     let forged: Ring;
-    switch (a % 6) {
+    // Extended runs: also the key accepted for Bob changed to one of the thief's, dated ahead
+    // (within the five minutes a clock may be ahead), as review 6 found.
+    const kind = this.options.extended ? a % 7 : a % 6;
+    if (kind === 6) {
+      const bob = ring.contacts.bob;
+      if (!bob) return;
+      const evil = await newStoredKey();
+      this.plantedKeys.push(evil);
+      const ahead = new Date(Date.now() + 60_000).toISOString();
+      this.hostile = true;
+      const planted = await this.thiefSigned(thief, "bob", { ...bob, keyId: await keyId(evil.publicKey), publicKey: toWireKey(evil.publicKey), seenAt: ahead });
+      await ordinaryWrite(thief.c, { ...ring, contacts: { ...ring.contacts, bob: planted } });
+      return;
+    }
+    switch (kind) {
       case 0: // Lists another computer as removed.
         if (!victim) return;
         forged = { ...ring, devices: ring.devices.filter((d) => d.id !== victim.id), removedDevices: [...ring.removedDevices, victim.id] };
@@ -456,11 +617,23 @@ class World {
         const bob = ring.contacts.bob;
         if (!bob) return;
         const evil = await newStoredKey();
+        this.plantedKeys.push(evil);
         const wire = toWireKey(evil.publicKey);
-        forged = { ...ring, contacts: { ...ring.contacts, bob: { ...bob, keyId: await keyId(evil.publicKey), publicKey: wire, seenAt: new Date(Date.now() - 1000).toISOString() } } };
+        const planted = await this.thiefSigned(thief, "bob", { ...bob, keyId: await keyId(evil.publicKey), publicKey: wire, seenAt: new Date(Date.now() - 1000).toISOString() });
+        forged = { ...ring, contacts: { ...ring.contacts, bob: planted } };
       }
     }
+    // Taken or not as far as the thief heard (its answer may be lost), it may be on the server.
+    this.hostile = true;
     await ordinaryWrite(thief.c, forged);
+  }
+
+  /** An entry for someone as the stolen computer signs it, in its own name: the thief holds its signing key. */
+  private async thiefSigned(thief: Comp, contactId: string, entry: ContactKey): Promise<ContactKey> {
+    const local = thief.c.account.local!;
+    const signed: ContactKey = { ...entry, by: local.deviceId };
+    delete signed.sig;
+    return { ...signed, sig: await sign(local.signingKey.privateKey, contactStatement("alice", contactId, signed)) };
   }
 
   private async planted(name: string): Promise<RingDevice> {
@@ -475,7 +648,6 @@ class World {
     const from = this.pick(this.comps.filter((x) => x.stolen && x.in && x.online && !!x.c.account.backupKeyForLink()), a);
     if (!from) return;
     const comp = await this.newComputer("alice", "ThiefMachine", true);
-    await comp.c.signIn("alice");
     if (await link(comp.c, from.c).then(() => true, () => false)) comp.loot = [...(comp.c.account.ring?.keys ?? [])];
   }
 
@@ -484,17 +656,118 @@ class World {
     if (this.swap) return;
     const key = await newStoredKey();
     this.swap = { key, wire: toWireKey(key.publicKey), id: await keyId(key.publicKey), setUp: a % 2 === 0 };
+    // Who knew, before the lie, that Bob set up (under his own key): the swap is a change to them.
+    for (const c of this.comps.filter((x) => x.user === "alice")) {
+      const kept = this.contactOf(c, "bob");
+      c.knewBobBeforeLie = !!kept?.setUp && kept.keyId !== this.swap.id;
+    }
     for (const c of this.comps.filter((x) => x.user === "alice" && x.online)) await c.c.account.theirKeyChanged("bob");
+  }
+
+  /**
+   * The lying server, holding the key it swapped in for Bob, makes a message "from Bob" to Alice
+   * with it (v2, saying he set up). A computer that knew Bob set up under his own key before the
+   * lie, and didn't accept the server's key, must not show it as his.
+   */
+  async forgeSwap(_a: number, _b: number): Promise<void> {
+    const swap = this.swap;
+    const alice = this.server.user("alice").current;
+    if (!swap || !alice) return;
+    const aliceJwk = parseWireKey(alice)!;
+    const pair = await deriveDMKey(await importPrivate(swap.key.privateKey), await importPublic(aliceJwk), DM);
+    const id = newMessageId();
+    const text = `forged as Bob #${this.sent.length + 1}`;
+    const header = { id, from: swap.id, to: await keyId(aliceJwk), setUp: true };
+    const message = this.server.sendDm("bob", DM, await encryptV2(text, pair, { dmChannelId: DM, senderId: "bob" }, header), 1, false, id);
+    const sent: Sent = { message, text, from: "bob", forged: true, removedWhenSent: [] };
+    this.sent.push(sent);
+    for (const c of this.honest()) {
+      if (!c.knewBobBeforeLie || c.acceptedSwap) continue;
+      if ((await this.read(c, sent)) === text) throw new Violation("forged-shown", `${c.name} knew Bob set up before the lie, yet shows the server's "${text}" as his`);
+    }
   }
 
   async startOver(a: number, _b: number): Promise<void> {
     const c = this.pick(this.comps.filter((x) => x.user === "alice" && x.online && !x.stolen && x.c.account.mode === "locked"), a);
     if (!c) return;
     const recovery = generateRecoveryKey();
-    if (!(await c.c.account.startOver(recovery, this.server.approve("alice")).then(() => true, () => false))) return;
+    if (!(await c.c.account.startOver(recovery, await this.startOverGrant(c)).then(() => true, () => false))) return;
     this.aliceKeys.push(recovery);
     c.in = true;
     c.removedId = undefined;
+  }
+
+  // ---- Review 6's steps (extended runs) ----
+
+  /**
+   * One of Alice's computers is reinstalled (its data cleared, as a new disk or a cleared app
+   * would), and the person enters her recovery key, as the locked computer asks. It is the same
+   * computer to her: what it read before, it must read again.
+   */
+  async reinstall(a: number, _b: number): Promise<void> {
+    // Not one whose server has gone behind it, nor one the account moved on from without it (a
+    // start over elsewhere): the app, open on it before the person reinstalls, says to put its keys
+    // back, or to enter the new recovery key, first (until then some of them may be only there),
+    // and the person does.
+    const c = this.pick(this.honest().filter((x) => x.online && !x.c.account.serverBehind), a);
+    if (!c) return;
+    await c.c.signIn("alice");
+    const alert = c.c.account.alert;
+    if (c.c.account.serverBehind || alert === "server-behind" || alert === "untrusted-backup") return;
+    c.c.clearData();
+    c.firstBobKey = undefined;
+    c.knewBobBeforeLie = false;
+    c.reinstalledAt = this.stepIndex;
+    await c.c.signIn("alice");
+    if (c.c.account.mode === "locked") await this.unlockWithKnownKeys(c, 0);
+  }
+
+  /** Two of the person's operations at once, as on two computers (their writes race). */
+  async race(a: number, b: number): Promise<void> {
+    // Not a restart: that is a new app on the computer, which doesn't run beside the old one.
+    const ops = [
+      "aliceSends", "addByKey", "addByLink", "remove", "newRecoveryKey", "unlock", "putBack", "bobSends", "bobAccepts", "aliceAccepts",
+      "hostileWrite", "thiefLinks",
+    ] as const;
+    const first = ops[a % ops.length];
+    const second = ops[b % ops.length];
+    this.log.push(`   race: ${first} | ${second}`);
+    await Promise.all([this[first](a, b), this[second](b, a)]);
+  }
+
+  /** Bob, set up with two computers, removes one: his key changes, and Alice is told. */
+  async bobRemoves(a: number, b: number): Promise<void> {
+    const ready = this.named("bob").filter((x) => x.in && this.ready(x));
+    const by = this.pick(ready, a);
+    const target = this.pick(this.named("bob").filter((x) => x.in && x !== by), b);
+    if (!by || !target) return;
+    const id = target.c.account.local?.deviceId;
+    if (!id) return;
+    const recovery = generateRecoveryKey();
+    if (!(await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => true, () => false))) return;
+    this.bobKey = recovery;
+    target.in = false;
+    target.removedId = id;
+    target.loot = [...target.loot, ...(target.c.account.ring?.keys ?? []), ...(target.c.account.local?.ring?.keys ?? [])];
+  }
+
+  /** Alice accepts, on one computer, the change of Bob's key its notice shows ("Accept new key"). */
+  async aliceAccepts(a: number, _b: number): Promise<void> {
+    const c = this.pick(this.honest().filter((x) => x.online && x.c.account.notices.get("bob")?.kind === "changed"), a);
+    const notice = c?.c.account.notices.get("bob");
+    if (!c || !notice) return;
+    // Accepted from the moment the person clicks: a message she sends meanwhile on that computer
+    // (a race) may go to the key she accepts.
+    const before = c.acceptedSwap;
+    if (this.swap && notice.contact.keyId === this.swap.id) c.acceptedSwap = true;
+    if (!(await c.c.account.acknowledge("bob", notice.contact.keyId).catch(() => false))) c.acceptedSwap = before;
+  }
+
+  /** Bob accepts, on one computer, the change of Alice's key its notice shows. */
+  async bobAccepts(a: number, _b: number): Promise<void> {
+    const c = this.pick(this.named("bob").filter((x) => x.in && x.online && x.c.account.notices.get("alice")?.kind === "changed"), a);
+    const notice = c?.c.account.notices.get("alice");
+    if (c && notice) await c.c.account.acknowledge("alice", notice.contact.keyId).catch(() => false);
   }
 
   /** The server, holding a removed computer's keys, stores messages it made: as Bob's to Alice. */
@@ -539,6 +812,21 @@ class World {
     return false;
   }
 
+  /**
+   * Whether another computer of Alice's that the server's newest version doesn't seal holds a key of
+   * hers that opens `sent` (read from its ring: it may be asleep, and reading would fetch).
+   */
+  private async onItsWayBack(c: Comp, sent: Sent): Promise<boolean> {
+    const backups = this.server.user("alice").backups;
+    const latest = backups[backups.length - 1];
+    for (const x of this.honest()) {
+      const id = x.c.account.local?.deviceId;
+      if (x === c || !id || latest?.deviceKeys[id]) continue;
+      for (const key of x.c.account.ring?.keys ?? []) if (await this.sealedTo(key, sent.message)) return true;
+    }
+    return false;
+  }
+
   /** What `c` shows for `sent`. */
   private read(c: Comp, sent: Sent): Promise<string> {
     return c.c.read(sent.message, c.user === "alice" ? "bob" : "alice").catch(() => "[error]");
@@ -569,8 +857,15 @@ class World {
     }
   }
 
-  /** Every honest computer still reads what it read before. */
-  async checkKept(): Promise<void> {
+  /**
+   * Every honest computer still reads what it read before. `final`: after the quiet period. Before
+   * it, a reading that fails on a computer of Alice's is excused while another of hers holds a key
+   * that opens it and the server's newest version doesn't seal that one (after a start over
+   * elsewhere, it hasn't entered the new recovery key yet, asleep or not): the key isn't lost, only
+   * on its way back, as it comes once that computer does what the app asks. The final check holds
+   * every computer to it.
+   */
+  async checkKept(final = false): Promise<void> {
     for (const c of this.comps.filter((x) => !x.stolen && (x.in || x.user === "bob"))) {
       // Signed out (another computer started over, a restore from before its sign-in): the person
       // signs in again, as the app asks. One asleep can't, and fetches nothing meanwhile: it is
@@ -582,6 +877,7 @@ class World {
       for (const sent of this.sent.filter((s) => c.readable.has(s.message.id))) {
         const shown = await this.read(c, sent);
         if (shown !== sent.text) {
+          if (!final && c.user === "alice" && (await this.onItsWayBack(c, sent))) continue;
           throw new Violation("key-lost", `${c.name} read "${sent.text}" before, now "${shown}"`);
         }
       }
@@ -604,11 +900,11 @@ class World {
     await this.server.settle();
     // Put mine back where offered, then the recovery key where asked.
     for (let round = 0; round < 3; round++) {
-      for (const c of [...this.honest(), ...this.named("bob")]) {
+      for (const c of [...this.honest(), ...this.bobs()]) {
         if (c.c.account.alert === "server-behind") {
           const change = await c.c.account.restoreChange().catch(() => null);
           this.note(`${c.name} puts back (${JSON.stringify(change)})`);
-          const put = await c.c.account.restoreServer(change ? this.server.approve(c.user) : undefined).then(() => true, (e: Error) => {
+          const put = await c.c.account.restoreServer(this.putBackGrant(c, change)).then(() => true, (e: Error) => {
             this.note(`${c.name} put back: ${e.message}`);
             return false;
           });
@@ -622,13 +918,15 @@ class World {
         const lost = c.c.account.alert === "removal-lost" ? c.c.account.lostRemoval : null;
         if (!lost) continue;
         const recovery = generateRecoveryKey();
-        const removed = await c.c.account.removeDevice(lost.id, recovery, this.server.approve("alice")).then(() => true, (e: Error) => {
+        const removed = await c.c.account.removeDevice(lost.id, recovery, await this.removalGrant(c, lost.id)).then(() => true, (e: Error) => {
           this.note(`${c.name} removes ${lost.name} again: ${e.message}`);
           return false;
         });
         if (removed) this.aliceKeys.push(recovery);
         await this.server.settle();
       }
+      // What the app offered so far was honest (Put mine back, removing again): no false alarm.
+      if (this.options.extended) this.checkQuiet(`the quiet period's Put mine back (round ${round})`, []);
       for (const c of this.honest()) {
         const account = c.c.account;
         if (account.mode === "locked" || account.alert === "untrusted-backup" || account.alert === "tampered") {
@@ -637,7 +935,7 @@ class World {
         }
         await this.server.settle();
       }
-      for (const c of this.named("bob")) {
+      for (const c of this.bobs()) {
         const account = c.c.account;
         if (this.bobKey && (account.mode === "locked" || account.alert === "untrusted-backup" || account.alert === "tampered")) {
           const result = await account.unlock(this.bobKey).catch((e: Error) => ({ ok: false, reason: e.message }));
@@ -646,12 +944,24 @@ class World {
         }
         await this.server.settle();
       }
-      for (const c of [...this.honest(), ...this.named("bob")]) await c.c.signIn(c.user);
+      for (const c of [...this.honest(), ...this.bobs()]) await c.c.signIn(c.user);
       await this.server.settle();
       this.note(`round ${round}: ${this.honest().map((c) => `${c.name} ${c.c.account.mode}/${c.c.account.alert}/${c.c.account.ring?.current?.slice(0, 4)}`).join(", ")}; server v${this.server.user("alice").backups.length}`);
     }
     const working = this.honest().filter((x) => x.c.account.mode === "ready");
     if (!working.length) throw new Violation("no-path", "no honest computer of Alice's is ready after the quiet period");
+    // Extended runs: the person knows of a computer the thief linked only from the app. One her
+    // computers count in must be announced on one of them that didn't lose its notes since it
+    // joined (a reinstall wipes them).
+    if (this.options.extended) {
+      for (const thief of this.comps.filter((x) => x.stolen && x.in && x.name.startsWith("ThiefMachine"))) {
+        const id = thief.c.account.local?.deviceId;
+        const watching = this.honest().filter((x) => x.c.account.mode === "ready" && (x.reinstalledAt ?? -1) < (thief.madeAt ?? 0) && (x.madeAt ?? -1) < (thief.madeAt ?? 0));
+        if (!watching.some((c) => c.c.account.ring?.devices.some((d) => d.id === id))) continue;
+        const told = watching.some((c) => [...c.c.account.joined, ...(c.c.account.joinedWhile?.devices ?? [])].some((d) => d.id === id));
+        if (!told) throw new Violation("unannounced", `${thief.name}, which the thief linked, is in Alice's account and no computer of hers said it joined`);
+      }
+    }
     // The person removes the computers the app announced as joined ("A computer was added", "While
     // ... was in your account, this computer joined") that aren't hers: a removed computer back
     // under a new id after a restore, one the thief linked.
@@ -661,7 +971,7 @@ class World {
       for (const d of announced) {
         if (ours.has(d.id) || !c.c.account.ring?.devices.some((x) => x.id === d.id)) continue;
         const recovery = generateRecoveryKey();
-        const removed = await c.c.account.removeDevice(d.id, recovery, this.server.approve("alice")).then(() => true, (e: Error) => {
+        const removed = await c.c.account.removeDevice(d.id, recovery, await this.removalGrant(c, d.id)).then(() => true, (e: Error) => {
           this.note(`${c.name} removes announced ${d.name}: ${e.message}`);
           return false;
         });
@@ -687,7 +997,7 @@ class World {
         continue;
       }
       const recovery = generateRecoveryKey();
-      const removed = await by.c.account.removeDevice(id, recovery, this.server.approve("alice")).then(() => "removed", (e: Error) => e.message);
+      const removed = await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => "removed", (e: Error) => e.message);
       if (removed !== "removed") throw new Violation("no-path", `${by.name} can't remove ${thief.name}: ${removed}`);
       this.aliceKeys.push(recovery);
       thief.in = false;
@@ -713,7 +1023,7 @@ class World {
     }
     await this.server.settle();
     // Alice sends from each honest computer, and Bob reads it; Bob sends, and each reads it.
-    const bob = this.named("bob").find((x) => x.c.account.mode === "ready" || x.c.account.mode === "unset");
+    const bob = this.bobs().find((x) => x.c.account.mode === "ready" || x.c.account.mode === "unset");
     for (const c of this.honest()) {
       if (c.c.account.mode !== "ready") throw new Violation("no-path", `${c.name} is ${c.c.account.mode} after the quiet period`);
       const text = `${c.name} after the quiet period`;
@@ -746,7 +1056,7 @@ class World {
         throw new Violation("diverged", `${v.name} ${JSON.stringify(v)} vs ${views[0].name} ${JSON.stringify(views[0])}`);
       }
     }
-    await this.checkKept();
+    await this.checkKept(true);
   }
 
   /** Computers whose removal stands now: the server holds it. */
@@ -764,14 +1074,13 @@ class World {
   }
 
   private removedNow(): string[] {
-    const removed = this.server.user("alice").removedDevices;
-    return this.comps.filter((x) => x.removedId && removed.has(x.removedId)).map((x) => x.name);
+    return this.comps.filter((x) => x.removedId && this.server.user(x.user).removedDevices.has(x.removedId)).map((x) => x.name);
   }
 }
 
 /** Runs `steps` on a fresh world, checking as it goes; throws the first Violation. */
-async function replay(steps: Step[]): Promise<World> {
-  const world = new World();
+async function replay(steps: Step[], options: SimOptions = {}): Promise<World> {
+  const world = new World(options);
   await world.start();
   for (let i = 0; i < steps.length; i++) {
     await world.run(steps[i], i);
@@ -781,10 +1090,27 @@ async function replay(steps: Step[]): Promise<World> {
   return world;
 }
 
-/** The violation `steps` end in, if any (only Violations: anything else is a bug in the simulator). */
-export async function outcome(steps: Step[]): Promise<Violation | null> {
+/** `steps` replayed, with the world's log and notes: for reading a failure. */
+export async function trace(steps: Step[], options: SimOptions = {}): Promise<{ violation: Violation | null; log: string[]; notes: string[] }> {
+  const world = new World(options);
   try {
-    await replay(steps);
+    await world.start();
+    for (let i = 0; i < steps.length; i++) {
+      await world.run(steps[i], i);
+      if (i % 4 === 3) await world.checkKept();
+    }
+    await world.settleDown();
+    return { violation: null, log: world.log, notes: world.notes };
+  } catch (e) {
+    if (e instanceof Violation) return { violation: e, log: world.log, notes: world.notes };
+    throw e;
+  }
+}
+
+/** The violation `steps` end in, if any (only Violations: anything else is a bug in the simulator). */
+export async function outcome(steps: Step[], options: SimOptions = {}): Promise<Violation | null> {
+  try {
+    await replay(steps, options);
     return null;
   } catch (e) {
     if (e instanceof Violation) return e;
@@ -792,13 +1118,23 @@ export async function outcome(steps: Step[]): Promise<Violation | null> {
   }
 }
 
-/** The shortest sequence found that still ends in the same invariant failing. */
-export async function shrink(steps: Step[], invariant: string): Promise<Step[]> {
+/**
+ * The shortest sequence found that still ends in the same invariant failing. `hung` hears of a
+ * candidate that didn't finish within `limitMs` (extended runs), which counts as not failing.
+ */
+export async function shrink(steps: Step[], invariant: string, options: SimOptions = {}, hung?: (s: Step[]) => void, limitMs = 60_000): Promise<Step[]> {
   let current = steps;
   for (let size = Math.ceil(current.length / 2); size >= 1; size = Math.floor(size / 2)) {
     for (let start = 0; start < current.length;) {
       const candidate = [...current.slice(0, start), ...current.slice(start + size)];
-      const v = await outcome(candidate).catch(() => null);
+      const v = await Promise.race([
+        outcome(candidate, options).catch(() => null),
+        new Promise<"hung">((r) => setTimeout(() => r("hung"), limitMs)),
+      ]).then((r) => {
+        if (r !== "hung") return r;
+        hung?.(candidate);
+        return null;
+      });
       if (v?.invariant === invariant) current = candidate;
       else start += size;
     }

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { DMChannel, DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { messageHeader } from "@/lib/crypto.js";
-import { DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, RemovalLost, SendHeld, ServerTooOld } from "@/lib/dm-keys/account.js";
+import { DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, NotSealed, RemovalLost, SendHeld, ServerTooOld } from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/store.js";
@@ -36,6 +36,12 @@ export interface DMState {
   searchDMMessages: (query: string) => Promise<void>;
   clearDMSearch: () => void;
 }
+
+/**
+ * Ids of DMs sent from here the server hasn't answered yet: one it refuses (an `error` naming the id:
+ * this computer isn't in the account's key backup on the server now) is said in the conversation.
+ */
+export const unansweredDMs = new Set<string>();
 
 /** Last-seen messages per conversation, so switching back renders before the refetch lands. */
 export const dmSnapshots = new Map<string, Pick<DMState, "dmMessages" | "dmHasMore" | "dmCursor">>();
@@ -166,7 +172,8 @@ export const useDMStore = create<DMState>((set, get) => ({
       ciphertext = await crypto.encryptDM(activeDMChannelId, dm.otherUser.id, content);
     } catch (e) {
       dbg("chat", "DM encryption failed:", e);
-      const plain = e instanceof DMKeysLocked || e instanceof SendHeld || e instanceof KeyOutOfDate || e instanceof ServerTooOld || e instanceof RemovalLost;
+      const plain = e instanceof DMKeysLocked || e instanceof SendHeld || e instanceof KeyOutOfDate || e instanceof ServerTooOld || e instanceof RemovalLost
+        || e instanceof NotSealed;
       set({ dmError: plain ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
       return;
     }
@@ -175,6 +182,10 @@ export const useDMStore = create<DMState>((set, get) => ({
     // under the id it names.
     const id = messageHeader(ciphertext)?.id;
     gateway.send({ type: "send_dm", dmChannelId: activeDMChannelId, ciphertext, mlsEpoch: 1, ...(id && { id }) });
+    if (id) {
+      unansweredDMs.add(id);
+      setTimeout(() => unansweredDMs.delete(id), 60_000);
+    }
   },
 
   clearDmError: () => set({ dmError: null }),

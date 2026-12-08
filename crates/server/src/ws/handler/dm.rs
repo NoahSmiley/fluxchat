@@ -94,7 +94,7 @@ fn valid_message_id(id: &str) -> bool {
 /// conversation open. If none of the recipient's connections do, it is sent to
 /// all of them instead. Once the sender's account set up its DM keys, only a session
 /// that is one of its computers sealed in the latest version sends (`sealed_computer`);
-/// anything else is dropped. It is stored under the id the app chose (its encryption
+/// anything else is dropped, and the connection is told (an `error` naming the message's id). It is stored under the id the app chose (its encryption
 /// names it, so the apps can tell a copy under another id), or a new one for an app
 /// from before; a malformed id, or one already used, stores nothing.
 pub(super) async fn send_dm(
@@ -110,6 +110,12 @@ pub(super) async fn send_dm(
     }
     if sealed_computer(state, conn).await? == Some(false) {
         tracing::debug!("send_dm refused: the session isn't one of the account's sealed computers");
+        // Answered, naming the message by the id the app chose: nothing goes without a word.
+        let refused = ServerEvent::Error {
+            message: "Not sent: your key backup on the server doesn't have this computer in it. Put your keys back on it, or enter your recovery key.".into(),
+            nonce: id,
+        };
+        state.gateway.send_to(conn.id, &refused).await;
         return Ok(());
     }
     let Some((user1, user2)) = dm_participants(&state.db, &dm_channel_id).await? else {

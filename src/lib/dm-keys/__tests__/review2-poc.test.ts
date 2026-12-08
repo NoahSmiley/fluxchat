@@ -206,7 +206,9 @@ describe("review 2 PoCs", () => {
       laptopStillRemoved: win.account.ring!.removedDevices.includes(laptopId),
       sameBackupKeyAsLaptop: win.account.local!.backupKey === laptop.account.local!.backupKey,
       laptopRead,
-    }).toEqual({ laptopStillRemoved: true, sameBackupKeyAsLaptop: false, laptopRead: DECRYPTION_FAILED });
+    // The latest the server shows seals the backup key for no computer, so the real server would
+    // drop what Windows sends: it sends nothing, and the laptop has nothing to read (review 6, R6-2).
+    }).toEqual({ laptopStillRemoved: true, sameBackupKeyAsLaptop: false, laptopRead: null });
   });
 
   it("R2-4. a stolen session sets up an account that hasn't yet: contacts switch to its key silently, the owner is locked out", async () => {

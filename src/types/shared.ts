@@ -630,7 +630,8 @@ export type WSServerEvent =
   | { type: "read_state"; channelId: string; lastReadAt: string; lastReadMessageId: string }
   /** You saved your notification settings on another device. */
   | { type: "notification_settings"; settings: NotificationSettings }
-  | { type: "error"; message: string }
+  /** What the connection asked for was refused: a refused send names its nonce (a DM, its id). */
+  | { type: "error"; message: string; nonce?: string }
   /** Pins: a message was pinned, or unpinned (both null). */
   | { type: "message_pin"; messageId: string; channelId: string; pinnedAt: string | null; pinnedBy: string | null }
   // Polls. How many have voted, to everyone in the channel; `voted: false` comes only to your own

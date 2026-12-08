@@ -526,6 +526,48 @@ async fn once_set_up_only_a_sealed_computer_sends_dms() {
     assert_eq!(stored, ["before-setup", "from-a-computer"]);
 }
 
+/// A DM the server drops (the session isn't one of the computers the latest version seals) is
+/// answered, naming the message by the id the app chose, so the app says it wasn't sent. One it
+/// stores isn't.
+#[tokio::test]
+async fn a_dropped_dm_is_answered_with_an_error_naming_it() {
+    let (base, pool) = start_server().await;
+    let (alice_id, _) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, _) = common::create_test_user(&pool, "bob").await;
+    let mac = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let dm = dm_between(&pool, &alice_id, &bob_id).await;
+    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+        let touched = reqwest::Client::new()
+            .put(format!("{base}/api/users/me/dm-devices/{device}"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(touched, 204);
+    }
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    first["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==" });
+    assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
+    let mut mac_ws = ws_connect(&base, &mac).await;
+    let mut laptop_ws = ws_connect(&base, &laptop).await;
+    let send = |id: &'static str| json!({ "type": "send_dm", "dmChannelId": dm, "ciphertext": "c2VhbGVk", "mlsEpoch": 1, "id": id });
+    let dropped = "0b7f3c1e-2f4a-4c55-9e8a-6a0d3b1c2e4f";
+    send_json(&mut laptop_ws, &send(dropped)).await;
+    send_json(&mut mac_ws, &send("5d2a9c3e-8b1f-4e6a-a7c0-1f2e3d4c5b6a")).await;
+
+    let answers = drain_messages(&mut laptop_ws).await;
+    let errors = of_type(&answers, "error");
+    assert_eq!(errors.len(), 1, "{answers:?}");
+    assert_eq!(errors[0]["nonce"], json!(dropped));
+    assert!(errors[0]["message"].as_str().is_some_and(|m| m.starts_with("Not sent")));
+    assert!(of_type(&drain_messages(&mut mac_ws).await, "error").is_empty());
+    let stored: Vec<String> = sqlx::query_scalar("SELECT id FROM dm_messages").fetch_all(&pool).await.unwrap();
+    assert_eq!(stored, ["5d2a9c3e-8b1f-4e6a-a7c0-1f2e3d4c5b6a"]);
+}
+
 /// Re-shared keys open earlier messages, so once the account set up only one of its computers
 /// shares them, as only one sends DMs: not an old app, nor a session of a computer no version seals.
 #[tokio::test]

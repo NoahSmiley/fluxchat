@@ -125,7 +125,7 @@ function JoinedNotice({ joined }: { joined: { id: string; name: string }[] }) {
 }
 
 /** Removes again a computer whose removal the server lost: the removal's own dialog, approval and all. */
-function RemoveAgain() {
+export function RemoveAgain() {
   const lost = useCryptoStore((s) => s.lostRemoval);
   if (!lost) return null;
   const open = () => useCryptoStore.getState().openRecovery({ kind: "remove", deviceId: lost.id, deviceName: lost.name });
@@ -134,10 +134,40 @@ function RemoveAgain() {
 
 const ALERTS = {
   tampered: "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have.",
-  "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here.",
-  "server-behind": "Your Flux server has an older copy of your keys than this computer, as when it's restored from a backup. Put yours back on it.",
+  "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here before you reinstall Flux or clear its data: until then some of your keys may be only on this computer.",
+  "server-behind": "Your Flux server has an older copy of your keys than this computer, as when it's restored from a backup. Put yours back on it before you reinstall Flux or clear its data here: until then some of your keys are only on this computer.",
   "removal-lost": "A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again.",
 };
+
+/**
+ * What still needs the person once its alert is dismissed: removing again a computer whose removal
+ * the server lost (nothing is sent until then), or putting this computer's keys back on a server
+ * gone behind. No Got it: it goes when it is done. Settings, Privacy offers the same.
+ */
+function PendingKeyAction() {
+  const alert = useCryptoStore((s) => s.alert);
+  const lost = useCryptoStore((s) => s.lostRemoval);
+  const behind = useCryptoStore((s) => s.serverBehind);
+  if (lost && alert !== "removal-lost") {
+    return (
+      <div className="dm-keys-notice" role="status">
+        <ShieldAlert aria-hidden="true" />
+        <span className="dm-keys-notice-text">{lost.name}, which you removed, is back in your key backup: nothing is sent until you remove it again.</span>
+        <RemoveAgain />
+      </div>
+    );
+  }
+  if (behind && !lost && alert !== "server-behind") {
+    return (
+      <div className="dm-keys-notice" role="status">
+        <ShieldAlert aria-hidden="true" />
+        <span className="dm-keys-notice-text">Your Flux server still has an older copy of your keys. Put yours back before you reinstall Flux here.</span>
+        <Button size="sm" variant="secondary" onClick={useCryptoStore.getState().openRestore}>Put mine back</Button>
+      </div>
+    );
+  }
+  return null;
+}
 
 /**
  * After a removal: the computers that joined while the removed one was in (a stolen computer can
@@ -217,6 +247,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   return (
     <>
       {alert && !locked && <BackupAlert kind={alert} />}
+      {!locked && <PendingKeyAction />}
       {joined.length > 0 && !locked && <JoinedNotice joined={joined} />}
       {joinedWhile && !locked && <JoinedWhileNotice removed={joinedWhile.removed} devices={joinedWhile.devices} />}
       {notice?.kind === "unknown-key" && !locked && <UnknownKeyNotice other={dm.otherUser} notice={notice} />}

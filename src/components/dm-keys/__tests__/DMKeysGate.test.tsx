@@ -171,6 +171,25 @@ describe("a conversation's keys around its composer", () => {
     expect(openRestore).toHaveBeenCalled();
   });
 
+  it("says, when the backup changed in a way it couldn't check, to enter the new recovery key before reinstalling", () => {
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "untrusted-backup", joined: [] });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    const alert = document.querySelector(".dm-keys-notice")!.textContent!;
+    expect(alert).toContain("enter your new recovery key here before you reinstall Flux or clear its data");
+    expect(button("Enter recovery key")).toBeDefined();
+  });
+
+  it("keeps Put mine back offered after Got it while the server is still behind, and says not to reinstall first", async () => {
+    const openRestore = vi.fn();
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "server-behind", serverBehind: true, joined: [], openRestore });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".dm-keys-notice")!.textContent).toContain("before you reinstall Flux");
+    await act(async () => button("Got it")!.click());
+    expect(useCryptoStore.getState().alert).toBeNull();
+    await act(async () => button("Put mine back")!.click());
+    expect(openRestore).toHaveBeenCalled();
+  });
+
   it("says when a key changed and changed back, and keeping it accepts the key they had", async () => {
     const acknowledge = vi.fn(async () => true);
     useCryptoStore.setState({

@@ -59,11 +59,12 @@
   its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
 - DM contacts: a computer about to be removed can neither change the key accepted for someone on
   the others nor add keys that count for them there (each computer counts only the keys it took
-  itself, and the removal writes the remover's). A plant dated back is written over by the others
-  as soon as they see it (4af59287). One dated newer stays in the backup as a change that waits for
-  the person on the others, and is still taken by a computer whose first look at the account comes
-  from it, as a first key is taken on trust. Signing each kept key by the computer that added it
-  would let every computer drop a removed one's.
+  itself). Entries are signed by the computer whose view they are, taken only from a computer the
+  account knows and didn't remove, and, if they change what a computer keeps, only for a key the
+  server lists for that person; a removed computer's are dropped. What stays: until it is removed, a
+  stolen computer can write in its own name a key the server does list for someone (an older one of
+  theirs, which a computer they removed may hold), and a computer taking its first look at the
+  account then takes it. Comparing codes shows it; the removal ends it.
 - DMs to and from people who aren't set up stay v1: the server could pass one off as the other
   person's or show it twice. Every DM still carries the time the server says it was sent.
 - DM keys after a restore: Put mine back removes again only the first computer whose removal the

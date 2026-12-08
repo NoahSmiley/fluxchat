@@ -4,7 +4,7 @@
 // alongside; and a cleared computer with no recovery key brought back by a re-share.
 import { describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
-import { DECRYPTION_FAILED, FROM_OLD_APP, SET_UP_MARK } from "../account.js";
+import { DECRYPTION_FAILED, FROM_OLD_APP, setUpMark } from "../account.js";
 import { randomBytes, toBase64 } from "../primitives.js";
 import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
 import { App06, Computer } from "./computers.js";
@@ -138,7 +138,7 @@ describe("from 0.6 to key backups", () => {
     await bob06.start();
     const fromMac = await mac.send(DM, "bob", "from the updated Mac");
     // (After the set-up mark, invisible characters: Alice's account is set up.)
-    expect(await bob06.read(fromMac, "alice")).toBe(`${SET_UP_MARK}from the updated Mac`);
+    expect(await bob06.read(fromMac, "alice")).toBe(`${await setUpMark("alice")}from the updated Mac`);
     const fromBob06 = await bob06.send(DM, "alice", "from 0.6 Bob");
     expect(await mac.read(fromBob06, "bob")).toBe("from 0.6 Bob");
     // 0.6.1 Windows can't read messages sealed with her account key until it updates (as documented).

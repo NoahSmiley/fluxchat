@@ -393,8 +393,10 @@ describe("review 5 PoCs", () => {
     await laptop.signIn("alice");
     const again = laptop.account.mode === "locked" ? await laptop.account.unlock(fresh).then((r) => (r.ok ? "ok" : r.reason)) : laptop.account.mode;
     await server.settle();
+    // Its joining never reached the server: it is locked again, as a new computer is, and the
+    // recovery key brings it in (review 6, R6-1c). Its old keys stay all along.
     expect({ unlock, again, laptopReads: await laptop.read(fromBefore, "bob") })
-      .toEqual({ unlock: "Failed to fetch", again: "ready", laptopReads: "the flat's wifi password is hunter2" });
+      .toEqual({ unlock: "Failed to fetch", again: "ok", laptopReads: "the flat's wifi password is hunter2" });
   });
 
   it("R5-10. a computer the thief links from the stolen laptop is announced only in memory: one restart of Alice's app and nothing ever says it joined, and it reads on after the laptop's removal", async () => {
