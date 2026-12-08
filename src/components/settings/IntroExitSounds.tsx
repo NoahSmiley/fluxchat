@@ -4,7 +4,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { API_BASE } from "@/lib/serverUrl.js";
-import { audioBufferToWav, WaveformCanvas } from "@/components/music/SoundboardWaveform.js";
+import { audioBufferToWav, decodeAudioFile, WaveformCanvas } from "@/components/music/SoundboardWaveform.js";
 import { Button, IconButton } from "@/components/ui/index.js";
 import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
@@ -12,14 +12,6 @@ const MAX_DURATION_SEC = 10;
 const ACCEPTED_FORMATS = ".mp3,.wav,.ogg,.webm,.aac";
 const PREVIEW_VOLUME = 0.5;
 
-async function decodeAudio(file: File): Promise<AudioBuffer> {
-  const ctx = new AudioContext();
-  try {
-    return await ctx.decodeAudioData(await file.arrayBuffer());
-  } finally {
-    ctx.close();
-  }
-}
 
 async function trim(buffer: AudioBuffer, startSec: number, endSec: number): Promise<AudioBuffer> {
   const frames = Math.floor(endSec * buffer.sampleRate) - Math.floor(startSec * buffer.sampleRate);
@@ -50,7 +42,7 @@ function SoundRow({ label, when, currentUrl, onSave, onRemove }: {
 
   async function load(file: File) {
     try {
-      const decoded = await decodeAudio(file);
+      const decoded = await decodeAudioFile(file);
       setBuffer(decoded);
       setStartSec(0);
       setEndSec(Math.min(decoded.duration, MAX_DURATION_SEC));

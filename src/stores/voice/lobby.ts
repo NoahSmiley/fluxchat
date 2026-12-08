@@ -1,4 +1,5 @@
 import { dbg } from "@/lib/debug.js";
+import { audioContext, holdAudio } from "@/lib/audioContext.js";
 import { useMusicStore } from "@/stores/music/store.js";
 import type { VoiceStore } from "./types.js";
 
@@ -11,8 +12,11 @@ const RAMP_S = 0.1;
 
 interface Player {
   audio: HTMLAudioElement;
+  /** Through the app's one AudioContext, held while it plays. */
   ctx: AudioContext;
+  source: MediaElementAudioSourceNode;
   gain: GainNode;
+  release: () => void;
 }
 
 let waitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -62,14 +66,17 @@ export function rampLobbyMusic(store: VoiceStore) {
 function start(store: VoiceStore) {
   // The room's own music is playing: no waiting-room loop over it.
   if (useMusicStore.getState().room?.current?.startedAt != null) return;
+  const ctx = audioContext();
+  if (!ctx) return;
   const audio = new Audio("/lobby-music.mp3");
   audio.loop = true;
-  const ctx = new AudioContext();
+  const release = holdAudio();
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0, ctx.currentTime);
   gain.gain.linearRampToValueAtTime(lobbyGain(store), ctx.currentTime + FADE_IN_S);
-  ctx.createMediaElementSource(audio).connect(gain).connect(ctx.destination);
-  const started: Player = { audio, ctx, gain };
+  const source = ctx.createMediaElementSource(audio);
+  source.connect(gain).connect(ctx.destination);
+  const started: Player = { audio, ctx, source, gain, release };
   player = started;
   store.setState({ lobbyMusicPlaying: true });
   audio.play().catch((e) => {
@@ -88,11 +95,14 @@ function fadeOut(store: VoiceStore) {
   store.setState({ lobbyMusicPlaying: false });
 }
 
-function release({ audio, ctx }: Player) {
+function release(player: Player) {
+  const { audio, source, gain } = player;
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
-  ctx.close().catch(() => {});
+  source.disconnect();
+  gain.disconnect();
+  player.release();
 }
 
 function clearWait() {

@@ -311,9 +311,18 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   that comes while the build is still running waits for the rest of it rather than building a
   second copy. Turning noise suppression off or leaving the app frees it.
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
-  voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
-  indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,
-  bitrate and audio settings go to it as commands.
+  voice-room token to `voice_join`, and joins only the screen room itself, at the same time: the
+  call is on once the engine's join returns, and screen shares show once the screen room is in.
+  Participants, speaking indicators and disconnects come from the engine's `voice-event` stream;
+  mute, deafen, volumes, bitrate and audio settings go to it as commands.
+- **One AudioContext in the webview** (`src/lib/audioContext.ts`), made once the app is idle after
+  starting (a context costs Chromium's main thread about 100 ms to make): interface sounds and
+  chimes, the lobby music, the sound previews in settings and screen share audio all play through
+  it. The screen room gets it as `webAudioMix`, so livekit-client makes no context of its own and
+  plays each screen share audio track through it, by way of a gain of the webview's that carries
+  that person's volume times the speaker volume (0 while deafened). Whatever plays holds the
+  context; with nothing held it is suspended, and its audio thread sleeps. Room music plays
+  through its own elements.
 - **Verification.** `cargo test -p flux-audio` and `-p flux-voice` cover the capture chain and the
   playout. The end-to-end harnesses the measurements here came from (two native clients through a
   LiveKit server with simulated real-time devices, a Chromium receiver, the mic test on the real
