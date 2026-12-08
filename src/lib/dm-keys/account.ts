@@ -537,13 +537,25 @@ export class DMKeyAccount {
     const serverKey = await wireKeyId(latest.publicKey);
     if (serverKey && this.state.replacedKeys?.[serverKey]) return true;
     if (latest.version < from.version) return true;
-    if (latest.version === from.version) return !(await this.sameVersion(latest)) && !(await this.openWith(latest, from.backupKey));
-    // Newer, but the server's version under this computer's number isn't its own, nor sealed with
-    // its backup key: the server went back to before it (a restore) and was written to since, past
-    // its number. (One that is gone, pruned, says nothing: the walk judges what follows.)
+    if (latest.version === from.version) return !(await this.sameVersion(latest)) && (await this.offLine(latest, from));
+    // Newer, but the server's version under this computer's number isn't its own, and is off its
+    // line: the server went back to before it (a restore) and was written to since, past its
+    // number. (One that is gone, pruned, says nothing: the walk judges what follows.)
     if (!this.state.versionData) return false;
     const ours = await this.fetchVersion(from.version).catch(() => null);
-    return !!ours && !(await this.sameVersion(ours)) && !(await this.openWith(ours, from.backupKey));
+    return !!ours && !(await this.sameVersion(ours)) && (await this.offLine(ours, from));
+  }
+
+  /**
+   * Whether `other`, the server's version under this computer's number but not its own, is off its
+   * line: not sealed with its backup key, or without a computer its version lists (the server lost
+   * that version, and with it that computer's joining: a restore). One that lists them all is
+   * another computer's, put back after a restore: the walk judges it as a newer one.
+   */
+  private async offLine(other: KeyBackup, from: Trusted): Promise<boolean> {
+    const ring = await this.openWith(other, from.backupKey);
+    if (!ring) return true;
+    return from.ring.devices.some((d) => !ring.devices.some((x) => x.id === d.id) && !ring.removedDevices.includes(d.id));
   }
 
   /**

@@ -98,6 +98,15 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a computer that joined after a restore, then a Put mine back under another's number: no tamper alert",
       [{ op: "snapshot", a: 885, b: 114 }, { op: "reinstall", a: 246, b: 285 }, { op: "restore", a: 740, b: 974 }, { op: "addByKey", a: 840, b: 603 }],
     ],
+    [
+      // Found at scale (extended seed 63, 30 steps). The laptop is reinstalled (it joins again);
+      // a restore loses that; PC-4 joins on the restored server and writes a version under the
+      // Mac's number, without the laptop's new id (it never knew it). The Mac took it for another
+      // computer's Put mine back and walked it as a newer version: one that left out a computer
+      // its own sealed, so "tampered with", where the server had gone behind it.
+      "a version under this computer's number that lacks a computer its own lists: the server is behind, not tampered with",
+      [{ op: "snapshot", a: 207, b: 91 }, { op: "reinstall", a: 787, b: 868 }, { op: "restore", a: 6, b: 495 }, { op: "addByKey", a: 464, b: 257 }, { op: "aliceSends", a: 717, b: 281 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

@@ -582,10 +582,11 @@ session can't spend what the person's computers need, nor hold off the removal t
 
 A computer keeps the hash of the version it trusts (`versionData`). The server's latest is off its
 line of versions when it is older by number, or when the server's version under its number (the
-latest, or an earlier one) isn't its own and isn't sealed with its backup key: the database was
-restored from a backup taken before, and maybe written to since. Numbers alone can't tell. A version
-under its number that is another computer's but sealed with its backup key (another computer put its
-version back) is walked like any newer one. Off its line, the computer takes nothing from the server:
+latest, or an earlier one) isn't its own and either isn't sealed with its backup key or leaves out a
+computer its own version lists: the database was restored from a backup taken before (losing that
+computer's joining), and maybe written to since. Numbers alone can't tell. A version under its number
+that is another computer's, sealed with its backup key and listing every computer its own lists
+(another computer put its version back) is walked like any newer one. Off its line, the computer takes nothing from the server:
 
 - If the server's account key is one the computer holds, the server has gone back. The computer goes
   on sending with its own account key (the server naming another current key isn't a sign that the
