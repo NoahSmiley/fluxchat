@@ -134,7 +134,7 @@ export function RemoveAgain() {
 
 const ALERTS = {
   tampered: "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have.",
-  "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here.",
+  "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here before you reinstall Flux or clear its data: until then some of your keys may be only on this computer.",
   "server-behind": "Your Flux server has an older copy of your keys than this computer, as when it's restored from a backup. Put yours back on it before you reinstall Flux or clear its data here: until then some of your keys are only on this computer.",
   "removal-lost": "A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again.",
 };
