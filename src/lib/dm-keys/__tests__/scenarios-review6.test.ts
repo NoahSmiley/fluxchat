@@ -231,6 +231,14 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a computer the account moved on from without it isn't reinstalled before it enters the new recovery key",
       [{ op: "sleep", a: 948, b: 270 }, { op: "remove", a: 837, b: 118 }, { op: "wake", a: 616, b: 277 }, { op: "aliceSends", a: 465, b: 290 }, { op: "startOver", a: 766, b: 392 }, { op: "reinstall", a: 329, b: 360 }],
     ],
+    [
+      // Found at scale (extended seed 1461, 30 steps). The Mac removes the laptop (a new account
+      // key); the stolen linked computer writes a version with only the newest key; the Mac keeps
+      // the old one but, comparing with its own ring, found nothing to write back; reinstalled, it
+      // takes the server's ring and no longer reads what it sent before the removal.
+      "a version that drops an old account key is written over, so a reinstall still reads what that key opens",
+      [{ op: "remove", a: 814, b: 877 }, { op: "addByLink", a: 142, b: 84 }, { op: "steal", a: 201, b: 259 }, { op: "hostileWrite", a: 640, b: 154 }, { op: "reinstall", a: 996, b: 218 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

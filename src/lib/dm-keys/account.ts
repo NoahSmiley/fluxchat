@@ -1764,10 +1764,15 @@ export class DMKeyAccount {
         const theirs = served.contacts[id];
         return theirs ? theirs.keyId !== kept.keyId && theirs.seenAt < kept.seenAt : !this.state.contacts[id];
       });
+      // And so is one without an account key this computer holds (a stolen computer's write that
+      // dropped it): a computer joining from it, or this one reinstalled, would lose what that key
+      // opens. (This computer kept it: what it compares with below is its own ring.)
+      const servedKeys = served ? new Set(await Promise.all(served.keys.map((k) => storedKeyId(k)))) : null;
+      const dropped = !!servedKeys && (await Promise.all(next.ring.keys.map((k) => storedKeyId(k)))).some((id) => !servedKeys.has(id));
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
       const sealedHere = !!latest.deviceKeys[this.state.deviceId];
-      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && sealedHere && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
+      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && !dropped && sealedHere && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
         await this.useRing(this.withPending(base), "ready");
         return;
       }
