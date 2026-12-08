@@ -496,7 +496,9 @@ and `0` for a zero byte:
   says ("A computer you removed is back") rather than tampering, and removes again. One under an
   account key new to the computer (an approved change it had no part in: a start over by a computer
   that never knew of the removal) that drops a removal isn't tampering either: the removal stays
-  there all the same, and goes back with its next write. So the computer the person removes can't undo an
+  there all the same, and goes back with its next write. Nor is the version a recovery key or link
+  opens lacking a removal of a computer it doesn't list: it may be from before that computer
+  joined (a restore). So the computer the person removes can't undo an
   earlier removal, nor block, by putting a removed computer back, the writes that remove it. A
   removal is taken only from the version that made it: one that changes the account key (only an
   approved change can) and no longer seals the backup key for that computer; from the version a

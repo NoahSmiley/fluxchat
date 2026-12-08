@@ -874,9 +874,12 @@ export class DMKeyAccount {
     // restore lost the removal, which is said so (removal-lost) and removed again. Or unless the
     // version is under an account key new here (an approved change this computer had no part in: a
     // start over by a computer that never knew of the removal): the removal stays here all the
-    // same, and goes back with this computer's next write.
+    // same, and goes back with this computer's next write. In the version a computer opens (no
+    // version before to judge by), a removal of a computer it doesn't list may be one from before
+    // that computer joined (a restore): it stays here all the same; listed, it is tampering below.
     const newKey = previous ? changesKey : !(this.state.ring && (await this.holdsKey(this.state.ring, ring.current)));
-    if (!newKey && [...walk.removed].some((id) => !ring.removedDevices.includes(id) && !sealed(id))) walk.tampered = true;
+    const dropped = (id: string) => !ring.removedDevices.includes(id) && !sealed(id) && (!!previous || ring.devices.some((d) => d.id === id));
+    if (!newKey && [...walk.removed].some(dropped)) walk.tampered = true;
     // A removal is taken from the version that made it (a new account key, that computer no longer
     // sealed); in any other version it is tampering (it would drop a computer still in), unless it
     // names a computer that this version doesn't list and the one before didn't seal: that drops

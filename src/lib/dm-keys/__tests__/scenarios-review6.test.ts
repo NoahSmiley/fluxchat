@@ -205,6 +205,15 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "remove", a: 588, b: 793 },
       ],
     ],
+    [
+      // Found at scale (extended seed 307 at full length, 30 steps). The laptop is reinstalled (it
+      // joins again under a new id); the Mac removes that new id; a restore goes back to before
+      // the laptop even joined again; the laptop, locked, enters the older recovery key: the
+      // version it opens doesn't carry a removal it knows (it predates that computer), which it
+      // took for one dropped.
+      "the older recovery key opens a version from before the removed computer joined: no tamper alert",
+      [{ op: "snapshot", a: 856, b: 721 }, { op: "reinstall", a: 853, b: 840 }, { op: "remove", a: 742, b: 667 }, { op: "restore", a: 58, b: 128 }, { op: "unlock", a: 756, b: 458 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
