@@ -31,7 +31,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     fetches.push(url);
     await gate;
-    return new Response(new Blob([new Uint8Array([0x49, 0x44, 0x33])], { type: "audio/mpeg" }), { status: 200 });
+    // Bytes, not a Blob: under Node 20 (CI) jsdom's Blob has no stream(), which Response needs.
+    return new Response(new Uint8Array([0x49, 0x44, 0x33]), { status: 200, headers: { "Content-Type": "audio/mpeg" } });
   }));
   // Holds the next fetch until release().
   (globalThis as { holdFetch?: () => void }).holdFetch = () => {
