@@ -179,6 +179,19 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "unlock", a: 304, b: 247 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100124, 60 steps). The removed laptop starts over; the Mac
+      // enters the new recovery key and removes the stolen linked computer; the server, holding
+      // that computer's keys, makes a message "from Bob" sealed with the key the start over
+      // replaced. The laptop dated that replacement by its own clock, ahead of the server's which
+      // dates messages, and showed the server's message as Bob's.
+      "a start over dates the key it replaced by the server's clock: a message the server makes with it isn't Bob's",
+      [
+        { op: "addByLink", a: 40, b: 527 }, { op: "remove", a: 419, b: 171 }, { op: "steal", a: 965, b: 579 }, { op: "thiefLinks", a: 978, b: 971 },
+        { op: "addByKey", a: 927, b: 423 }, { op: "sleep", a: 205, b: 131 }, { op: "wake", a: 46, b: 97 }, { op: "startOver", a: 791, b: 351 },
+        { op: "unlock", a: 304, b: 247 }, { op: "remove", a: 932, b: 856 }, { op: "forge", a: 243, b: 642 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

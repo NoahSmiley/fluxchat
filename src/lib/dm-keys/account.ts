@@ -392,6 +392,8 @@ export class DMKeyAccount {
   private firstLook = false;
   /** Whether the server's latest version seals this computer (or there is none): else it sends nothing. */
   private sealedHere = true;
+  /** When the server took the version this computer last wrote, by the server's clock (put). */
+  private writtenAt: string | null = null;
   /** Key shares already tried, per conversation, and the passes over them running or queued. */
   private readonly sharesDone = new Map<string, Set<string>>();
   private readonly sharesRunning = new Map<string, Promise<boolean>>();
@@ -504,7 +506,11 @@ export class DMKeyAccount {
     if (this.alert === "server-behind") this.alert = null;
     const start = await this.walkFrom(latest, from);
     const caught = await this.catchUp(latest, start, true);
-    if (caught.state === "excluded") return this.lock();
+    if (caught.state === "excluded") {
+      this.keysReplaced(caught.replaced);
+      await this.save().catch(() => {});
+      return this.lock();
+    }
     this.noteWalk(caught);
     const trusted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
     if (!listed(trusted.ring)) return this.lock();
@@ -1033,7 +1039,13 @@ export class DMKeyAccount {
         continue;
       }
       const verdict = await this.judge(backup, trusted, member);
-      if (verdict.kind === "excluded") return { latest, trusted, state: "excluded", replacedAt: backup.createdAt, ...walk };
+      if (verdict.kind === "excluded") {
+        // Removed under a new account key: the key this computer sent with was replaced then, not
+        // when it learns of it (a message sealed with it since is a removed computer's, or the
+        // server's).
+        if ((await wireKeyId(backup.publicKey)) !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
+        return { latest, trusted, state: "excluded", replacedAt: backup.createdAt, ...walk };
+      }
       if (verdict.kind === "open") {
         if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
         const before = trusted;
@@ -1709,7 +1721,10 @@ export class DMKeyAccount {
       }
       const start = await this.walkFrom(latest, from);
       const caught = await this.catchUp(latest, start, true);
-      if (caught.state === "excluded") throw new DMKeysLocked();
+      if (caught.state === "excluded") {
+        this.keysReplaced(caught.replaced);
+        throw new DMKeysLocked();
+      }
       this.noteWalk(caught);
       if (caught.state === "gap") throw new BackupUntrusted();
       // Writing over a version it can't check (whichever write found it): the person is told.
@@ -1820,6 +1835,7 @@ export class DMKeyAccount {
       if (!landed) throw e;
       createdAt = landed.createdAt;
     }
+    this.writtenAt = createdAt ?? null;
     // A new account key (a removal, starting over) replaces the one this computer had.
     const before = local.ring?.current;
     if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
@@ -2019,8 +2035,10 @@ export class DMKeyAccount {
         return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [...this.removedHere(), ...ring.removedDevices] }), backupKey, sealedKey };
       }, { grant, signOutOthers: true });
       // The key it started over from is replaced here too: a server restored to before this start
-      // over names it again, and Put mine back (with a start-over approval) mends that.
-      if (replaced && replaced !== (await storedKeyId(account))) this.keysReplaced({ [replaced]: nowIso() });
+      // over names it again, and Put mine back (with a start-over approval) mends that. Replaced
+      // when the server took the start over, by its clock, which dates messages too: one sealed
+      // with that key since is a removed computer's, or the server's.
+      if (replaced && replaced !== (await storedKeyId(account))) this.keysReplaced({ [replaced]: this.writtenAt ?? nowIso() });
       this.pendingKey = null;
       await this.save();
       this.touch();
