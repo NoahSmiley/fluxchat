@@ -214,6 +214,14 @@ describe("scenario simulator, review 6's reproductions", () => {
       "the older recovery key opens a version from before the removed computer joined: no tamper alert",
       [{ op: "snapshot", a: 856, b: 721 }, { op: "reinstall", a: 853, b: 840 }, { op: "remove", a: 742, b: 667 }, { op: "restore", a: 58, b: 128 }, { op: "unlock", a: 756, b: 458 }],
     ],
+    [
+      // Found at scale (extended seed 993, 30 steps). The Mac sleeps; the laptop takes a new
+      // recovery key, is reinstalled, and removes the Mac. The Mac wakes: told it was removed as
+      // it starts, it comes back under a new id while its walk runs, and the versions sealed for
+      // its old id only read as its being left out, "tampered with".
+      "a removed computer that comes back under a new id while it walks: no tamper alert",
+      [{ op: "sleep", a: 717, b: 488 }, { op: "race", a: 775, b: 856 }, { op: "reinstall", a: 156, b: 783 }, { op: "remove", a: 689, b: 255 }, { op: "wake", a: 771, b: 543 }, { op: "unlock", a: 542, b: 767 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

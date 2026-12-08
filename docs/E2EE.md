@@ -759,7 +759,9 @@ re-shares them. An old computer that wasn't locked keeps its keys and says it co
 change; the new recovery key brings it in, entered from that alert or, any time, from Settings >
 Privacy. A computer that was removed comes back under a new id (the server refuses the old one), and
 keeps its old id among the removals it knows, so the ring it starts over with carries that removal as
-every other computer's does (none takes it for tampered with).
+every other computer's does (none takes it for tampered with). Under its new id it is no member of the
+ring it trusts: a version it finds sealed for its old id only is its removal, not its being left out,
+even when it learns of the removal while walking to it.
 
 ## A fresh sign-in
 

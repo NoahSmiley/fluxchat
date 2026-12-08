@@ -800,6 +800,9 @@ export class DMKeyAccount {
     const writer = trusted.ring.devices.find((d) => d.id === backup.writer && !trusted.ring.removedDevices.includes(d.id));
     if (!writer?.signingKey || !(await this.signedBy(backup, writer.signingKey))) return { kind: "untrusted" };
     const local = this.state;
+    // A computer the ring it trusts doesn't list (removed, it came back as a new one while this
+    // walk began) isn't a member: nothing sealed for it is its removal, not its being left out.
+    member &&= trusted.ring.devices.some((d) => d.id === local.deviceId);
     const sealed = backup.deviceKeys[local.deviceId];
     if (member && sealed) {
       try {
