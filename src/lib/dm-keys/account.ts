@@ -155,6 +155,18 @@ export class KeyOutOfDate extends Error {
 }
 
 /**
+ * The server's latest version doesn't seal this computer (its joining lost by a restore, say): the
+ * server drops what it sends then, so it sends nothing until it is sealed again.
+ */
+export class NotSealed extends Error {
+  constructor(serverBehind: boolean) {
+    super(serverBehind
+      ? "Your Flux server's copy of your keys doesn't have this computer in it, as after it's restored from a backup: nothing sent from here would arrive. Put your keys back on it first."
+      : "Your key backup on the server doesn't have this computer in it yet: nothing sent from here would arrive. Enter your recovery key to add it.");
+  }
+}
+
+/**
  * The server answers as if it predated key backups, to a computer that holds the account's ring:
  * it won't send someone set up the 0.6 format, which can be passed off as theirs or shown twice.
  */
@@ -354,6 +366,8 @@ export class DMKeyAccount {
   private readonly stale = new Set<string>();
   /** A computer joining is taking its first look at the account (checkRing: the account's entries win). */
   private firstLook = false;
+  /** Whether the server's latest version seals this computer (or there is none): else it sends nothing. */
+  private sealedHere = true;
   /** Key shares already tried, per conversation, and the passes over them running or queued. */
   private readonly sharesDone = new Map<string, Set<string>>();
   private readonly sharesRunning = new Map<string, Promise<boolean>>();
@@ -426,6 +440,7 @@ export class DMKeyAccount {
     // (restored from before the account set up), or lies. One that trusts a version says the
     // server is behind, and offers to put that version back (as the first, with a setup approval).
     this.serverCurrent = latest ? await wireKeyId(latest.publicKey) : null;
+    this.sealedHere = !latest || !!latest.deviceKeys[local.deviceId];
     if (!latest && local.ring && local.backupKey) {
       this.serverBehind = true;
       this.alert = "server-behind";
@@ -445,6 +460,11 @@ export class DMKeyAccount {
     // sends nothing (the server's key isn't its own), and asks for the recovery key.
     const diverged = await this.diverged(latest, from);
     this.serverBehind = diverged && (await this.holdsKey(from.ring, this.serverCurrent));
+    // A computer is in the account once a version lists it: one whose joining never reached the
+    // server (its write lost) asks for the recovery key again, as a new computer does. One refused
+    // because the version seals a computer it removed goes on: it removes that one again.
+    const listed = (ring: Ring) => ring.devices.some((d) => d.id === local.deviceId) || !!this.exposure(ring.current);
+    if (!listed(from.ring)) return this.lock();
     if (diverged) {
       // Its own account key is one a computer it removed holds: not put back. Removing that
       // computer again puts this computer's version back without it, under new keys.
@@ -463,6 +483,7 @@ export class DMKeyAccount {
     if (caught.state === "excluded") return this.lock();
     this.noteWalk(caught);
     const trusted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
+    if (!listed(trusted.ring)) return this.lock();
     if (caught.state !== "current") this.raise("untrusted-backup");
     if (caught.state === "current") await this.noteLostRemoval(latest, trusted);
     await this.useRing(this.withPending(trusted.ring), "ready");
@@ -1188,6 +1209,8 @@ export class DMKeyAccount {
     if (!mine) throw new Error("No DM key yet");
     // A key a computer this one removed holds (its removal lost by a restore): removed again first.
     if (this.exposure(mine.id)) throw new RemovalLost();
+    // The server would drop it (ws/handler/dm.rs): this computer is put back in first.
+    if (!this.sealedHere) throw new NotSealed(this.serverBehind);
     const info = await this.their(otherUserId, this.stale.delete(otherUserId));
     if (this.changeWaits(otherUserId, info)) throw new SendHeld();
     // The server's key for this account being another is news only when the server isn't behind.
@@ -1579,6 +1602,7 @@ export class DMKeyAccount {
       if (!latest || !from) throw new DMKeysLocked();
       // Off its line of versions: the server went back (put this computer's version back first),
       // or the account moved on under a key this computer never held (its recovery key brings it in).
+      this.sealedHere = !!latest.deviceKeys[this.state.deviceId];
       if (await this.diverged(latest, from)) {
         throw (await this.holdsKey(from.ring, await wireKeyId(latest.publicKey))) ? new ServerBehind() : new BackupUntrusted();
       }
@@ -1700,6 +1724,7 @@ export class DMKeyAccount {
     if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
     const adopted = await this.adoptVersion({ ...next, version, data: write.data });
     this.serverCurrent = next.ring.current;
+    this.sealedHere = !!deviceKeys[local.deviceId];
     await this.useRing(this.withPending(adopted.ring), "ready");
     return true;
   }
@@ -2287,6 +2312,7 @@ export class DMKeyAccount {
     const known = this.contacts()[otherUserId];
     if (this.changeWaits(otherUserId, null)) throw new SendHeld();
     if (this.exposure(this.sendKey?.id)) throw new RemovalLost();
+    if (!this.sealedHere) throw new NotSealed(this.serverBehind);
     // As for sending: the server's key being another is news only when the server isn't behind.
     if (this.serverCurrent && this.sendKey && this.sendKey.id !== this.serverCurrent && !this.serverBehind) throw new KeyOutOfDate();
     if (!this.sendKey || !known || (keyId !== undefined && known.keyId !== keyId)) throw new Error("Accept their new key first");

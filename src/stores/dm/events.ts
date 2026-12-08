@@ -5,7 +5,7 @@ import { plainTextOf } from "@/lib/markdown.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
 import { useCryptoStore } from "@/stores/crypto.js";
-import { decryptDM, dmSnapshots, newMessages, rememberDecrypted, useDMStore } from "./store.js";
+import { decryptDM, dmSnapshots, newMessages, rememberDecrypted, unansweredDMs, useDMStore } from "./store.js";
 
 async function receiveDM(message: DMMessage) {
   const { activeDMChannelId, dmChannels } = useDMStore.getState();
@@ -37,7 +37,12 @@ async function receiveDM(message: DMMessage) {
 }
 
 gateway.on((event) => {
-  if (event.type === "dm_message") receiveDM(event.message);
+  if (event.type === "dm_message") {
+    unansweredDMs.delete(event.message.id);
+    receiveDM(event.message);
+  }
+  // The server didn't take a DM sent from here: said in the conversation, never shown as sent.
+  if (event.type === "error" && event.nonce && unansweredDMs.delete(event.nonce)) useDMStore.setState({ dmError: event.message });
   // The other person re-shared earlier conversation keys (docs/E2EE.md, "Re-sharing history").
   if (event.type === "dm_key_share") {
     const dm = useDMStore.getState().dmChannels.find((d) => d.id === event.dmChannelId);

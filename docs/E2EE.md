@@ -362,7 +362,12 @@ key accepted before, never to one only the server vouches for. A locked computer
 
 Once an account set up, the server takes a DM from it only from a session that is one of its computers
 the latest version seals the backup key for (`send_dm` from any other session is dropped, and that
-session is answered with an `error` naming the message's id, which the app shows): not from an
+session is answered with an `error` naming the message's id, which the app shows). The app itself
+sends nothing from a computer the server's latest version doesn't seal ("Your Flux server's copy of
+your keys doesn't have this computer in it": after a restore that lost its joining it points to Put
+mine back, else to the recovery key), and a computer is in the account only once a version lists it:
+one whose joining write never reached the server asks for the recovery key again, as a new one does,
+keeping its keys meanwhile. Not from an
 old app (0.6), and not from a fresh sign-in on a removed computer, which still holds the account key of
 before the removal and would otherwise send what its contacts read as the account's. Removing a
 computer signs out its sessions, but a browser still signed in to Athion signs in to Flux again with

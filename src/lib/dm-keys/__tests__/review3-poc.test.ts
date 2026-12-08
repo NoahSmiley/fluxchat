@@ -328,9 +328,16 @@ describe("review 3 PoCs", () => {
     await mac.signIn("alice");
     await win.signIn("alice");
     const unlock = await mac.account.unlock(recovery);
+    const modes = [mac.account.mode, win.account.mode];
+    // The thief's version seals the backup key for the laptop alone, and the server drops what a
+    // computer its latest version doesn't seal sends: the Mac says so rather than send into nothing.
+    const refused = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
+    // Removing the laptop, as the alert says, needs no write key: its version seals the Mac again.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
     const sent = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
-    expect({ modes: [mac.account.mode, win.account.mode], unlock, sent })
-      .toEqual({ modes: ["ready", "ready"], unlock: { ok: true }, sent: "sent" });
+    expect({ modes, unlock, refused: refused !== "sent", sent })
+      .toEqual({ modes: ["ready", "ready"], unlock: { ok: true }, refused: true, sent: "sent" });
   });
 
   it("R3-6b. the same with only the laptop's data at rest (backup key, session): a first version swaps the laptop's signing key, and the next one is judged against that unchecked ring", async () => {
