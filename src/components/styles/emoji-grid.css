@@ -62,3 +62,11 @@
   height: 22px;
   vertical-align: 0;
 }
+
+/* A standard emoji from its category's sprite sheet (EmojiGrid.tsx EmojiSprite sets the sheet,
+   its scale, the place and the size). */
+.emoji-sprite {
+  display: inline-block;
+  flex-shrink: 0;
+  background-repeat: no-repeat;
+}

@@ -59,6 +59,43 @@ describe("buildListItems", () => {
   });
 });
 
+describe("buildListItems as messages arrive", () => {
+  const show = (items: ReturnType<typeof buildListItems>) =>
+    items.map((i) => (i.kind === "message" ? `${i.key}:${i.head ? "head" : "follow"}` : i.kind === "day" ? i.label : i.kind));
+
+  it("builds on the rows it had: the same row objects, and the new ones as a full build gives them", () => {
+    const history = Array.from({ length: 1_500 }, (_, i) => msg(`h${i}`, i % 3 ? "tim" : "maya", new Date(new Date(2026, 11, 1, 8).getTime() + i * 60_000).toISOString()));
+    const first = buildListItems(history, { now: NOW });
+    const grown = [...history, msg("x", "maya", at(3, 9, 0)), msg("y", "maya", at(3, 9, 1)), msg("z", "tim", at(3, 9, 2))];
+    const next = buildListItems(grown, { now: NOW });
+    expect(next.slice(0, first.length).every((item, i) => item === first[i])).toBe(true);
+    // A new day's divider, a group continued and one started, as from scratch.
+    expect(show(next)).toEqual(show(buildListItems([...grown], { now: NOW, grouped: true, forceHead: () => false })));
+    expect(show(next.slice(first.length))).toEqual(["Today", "x:head", "y:follow", "z:head"]);
+  });
+
+  it("builds anew when what came before changed, or the divider, or the day", () => {
+    const list = [msg("a", "tim", at(3, 9, 0)), msg("b", "tim", at(3, 9, 1))];
+    const first = buildListItems(list, { now: NOW });
+    // A message before the end replaced (an edit).
+    const edited = [list[0], { ...list[1] }, msg("c", "tim", at(3, 9, 2))];
+    expect(buildListItems(edited, { now: NOW })[2]).not.toBe(first[2]);
+    // The unread divider moved.
+    expect(show(buildListItems([...list, msg("c", "maya", at(3, 9, 3))], { now: NOW, unreadFromId: "b" })))
+      .toEqual(["Today", "a:head", "unread", "b:head", "c:head"]);
+    // Past midnight, "Today" is yesterday.
+    const tomorrow = new Date(2026, 11, 4, 9, 0);
+    expect(show(buildListItems([...list, msg("c", "tim", at(4, 8, 0))], { now: tomorrow }))).toEqual(["Yesterday", "a:head", "b:follow", "Today", "c:head"]);
+  });
+
+  it("takes a list grown in place", () => {
+    const list = [msg("a", "tim", at(3, 9, 0))];
+    buildListItems(list, { now: NOW });
+    list.push(msg("b", "tim", at(3, 9, 1)));
+    expect(show(buildListItems(list, { now: NOW }))).toEqual(["Today", "a:head", "b:follow"]);
+  });
+});
+
 describe("firstUnreadAfter", () => {
   const list = [msg("a", "me", at(3, 9, 0)), msg("b", "me", at(3, 9, 1)), msg("c", "tim", at(3, 9, 2)), msg("d", "tim", at(3, 9, 3))];
 

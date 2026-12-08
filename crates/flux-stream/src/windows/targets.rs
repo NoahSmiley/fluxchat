@@ -112,6 +112,15 @@ pub(crate) fn resolve(id: &str) -> Result<Resolved> {
     Err(StreamError::TargetNotFound(id.to_owned()))
 }
 
+/// Every attached monitor's size in physical pixels, for the encoder probe (needs no
+/// permission).
+pub(crate) fn display_sizes() -> Vec<(u32, u32)> {
+    monitors()
+        .into_iter()
+        .map(|m| (m.target.width, m.target.height))
+        .collect()
+}
+
 fn monitors() -> Vec<Monitor> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     unsafe extern "system" fn collect(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {

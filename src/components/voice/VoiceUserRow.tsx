@@ -21,12 +21,44 @@ function StateIcon({ label, className, children }: { label: string; className: s
 }
 
 /**
+ * Someone's profile card, opened from their row. Mounted only while open, so the row itself
+ * follows nobody's presence: the card reads theirs.
+ */
+function VoiceUserCard({ member, userId, close }: { member: MemberWithUser; userId: string; close: () => void }) {
+  const myUserId = useAuthStore((s) => s.user?.id);
+  const { activity, isOnline, status } = useChatStore(useShallow((s) => ({
+    activity: s.userActivities[userId], isOnline: s.onlineUsers.has(userId), status: s.userStatuses[userId],
+  })));
+  return (
+    <UserCard
+      member={member}
+      activity={activity}
+      isOnline={isOnline}
+      status={status}
+      onDM={() => {
+        close();
+        const dms = useDMStore.getState();
+        dms.showDMs();
+        dms.openDM(userId);
+      }}
+      onEditProfile={() => {
+        close();
+        useUIStore.getState().openSettings();
+      }}
+      isSelf={userId === myUserId}
+    />
+  );
+}
+
+/**
  * Someone in a room, in the sidebar: their face (with a speaking ring in your room), name, and
- * mute, deafen and screen share state. Clicking opens their card.
+ * mute, deafen and screen share state. Clicking opens their card. Memoized, and its props are
+ * plain values (the context menu is one callback for every row, told whose row it was), so a room
+ * changing renders only the rows that changed.
  */
 export const VoiceUserRow = memo(function VoiceUserRow({
   userId, username, image, member, live = true,
-  isMuted, isDeafened, isStreaming, onContextMenu,
+  isMuted, isDeafened, isStreaming, roomId, onContextMenu,
 }: {
   userId: string;
   username: string;
@@ -37,16 +69,14 @@ export const VoiceUserRow = memo(function VoiceUserRow({
   isMuted?: boolean;
   isDeafened?: boolean;
   isStreaming?: boolean;
-  onContextMenu?: (e: MouseEvent) => void;
+  /** The room the row is in, for the context menu. */
+  roomId: string;
+  onContextMenu?: (e: MouseEvent, userId: string, username: string, roomId: string) => void;
 }) {
   const [cardOpen, setCardOpen] = useState(false);
   // The card opens beside the whole row (past its state icons), not just the name.
   const [rowEl, setRowEl] = useState<HTMLDivElement | null>(null);
-  const myUserId = useAuthStore((s) => s.user?.id);
   const speaking = useVoiceStore((s) => live && s.speakingUserIds.has(userId));
-  const { onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
-    onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, userActivities: s.userActivities,
-  })));
 
   const row = (
     <button
@@ -57,8 +87,10 @@ export const VoiceUserRow = memo(function VoiceUserRow({
       // card, which opens the room; in another room it stays here, so it never joins a call.
       onClick={(e) => { if (!live) e.stopPropagation(); }}
       onContextMenu={onContextMenu ? (e) => {
+        e.preventDefault();
+        e.stopPropagation();
         setCardOpen(false);
-        onContextMenu(e);
+        onContextMenu(e, userId, username, roomId);
       } : undefined}
     >
       <Avatar name={username} src={image} size={24} level={live ? speakingLevelOf(userId) : undefined} decorative />
@@ -80,23 +112,7 @@ export const VoiceUserRow = memo(function VoiceUserRow({
           flush
           aria-label={`${username}'s profile`}
         >
-          <UserCard
-            member={member}
-            activity={userActivities[userId]}
-            isOnline={onlineUsers.has(userId)}
-            status={userStatuses[userId]}
-            onDM={() => {
-              setCardOpen(false);
-              const dms = useDMStore.getState();
-              dms.showDMs();
-              dms.openDM(userId);
-            }}
-            onEditProfile={() => {
-              setCardOpen(false);
-              useUIStore.getState().openSettings();
-            }}
-            isSelf={userId === myUserId}
-          />
+          <VoiceUserCard member={member} userId={userId} close={() => setCardOpen(false)} />
         </Popover>
       ) : row}
       {(isStreaming || isMuted || isDeafened) && (

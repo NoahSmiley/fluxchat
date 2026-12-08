@@ -142,11 +142,20 @@ export function RoomRenameInput({ channel, serverId, onDone }: { channel: Channe
   );
 }
 
+type RowProps = ComponentProps<typeof VoiceUserRow>;
+
+/** Rows equal field by field: the room list builds them afresh, from the same values. */
+function sameRow(a: RowProps, b: RowProps): boolean {
+  const keys = Object.keys(a) as (keyof RowProps)[];
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
 /**
  * A person's row in a room card. On its way out it shows what it showed last: whoever leaves
  * takes their live mute and deafen state with them, and their row shouldn't change as it fades.
+ * Renders again only when its row does: someone joining a room leaves everyone else's be.
  */
-function PersonSlot({ state, row }: { state: ItemState; row: ComponentProps<typeof VoiceUserRow> }) {
+const PersonSlot = memo(function PersonSlot({ state, row }: { state: ItemState; row: RowProps }) {
   const shown = useRef(row);
   if (state !== "exiting") shown.current = row;
   return (
@@ -154,7 +163,7 @@ function PersonSlot({ state, row }: { state: ItemState; row: ComponentProps<type
       <VoiceUserRow {...(state === "exiting" ? shown.current : row)} />
     </div>
   );
-}
+}, (a, b) => a.state === b.state && sameRow(a.row, b.row));
 
 /** Memoized: the room list re-renders on every voice update, and these rows animate. */
 export const AnimatedUserRows = memo(function AnimatedUserRows({
@@ -188,11 +197,8 @@ export const AnimatedUserRows = memo(function AnimatedUserRows({
               isMuted: voiceUser?.isMuted,
               isDeafened: voiceUser?.isDeafened,
               isStreaming: screenSharerIds.has(p.userId),
-              onContextMenu: onUserContextMenu && ((e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onUserContextMenu(e, p.userId, p.username, roomId);
-              }),
+              roomId,
+              onContextMenu: onUserContextMenu,
             }}
           />
         );

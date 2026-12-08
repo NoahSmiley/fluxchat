@@ -196,11 +196,13 @@ async function refreshTargets(): Promise<void> {
     set({ targets: [], targetsError: errorText(e), permissionDenied: isPermissionError(e) });
     return;
   }
-  if (useGoLiveStore.getState().caps) return;
-  // The encoders are measured once (about a second); the choices narrow when they are in.
+  // The app measures the encoders once for this computer (about a second the first time, then
+  // kept) and again only when a larger display has been plugged in, so asking each time the
+  // picker opens costs nothing. The choices narrow when they are in.
   try {
     const caps = await nativeStream.caps();
-    const { targets, choice } = useGoLiveStore.getState();
+    const { targets, choice, caps: had } = useGoLiveStore.getState();
+    if (had && JSON.stringify(had) === JSON.stringify(caps)) return;
     set({ caps, choice: resolveChoice(choice, targets ?? [], caps) });
   } catch (e) {
     dbg("voice", "Measuring the hardware encoders failed", e);

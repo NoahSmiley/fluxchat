@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Lock, LockOpen, Plus } from "lucide-react";
 import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.js";
@@ -40,12 +40,13 @@ interface RoomItemProps {
   dropTarget: boolean;
   voiceParticipants: VoiceUser[] | null;
   screenSharerIds: Set<string>;
-  onJoin: () => void;
-  onToggleCollapse: () => void;
+  /** The callbacks are the same for every room, told which room: a card renders only when it changed. */
+  onJoin: (room: Channel) => void;
+  onToggleCollapse: (roomId: string) => void;
   onRenameDone: () => void;
-  onMenu: (e: React.MouseEvent) => void;
-  onDropTarget: (on: boolean) => void;
-  onDropMember: (e: React.DragEvent) => void;
+  onMenu: (e: React.MouseEvent, room: Channel) => void;
+  onDropTarget: (roomId: string | null) => void;
+  onDropMember: (e: React.DragEvent, room: Channel) => void;
   onUserContextMenu?: (e: React.MouseEvent, userId: string, username: string, roomId: string) => void;
 }
 
@@ -54,7 +55,7 @@ interface RoomItemProps {
  * while collapsed. A click anywhere on the card opens the room on its Voice tab (joining it, or
  * knocking when it's locked, if you aren't in it).
  */
-function RoomItem(live: RoomItemProps) {
+const RoomItem = memo(function RoomItem(live: RoomItemProps) {
   // A card on its way out shows what it showed last: leaving a room takes away its accent edge,
   // your row and everyone's live state at once, and none of that should flash as it fades.
   const shown = useRef(live);
@@ -74,24 +75,24 @@ function RoomItem(live: RoomItemProps) {
           data-drop-target={props.dropTarget || undefined}
           onClick={(e) => {
             // The second click of a double click is skipped: the first already joined (or knocked).
-            if (!exiting && !renaming && e.detail < 2 && onCard(e)) props.onJoin();
+            if (!exiting && !renaming && e.detail < 2 && onCard(e)) props.onJoin(room);
           }}
           onContextMenu={(e) => {
             if (!onCard(e)) return;
             e.preventDefault();
             e.stopPropagation();
-            if (!exiting) props.onMenu(e);
+            if (!exiting) props.onMenu(e, room);
           }}
           onDragOver={(e) => {
             if (!e.dataTransfer.types.includes(MEMBER_DRAG_TYPE)) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
-            props.onDropTarget(true);
+            props.onDropTarget(room.id);
           }}
           onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onDropTarget(false);
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onDropTarget(null);
           }}
-          onDrop={props.onDropMember}
+          onDrop={(e) => props.onDropMember(e, room)}
         >
           <GlideSurface>
             <div className="room-row" data-active={viewing || undefined}>
@@ -102,7 +103,7 @@ function RoomItem(live: RoomItemProps) {
                 aria-label={collapsed ? `Show who's in ${room.name}` : `Hide who's in ${room.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  props.onToggleCollapse();
+                  props.onToggleCollapse(room.id);
                 }}
               >
                 <ChevronRight className="room-collapse-icon" aria-hidden="true" />
@@ -157,7 +158,7 @@ function RoomItem(live: RoomItemProps) {
         </div>
     </div>
   );
-}
+});
 
 /**
  * "Create room" at the foot of the list. It fades away while the room rules say no (someone is
@@ -197,8 +198,8 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
   onOverlay: (overlay: SidebarOverlay) => void;
 }) {
   const selfId = useAuthStore((s) => s.user?.id);
-  const { channels, members, activeChannelId, selectChannel } = useChatStore(useShallow((s) => ({
-    channels: s.channels, members: s.members, activeChannelId: s.activeChannelId, selectChannel: s.selectChannel,
+  const { channels, members, activeChannelId } = useChatStore(useShallow((s) => ({
+    channels: s.channels, members: s.members, activeChannelId: s.activeChannelId,
   })));
   const { channelParticipants, connectedChannelId, screenSharers, voiceParticipants } = useVoiceStore(useShallow((s) => ({
     channelParticipants: s.channelParticipants, connectedChannelId: s.connectedChannelId,
@@ -226,31 +227,43 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
 
   const mustKnock = (room: Channel) => !!room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin;
 
+  // The cards' callbacks stay the same from render to render (RoomItem is memoized), reading what
+  // they need as it is when they run.
+  const now = useRef({ connectedChannelId, selfId, isOwnerOrAdmin, serverId, onOverlay, onToggleRoomCollapse });
+  now.current = { connectedChannelId, selfId, isOwnerOrAdmin, serverId, onOverlay, onToggleRoomCollapse };
+
   /** Opens the room on its Voice tab (also when a stream had switched it to Streams). */
-  function join(room: Channel) {
-    if (room.id === connectedChannelId) {
+  const join = useCallback((room: Channel) => {
+    const { connectedChannelId: connected, selfId: self, isOwnerOrAdmin: admin } = now.current;
+    const { selectChannel } = useChatStore.getState();
+    if (room.id === connected) {
       requestCallTab("voice");
       selectChannel(room.id);
       return;
     }
-    if (mustKnock(room)) {
+    if (!!room.isLocked && room.creatorId !== self && !admin) {
       gateway.send({ type: "room_knock", channelId: room.id });
       return;
     }
     requestCallTab("voice");
     selectChannel(room.id);
     useVoiceStore.getState().joinVoiceChannel(room.id);
-  }
+  }, []);
 
-  function inviteDroppedMember(e: React.DragEvent, room: Channel) {
+  const inviteDroppedMember = useCallback((e: React.DragEvent, room: Channel) => {
     setDropTargetRoomId(null);
     try {
       const { userId } = JSON.parse(e.dataTransfer.getData(MEMBER_DRAG_TYPE)) as { userId?: string };
-      if (userId) api.inviteToRoom(serverId, room.id, userId).catch(() => {});
+      if (userId) api.inviteToRoom(now.current.serverId, room.id, userId).catch(() => {});
     } catch {
       // Not a member drag.
     }
-  }
+  }, []);
+
+  const toggleCollapse = useCallback((roomId: string) => now.current.onToggleRoomCollapse(roomId), []);
+  const openMenu = useCallback((e: React.MouseEvent, room: Channel) => (
+    now.current.onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })
+  ), []);
 
   return (
     <section className="room-dock" aria-label="Rooms">
@@ -275,12 +288,12 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
               dropTarget={dropTargetRoomId === room.id}
               voiceParticipants={connectedChannelId === room.id ? voiceParticipants : null}
               screenSharerIds={screenSharerIds}
-              onJoin={() => join(room)}
-              onToggleCollapse={() => onToggleRoomCollapse(room.id)}
+              onJoin={join}
+              onToggleCollapse={toggleCollapse}
               onRenameDone={onRenameDone}
-              onMenu={(e) => onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })}
-              onDropTarget={(on) => setDropTargetRoomId(on ? room.id : null)}
-              onDropMember={(e) => inviteDroppedMember(e, room)}
+              onMenu={openMenu}
+              onDropTarget={setDropTargetRoomId}
+              onDropMember={inviteDroppedMember}
               onUserContextMenu={onUserContextMenu}
             />
           )}

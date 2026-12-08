@@ -3,7 +3,7 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{QueryBuilder, Sqlite};
+use sqlx::{FromRow, QueryBuilder, Row, Sqlite, SqlitePool};
 use std::sync::Arc;
 
 use crate::auth::AuthUser;
@@ -13,6 +13,12 @@ use crate::models::{with_attachments, Message, MessageWithAttachments};
 use crate::AppState;
 
 const MAX_RESULTS: i64 = 50;
+/// A search for words alone first looks among this many of the newest index rows that match
+/// (`newest_matches`).
+const NEWEST_MATCHES: i64 = 400;
+
+const COLUMNS: &str = "m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at,
+    m.embeds, m.suppress_embeds, m.pinned_at, m.pinned_by, m.forward";
 
 #[derive(Deserialize)]
 pub struct SearchQuery {
@@ -64,8 +70,8 @@ pub async fn search_server_messages(
         return Err(AppError::forbidden("Not a member"));
     }
 
-    let fts_query = query.text().map(fts_query).filter(|q| !q.is_empty());
-    if fts_query.is_none() && !query.has_filters() {
+    let words = query.text().map(fts_query).filter(|q| !q.is_empty());
+    if words.is_none() && !query.has_filters() {
         return Err(AppError::bad_request(
             "Provide a search query or at least one filter",
         ));
@@ -74,16 +80,86 @@ pub async fn search_server_messages(
     // A broad search holds a connection for a second or more: at most
     // SEARCHES_AT_ONCE of them run, so the pool always has room for the rest.
     let _slot = state.search_slots.acquire().await?;
-    let mut sql = QueryBuilder::<Sqlite>::new(
-        "SELECT m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at, m.embeds, m.suppress_embeds,
-                m.pinned_at, m.pinned_by, m.forward
+    let newest = match &words {
+        Some(words) if !query.has_filters() => newest_matches(&state.db, &server_id, words).await?,
+        _ => None,
+    };
+    let mut messages = match newest {
+        Some(messages) => messages,
+        None => search_all(&state.db, &server_id, &query, words.as_deref()).await?,
+    };
+    crate::polls::attach(&state.db, &user.id, &mut messages).await?;
+    Ok(Json(SearchResults {
+        items: with_attachments(&state.db, messages).await?,
+    }))
+}
+
+/// The newest MAX_RESULTS messages of the server matching `words`, found among the newest
+/// NEWEST_MATCHES index rows that match rather than among all of them (a common word matches
+/// most of a server's messages: "the" at 500,000 took 1.26 s, this 18 ms).
+///
+/// Index rows are added as messages are sent, so their order is the messages' order, except
+/// that an edit indexes its message anew. These are the newest results whenever at least
+/// MAX_RESULTS of the rows looked at are of messages never edited: any match further back is
+/// older than all of those (a message edited before them was also sent before them). `None`
+/// otherwise, and the caller looks through every match.
+async fn newest_matches(
+    db: &SqlitePool,
+    server_id: &str,
+    words: &str,
+) -> sqlx::Result<Option<Vec<Message>>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS}, COUNT(*) FILTER (WHERE m.edited_at IS NULL) OVER () AS unedited
          FROM messages m
          JOIN channels c ON c.id = m.channel_id
-         WHERE c.server_id = ",
-    );
-    sql.push_bind(&server_id);
+         WHERE c.server_id = ?
+           AND m.id IN (SELECT message_id FROM messages_fts WHERE messages_fts MATCH ?
+                        ORDER BY rowid DESC LIMIT ?)
+         ORDER BY m.created_at DESC LIMIT ?"
+    ))
+    .bind(server_id)
+    .bind(words)
+    .bind(NEWEST_MATCHES)
+    .bind(MAX_RESULTS)
+    .fetch_all(db)
+    .await?;
+    let unedited: i64 = match rows.first() {
+        Some(row) => row.try_get("unedited")?,
+        None => 0,
+    };
+    if unedited < MAX_RESULTS {
+        return Ok(None);
+    }
+    rows.iter()
+        .map(Message::from_row)
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
 
-    if let Some(fts) = &fts_query {
+/// The newest MAX_RESULTS messages of the server that match `query` (`words` is its text as an
+/// FTS5 query).
+async fn search_all(
+    db: &SqlitePool,
+    server_id: &str,
+    query: &SearchQuery,
+    words: Option<&str>,
+) -> sqlx::Result<Vec<Message>> {
+    let mut sql = QueryBuilder::<Sqlite>::new(format!(
+        "SELECT {COLUMNS}
+         FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         WHERE c.server_id = "
+    ));
+    sql.push_bind(server_id);
+
+    // A mention is looked for among the messages with the name's words in the index, which
+    // is far quicker than reading every message for it (LIKE can't use an index).
+    let mention = query.mentions_username.as_deref().and_then(mention_phrase);
+    let fts = match (words, mention.as_deref()) {
+        (Some(words), Some(mention)) => Some(format!("{words} {mention}")),
+        (words, mention) => words.or(mention).map(str::to_string),
+    };
+    if let Some(fts) = &fts {
         sql.push(" AND m.id IN (SELECT message_id FROM messages_fts WHERE messages_fts MATCH ")
             .push_bind(fts)
             .push(")");
@@ -97,6 +173,7 @@ pub async fn search_server_messages(
     if let Some(kind) = &query.has {
         sql.push(has_condition(kind));
     }
+    // The index only narrows a mention down: what counts is still `@name` anywhere in the text.
     if let Some(username) = &query.mentions_username {
         sql.push(" AND m.content LIKE ")
             .push_bind(format!("%@{}%", like_literal(username)))
@@ -118,22 +195,18 @@ pub async fn search_server_messages(
             .push(", '+1 day')");
     }
     // Newest first. The order comes from an index (sender, channel or time), so SQLite stops at
-    // the limit, except with a mentions: filter: a mention is rare and LIKE can't use an index,
-    // so reading the table in order and sorting the few matches beats going through
-    // idx_messages_time a row at a time (58 against 112 ms at 500,000 messages). The unary +
-    // keeps SQLite from ordering by that index.
-    let order = if query.mentions_username.is_some() {
+    // the limit, except with a mentions: filter the index can't narrow (a name with no letters
+    // or digits): a mention is rare and LIKE can't use an index, so reading the table in order
+    // and sorting the few matches beats going through idx_messages_time a row at a time (58
+    // against 112 ms at 500,000 messages). The unary + keeps SQLite from ordering by that index.
+    let order = if query.mentions_username.is_some() && fts.is_none() {
         " ORDER BY +m.created_at DESC LIMIT "
     } else {
         " ORDER BY m.created_at DESC LIMIT "
     };
     sql.push(order).push_bind(MAX_RESULTS);
 
-    let mut messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
-    crate::polls::attach(&state.db, &user.id, &mut messages).await?;
-    Ok(Json(SearchResults {
-        items: with_attachments(&state.db, messages).await?,
-    }))
+    sql.build_query_as::<Message>().fetch_all(db).await
 }
 
 /// SQL for the `has:` filter. A kind the server doesn't know, such as the
@@ -171,8 +244,10 @@ fn is_date(s: &str) -> bool {
         })
 }
 
-/// Turns free text into an FTS5 query that prefix-matches every word. Each word
-/// is quoted: bare punctuation such as an apostrophe is an FTS5 syntax error.
+/// Turns free text into an FTS5 query that prefix-matches every word in the messages' text.
+/// Each word is quoted: bare punctuation such as an apostrophe is an FTS5 syntax error. The
+/// index also holds each message's id (`ws::handler::chat` deletes by it), whose parts would
+/// match too: "a" or "dead" found messages by their ids.
 fn fts_query(raw: &str) -> String {
     raw.split_whitespace()
         .map(|word| {
@@ -181,9 +256,27 @@ fn fts_query(raw: &str) -> String {
                 .collect::<String>()
         })
         .filter(|word| word.chars().any(char::is_alphanumeric))
-        .map(|word| format!("\"{word}\"*"))
+        .map(|word| format!("plaintext : \"{word}\"*"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// An FTS5 query for the messages whose text may say `@username`: the name's words in order,
+/// the last as a prefix (`@rob_003x` says `@rob_003` as LIKE reads it). The index keeps words
+/// stemmed, so a name glued to more letters that stem differently is missed (`@happyface` when
+/// looking for happy, whose stem is "happi"); the desktop doesn't count that as a mention of
+/// them either (src/lib/mention.ts). `None` for a name the index can't narrow: one with no
+/// letters or digits, or with a character no username has (the index splits words differently
+/// there).
+fn mention_phrase(username: &str) -> Option<String> {
+    if !username.chars().all(crate::validation::is_username_char) {
+        return None;
+    }
+    let words: Vec<&str> = username
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    (!words.is_empty()).then(|| format!("plaintext : \"{}\"*", words.join(" ")))
 }
 
 #[cfg(test)]
@@ -191,10 +284,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fts_query_quotes_and_prefixes_each_word() {
-        assert_eq!(fts_query("hello  world"), r#""hello"* "world"*"#);
-        assert_eq!(fts_query("don't!"), r#""don't"*"#);
+    fn fts_query_quotes_and_prefixes_each_word_of_the_text() {
+        assert_eq!(
+            fts_query("hello  world"),
+            r#"plaintext : "hello"* plaintext : "world"*"#
+        );
+        assert_eq!(fts_query("don't!"), r#"plaintext : "don't"*"#);
         assert_eq!(fts_query("' !! ..."), "");
+    }
+
+    #[test]
+    fn mention_phrases_follow_the_names_words() {
+        assert_eq!(
+            mention_phrase("rob_003").as_deref(),
+            Some(r#"plaintext : "rob 003"*"#)
+        );
+        assert_eq!(
+            mention_phrase("a-b").as_deref(),
+            Some(r#"plaintext : "a b"*"#)
+        );
+        assert_eq!(
+            mention_phrase("noah").as_deref(),
+            Some(r#"plaintext : "noah"*"#)
+        );
+        // Nothing the index holds, or not a username: LIKE alone.
+        assert_eq!(mention_phrase("__"), None);
+        assert_eq!(mention_phrase("%"), None);
+        assert_eq!(mention_phrase("jo\"sé"), None);
     }
 
     #[test]

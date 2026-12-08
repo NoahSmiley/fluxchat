@@ -19,20 +19,28 @@ function watchSources() {
   });
 }
 
+const levels = new Map<string, () => number>();
+
 /**
  * A level source for Avatar's `level` prop: a steady level while the participant is flagged as
- * speaking. Polled per frame, so it never re-renders the caller. Someone muted (you the moment
- * you press mute, others the moment it reaches us) has no ring at all, whatever the speaking
- * state still says for the next few milliseconds.
+ * speaking. Read when a ring is woken, so it never re-renders the caller; one function per person,
+ * so a row that renders again passes the same one. Someone muted (you the moment you press mute,
+ * others the moment it reaches us) has no ring at all, whatever the speaking state still says for
+ * the next few milliseconds.
  */
 export function speakingLevelOf(userId: string): () => number {
   watchSources();
-  return () => {
-    const voice = useVoiceStore.getState();
-    const muted = userId === voice.localIdentity
-      ? voice.isMuted
-      : !!voice.participants.find((p) => p.userId === userId)?.isMuted;
-    if (muted) return OFF_NOW;
-    return voice.speakingUserIds.has(userId) ? SPEAKING_LEVEL : 0;
-  };
+  let level = levels.get(userId);
+  if (!level) {
+    level = () => {
+      const voice = useVoiceStore.getState();
+      const muted = userId === voice.localIdentity
+        ? voice.isMuted
+        : !!voice.participants.find((p) => p.userId === userId)?.isMuted;
+      if (muted) return OFF_NOW;
+      return voice.speakingUserIds.has(userId) ? SPEAKING_LEVEL : 0;
+    };
+    levels.set(userId, level);
+  }
+  return level;
 }

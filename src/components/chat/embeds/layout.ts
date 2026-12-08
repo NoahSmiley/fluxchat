@@ -93,7 +93,7 @@ export function imageSrc(media: EmbedMedia, cssWidth: number): string {
  * box. Rounded down, so a box `fit` made for the image (its height rounded) asks for the box's own
  * width rather than a pixel more, which could tip the request into the next served width.
  */
-export function coverWidth(media: EmbedMedia, box: Size): number {
+export function coverWidth(media: Pick<EmbedMedia, "width" | "height">, box: Size): number {
   if (!media.width || !media.height) return box.width;
   return Math.max(box.width, Math.floor((box.height * media.width) / media.height));
 }

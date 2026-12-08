@@ -1,5 +1,5 @@
-import type { RemoteTrack } from "livekit-client";
-import { dbg } from "@/lib/debug.js";
+import type { RemoteAudioTrack, RemoteTrack } from "livekit-client";
+import { holdAudio } from "@/lib/audioContext.js";
 
 interface PlayingTrack {
   identity: string;
@@ -7,95 +7,75 @@ interface PlayingTrack {
   element: HTMLMediaElement;
   /** That participant's volume, 0–2. */
   volume: number;
-  source?: MediaElementAudioSourceNode;
+  /** Carries volume × speaker volume, in the track's Web Audio route. */
   gain?: GainNode;
+  /** Lets the app's AudioContext sleep again once the track is gone. */
+  release: () => void;
 }
 
 const clampUnit = (value: number) => Math.min(Math.max(value, 0), 1);
 
 /**
- * Playback of a call's screen share audio, track by track (keyed by track SID):
+ * Playback of a call's screen share audio, track by track (keyed by track SID). The screen room
+ * has the app's one AudioContext (`webAudioMix`, voice/session.ts), so livekit-client plays each
+ * track through Web Audio itself, its element muted:
  *
- *   track.attach() <audio> → MediaElementSource → participant gain → master gain → output device
+ *   track → MediaStreamSource → this track's gain → livekit-client's gain (1) → output device
  *
- * The participant gain carries that user's volume (0–2) and the master gain the speaker volume, or 0
- * while deafened. Elements stay at volume 1 because Chromium applies element.volume before the
- * source node, so setting both attenuates twice. An element Web Audio can't take (LiveKit reuses
- * audio elements, and one routed into an earlier call's graph can't be routed again) plays
- * directly and its own volume carries the product, clamped to 0–1.
+ * The track's gain carries that user's volume (0–2) times the speaker volume, or 0 while deafened,
+ * set straight on the node. Without Web Audio (no context), livekit-client plays the element and
+ * its volume carries the product, clamped to 0–1. A track holds the context awake while it plays.
  */
 export class RemoteAudio {
-  private readonly ctx: AudioContext | null = null;
-  private readonly master: GainNode | null = null;
   private readonly tracks = new Map<string, PlayingTrack>();
 
-  constructor(private masterVolume: number) {
-    try {
-      this.ctx = new AudioContext();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = masterVolume;
-      this.master.connect(this.ctx.destination);
-    } catch (e) {
-      dbg("voice", "Web Audio unavailable, remote audio plays through its elements", e);
-      this.ctx = null;
-      this.master = null;
-    }
-  }
+  constructor(private masterVolume: number, private readonly ctx: AudioContext | null) {}
 
   add(trackSid: string, track: RemoteTrack, identity: string, volume: number) {
     this.remove(trackSid);
-    const playing: PlayingTrack = { identity, track, element: track.attach(), volume };
-    if (this.ctx && this.master) {
-      try {
-        playing.source = this.ctx.createMediaElementSource(playing.element);
-        playing.gain = this.ctx.createGain();
-        playing.gain.gain.value = volume;
-        playing.source.connect(playing.gain).connect(this.master);
-        playing.element.volume = 1;
-        if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
-      } catch (e) {
-        dbg("voice", `remote audio for ${identity} falls back to element volume`, e);
-        playing.source?.disconnect();
-        playing.source = undefined;
-        playing.gain = undefined;
-      }
+    let gain: GainNode | undefined;
+    if (this.ctx) {
+      gain = this.ctx.createGain();
+      gain.gain.value = volume * this.masterVolume;
+      // Before attaching, so the route is built with it the first time.
+      (track as RemoteAudioTrack).setWebAudioPlugins([gain]);
     }
-    if (!playing.gain) playing.element.volume = clampUnit(volume * this.masterVolume);
-    this.tracks.set(trackSid, playing);
+    const element = track.attach();
+    if (!gain) element.volume = clampUnit(volume * this.masterVolume);
+    this.tracks.set(trackSid, { identity, track, element, volume, gain, release: holdAudio() });
   }
 
   remove(trackSid: string) {
     const playing = this.tracks.get(trackSid);
     if (!playing) return;
     this.tracks.delete(trackSid);
-    playing.source?.disconnect();
-    playing.gain?.disconnect();
     playing.track.detach(playing.element);
+    playing.gain?.disconnect();
     playing.element.pause();
     playing.element.srcObject = null;
+    playing.release();
   }
 
   setParticipantVolume(identity: string, volume: number) {
     for (const playing of this.tracks.values()) {
       if (playing.identity !== identity) continue;
       playing.volume = volume;
-      if (playing.gain) playing.gain.gain.value = volume;
-      else playing.element.volume = clampUnit(volume * this.masterVolume);
+      this.apply(playing);
     }
   }
 
   /** Speaker volume, or 0 to deafen. */
   setMasterVolume(volume: number) {
     this.masterVolume = volume;
-    if (this.master) this.master.gain.value = volume;
-    for (const playing of this.tracks.values()) {
-      if (!playing.gain) playing.element.volume = clampUnit(playing.volume * volume);
-    }
+    for (const playing of this.tracks.values()) this.apply(playing);
+  }
+
+  private apply(playing: PlayingTrack) {
+    if (playing.gain) playing.gain.gain.value = playing.volume * this.masterVolume;
+    else playing.element.volume = clampUnit(playing.volume * this.masterVolume);
   }
 
   dispose() {
     for (const trackSid of [...this.tracks.keys()]) this.remove(trackSid);
-    this.master?.disconnect();
-    this.ctx?.close().catch(() => {});
   }
 }

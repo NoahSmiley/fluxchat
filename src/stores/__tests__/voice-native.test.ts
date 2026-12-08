@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { FakeAudioContext, FakeCallE2EE, FakeGain, FakeNode, FakeRoom, installMediaFakes } from "./voice-fakes.js";
+import { FakeAudioContext, FakeCallE2EE, FakeGain, FakeRoom, installMediaFakes } from "./voice-fakes.js";
 
 const mocks = vi.hoisted(() => ({
   getVoiceToken: vi.fn(),
@@ -80,13 +80,6 @@ const voiceStateUpdates = () => mocks.send.mock.calls
   .filter((event) => event.type === "voice_state_update")
   .map((event) => `${event.action}:${event.channelId}`);
 
-/** The playback graph's master gain: the node feeding the remote-audio context's destination. */
-function masterGain(): FakeGain {
-  const ctx = FakeAudioContext.created[0];
-  let node: FakeNode = ctx.sources[0];
-  while (![...node.outputs].includes(ctx.destination)) node = [...node.outputs][0];
-  return node as FakeGain;
-}
 
 const participants = (bob: { muted?: boolean; deafened?: boolean } = {}) => ({
   type: "participants",
@@ -145,6 +138,46 @@ describe("native voice in the desktop app", () => {
     });
     expect(useVoiceStore.getState().channelParticipants.ch1).toEqual([{ userId: "me", username: "Me" }]);
     expect(mocks.playPresenceSound).toHaveBeenCalledWith("join", undefined);
+  });
+
+  it("is in the call once the engine is, the screen room connecting alongside", async () => {
+    let connected!: () => void;
+    FakeRoom.onCreate = (room) => {
+      room.connect = vi.fn(() => new Promise<void>((resolve) => { connected = resolve; }));
+    };
+    let joined!: (value: unknown) => void;
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "voice_join") return new Promise((resolve) => { joined = resolve; });
+      return undefined;
+    });
+    const joining = useVoiceStore.getState().joinVoiceChannel("ch1");
+
+    // The screen room starts while the engine is still joining.
+    await vi.waitFor(() => expect(calls("voice_join")).toHaveLength(1));
+    const [screenRoom] = FakeRoom.created;
+    expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t");
+
+    // The engine is in: so is the call, the screen room still on its way.
+    joined({ identity: "me", name: "Me" });
+    await joining;
+    expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: "ch1", connecting: false, screenRoom: null });
+    expect(mocks.playPresenceSound).toHaveBeenCalledWith("join", undefined);
+
+    // Someone already sharing shows once the room is in.
+    screenRoom.addRemote("bob").videoTrackPublications.set("TV", { source: "screen_share", isEncrypted: true });
+    connected();
+    await flush();
+    expect(useVoiceStore.getState().screenRoom).toBe(screenRoom);
+    expect(useVoiceStore.getState().screenSharers.map((s) => s.participantId)).toEqual(["bob"]);
+  });
+
+  it("hands the screen room the app's one AudioContext, so livekit-client makes none", async () => {
+    await join();
+    const room = FakeRoom.created[0];
+    room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
+
+    expect(FakeAudioContext.created).toHaveLength(1);
+    expect(room.options.webAudioMix).toEqual({ audioContext: FakeAudioContext.created[0] });
   });
 
   it("starts muted under push-to-talk", async () => {
@@ -209,7 +242,9 @@ describe("native voice in the desktop app", () => {
     expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: null, localIdentity: null, participants: [] });
     expect(mocks.playPresenceSound).toHaveBeenLastCalledWith("leave", undefined);
     expect(voiceStateUpdates()).toEqual(["join:ch1", "leave:ch1"]);
-    expect(FakeAudioContext.created.every((ctx) => ctx.state === "closed")).toBe(true);
+    // The app's AudioContext outlives the call: leaving lets it sleep, never closes it.
+    expect(FakeAudioContext.created).toHaveLength(1);
+    expect(FakeAudioContext.created[0].close).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(FakeWorker.created[0].terminate).toHaveBeenCalled());
   });
 
@@ -235,7 +270,9 @@ describe("native voice in the desktop app", () => {
       connecting: false,
       connectionError: "voice connection failed: unreachable",
     });
-    expect(FakeRoom.created).toHaveLength(0);
+    // The screen room started alongside, and went with the failed join.
+    expect(FakeRoom.created).toHaveLength(1);
+    expect(FakeRoom.created[0].disconnect).toHaveBeenCalled();
   });
 
   it("sends setting changes to the engine, in a call or not", async () => {
@@ -337,7 +374,10 @@ describe("switching calls", () => {
 
     expect(useVoiceStore.getState().connectedChannelId).toBe("ch2");
     expect(voiceStateUpdates()).toEqual(["join:ch2"]);
-    expect(FakeRoom.created).toHaveLength(1);
+    // Each join started its screen room; the dropped one's is gone.
+    expect(FakeRoom.created).toHaveLength(2);
+    expect(FakeRoom.created[0].disconnect).toHaveBeenCalled();
+    expect(useVoiceStore.getState().screenRoom).toBe(FakeRoom.created[1]);
   });
 });
 
@@ -403,15 +443,16 @@ describe("deafen", () => {
   it("silences screen share audio, and follows speaker volume except while deafened", async () => {
     await join();
     const room = FakeRoom.created[0];
-    room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
+    const track = room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
+    const gain = () => (track.plugins[0] as FakeGain).gain.value;
     const { updateAudioSetting, toggleDeafen } = useVoiceStore.getState();
     updateAudioSetting("speakerVolume", 0.5);
-    expect(masterGain().gain.value).toBe(0.5);
+    expect(gain()).toBe(0.5);
     toggleDeafen();
-    expect(masterGain().gain.value).toBe(0);
+    expect(gain()).toBe(0);
     updateAudioSetting("speakerVolume", 0.8);
-    expect(masterGain().gain.value).toBe(0);
+    expect(gain()).toBe(0);
     toggleDeafen();
-    expect(masterGain().gain.value).toBe(0.8);
+    expect(gain()).toBe(0.8);
   });
 });

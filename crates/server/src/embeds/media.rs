@@ -67,13 +67,61 @@ impl MediaRow {
     }
 }
 
+/// Copies of images scaled to the width they are shown at (`resize`), each made once, on its
+/// first request, and kept on disk: for the media proxy's images and for photo attachments
+/// (`routes::files`). Decodes run off the async threads, at most SCALERS at once whoever asks.
+#[derive(Clone)]
+pub struct Scaler {
+    /// Copies being made, so viewers asking at once share one decode.
+    scaling: Arc<Mutex<HashMap<PathBuf, Scaling>>>,
+    scalers: Arc<Semaphore>,
+}
+
+impl Default for Scaler {
+    fn default() -> Self {
+        Self {
+            scaling: Arc::default(),
+            scalers: Arc::new(Semaphore::new(SCALERS)),
+        }
+    }
+}
+
+impl Scaler {
+    /// The copy of `original` at `width` (one of `resize::WIDTHS`) at the path `scaled`: made
+    /// on the first request, or the original when no copy can be made.
+    pub async fn copy(&self, original: &Path, scaled: &Path, width: u32) -> PathBuf {
+        if tokio::fs::try_exists(scaled).await.unwrap_or(false) {
+            return scaled.to_path_buf();
+        }
+        let task = {
+            let mut scaling = self.scaling.lock().unwrap_or_else(|e| e.into_inner());
+            scaling
+                .entry(scaled.to_path_buf())
+                .or_insert_with(|| {
+                    let task = make_scaled(
+                        original.to_path_buf(),
+                        scaled.to_path_buf(),
+                        width,
+                        self.scalers.clone(),
+                        self.scaling.clone(),
+                    )
+                    .boxed()
+                    .shared();
+                    // Finish (and leave the map) even if every viewer goes away.
+                    tokio::spawn(task.clone());
+                    task
+                })
+                .clone()
+        };
+        task.await.unwrap_or_else(|| original.to_path_buf())
+    }
+}
+
 pub struct MediaStore {
     db: SqlitePool,
     fetcher: Fetcher,
     dir: PathBuf,
-    /// Copies being made, so viewers asking at once share one decode.
-    scaling: Arc<Mutex<HashMap<PathBuf, Scaling>>>,
-    scalers: Arc<Semaphore>,
+    scaler: Scaler,
 }
 
 impl MediaStore {
@@ -82,9 +130,13 @@ impl MediaStore {
             db,
             fetcher,
             dir,
-            scaling: Arc::default(),
-            scalers: Arc::new(Semaphore::new(SCALERS)),
+            scaler: Scaler::default(),
         }
+    }
+
+    /// The scaled copies' maker, which photo attachments share with the proxy.
+    pub fn scaler(&self) -> &Scaler {
+        &self.scaler
     }
 
     /// The original, as fetched.
@@ -110,27 +162,7 @@ impl MediaStore {
         if !tokio::fs::try_exists(&original).await.unwrap_or(false) {
             self.refresh_image(row).await?;
         }
-        let task = {
-            let mut scaling = self.scaling.lock().unwrap_or_else(|e| e.into_inner());
-            scaling
-                .entry(scaled.clone())
-                .or_insert_with(|| {
-                    let task = make_scaled(
-                        original.clone(),
-                        scaled.clone(),
-                        width,
-                        self.scalers.clone(),
-                        self.scaling.clone(),
-                    )
-                    .boxed()
-                    .shared();
-                    // Finish (and leave the map) even if every viewer goes away.
-                    tokio::spawn(task.clone());
-                    task
-                })
-                .clone()
-        };
-        Some(task.await.unwrap_or(original))
+        Some(self.scaler.copy(&original, &scaled, width).await)
     }
 
     /// The medium whose `column` (`id` or `url`) is `value`.
@@ -379,6 +411,7 @@ async fn make_scaled(
 
 fn write_scaled(original: &Path, scaled: &Path, width: u32) -> Option<PathBuf> {
     let bytes = std::fs::read(original).ok()?;
+    std::fs::create_dir_all(scaled.parent()?).ok()?;
     let name = scaled.file_name()?.to_str()?;
     let partial = scaled.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4().simple()));
     let written = match resize::render(&bytes, width) {

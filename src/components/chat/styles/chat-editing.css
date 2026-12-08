@@ -56,6 +56,14 @@
   flex: 1;
   min-width: 0;
 }
+/* The macOS app's WebKit fades a focused field's caret in and out, asking for a rendering update
+   on every frame of each fade, for as long as the window is in front: at rest in a conversation,
+   that was all its page process did. In a layer of its own, the field is all those updates
+   repaint, not the view around it (a third fewer instructions with the composer focused).
+   Windows is left alone: Chromium draws the text of a layer like this without ClearType. */
+[data-platform="mac"] .composer-field-wrap {
+  will-change: transform;
+}
 .composer-row > .ui-icon-btn + .composer-field-wrap {
   margin-left: var(--space-1);
 }
@@ -310,6 +318,10 @@ img.suggest-emoji {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A person's status, empty while they are online (Composer.tsx MentionStatus): no gap for it then. */
+.suggest-hint:empty {
+  display: none;
 }
 .suggest-hint {
   flex-shrink: 0;

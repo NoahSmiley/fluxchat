@@ -1,12 +1,11 @@
 import { useEffect, useRef } from "react";
+import { audioContext } from "@/lib/audioContext.js";
 
+/** Decodes an audio file with the app's one AudioContext (decoding doesn't need it awake). */
 export async function decodeAudioFile(file: File): Promise<AudioBuffer> {
-  const ctx = new AudioContext();
-  try {
-    return await ctx.decodeAudioData(await file.arrayBuffer());
-  } finally {
-    ctx.close().catch(() => {});
-  }
+  const ctx = audioContext();
+  if (!ctx) throw new Error("Web Audio is unavailable");
+  return ctx.decodeAudioData(await file.arrayBuffer());
 }
 
 /** Renders [startSec, endSec) of `buffer` into a new buffer (at most stereo). */

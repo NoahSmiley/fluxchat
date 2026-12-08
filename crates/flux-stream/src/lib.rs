@@ -11,13 +11,33 @@
 
 use std::time::Duration;
 
+// Hosts without a backend probe nothing.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+mod caps;
 mod clock;
 #[cfg(any(target_os = "macos", windows))]
 mod stats;
 #[cfg(target_os = "macos")]
 mod synthetic;
 
+pub use caps::set_caps_file;
 pub use clock::now_us;
+
+/// The most pixels a stream is captured at: the Source preset takes a target at its own size up
+/// to this many (4K worth), keeping its shape; the other presets ask for less.
+pub const MAX_CAPTURE_PIXELS: u64 = 3840 * 2160;
+
+/// The size a `width` x `height` target streams at in the Source preset, the largest any preset
+/// asks for: its own, scaled down to at most [`MAX_CAPTURE_PIXELS`] keeping its shape (even
+/// sides). The encoder probe goes no larger than the attached displays' Source sizes.
+pub fn source_size(width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = (f64::from(width), f64::from(height));
+    let s = (MAX_CAPTURE_PIXELS as f64 / (w * h)).sqrt().min(1.0);
+    (
+        ((w * s).round() as u32 & !1).max(2),
+        ((h * s).round() as u32 & !1).max(2),
+    )
+}
 
 #[cfg(target_os = "macos")]
 pub mod mac;

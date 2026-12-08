@@ -30,11 +30,19 @@ if (typeof globalThis.AudioContext === "undefined") {
     value: class {
       destination = {};
       currentTime = 0;
+      state = "running";
       createOscillator() {
         return { ...node, type: "", frequency: { ...param } };
       }
       createGain() {
         return { ...node, gain: { ...param } };
+      }
+      addEventListener() {}
+      async resume() {
+        this.state = "running";
+      }
+      async suspend() {
+        this.state = "suspended";
       }
       close() {}
     },

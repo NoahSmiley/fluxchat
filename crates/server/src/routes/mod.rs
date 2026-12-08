@@ -4,6 +4,7 @@ pub mod dms;
 pub mod emojis;
 pub mod files;
 pub mod keys;
+pub mod lobby;
 pub mod messages;
 pub mod music;
 pub mod notification_settings;
@@ -152,6 +153,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/files/{id}/{filename}", get(files::serve_file))
         .route("/profile-images/{name}", get(files::serve_profile_image))
+        .route("/lobby-music.mp3", get(lobby::lobby_music))
         .route("/link-preview", get(files::link_preview))
         .route("/embed-media/{id}", get(files::embed_media))
         .route("/music/clock", get(music::clock))

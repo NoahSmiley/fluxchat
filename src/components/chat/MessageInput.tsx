@@ -10,7 +10,8 @@ import { gateway } from "@/lib/ws.js";
 import { stickerLabel } from "@/lib/stickers.js";
 import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
-import { fileIcon, formatFileSize } from "./MessageAttachments.js";
+import { fileIcon, formatFileSize, photoSrcSet } from "./MessageAttachments.js";
+import { coverWidth } from "./embeds/layout.js";
 import { useChatUi } from "./chatUiStore.js";
 import { openCreatePoll } from "./polls/CreatePollDialog.js";
 
@@ -47,6 +48,15 @@ function TypingIndicator({ channelId }: { channelId: string | null }) {
   );
 }
 
+/** A chip's picture: 36 px square (chat-editing.css), a scaled copy of the photo where there is one. */
+const CHIP = { width: 36, height: 36 } as const;
+
+function ChipThumb({ att }: { att: Attachment }) {
+  const url = getFileUrl(att.id, att.filename);
+  const srcSet = photoSrcSet(url, att);
+  return <img className="upload-chip-thumb" src={url} srcSet={srcSet} sizes={srcSet ? `${coverWidth(att, CHIP)}px` : undefined} alt="" draggable={false} />;
+}
+
 /** Files attached to the next message, and the ones still uploading (progress 0-100 by file name). */
 function UploadChips({ attachments, progress, onRemove }: {
   attachments: Attachment[];
@@ -63,7 +73,7 @@ function UploadChips({ attachments, progress, onRemove }: {
         return (
           <div key={att.id} className="upload-chip">
             {att.contentType.startsWith("image/")
-              ? <img className="upload-chip-thumb" src={getFileUrl(att.id, att.filename)} alt="" draggable={false} />
+              ? <ChipThumb att={att} />
               : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}
             <span className="upload-chip-text">
               <span className="upload-chip-name">{att.filename}</span>
@@ -116,15 +126,19 @@ function replyInThread(text: string): boolean {
   return true;
 }
 
-/** The composer for a text channel, or with `thread` for the thread open beside it: uploads, mentions, typing. */
+/**
+ * The composer for a text channel, or with `thread` for the thread open beside it: uploads,
+ * mentions, typing. It follows no one's presence: the mention list reads each person's as it shows
+ * them (Composer.tsx), so people coming and going never render the composer.
+ */
 export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
   const channel = useChatStore(useShallow((s) => ({
     activeChannelId: s.activeChannelId,
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
-    members: s.members, userStatuses: s.userStatuses, onlineUsers: s.onlineUsers,
+    members: s.members,
     pendingAttachments: s.pendingAttachments, uploadProgress: s.uploadProgress,
   })));
-  const { members, userStatuses, onlineUsers } = channel;
+  const { members } = channel;
   const { activeChannelId, pendingAttachments, uploadProgress } = thread ?? channel;
   const channelName = thread ? thread.name : channel.channelName;
   // The store's actions never change, so they are read where they're used.
@@ -137,12 +151,7 @@ export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
   const mentionables = useMemo((): Mentionable[] => members
     .filter((m) => m.userId !== selfId)
-    .map((m) => ({
-      userId: m.userId,
-      username: m.username,
-      image: m.image,
-      status: userStatuses[m.userId] ?? (onlineUsers.has(m.userId) ? "online" : "offline"),
-    })), [members, selfId, userStatuses, onlineUsers]);
+    .map((m) => ({ userId: m.userId, username: m.username, image: m.image })), [members, selfId]);
 
   function stopTyping() {
     clearTimeout(typingTimer.current);

@@ -77,6 +77,11 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
         }
         let _ = handle.emit(EVENT, &event);
     });
+    // What the hardware encoders do is measured once for this machine (about a second) and kept
+    // here, so later runs open the Go Live picker without measuring again.
+    if let Ok(dir) = app.path().app_cache_dir() {
+        flux_stream::set_caps_file(dir.join("encoder-caps.txt"));
+    }
     let stream = StreamClient::new(events.clone()).map_err(|e| e.to_string())?;
     app.manage(Stream(stream));
     let models_dir = models_dir(app);
@@ -307,8 +312,9 @@ pub fn stop_stream_on_exit(app: &AppHandle) {
     let _ = wait.recv_timeout(std::time::Duration::from_secs(2));
 }
 
-/// The hardware encoders this machine has (measured once per run: about a second the first
-/// time).
+/// The hardware encoders this machine has, up to the size its displays stream at (measured once
+/// for this machine and kept: about a second the first time, again only when a larger display
+/// needs it, the OS or GPU driver changes, or after 30 days).
 #[tauri::command]
 pub async fn stream_caps(stream: State<'_, Stream>) -> Result<Vec<StreamCaps>, String> {
     Ok(stream.0.caps().await)

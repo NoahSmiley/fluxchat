@@ -1,6 +1,7 @@
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
+import { audioContextFor } from "./audioContext.js";
 import { dbg } from "./debug.js";
 import { EVERYONE_MENTION_RE, HERE_MENTION_RE, isUserMentioned, mentionPattern } from "./mention.js";
 import { stickerLabel } from "./stickers.js";
@@ -10,11 +11,12 @@ function isDoNotDisturb(): boolean {
   return !!userId && useChatStore.getState().userStatuses[userId] === "dnd";
 }
 
-/** Short two-tone chime. */
+/** Short two-tone chime, through the app's one AudioContext. */
 export function playMessageSound() {
   if (isDoNotDisturb()) return;
   try {
-    const ctx = new AudioContext();
+    const ctx = audioContextFor(250);
+    if (!ctx) return;
     const gain = ctx.createGain();
     gain.connect(ctx.destination);
     gain.gain.value = 0.08;
@@ -30,7 +32,6 @@ export function playMessageSound() {
     tone(1000, 0.08, 0.12);
     gain.gain.setValueAtTime(0.08, ctx.currentTime + 0.1);
     gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.15);
-    setTimeout(() => ctx.close(), 300);
   } catch {
     // No audio output available.
   }

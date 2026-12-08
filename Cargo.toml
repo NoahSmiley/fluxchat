@@ -189,6 +189,11 @@ debug = false
 debug-assertions = false
 overflow-checks = false
 
+# Release binaries leave out their symbol tables: the desktop app, the server. A panic's backtrace
+# then names no functions; the app's logs and the server's say what happened.
+[profile.release]
+strip = true
+
 # The WASM build of flux-e2ee (scripts/build-e2ee-wasm.sh): small over fast. MLS work
 # happens a few times per join or leave, never per frame.
 [profile.wasm-release]

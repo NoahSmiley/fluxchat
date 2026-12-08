@@ -1,11 +1,10 @@
-import { lazy, Suspense, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Smile } from "lucide-react";
 import type { CustomEmoji } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { renderEmoji } from "@/lib/emoji.js";
 import { Button, Input, Slider } from "@/components/ui/index.js";
-
-const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
+import EmojiPicker from "@/components/EmojiPicker.js";
 
 /** A settings row: the label and its description on the left, the control on the right. */
 export function SoundboardRow({ label, description, htmlFor, children }: {
@@ -76,13 +75,11 @@ export function SoundboardFields({
             <Button variant="ghost" size="sm" onClick={() => onEmojiChange("")}>Remove</Button>
           )}
           {showEmojiPicker && (
-            <Suspense fallback={null}>
-              <EmojiPicker
-                placement="right"
-                onSelect={(picked) => { onEmojiChange(picked); setShowEmojiPicker(false); }}
-                onClose={() => setShowEmojiPicker(false)}
-              />
-            </Suspense>
+            <EmojiPicker
+              placement="right"
+              onSelect={(picked) => { onEmojiChange(picked); setShowEmojiPicker(false); }}
+              onClose={() => setShowEmojiPicker(false)}
+            />
           )}
         </span>
       </SoundboardRow>

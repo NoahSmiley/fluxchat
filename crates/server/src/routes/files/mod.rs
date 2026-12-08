@@ -5,12 +5,12 @@ pub use preview::{embed_media, link_preview};
 
 use axum::{
     body::Body,
-    extract::{multipart::Field, Multipart, Path, State},
+    extract::{multipart::Field, Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 use crate::auth::AuthUser;
+use crate::embeds::{media::image_mime, resize};
 use crate::error::{AppError, AppResult};
 use crate::models::Attachment;
 use crate::profile_images;
@@ -36,28 +37,53 @@ pub struct UploadResponse {
     height: Option<u32>,
 }
 
-/// The pixel size an image is shown at, from its header alone: EXIF orientation applied, so a
-/// phone's upright photo stored on its side reads as upright. None if it isn't an image the
+/// How much of a JPEG is read for its size. Its markers, EXIF (the orientation) among them,
+/// come before the image data: a phone photo's are in its first few dozen kilobytes. The JPEG
+/// decoder takes its whole input in at once, so it is handed this much rather than the file.
+const JPEG_HEAD_BYTES: u64 = 128 * 1024;
+
+/// The pixel size of the image `reader` reads, as it is shown: EXIF orientation applied, so a
+/// phone's upright photo stored on its side reads as upright.
+fn upright_size<R: std::io::BufRead + std::io::Seek>(
+    reader: image::ImageReader<R>,
+) -> image::ImageResult<(u32, u32)> {
+    use image::{metadata::Orientation, ImageDecoder};
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    let turned = matches!(
+        decoder.orientation().unwrap_or(Orientation::NoTransforms),
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    Ok(if turned {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+/// The pixel size an image is shown at, from its header alone (`upright_size`). A JPEG is read
+/// from its first JPEG_HEAD_BYTES, and whole only when its markers run on past them; other
+/// formats' decoders read no more than their header anyway. None if it isn't an image the
 /// server can read.
 fn shown_size(path: &std::path::Path) -> Option<(u32, u32)> {
-    use image::{metadata::Orientation, ImageDecoder};
+    use std::io::{Cursor, Read};
     let read = || -> image::ImageResult<(u32, u32)> {
-        let mut decoder = image::ImageReader::open(path)?
-            .with_guessed_format()?
-            .into_decoder()?;
-        let (width, height) = decoder.dimensions();
-        let turned = matches!(
-            decoder.orientation().unwrap_or(Orientation::NoTransforms),
-            Orientation::Rotate90
-                | Orientation::Rotate270
-                | Orientation::Rotate90FlipH
-                | Orientation::Rotate270FlipH
-        );
-        Ok(if turned {
-            (height, width)
-        } else {
-            (width, height)
-        })
+        let mut file = std::fs::File::open(path)?;
+        let mut head = vec![0; 3];
+        if file.read_exact(&mut head).is_ok() && head == [0xFF, 0xD8, 0xFF] {
+            (&mut file)
+                .take(JPEG_HEAD_BYTES - 3)
+                .read_to_end(&mut head)?;
+            let reader =
+                image::ImageReader::with_format(Cursor::new(&head), image::ImageFormat::Jpeg);
+            if let Ok(size) = upright_size(reader) {
+                return Ok(size);
+            }
+        }
+        upright_size(image::ImageReader::open(path)?.with_guessed_format()?)
     };
     // Formats the decoder doesn't take (HEIF) still have a size in their header.
     read()
@@ -82,28 +108,45 @@ async fn image_size(path: &std::path::Path, content_type: &str) -> Option<(u32, 
         .flatten()
 }
 
+/// Images the fill measures together off the async threads and records in one transaction.
+const FILL_BATCH: usize = 200;
+
 /// Gives image attachments uploaded before sizes were recorded theirs. Runs at startup; an image
 /// whose file can't be read is tried again at the next.
 pub async fn fill_in_image_sizes(db: &sqlx::SqlitePool, upload_dir: &str) -> sqlx::Result<u64> {
-    let missing: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, filename, content_type FROM attachments WHERE content_type LIKE 'image/%' AND width IS NULL",
+    let missing: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, filename FROM attachments WHERE content_type LIKE 'image/%' AND width IS NULL",
     )
     .fetch_all(db)
     .await?;
     let mut filled = 0;
-    for (id, filename, content_type) in missing {
-        let Some((width, height)) =
-            image_size(&stored_path(upload_dir, &id, &filename), &content_type).await
-        else {
+    for batch in missing.chunks(FILL_BATCH) {
+        let files: Vec<(String, PathBuf)> = batch
+            .iter()
+            .map(|(id, filename)| (id.clone(), stored_path(upload_dir, id, filename)))
+            .collect();
+        let sizes = tokio::task::spawn_blocking(move || {
+            files
+                .into_iter()
+                .filter_map(|(id, path)| Some((id, shown_size(&path)?)))
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        if sizes.is_empty() {
             continue;
-        };
-        sqlx::query("UPDATE attachments SET width = ?, height = ? WHERE id = ?")
-            .bind(width)
-            .bind(height)
-            .bind(&id)
-            .execute(db)
-            .await?;
-        filled += 1;
+        }
+        let mut tx = db.begin().await?;
+        for (id, (width, height)) in &sizes {
+            sqlx::query("UPDATE attachments SET width = ?, height = ? WHERE id = ?")
+                .bind(width)
+                .bind(height)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        filled += sizes.len() as u64;
     }
     Ok(filled)
 }
@@ -246,10 +289,38 @@ pub async fn serve_profile_image(
     Ok(response)
 }
 
-/// GET /api/files/{id}/{filename}
+#[derive(Deserialize)]
+pub struct FileQuery {
+    /// For a photo, the width it is shown at in device pixels: it is served as a copy scaled
+    /// to that width (rounded up to one in `embeds::resize::WIDTHS`), as the media proxy
+    /// serves embed images. Without it, the file itself. Other files ignore it.
+    w: Option<u32>,
+}
+
+/// Image types the scaler decodes. Others go out as uploaded, at any width.
+fn scalable(content_type: &str) -> bool {
+    matches!(
+        content_type,
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp"
+    )
+}
+
+/// Where the copy of attachment `id` at `width` is kept: under `UPLOAD_DIR/scaled`, made on the
+/// first request and kept with the uploads.
+fn scaled_path(upload_dir: &str, id: &str, width: u32) -> PathBuf {
+    PathBuf::from(upload_dir)
+        .join("scaled")
+        .join(format!("{id}.w{width}"))
+}
+
+/// GET /api/files/{id}/{filename}[?w=]
 ///
 /// Unauthenticated: clients put these URLs straight into `<img>` and `<audio>`
 /// elements, so access rests on attachment ids being unguessable.
+///
+/// With `w`, a photo comes as a copy scaled to that width (`FileQuery`): JPEG at quality 80, or
+/// PNG for transparency and flat-colour graphics, never larger than the file itself; animated
+/// images and anything already that small come as they are (`embeds::resize`).
 ///
 /// Answers a `Range` of one span of bytes with just those bytes (206): players
 /// built on AVFoundation (the iPhone app, and WebKit on a Mac) stream video only
@@ -257,6 +328,7 @@ pub async fn serve_profile_image(
 pub async fn serve_file(
     State(state): State<Arc<AppState>>,
     Path((id, _filename)): Path<(String, String)>,
+    Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
     let attachment: Attachment = sqlx::query_as("SELECT * FROM attachments WHERE id = ?")
@@ -265,10 +337,34 @@ pub async fn serve_file(
         .await?
         .ok_or_else(|| AppError::not_found("File not found"))?;
 
-    let path = stored_path(&state.config.upload_dir, &id, &attachment.filename);
+    let not_on_disk = || AppError::not_found("File not found on disk");
+    let upload_dir = &state.config.upload_dir;
+    let mut path = stored_path(upload_dir, &id, &attachment.filename);
+    let mut content_type = attachment.content_type.clone();
+    if let Some(w) = query.w.filter(|_| scalable(&attachment.content_type)) {
+        if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            return Err(not_on_disk());
+        }
+        let width = resize::served_width(Some(w));
+        let scaled = scaled_path(upload_dir, &id, width);
+        path = state
+            .embeds
+            .media
+            .scaler()
+            .copy(&path, &scaled, width)
+            .await;
+        // A copy may be of another type than the upload (a PNG photo becomes a JPEG).
+        let mut head = Vec::with_capacity(64);
+        if let Ok(file) = tokio::fs::File::open(&path).await {
+            let _ = file.take(64).read_to_end(&mut head).await;
+        }
+        if let Some(mime) = image_mime(&head) {
+            content_type = mime.to_string();
+        }
+    }
     let mut file = tokio::fs::File::open(&path)
         .await
-        .map_err(|_| AppError::not_found("File not found on disk"))?;
+        .map_err(|_| not_on_disk())?;
     let len = file.metadata().await?.len();
 
     let media = ["image/", "video/", "audio/"]
@@ -314,7 +410,7 @@ pub async fn serve_file(
     let mut response = (
         status,
         [
-            (header::CONTENT_TYPE, attachment.content_type),
+            (header::CONTENT_TYPE, content_type),
             (header::CONTENT_DISPOSITION, disposition),
             (
                 header::CACHE_CONTROL,
