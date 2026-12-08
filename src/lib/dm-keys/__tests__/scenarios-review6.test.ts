@@ -151,6 +151,21 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "restore", a: 489, b: 696 }, { op: "startOver", a: 237, b: 885 },
       ],
     ],
+    [
+      // The same seed, at full length: the only other computer holding the key is asleep. Reading
+      // there would fetch; the key is told from its ring.
+      "a key only on an asleep computer yet to enter the new recovery key: on its way back, not lost",
+      [
+        { op: "addByLink", a: 40, b: 527 }, { op: "remove", a: 419, b: 171 }, { op: "steal", a: 965, b: 579 }, { op: "forgeSwap", a: 46, b: 548 },
+        { op: "restore", a: 413, b: 845 }, { op: "thiefLinks", a: 978, b: 971 }, { op: "forge", a: 339, b: 899 }, { op: "restore", a: 872, b: 340 },
+        { op: "addByKey", a: 927, b: 423 }, { op: "sleep", a: 205, b: 131 }, { op: "aliceSends", a: 811, b: 782 }, { op: "bobAccepts", a: 745, b: 635 },
+        { op: "race", a: 842, b: 399 }, { op: "startOver", a: 581, b: 654 }, { op: "wake", a: 46, b: 97 }, { op: "steal", a: 637, b: 845 },
+        { op: "aliceSends", a: 913, b: 327 }, { op: "restart", a: 442, b: 898 }, { op: "loseNextAnswer", a: 83, b: 689 }, { op: "addByLink", a: 266, b: 911 },
+        { op: "loseNextAnswer", a: 600, b: 874 }, { op: "bobSends", a: 229, b: 939 }, { op: "bobRemoves", a: 73, b: 266 }, { op: "addByLink", a: 869, b: 32 },
+        { op: "aliceSends", a: 687, b: 920 }, { op: "forge", a: 705, b: 798 }, { op: "sleep", a: 664, b: 768 }, { op: "thiefLinks", a: 11, b: 920 },
+        { op: "startOver", a: 791, b: 351 }, { op: "reinstall", a: 549, b: 978 }, { op: "lie", a: 537, b: 987 }, { op: "aliceSends", a: 523, b: 763 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

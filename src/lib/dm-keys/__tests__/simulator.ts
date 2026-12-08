@@ -807,14 +807,17 @@ class World {
     return false;
   }
 
-  /** Whether another computer of Alice's that the server's newest version doesn't seal still reads `sent`. */
+  /**
+   * Whether another computer of Alice's that the server's newest version doesn't seal holds a key of
+   * hers that opens `sent` (read from its ring: it may be asleep, and reading would fetch).
+   */
   private async onItsWayBack(c: Comp, sent: Sent): Promise<boolean> {
     const backups = this.server.user("alice").backups;
     const latest = backups[backups.length - 1];
     for (const x of this.honest()) {
       const id = x.c.account.local?.deviceId;
-      if (x === c || !x.readable.has(sent.message.id) || !id || latest?.deviceKeys[id]) continue;
-      if ((await this.read(x, sent)) === sent.text) return true;
+      if (x === c || !id || latest?.deviceKeys[id]) continue;
+      for (const key of x.c.account.ring?.keys ?? []) if (await this.sealedTo(key, sent.message)) return true;
     }
     return false;
   }
@@ -851,10 +854,11 @@ class World {
 
   /**
    * Every honest computer still reads what it read before. `final`: after the quiet period. Before
-   * it, a reading that fails on a computer of Alice's is excused while another of hers still reads
-   * it that the server's newest version doesn't seal (after a start over elsewhere, it hasn't
-   * entered the new recovery key yet): the key isn't lost, only on its way back, as it comes once
-   * that computer does what the app asks. The final check holds every computer to it.
+   * it, a reading that fails on a computer of Alice's is excused while another of hers holds a key
+   * that opens it and the server's newest version doesn't seal that one (after a start over
+   * elsewhere, it hasn't entered the new recovery key yet, asleep or not): the key isn't lost, only
+   * on its way back, as it comes once that computer does what the app asks. The final check holds
+   * every computer to it.
    */
   async checkKept(final = false): Promise<void> {
     for (const c of this.comps.filter((x) => !x.stolen && (x.in || x.user === "bob"))) {
