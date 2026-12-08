@@ -705,10 +705,15 @@ class World {
    * computer to her: what it read before, it must read again.
    */
   async reinstall(a: number, _b: number): Promise<void> {
-    // Not one whose server has gone behind it: the app says to put its keys back first (until then
-    // some of them are only there), and the person does.
+    // Not one whose server has gone behind it, nor one the account moved on from without it (a
+    // start over elsewhere): the app, open on it before the person reinstalls, says to put its keys
+    // back, or to enter the new recovery key, first (until then some of them may be only there),
+    // and the person does.
     const c = this.pick(this.honest().filter((x) => x.online && !x.c.account.serverBehind), a);
     if (!c) return;
+    await c.c.signIn("alice");
+    const alert = c.c.account.alert;
+    if (c.c.account.serverBehind || alert === "server-behind" || alert === "untrusted-backup") return;
     c.c.clearData();
     c.firstBobKey = undefined;
     c.knewBobBeforeLie = false;

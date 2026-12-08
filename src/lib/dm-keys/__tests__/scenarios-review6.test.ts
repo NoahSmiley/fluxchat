@@ -222,6 +222,15 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a removed computer that comes back under a new id while it walks: no tamper alert",
       [{ op: "sleep", a: 717, b: 488 }, { op: "race", a: 775, b: 856 }, { op: "reinstall", a: 156, b: 783 }, { op: "remove", a: 689, b: 255 }, { op: "wake", a: 771, b: 543 }, { op: "unlock", a: 542, b: 767 }],
     ],
+    [
+      // Found at scale (extended seed 100384, 60 steps): a simulator fix, with the app's warning
+      // (16967e31). The laptop removes the Mac and sends with its new key; the Mac starts over; the
+      // laptop is reinstalled before it enters the new recovery key, so what it sent is lost: the
+      // key was only there. The app, open on the laptop before the person reinstalls it, now says
+      // to enter the new recovery key first, and the simulated person does.
+      "a computer the account moved on from without it isn't reinstalled before it enters the new recovery key",
+      [{ op: "sleep", a: 948, b: 270 }, { op: "remove", a: 837, b: 118 }, { op: "wake", a: 616, b: 277 }, { op: "aliceSends", a: 465, b: 290 }, { op: "startOver", a: 766, b: 392 }, { op: "reinstall", a: 329, b: 360 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
