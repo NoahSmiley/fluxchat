@@ -879,13 +879,15 @@ export class DMKeyAccount {
     if (!newKey && [...walk.removed].some((id) => !ring.removedDevices.includes(id) && !sealed(id))) walk.tampered = true;
     // A removal is taken from the version that made it (a new account key, that computer no longer
     // sealed); in any other version it is tampering (it would drop a computer still in), unless it
-    // names a computer that neither this version nor the one trusted before lists or seals: that
-    // drops nobody this computer counts in (a removal a start over didn't know of, brought back by
-    // a computer that did), and is kept.
-    const counted = (id: string) => ring.devices.some((d) => d.id === id) || !!previous?.devices.some((d) => d.id === id);
+    // names a computer that this version doesn't list and the one before didn't seal: that drops
+    // nobody this computer counts in (a removal a start over didn't know of, brought back by a
+    // computer that did; one the version before only listed, waiting to write itself back in,
+    // which as removed it never will), and is kept.
+    const counted = async (id: string) => ring.devices.some((d) => d.id === id)
+      || (!!previous?.devices.some((d) => d.id === id) && (await previousSeals?.())?.[id] !== undefined);
     for (const id of ring.removedDevices) {
       if (walk.removed.has(id)) continue;
-      if ((changesKey || !counted(id)) && !sealed(id)) walk.removed.add(id);
+      if ((changesKey || !(await counted(id))) && !sealed(id)) walk.removed.add(id);
       else walk.tampered = true;
     }
     for (const d of ring.devices) {

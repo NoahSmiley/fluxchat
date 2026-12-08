@@ -192,6 +192,19 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "unlock", a: 304, b: 247 }, { op: "remove", a: 932, b: 856 }, { op: "forge", a: 243, b: 642 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100332, 60 steps). The laptop, removed, starts over and
+      // removes PC-4; the Mac, asleep through that, removes PC-5 on its own line, its version
+      // listing PC-4 unsealed (the server won't seal a removed computer). The laptop then enters
+      // the Mac's recovery key and writes PC-4's removal back in an ordinary version: the Mac
+      // took that for a stolen computer dropping a computer its version listed.
+      "a removal brought back of a computer the version before only listed, unsealed: no tamper alert",
+      [
+        { op: "sleep", a: 274, b: 86 }, { op: "remove", a: 763, b: 856 }, { op: "wake", a: 226, b: 353 }, { op: "addByKey", a: 830, b: 995 },
+        { op: "startOver", a: 587, b: 737 }, { op: "sleep", a: 247, b: 165 }, { op: "remove", a: 291, b: 213 }, { op: "addByKey", a: 429, b: 613 },
+        { op: "remove", a: 588, b: 793 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
