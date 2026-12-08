@@ -107,6 +107,19 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a version under this computer's number that lacks a computer its own lists: the server is behind, not tampered with",
       [{ op: "snapshot", a: 207, b: 91 }, { op: "reinstall", a: 787, b: 868 }, { op: "restore", a: 6, b: 495 }, { op: "addByKey", a: 464, b: 257 }, { op: "aliceSends", a: 717, b: 281 }],
     ],
+    [
+      // Found at scale (extended seed 100124, 60 steps): a simulator fix. The removed laptop starts
+      // over; the Mac, before it even sees that, is reinstalled and enters the new recovery key:
+      // the account key it sent with is then only on PC-6, which hasn't entered the new recovery
+      // key yet. Until it does (the quiet period has it), the Mac can't read what it sent: not
+      // lost, on its way back. The final check still holds the Mac to reading it.
+      "a key only on a computer yet to enter the new recovery key, after a start over: on its way back, not lost",
+      [
+        { op: "addByLink", a: 40, b: 527 }, { op: "remove", a: 419, b: 171 }, { op: "steal", a: 965, b: 579 }, { op: "thiefLinks", a: 978, b: 971 },
+        { op: "addByKey", a: 927, b: 423 }, { op: "sleep", a: 205, b: 131 }, { op: "wake", a: 46, b: 97 }, { op: "aliceSends", a: 913, b: 327 },
+        { op: "startOver", a: 791, b: 351 }, { op: "reinstall", a: 549, b: 978 }, { op: "aliceSends", a: 523, b: 763 }, { op: "wake", a: 577, b: 166 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

@@ -804,6 +804,18 @@ class World {
     return false;
   }
 
+  /** Whether another computer of Alice's that the server's newest version doesn't seal still reads `sent`. */
+  private async onItsWayBack(c: Comp, sent: Sent): Promise<boolean> {
+    const backups = this.server.user("alice").backups;
+    const latest = backups[backups.length - 1];
+    for (const x of this.honest()) {
+      const id = x.c.account.local?.deviceId;
+      if (x === c || !x.readable.has(sent.message.id) || !id || latest?.deviceKeys[id]) continue;
+      if ((await this.read(x, sent)) === sent.text) return true;
+    }
+    return false;
+  }
+
   /** What `c` shows for `sent`. */
   private read(c: Comp, sent: Sent): Promise<string> {
     return c.c.read(sent.message, c.user === "alice" ? "bob" : "alice").catch(() => "[error]");
@@ -834,8 +846,14 @@ class World {
     }
   }
 
-  /** Every honest computer still reads what it read before. */
-  async checkKept(): Promise<void> {
+  /**
+   * Every honest computer still reads what it read before. `final`: after the quiet period. Before
+   * it, a reading that fails on a computer of Alice's is excused while another of hers still reads
+   * it that the server's newest version doesn't seal (after a start over elsewhere, it hasn't
+   * entered the new recovery key yet): the key isn't lost, only on its way back, as it comes once
+   * that computer does what the app asks. The final check holds every computer to it.
+   */
+  async checkKept(final = false): Promise<void> {
     for (const c of this.comps.filter((x) => !x.stolen && (x.in || x.user === "bob"))) {
       // Signed out (another computer started over, a restore from before its sign-in): the person
       // signs in again, as the app asks. One asleep can't, and fetches nothing meanwhile: it is
@@ -847,6 +865,7 @@ class World {
       for (const sent of this.sent.filter((s) => c.readable.has(s.message.id))) {
         const shown = await this.read(c, sent);
         if (shown !== sent.text) {
+          if (!final && c.user === "alice" && (await this.onItsWayBack(c, sent))) continue;
           throw new Violation("key-lost", `${c.name} read "${sent.text}" before, now "${shown}"`);
         }
       }
@@ -1025,7 +1044,7 @@ class World {
         throw new Violation("diverged", `${v.name} ${JSON.stringify(v)} vs ${views[0].name} ${JSON.stringify(views[0])}`);
       }
     }
-    await this.checkKept();
+    await this.checkKept(true);
   }
 
   /** Computers whose removal stands now: the server holds it. */
