@@ -863,7 +863,10 @@ export class DMKeyAccount {
     const unverified: string[] = [];
     const sealed = (id: string) => !!backup.deviceKeys[id];
     const changesKey = !previous || ring.current !== previous.current;
-    if ([...walk.removed].some((id) => !ring.removedDevices.includes(id))) walk.tampered = true;
+    // A removal this computer saw, undone, is tampering, unless the version seals that computer
+    // again: only one from before the removal does (the server seals no removed computer), so a
+    // restore lost the removal, which is said so (removal-lost) and removed again.
+    if ([...walk.removed].some((id) => !ring.removedDevices.includes(id) && !sealed(id))) walk.tampered = true;
     for (const id of ring.removedDevices) {
       if (walk.removed.has(id)) continue;
       if (changesKey && !sealed(id)) walk.removed.add(id);
@@ -871,7 +874,7 @@ export class DMKeyAccount {
     }
     for (const d of ring.devices) {
       if (walk.removed.has(d.id)) {
-        walk.tampered = true;
+        if (!sealed(d.id)) walk.tampered = true;
         continue;
       }
       const k = walk.known[d.id];

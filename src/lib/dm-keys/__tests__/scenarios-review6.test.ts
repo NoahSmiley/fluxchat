@@ -132,6 +132,14 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "sleep", a: 905, b: 870 }, { op: "race", a: 741, b: 948 },
       ],
     ],
+    [
+      // Found at scale (extended seed 307, 30 steps). The Mac removes the laptop; a restore loses
+      // the removal; the person enters an older recovery key on the laptop, which opens the
+      // restored copy: one that seals the laptop's old id again, which it knows was removed. The
+      // laptop rightly refuses (removed it again first), and also said its backup was tampered with.
+      "a restore that lost a removal, then the older recovery key on the removed computer: no tamper alert",
+      [{ op: "snapshot", a: 856, b: 721 }, { op: "remove", a: 742, b: 667 }, { op: "restore", a: 58, b: 128 }, { op: "unlock", a: 756, b: 458 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

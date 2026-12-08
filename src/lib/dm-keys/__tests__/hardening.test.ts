@@ -873,13 +873,14 @@ describe("DM keys, hardened", () => {
     expect({ alert: mac.account.alert, lost: mac.account.lostRemoval?.id, offer: await mac.account.restoreChange() }).toEqual({ alert: "removal-lost", lost: laptopId, offer: null });
     await expect(mac.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(RemovalLost);
     expect(await keyId_(alice.current!)).not.toBe(exposed);
-    // Removing the laptop again puts the Mac's version back without it, under new keys. (The alert
-    // left is the one the copy that dropped the laptop's removal raised, until it is dismissed.)
+    // Removing the laptop again puts the Mac's version back without it, under new keys. (No tamper
+    // alert: the copy that dropped the laptop's removal seals the laptop again, which only a version
+    // from before the removal does: a restore, which removal-lost is about.)
     await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
     await server.settle();
     const now = alice.backups[alice.backups.length - 1];
     expect({ current: await keyId_(alice.current!), alert: mac.account.alert, lost: mac.account.lostRemoval, laptopSealed: !!now.deviceKeys[laptopId], removed: alice.removedDevices.has(laptopId) })
-      .toEqual({ current: mac.account.ring!.current, alert: "tampered", lost: null, laptopSealed: false, removed: true });
+      .toEqual({ current: mac.account.ring!.current, alert: null, lost: null, laptopSealed: false, removed: true });
     expect(mac.account.ring!.current).not.toBe(exposed);
     // Bob takes her new key, as the person there does once they compare codes, and reads her.
     await bob.account.theirKeyChanged("alice");
