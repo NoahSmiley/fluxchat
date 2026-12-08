@@ -89,6 +89,15 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "restore", a: 399, b: 216 }, { op: "bobSends", a: 96, b: 226 }, { op: "remove", a: 199, b: 618 }, { op: "aliceSends", a: 14, b: 423 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100012, 60 steps). The Mac is reinstalled (it joins again);
+      // a restore loses that; PC-4 joins on the restored server; the Mac puts its version back,
+      // under the laptop's version number. The laptop walks from the version before (it isn't
+      // its own either), never opening PC-4's: PC-4, sealed but not seen writing itself in, is
+      // taken for planted.
+      "a computer that joined after a restore, then a Put mine back under another's number: no tamper alert",
+      [{ op: "snapshot", a: 885, b: 114 }, { op: "reinstall", a: 246, b: 285 }, { op: "restore", a: 740, b: 974 }, { op: "addByKey", a: 840, b: 603 }],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

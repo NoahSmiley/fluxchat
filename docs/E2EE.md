@@ -519,7 +519,9 @@ whatever a later version says: so a computer still in the account (a stolen one,
 removed) can't swap another's keys, or its own, so that versions it signs pass as another's or a
 removal seals the new backup key to it. Each version's writer is judged by those keys. A computer it
 hasn't taken in comes in only from a version that computer wrote and signed itself, its entry signed
-by itself: a computer joins by writing itself in, and no computer can add another (though a stolen
+by itself (on a walk, the version that seals it, or one the server keeps: a walk that starts past the
+version it wrote in, as after a restore, doesn't open that one): a computer joins by writing itself
+in, and no computer can add another (though a stolen
 one can link a computer of the thief's, which then writes itself in: "Computers"). On a computer's
 first look at the account (a computer that has taken in no computer but itself, unlocking or
 linking), it takes the computers the version it opened seals the backup key for. A computer already

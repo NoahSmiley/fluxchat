@@ -996,6 +996,9 @@ export class DMKeyAccount {
       trusted = { ...from, ring: first.ring };
       unverified = first.unverified;
     }
+    // A computer a version seals that wrote itself in in one the walk doesn't open (one before the
+    // walk's start: another's under this computer's number, after a restore), the server keeping it.
+    const wroteItselfIn = this.ownVersionFinder();
     let gap = false;
     let replacedAt: string | undefined;
     for (let v = from.version + 1; v <= latest.version; v++) {
@@ -1009,7 +1012,7 @@ export class DMKeyAccount {
       if (verdict.kind === "open") {
         if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
         const before = trusted;
-        const screened = await this.screen(verdict.ring, backup, walk, false, undefined, trusted.ring, () => sealsOf(before));
+        const screened = await this.screen(verdict.ring, backup, walk, false, wroteItselfIn, trusted.ring, () => sealsOf(before));
         trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v, data: backup.data };
         seals = backup.deviceKeys;
         unverified = screened.unverified;
