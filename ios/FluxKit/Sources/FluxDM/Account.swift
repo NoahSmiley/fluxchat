@@ -481,7 +481,7 @@ public actor DMKeyAccount {
             }
             return .untrusted(leftOut: false)
         }
-        let newKey = Keys.wireKeyId(backup.publicKey) != trusted.ring.current
+        let newKey = !same(Keys.wireKeyId(backup.publicKey), trusted.ring.current)
         let newRecoveryKey = !member && backup.sealedKey != trusted.sealedKey
         return newKey || newRecoveryKey ? .excluded : .untrusted(leftOut: member)
     }

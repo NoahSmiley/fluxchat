@@ -161,6 +161,41 @@ extension DMKeyAccount {
         #expect(await a.mac.account.alert == .tampered)
     }
 
+    @Test("a version's writer is a computer of the ring only by the very same id, not one Swift calls equal")
+    func theWriterByCodeUnit() async throws {
+        let a = try await alice()
+        let local = try #require(await a.mac.account.local)
+        var ring = try #require(await a.mac.account.ring)
+        // The Mac's entry in the trusted ring under an id with a K; a version whose writer names it
+        // with U+212A KELVIN SIGN in its place, signed by the Mac's key.
+        let listed = "K" + local.deviceId, claimed = "\u{212A}" + local.deviceId
+        #expect(listed == claimed && !same(listed, claimed))
+        ring.devices = ring.devices.map { d in
+            var d = d
+            if same(d.id, local.deviceId) { d.id = listed }
+            return d
+        }
+        let trusted = Trusted(ring: ring, backupKey: try #require(Base64.decode(try #require(local.backupKey))),
+                              sealedKey: try #require(local.sealedKey), version: local.version)
+        let otherKey = Keys.toWire(Keys.newPair().publicKey)
+        func version(by writer: String) throws -> KeyBackup {
+            let content = VersionContent(userId: "alice", version: local.version + 1, writer: writer, publicKey: otherKey,
+                                         sealedKey: "sealed", deviceKeys: [:], data: "not the trusted key's")
+            return KeyBackup(version: local.version + 1, publicKey: otherKey, sealedKey: "sealed", deviceKeys: [:], data: "not the trusted key's",
+                             createdAt: Rings.nowIso(), writer: writer, signature: try Versions.sign(content, try local.signingKey.signing))
+        }
+        // By the very id, the writer is found and its signature holds: a new account key, excluded.
+        guard case .excluded = await a.mac.account.judge(try version(by: listed), trusted, member: true) else {
+            Issue.record("a version by the listed id gets past its writer")
+            return
+        }
+        // By an id Swift calls equal, no computer of the ring wrote it.
+        guard case .untrusted(leftOut: false) = await a.mac.account.judge(try version(by: claimed), trusted, member: true) else {
+            Issue.record("a writer named with KELVIN SIGN was taken for the computer listed with K")
+            return
+        }
+    }
+
     @Test("points and ids are compared by code unit: strings Swift calls equal aren't the same key")
     func codeUnits() {
         // U+212A KELVIN SIGN is canonically "K": equal as Swift strings, not as JavaScript's.
