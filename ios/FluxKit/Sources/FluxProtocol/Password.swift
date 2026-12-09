@@ -3,8 +3,9 @@ import Foundation
 
 /// The Athion password's keys and the DM vault, as the Flux app and athion.me make them
 /// (docs/E2EE.md, "The password"): Argon2id over the password and the account's salt gives a
-/// 32-byte master; HKDF-SHA-256 with an empty salt turns it into the authKey (the only thing sent
-/// to sign in) and the unlockKey, which opens the vault Athion keeps. CryptoKit has no Argon2id:
+/// 32-byte master; HKDF-SHA-256 with an empty salt turns it into Flux's authKey (what Flux's server
+/// passes on to Athion), athion.me's own key (of which only its SHA-256 goes to Flux, when a password
+/// is set there) and the unlockKey, which opens the vault Athion keeps. CryptoKit has no Argon2id:
 /// the iPhone app still needs one (see docs/E2EE.md) before it can take a password; everything
 /// after the master is here, checked against the shared fixtures.
 public enum Password {
@@ -25,19 +26,25 @@ public enum Password {
     }
 
     public struct Keys: Sendable {
-        /// base64url, no padding: what Athion checks.
+        /// Flux's key, base64url, no padding: what Athion checks for Flux. It signs in to nothing on athion.me.
         public let authKey: String
+        /// SHA-256 of athion.me's key, base64url: sent only when a password is set, never the key.
+        public let webKeyHash: String
         public let unlockKey: SymmetricKey
     }
 
-    /// The two keys from Argon2id's 32-byte output.
+    /// The keys from Argon2id's 32-byte output.
     public static func keys(master: Data) -> Keys {
         let ikm = SymmetricKey(data: master)
-        func derive(_ info: String) -> SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: Data(), info: Data(info.utf8), outputByteCount: 32)
+        func derive(_ info: String) -> Data {
+            HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: Data(), info: Data(info.utf8), outputByteCount: 32).withUnsafeBytes { Data($0) }
         }
-        let auth = derive("athion-auth-v1").withUnsafeBytes { Data($0) }
-        return Keys(authKey: base64URL(auth), unlockKey: derive("athion-dm-unlock-v1"))
+        let webKeyHash = Data(SHA256.hash(data: derive("athion-auth-web-v1")))
+        return Keys(
+            authKey: base64URL(derive("athion-auth-flux-v1")),
+            webKeyHash: base64URL(webKeyHash),
+            unlockKey: SymmetricKey(data: derive("athion-dm-unlock-v1"))
+        )
     }
 
     public enum VaultError: Error { case mismatch }

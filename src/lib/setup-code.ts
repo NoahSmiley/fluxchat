@@ -1,9 +1,10 @@
 // Joining with a setup code (docs/ARCHITECTURE.md, "Authentication"). The owner adds a member on
 // Athion and hands them 12 digits; typed on the sign-in page, they sign in with no browser and no
-// password. The app makes a password token and sends the server only its SHA-256: with it, the
-// member chooses their Athion password in Flux (src/stores/crypto.ts, choosePassword) before
-// anything about their DM keys. The token stays on this computer, beside the session token, until
-// Athion no longer takes it (the member has chosen a password).
+// password. The app makes a password token T, which stays on this computer beside the session
+// token. What chooses the member's first password (src/stores/crypto.ts, choosePassword) is the
+// credential SHA-256(T), sent once, then; at the code's redemption and on every start until then
+// the server only ever sees the commitment SHA-256(credential), which Athion keeps and checks the
+// credential against. So Flux's server, which sees the commitment, can't choose the password.
 
 import * as api from "@/lib/api/index.js";
 
@@ -53,17 +54,23 @@ export async function sha256Hex(value: string): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 }
 
+/** The commitment the server sees for a token: SHA-256 of its credential. */
+const commitment = async (token: string) => sha256Hex(await sha256Hex(token));
+
 /** Signs in with a code and keeps its password token for the account it signs in, if Athion took it. */
 export async function signInWithCode(code: string): Promise<void> {
   const passwordToken = newSecret();
-  const result = await api.redeemSetupCode({ code, passwordToken: await sha256Hex(passwordToken) });
+  const result = await api.redeemSetupCode({ code, passwordToken: await commitment(passwordToken) });
   write(result.passwordToken ? { userId: result.user.id, passwordToken } : null);
 }
 
 /** Whether `userId` joined here with a code and may not have chosen a password yet. */
 export const holdsPasswordToken = (userId: string | undefined) => !!keptFor(userId)?.passwordToken;
 
-/** The SHA-256 of this computer's password token for `userId`: what Athion checks. Null without one. */
+/**
+ * The credential that chooses `userId`'s first password: the SHA-256 of this computer's token,
+ * sent only then (Athion checks its SHA-256 against the commitment). Null without a token.
+ */
 export async function passwordTokenHash(userId: string | undefined): Promise<string | null> {
   const token = keptFor(userId)?.passwordToken;
   return token ? sha256Hex(token) : null;
@@ -75,14 +82,14 @@ export function forgetPasswordToken(userId: string | undefined) {
 }
 
 /**
- * Whether Athion still takes this computer's password token for `userId` (only the token's hash
- * is sent), forgetting one it doesn't: the member has chosen a password. False when unknown.
+ * Whether Athion still takes this computer's password token for `userId` (only the commitment is
+ * sent), forgetting one it doesn't: the member has chosen a password. False when unknown.
  */
 export async function passwordTokenUsable(userId: string | undefined): Promise<boolean> {
-  const hash = await passwordTokenHash(userId);
-  if (!hash) return false;
+  const token = keptFor(userId)?.passwordToken;
+  if (!token) return false;
   try {
-    const { usable } = await api.setupCodePasswordUsable(hash);
+    const { usable } = await api.setupCodePasswordUsable(await commitment(token));
     if (!usable) forgetPasswordToken(userId);
     return usable;
   } catch {

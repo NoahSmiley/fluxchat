@@ -1,9 +1,12 @@
-// The Athion password, made into the two keys the app uses (docs/E2EE.md, "The password"):
-// Argon2id over the password and the account's salt, then HKDF into an authKey (the only thing
-// that leaves this computer: Athion keeps a slow hash of it) and an unlockKey (which opens the
-// account's DM vault, and never leaves it). The server serves the salt and the Argon2 cost; this
-// computer refuses a cost below the floor, which would make the authKey it sends cheap to guess
-// the password from. Every label here is part of the format Athion's pages and iOS share.
+// The Athion password, made into the keys the app uses (docs/E2EE.md, "The password"): Argon2id
+// over the password and the account's salt, then HKDF into Flux's authKey (what Flux's server
+// passes on to Athion, which keeps a slow hash of it), athion.me's own key (which never leaves
+// for Flux: only its SHA-256 goes, when a password is set here, so Athion can check athion.me's
+// sign-ins with the new password), and an unlockKey (which opens the account's DM vault, and never
+// leaves this computer). Flux's key signs in to nothing on athion.me. The server serves the salt
+// and the Argon2 cost; this computer refuses a cost below the floor, which would make the authKey
+// it sends cheap to guess the password from. Every label here is part of the format Athion's pages
+// and iOS share.
 import { argon2id } from "hash-wasm";
 import { fromBase64Url, randomBytes, toBase64Url, utf8 } from "@/lib/dm-keys/primitives.js";
 
@@ -24,7 +27,8 @@ const KDF_FLOOR = { m: 65536, t: 3, p: 1 } as const;
 const KDF_CEILING = { m: 1048576, t: 10, p: 4 } as const;
 const SALT_BYTES = 16;
 
-const AUTH_INFO = "athion-auth-v1";
+const FLUX_INFO = "athion-auth-flux-v1";
+const WEB_INFO = "athion-auth-web-v1";
 const UNLOCK_INFO = "athion-dm-unlock-v1";
 
 /** The cost a server served isn't one this computer derives with. */
@@ -35,8 +39,10 @@ export class WeakKdf extends Error {
 }
 
 export interface PasswordKeys {
-  /** base64url, 43 characters: what Athion checks. */
+  /** Flux's key, base64url, 43 characters: what Athion checks for Flux. */
   authKey: string;
+  /** SHA-256 of athion.me's key, base64url: sent only when a password is set, never the key. */
+  webKeyHash: string;
   /** Opens the DM vault. Kept in memory only while it is used. */
   unlockKey: Bytes;
 }
@@ -71,7 +77,9 @@ export async function argon2Master(password: string, salt: Bytes, kdf: Kdf): Pro
 }
 
 export async function keysFromMaster(master: Bytes): Promise<PasswordKeys> {
-  return { authKey: toBase64Url(await hkdf(master, AUTH_INFO)), unlockKey: await hkdf(master, UNLOCK_INFO) };
+  const webKey = await hkdf(master, WEB_INFO);
+  const webKeyHash = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", webKey)));
+  return { authKey: toBase64Url(await hkdf(master, FLUX_INFO)), webKeyHash, unlockKey: await hkdf(master, UNLOCK_INFO) };
 }
 
 /** The password's keys, with the salt and cost Athion keeps for the account; a weak cost is refused. */

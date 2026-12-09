@@ -330,7 +330,8 @@ describe("a first password, for someone who joined with a code", () => {
   it("is asked for as soon as the DM keys start, while Athion still takes the token", async () => {
     await useCryptoStore.getState().initialize();
     expect(useCryptoStore.getState()).toMatchObject({ needsPassword: true, choosing: true });
-    expect(api.setupCodePasswordUsable).toHaveBeenCalledWith(await sha256Hex(TOKEN));
+    // Only the commitment: the credential that chooses the password isn't sent before.
+    expect(api.setupCodePasswordUsable).toHaveBeenCalledWith(await sha256Hex(await sha256Hex(TOKEN)));
   });
 
   it("refuses a password the rules turn down, sending nothing", async () => {

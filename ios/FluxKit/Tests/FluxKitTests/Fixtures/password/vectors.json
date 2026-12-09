@@ -9,7 +9,10 @@
       "p": 1
     },
     "master": "DRo8ZSPI8G5OCvnFFapbVEjP69aDjy1Sw9i2743cPC4",
-    "authKey": "nEBJVnzVZxAbTz1lwJ9YzD1bZt3-CsWLpz_MYKoTyrI",
+    "fluxKey": "p3olR5m3MJsBx2P3AMW8sdci87S6DjnNO5UX4vJduGQ",
+    "fluxKeyHash": "WLnKXJp-I3gZ_nGsCWI7HKWteL8n7Bkfg2hPJ2lRbHo",
+    "webKey": "IwZrO0V4rv8UGrZrvajctsowZIA6lpYYL1MEze1NW_E",
+    "webKeyHash": "SBD-_AUWgarGyGM1zAPCewauN4X3CBx1kTl4bKNuMuU",
     "unlockKey": "nu9iTIznpDPUtPb4Ic_m4jE14FRxuvY8ltrQfIek_2o"
   },
   {
@@ -22,7 +25,10 @@
       "p": 1
     },
     "master": "-7wLZQIC4HOqiH4JSiLH7s2CspNV9KGrT_QH1WmV9iM",
-    "authKey": "XOeFdJZH-aAgwAnTOrLGgUQ7VWqyJ59kGPYmxmOeQuw",
+    "fluxKey": "IC7q6NR8N2bSdm6013ShkoKJnQBrKInN7L5PvDc_KEw",
+    "fluxKeyHash": "Ikk94_r7zpBG_4nv6BnJImydyRHNjc6dMOOnXtC9r0k",
+    "webKey": "cmNIFLVEv38HURxbWeT_wgsQi6X17MFdZdPRySHSRwE",
+    "webKeyHash": "UiPLccfvjHbB677a6DkfmEjS539Uyt7n1ikeU3bS0-c",
     "unlockKey": "EiDjKMHdK47qroxYUNm98W7FWwuVSLheMlhCpZ437Wc"
   },
   {
@@ -35,7 +41,10 @@
       "p": 1
     },
     "master": "BLzaEpId6es1ZxHcLEUSncX1azMPIyy7toP13YOgc2w",
-    "authKey": "fU7Xq0znVtP2YYxq4M3L7Wr9BUd5RwddFpxA7nLYbTI",
+    "fluxKey": "hyWhlv12eP66abGfOTHABbDZAumE6pJl4qH6C68spRc",
+    "fluxKeyHash": "KXK6vZKllu5xwcjjqOOqSviGbfk_N7B_Ix5eEvDvH5U",
+    "webKey": "WEfgeuV9OnExZVSUlJHl0-VQGlClKZ0cVU1zySiucgQ",
+    "webKeyHash": "pUwdxBlSARyNYVpBxkSkaxArwpIUYEXSL4kq0eu-ChA",
     "unlockKey": "7xPopZ_YVpZYaIeVSPn7bDchGKLjfz4AxWV9R05psoE"
   },
   {
@@ -48,7 +57,10 @@
       "p": 1
     },
     "master": "mu73UxPlhfSSwzxeEtgumtJTt914Yy1Tfomc1O3deJw",
-    "authKey": "cJwFrSwsV8lW2gch0z4phwCTlZN23T_8YIFJcgpnlmI",
+    "fluxKey": "FQSs9joaQhmCp7CNp_0MhLsG99UxdLzWFPlXlJ0LR-Q",
+    "fluxKeyHash": "Bseh4a8SgVmyNnHeo_aA8VL6GdfnV2-A5qqmNBK7Pc4",
+    "webKey": "4aw3vh9z7NRn6PlLcKLbd2xkXTRg-gSDA8mQI9JrdBo",
+    "webKeyHash": "Qp63bGeTHFeTwQT_cTTk8FsJGhBLcXFAvTZuPOhoje0",
     "unlockKey": "hk8JvtunPo4RrwNffAY--8jIWW2gK3v_2wK1gtRXQLs"
   }
 ]
