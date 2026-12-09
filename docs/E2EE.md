@@ -240,7 +240,8 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   in them.
 - The password is the way in: whoever has it, or guesses it from a stolen copy of Athion's database
   (each guess an Argon2id run at 128 MiB), reads the account's messages. A reset by email loses what no
-  computer of the account still has. A hacked athion.me could serve a sign-in page that copies the
+  computer of the account still has (each one that has the keys asks for the new password when it
+  next runs, and keeps them). A hacked athion.me could serve a sign-in page that copies the
   password. These are accepted ("The password").
 - The server can't read messages or add a reader to existing keys. It could hand out a key of its own
   as someone's new key: a person is warned when a set-up contact's key changes, nothing is sent to that
@@ -716,12 +717,44 @@ local part. No outside service is asked.
 **Accepted risks**, said where a password is chosen and here:
 - A weak or reused password can be guessed offline from a stolen copy of Athion's database (each
   guess costs an Argon2id run), or used by anyone who has it: they read the account's messages.
-- A password reset by email can't open the vault, which Athion then drops: on a computer that still
-  has the account's keys, entering the new password moves them to a new vault and nothing is lost;
-  with none, a new computer can only start over, and earlier messages are lost there.
+- A password reset by email can't open the vault, which Athion then drops: every computer that still
+  has the account's keys learns of it and asks for the new password, which moves them to a new vault,
+  and nothing is lost ("A reset by email"); with none, a new computer can only start over, and
+  earlier messages are lost there.
 - A hacked athion.me could serve a sign-in page that copies the password. (The Flux app's own
   sign-in sends only the authKey; Flux's server, hacked, could not read the password from it, but
   could from a sign-in page it served, as any page can.)
+
+## A reset by email
+
+A reset by email sets a new password without the old one, so it can't open the vault: Athion drops
+it and adds 1 to the account's vault epoch (`dm_vault_epoch`; a setup code claimed over a password
+does the same). The keys are still on the computers that had them, sealed in the backup with the
+old V, which no new computer can now get. So every computer that holds them learns of the reset and
+asks for the new password before anything can be lost:
+- Each computer keeps, with its other data, the epoch at which the password was last entered there
+  (signing in, entering it, a removal or start over confirmed with it, at the epoch the vault had
+  then, never a later one).
+- On every start, every reconnect and every ten minutes, a computer that holds the keys asks Flux's
+  server for the vault's status (`GET /api/auth/password/vault-status`, which asks Athion's
+  `vault-status` for the session's own account and keeps the answer 30 seconds).
+- An epoch past its own means a reset: the computer asks for the new password at once (a dialog,
+  once per reset; then a notice in conversations and in Settings, Privacy, until it is entered),
+  and says not to reinstall Flux or clear its data there until then. Entering it makes the new V
+  (or opens the one another computer already put in the vault) and seals the backup with it under a
+  new backup key, as moving from a recovery key does; the computer then keeps the new epoch.
+- A computer asleep through the reset asks as soon as it wakes and the app runs, so the question
+  comes before a reinstall there could lose anything. What remains lost is what was only on
+  computers that didn't run the app again after the reset (a disk that died, a computer wiped
+  without opening Flux), or whose person never entered the new password, as the accepted risk says.
+
+A reset doesn't end the account's other Flux sessions: each computer marks itself as needing the
+new password instead. Ending them wouldn't ask for the password any sooner (a signed-out computer
+asks at sign-in, which comes no earlier than its next start), a computer whose move failed would
+still need the epoch check, and it would need Flux's server to track each account's epoch and
+refresh it before every sign-in that doesn't use the password. It also wouldn't take the messages
+from a computer that has the keys: removing that computer does (and signs it out). Sign-out keeps
+the keys on the computer ("Keys"), so it loses nothing either way.
 
 ## Setting up
 
@@ -949,6 +982,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/password/login {login, authKey}` | Signs in: `{user, token, vault: {dmVault, epoch}}`; 401 `invalid`, 409 `upgrade` (sign in once on athion.me). |
 | `POST /api/auth/password/confirm {authKey, binding?}` | `{vault, grant?}`: with `binding` (`setup`, `start-over`, or `remove` naming the computer, and the new key's id), a grant for exactly that change by this session, within the approval budgets; 401 `invalid`. |
 | `POST /api/auth/password/vault {authKey, dmVault, epoch}` | Keeps the account's first vault at Athion; 409 `exists` (another computer kept one) or `epoch` (a reset by email since). |
+| `GET /api/auth/password/vault-status` | `{epoch, vault}` for the session's own account, from Athion, kept 30 seconds (dropped when the vault is kept or changed through this server); 30 a minute per session, then 429 `busy`; 404 `unknown` for an account Athion doesn't know; not a password check, so the approval budgets don't count it ("A reset by email"). |
 | `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, dmVault}` | Changes the password; the vault sealed anew with the new unlockKey. |
 | `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` | A setup-code member's first password, for the session's own account; 410 `invalid`, 409 `has_password`. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without the password; test deployments only (404 otherwise). |

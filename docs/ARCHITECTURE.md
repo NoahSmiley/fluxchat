@@ -116,6 +116,12 @@ acts on (`invalid`, `upgrade`, `busy`, `epoch`, `exists`, `has_password`).
   `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, dmVault}` changes the password,
   with the vault sealed anew; `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` is a
   setup code member's first password.
+- `GET /api/auth/password/vault-status`: `{epoch, vault}` for the session's own account, Athion's
+  answer kept 30 seconds per user in memory (dropped when the vault is kept or changed here); 30 a
+  minute per session, outside the confirmation budgets. The app asks on every start, reconnect and
+  every ten minutes: an epoch past the one its computer last had the password at means a reset by
+  email, and a computer that holds the DM keys asks for the new password (docs/E2EE.md, "A reset by
+  email").
 
 Changing an account's DM key (setting up, starting over, removing a computer) needs a grant from a
 fresh confirmation with the password: the app names the change (the action, the computer it removes,
