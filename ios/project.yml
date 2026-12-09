@@ -44,6 +44,9 @@ targets:
         product: FluxChat
       - package: FluxKit
         product: FluxCall
+      # Direct messages, end-to-end encrypted as the desktop does them (docs/E2EE.md).
+      - package: FluxKit
+        product: FluxDM
       - package: LiveKit
         product: LiveKit
       - target: FluxNotifications
@@ -120,6 +123,9 @@ targets:
         product: FluxProtocol
       - package: FluxKit
         product: FluxChat
+      # A DM's notification is opened here, with the keys the app keeps (read only).
+      - package: FluxKit
+        product: FluxDM
     info:
       path: FluxNotifications/Info.plist
       properties:
@@ -158,6 +164,8 @@ targets:
         product: FluxProtocol
       - package: FluxKit
         product: FluxChat
+      - package: FluxKit
+        product: FluxDM
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux.notificationtests

@@ -16,7 +16,7 @@ struct TabBar: View {
             item(.channels, "Channels") {
                 IconView(icon: .hash, size: 20)
             }
-            item(.messages, "Messages") {
+            item(.messages, "Messages", count: session.dms.unread.values.reduce(0, +)) {
                 IconView(icon: .directMessages, size: 20)
             }
             item(.you, "You") {
@@ -92,31 +92,6 @@ struct BackButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Back")
         .accessibilityIdentifier("back")
-    }
-}
-
-// MARK: - Messages
-
-/// Direct messages are end-to-end encrypted, and their keys aren't on the phone yet: the place is
-/// here, said plainly, until they are.
-struct MessagesScreen: View {
-    var body: some View {
-        VStack(spacing: 0) {
-            PageHeader(title: "Messages")
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Direct messages are on the desktop for now.")
-                    .type(.md, .medium)
-                    .foregroundStyle(Theme.textPrimary)
-                Text("They're end-to-end encrypted, and the phone doesn't have your keys yet. Your conversations stay on the computers you use Flux on.")
-                    .type(.sm)
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Spacer()
-        }
-        .background(Theme.bgPrimary)
     }
 }
 

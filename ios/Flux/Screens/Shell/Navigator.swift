@@ -16,12 +16,15 @@ final class Navigator {
         case newThread(Message)
         /// The messages that mention you.
         case mentions
+        /// A direct conversation, by id (notes to yourself among them).
+        case dm(String)
 
         static func == (a: Route, b: Route) -> Bool {
             switch (a, b) {
             case let (.channel(x), .channel(y)): x == y
             case let (.newThread(x), .newThread(y)): x.id == y.id
             case (.mentions, .mentions): true
+            case let (.dm(x), .dm(y)): x == y
             default: false
             }
         }
@@ -36,6 +39,9 @@ final class Navigator {
                 hasher.combine(message.id)
             case .mentions:
                 hasher.combine(2)
+            case .dm(let id):
+                hasher.combine(3)
+                hasher.combine(id)
             }
         }
     }
@@ -112,6 +118,19 @@ final class Navigator {
 
     func showMentions() {
         path.append(.mentions)
+    }
+
+    /// A direct conversation over what is in front (the Messages tab, a person's card).
+    func openDM(_ dmChannelId: String) {
+        searching = false
+        path.append(.dm(dmChannelId))
+    }
+
+    /// A direct conversation from a notification: it alone over the Messages tab.
+    func showDM(_ dmChannelId: String) {
+        searching = false
+        tab = .messages
+        path = [.dm(dmChannelId)]
     }
 
     /// A screen's slide over another (search): quick, settling without a bounce, as a push moves.

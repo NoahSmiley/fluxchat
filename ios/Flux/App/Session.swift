@@ -1,4 +1,6 @@
+import FluxCall
 import FluxChat
+import FluxDM
 import FluxProtocol
 import Foundation
 import Network
@@ -13,6 +15,9 @@ final class Session {
     let me: User
     let api: APIClient
     let chat: ChatStore
+    /// Direct messages and the account's DM keys (FluxDM): end-to-end encrypted, as on the desktop.
+    let dms: DMStore
+    var keys: DMKeysModel { dms.keys }
     /// Embeds asked for links the server hasn't unfurled.
     let previews: LinkPreviews
     /// The call this phone is in, if any (Call/CallController.swift).
@@ -42,18 +47,33 @@ final class Session {
         let chat = ChatStore(me: signedIn.user, service: api, gateway: gateway)
         let call = CallController(me: signedIn.user, api: api, chat: chat, gateway: gateway,
                                   knownKeysFile: Self.knownKeysFile)
+        let user = signedIn.user
+        let client = api
+        let keys = DMKeysModel(user: user, api: client, memory: PhonePasswordMemory()) { changed in
+            DMKeyAccount(userId: user.id, api: client, store: KeychainDMKeyStore(), device: { Session.deviceInfo(user.id) }, changed: changed)
+        }
+        let dms = DMStore(me: user, service: client, gateway: gateway, keys: keys)
         self.gateway = gateway
         self.chat = chat
+        self.dms = dms
         self.call = call
         self.onExpired = onExpired
-        gateway.onEvent = { [weak chat, weak call] event in
+        gateway.onEvent = { [weak chat, weak call, weak dms] event in
             chat?.handle(event)
             call?.handle(event)
+            dms?.handle(event)
         }
-        gateway.onConnected = { [weak chat, weak call] in
+        gateway.onConnected = { [weak chat, weak call, weak dms] in
             chat?.gatewayConnected()
             call?.gatewayConnected()
+            // On every connection, as the desktop: the keys start again from the server.
+            dms?.gatewayConnected()
         }
+        // The server refused a DM sent from here (an error naming its id).
+        gateway.onError = { [weak dms] message, nonce in dms?.refused(message, nonce: nonce) }
+        // The vault's status answered 401: the session ended (the password changed elsewhere).
+        // The phone keeps its DM keys, as the desktop does, and asks to sign in again.
+        keys.onSessionEnded = onExpired
         gateway.onStateChange = { [weak chat] state in
             if state != .connected { chat?.gatewayDisconnected() }
         }
@@ -75,6 +95,13 @@ final class Session {
     /// The device keys seen in calls: the device's record, as the desktop's, kept across
     /// sign-outs so a server that ends a session can't wipe it (docs/E2EE.md, "Identity").
     private static let knownKeysFile = URL.applicationSupportDirectory.appending(path: "call-known-keys.json")
+
+    /// How this phone appears in the account's list of computers: "iPhone", iOS, and its call
+    /// identity's fingerprint, which people also see in a call's "Who can hear this call".
+    nonisolated static func deviceInfo(_ userId: String) -> DeviceInfo {
+        let fingerprint = try? CallIdentity.withSeed(for: userId) { try DeviceKey.fingerprint(of: $0) }
+        return DeviceInfo(name: "iPhone", platform: "iOS", fingerprint: fingerprint)
+    }
 
     func start() {
         // What was there last time shows at once, even offline; the server's answers replace it.
@@ -105,8 +132,13 @@ final class Session {
                         members: snapshot.members.count).save()
     }
 
-    /// Signing out leaves nothing of the account on the phone.
-    func forget() {
+    /// Signing out leaves nothing of the account on the phone, its DM keys included. A session the
+    /// server ended (the password changed elsewhere, the phone removed) keeps the DM keys, as the
+    /// desktop keeps them: signed in again, the phone still has its messages, and is the computer
+    /// that moves them to a new password if no other has them.
+    func forget(keepDMKeys: Bool = false) {
+        keys.end()
+        if !keepDMKeys { KeychainDMKeyStore.wipe() }
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
         SharedDirectory.clear()
@@ -115,6 +147,7 @@ final class Session {
     }
 
     func end() {
+        keys.end()
         call.shutDown()
         gateway.stop()
         network?.cancel()

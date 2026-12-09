@@ -39,6 +39,8 @@ struct HomeShell: View {
         .youActions()
         // The call's streams, music and sounds (Screens/Room).
         .roomOverlays(session.call.media)
+        // The DM keys' dialogs: a changed password, a key change, putting the keys back.
+        .modifier(DMKeyDialogs())
         // Outside the sheets, so what they hold has it too.
         .environment(nav)
         // Join, from Home, a room's sheet or the people: into the call, the sheet closing for it.
@@ -55,7 +57,12 @@ struct HomeShell: View {
             PushCenter.shared.requested = nil
             nav.person = nil
             nav.room = nil
-            nav.open(requested)
+            // A DM's notification opens its conversation.
+            if session.dms.conversation(requested) != nil || PushCenter.shared.dmIds.contains(requested) {
+                nav.showDM(requested)
+            } else {
+                nav.open(requested)
+            }
         }
     }
 
@@ -88,6 +95,8 @@ struct HomeShell: View {
             NewThreadScreen(starter: message).id("new-\(message.id)")
         case .mentions:
             MentionsScreen()
+        case .dm(let id):
+            DMChatScreen(dmChannelId: id).id("dm-\(id)")
         }
     }
 

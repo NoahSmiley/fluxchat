@@ -13,6 +13,8 @@ struct ChatRow: Identifiable, Equatable {
         case message(MessageRowModel)
         /// A thread's top: the message it started from, as it reads in the channel (nil once deleted).
         case starter(MessageRowModel?)
+        /// A direct conversation's beginning (Screens/DMs).
+        case conversationStart(ConversationStartModel)
     }
 
     let id: String
@@ -286,6 +288,8 @@ struct ChatRowView: View {
         case .starter(let model?):
             MessageRowView(model: model, actions: MessageListActions(view: actions.view, openFile: actions.openFile))
                 .padding(.bottom, 8)
+        case .conversationStart(let model):
+            ConversationStart(model: model)
         case .starter(nil):
             Text("The message this thread started from was deleted.")
                 .type(.sm)

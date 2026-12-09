@@ -20,6 +20,8 @@ struct Composer: View {
     let send: () -> Bool
     /// Takes the keyboard once it shows (Reply in thread opens a thread with its composer ready).
     var focusOnAppear = false
+    /// False where messages carry no files (a DM: the server couldn't read them, so it can't keep them).
+    var allowsFiles = true
 
     @State private var photos: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
@@ -47,7 +49,7 @@ struct Composer: View {
                     UploadTray(queue: uploads)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
-                    if !mode.isEditing { attach }
+                    if !mode.isEditing, allowsFiles { attach }
                     TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.textMuted), axis: .vertical)
                         .lineLimit(1...6)
                         .type(.lg)

@@ -16,6 +16,8 @@ final class PushCenter {
 
     /// The channel a tapped notification opens, until the channel list has opened it.
     var requested: String?
+    /// Conversations tapped notifications were DMs in: `requested` opens them as DMs.
+    @ObservationIgnored private(set) var dmIds: Set<String> = []
     /// Names a notification gave for its place: a thread's, which the channel list doesn't have.
     @ObservationIgnored private(set) var placeNames: [String: String] = [:]
     @ObservationIgnored private weak var session: Session?
@@ -29,8 +31,9 @@ final class PushCenter {
     /// a new simulator, can take several seconds to be given its token.)
     private(set) var isRegistered = false
 
-    /// A channel's notifications offer Reply and Mark as read; a DM's only Mark as read until the
-    /// phone can seal a DM (Phase 5).
+    /// A channel's notifications offer Reply and Mark as read; a DM's only Mark as read: a DM is
+    /// sealed with the phone's DM keys and sent over the gateway (there is no REST route for one),
+    /// which an app woken for a notification's action doesn't open.
     static var categories: Set<UNNotificationCategory> {
         let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [],
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message")
@@ -169,7 +172,7 @@ final class PushCenter {
         case .read, .badge:
             return [.badge]
         case .message, .dm:
-            if push.channelId != nil, push.channelId == session?.chat.openChannel { return [] }
+            if push.channelId != nil, push.channelId == session?.chat.openChannel || push.channelId == session?.dms.openId { return [] }
             return AppConfig.silent ? [.banner, .list, .badge] : [.banner, .list, .sound, .badge]
         }
     }
@@ -181,7 +184,8 @@ final class PushCenter {
         if let place = info.place { placeNames[channelId] = place }
         switch action {
         case UNNotificationDefaultActionIdentifier:
-            if push.kind == .message { requested = channelId }
+            if push.kind == .dm { dmIds.insert(channelId) }
+            requested = channelId
         case "reply":
             let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard push.kind == .message, !text.isEmpty, let api = api(),

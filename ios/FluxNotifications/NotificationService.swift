@@ -1,4 +1,5 @@
 import FluxChat
+import FluxDM
 import FluxProtocol
 import Intents
 import UIKit
@@ -52,21 +53,32 @@ private struct Unchecked<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
-/// Opens a DM for its notification. Phase 5 puts the phone's DM keys behind this (the ring the app
-/// keeps in the App Group, CryptoKit, as `src/lib/dm-keys` opens v1 and v2 messages). Until then
-/// nothing opens, and a DM's notification says who wrote, not what.
+/// Opens a DM for its notification. The push carries ids only: the sealed message is fetched and
+/// opened here, on the phone, with the DM keys the app keeps in the shared Keychain, by the same
+/// rules the app reads with (FluxDM's DMKeyAccount, read only). What doesn't open says who wrote,
+/// not what: the server never has the text to put in a notification.
 protocol DMOpening: Sendable {
-    func text(of message: DirectMessage, in conversation: DirectConversation, for me: User) async -> String?
+    func text(of message: DirectMessage, in conversation: DirectConversation, for me: User, api: APIClient) async -> String?
 }
 
-/// Build 1: the phone has no DM keys.
-struct NoDMKeys: DMOpening {
-    func text(of message: DirectMessage, in conversation: DirectConversation, for me: User) async -> String? { nil }
+/// The keys the app keeps, read only: the extension never writes them, claims the session or
+/// writes the key backup. A message no key here opens, or one shown in place of its text (a copy,
+/// one sealed after its key was replaced), isn't put in the notification.
+struct KeychainDMKeys: DMOpening {
+    func text(of message: DirectMessage, in conversation: DirectConversation, for me: User, api: APIClient) async -> String? {
+        let account = DMKeyAccount(userId: me.id, api: api, store: KeychainDMKeyStore(),
+                                   device: { DeviceInfo(name: "iPhone", platform: "iOS", fingerprint: nil) }, readOnly: true)
+        await account.startOffline()
+        let text = await account.decrypt(conversation.id, conversation.otherUser.id, SealedMessage(message))
+        guard !DMText.unreadable.contains(text) else { return nil }
+        let plain = Message(id: message.id, channelId: conversation.id, senderId: message.senderId, content: text, createdAt: message.createdAt)
+        return NotificationText.body(of: plain)
+    }
 }
 
 enum Fill {
-    /// Where DMs are opened (Phase 5 replaces it).
-    static let dms: any DMOpening = NoDMKeys()
+    /// Where DMs are opened.
+    static let dms: any DMOpening = KeychainDMKeys()
     /// Each request may take this long; the system allows about 30 seconds in all.
     static let timeout: TimeInterval = 10
 
@@ -110,7 +122,7 @@ enum Fill {
             let other = conversation.otherUser
             var text: String?
             if let dm = try? await api.directMessages(in: channelId).items.first(where: { $0.id == messageId }) {
-                text = await dms.text(of: dm, in: conversation, for: stored.user)
+                text = await dms.text(of: dm, in: conversation, for: stored.user, api: api)
                 note(content, sentAt: dm.createdAt, place: nil)
             }
             content.title = other.username

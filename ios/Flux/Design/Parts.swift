@@ -66,6 +66,11 @@ enum Icon: String {
     case pictureInPicture = "picture-in-picture-2"
     case star
     case details = "activity"
+    // Direct messages and their keys.
+    case keyRound = "key-round"
+    case shieldAlert = "shield-alert"
+    case shieldCheck = "shield-check"
+    case newMessage = "square-pen"
 }
 
 struct IconView: View {

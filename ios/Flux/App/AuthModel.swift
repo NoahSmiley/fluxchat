@@ -39,6 +39,7 @@ final class AuthModel {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FluxSignedOut") {
             Keychain.clear()
+            KeychainDMKeyStore.wipe()
             // A fresh start, for tests and screenshots: nothing left on the lock screen or the icon.
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             try? await UNUserNotificationCenter.current().setBadgeCount(0)
@@ -146,7 +147,7 @@ final class AuthModel {
             guard let self, let session = self.session else { return }
             session.end()
             Task { await PushCenter.shared.signedOut(session) }
-            session.forget()
+            session.forget(keepDMKeys: true)
             Keychain.clear()
             self.phase = .signedOut
         }
