@@ -31,7 +31,7 @@ describe("typing a code", () => {
 });
 
 describe("signing in with a code", () => {
-  it("sends the server only the password token's hash, and keeps the token for the account it signs in", async () => {
+  it("sends the server only the commitment (the hash of the token's hash), and keeps the token for the account it signs in", async () => {
     vi.mocked(api.redeemSetupCode).mockResolvedValue({ user: { id: "u1", email: "r@x", username: "r" }, token: "t", passwordToken: true });
     await signInWithCode("482913057612");
     const sent = vi.mocked(api.redeemSetupCode).mock.calls[0][0];
@@ -39,7 +39,8 @@ describe("signing in with a code", () => {
     expect(userId).toBe("u1");
     expect(passwordToken).toMatch(/^[0-9a-f]{64}$/);
     // No setup pass any more: setting up is confirmed with the password the member chooses.
-    expect(sent).toEqual({ code: "482913057612", passwordToken: await sha256Hex(passwordToken) });
+    // The commitment: the credential that chooses the password (the token's hash) isn't sent here.
+    expect(sent).toEqual({ code: "482913057612", passwordToken: await sha256Hex(await sha256Hex(passwordToken)) });
     expect(holdsPasswordToken("u1")).toBe(true);
     expect(await passwordTokenHash("u1")).toBe(await sha256Hex(passwordToken));
   });
@@ -71,11 +72,11 @@ describe("the password token", () => {
     expect(kept()).toBeNull();
   });
 
-  it("asks Athion with the token's hash, and forgets a token it no longer takes", async () => {
+  it("asks Athion with the commitment, and forgets a token it no longer takes", async () => {
     keep({ userId: "u1", passwordToken: TOKEN });
     vi.mocked(api.setupCodePasswordUsable).mockResolvedValueOnce({ usable: true }).mockResolvedValueOnce({ usable: false });
     expect(await passwordTokenUsable("u1")).toBe(true);
-    expect(api.setupCodePasswordUsable).toHaveBeenCalledWith(await sha256Hex(TOKEN));
+    expect(api.setupCodePasswordUsable).toHaveBeenCalledWith(await sha256Hex(await sha256Hex(TOKEN)));
     expect(await passwordTokenUsable("u1")).toBe(false);
     expect(holdsPasswordToken("u1")).toBe(false);
     expect(await passwordTokenUsable("u1")).toBe(false);
