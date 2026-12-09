@@ -6,6 +6,8 @@ import SwiftUI
 /// desktop places it. The sidebar has the community's channels under their categories, each
 /// channel's active threads under it, and the rooms with who is in them; the rail the community
 /// (the Flux mark), direct messages, and everyone in it, online first, a tap opening their card.
+/// The sidebar is the desktop's mirrored, so it hugs the rail: names end against it, threads step
+/// in from it, and the marks of the open and unread rows sit on its edge.
 struct ChannelsScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
@@ -18,6 +20,9 @@ struct ChannelsScreen: View {
                 case .directMessages: DirectMessagesColumn()
                 }
             }
+            // Laid out from the right, against the rail. The words still read left to right: each
+            // name takes its direction from its own letters, so its punctuation stays at its end.
+            .environment(\.layoutDirection, .rightToLeft)
             .frame(maxWidth: .infinity)
             Rail()
                 .frame(width: Metrics.railWidth)
@@ -189,7 +194,7 @@ private struct ChannelColumn: View {
                             unread: state.unread && !muted, mentions: state.mentions, muted: muted)
         }
         .buttonStyle(.plain)
-        .contextMenu { ChannelMenu(channel: row.channel) }
+        .contextMenu { ChannelMenu(channel: row.channel).environment(\.layoutDirection, .leftToRight) }
         .accessibilityIdentifier("channel-\(row.channel.name)")
     }
 
@@ -340,6 +345,8 @@ private struct CategoryRow: View {
             HStack(spacing: 4) {
                 IconView(icon: .chevronRight, size: 12)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    // Turned, then mirrored with the column: toward the name while folded.
+                    .flipsForRightToLeftLayoutDirection(true)
                 Text(row.channel.name)
                     .type(.label)
                     .lineLimit(1)
@@ -379,6 +386,7 @@ private struct ThreadRow: View {
         Button { nav.open(thread.id) } label: {
             HStack(spacing: 6) {
                 IconView(icon: .thread, size: 14)
+                    .flipsForRightToLeftLayoutDirection(true)
                     .foregroundStyle(unread || active ? Theme.textSecondary : Theme.textMuted)
                 Text(thread.name)
                     .type(.sm, unread ? .semibold : active ? .medium : .regular)
@@ -424,6 +432,7 @@ private struct RoomCard: View {
                 HStack(spacing: 6) {
                     IconView(icon: .chevronRight, size: 14)
                         .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        .flipsForRightToLeftLayoutDirection(true)
                         .foregroundStyle(Theme.textMuted)
                         .frame(width: 20, height: 20)
                     Text(room.name)

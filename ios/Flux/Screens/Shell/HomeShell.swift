@@ -200,7 +200,8 @@ struct HomeShell: View {
 
     #if DEBUG
     /// For looking at screens: `-FluxOpen <channel or thread>`, `-FluxPanel channels|chat`,
-    /// `-FluxTab mentions|you`, `-FluxSearch <text>`, `-FluxPerson <name>` (their card).
+    /// `-FluxTab mentions|you`, `-FluxSearch <text>`, `-FluxPerson <name>` (their card),
+    /// `-FluxRail dms` (direct messages beside the rail).
     private func debugOpen() {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "FluxOpen") {
@@ -226,6 +227,7 @@ struct HomeShell: View {
             nav.tab = .you
         default: break
         }
+        if defaults.string(forKey: "FluxRail") == "dms" { nav.rail = .directMessages }
         if defaults.string(forKey: "FluxSearch") != nil { nav.searching = true }
         if let name = defaults.string(forKey: "FluxPerson") {
             nav.person = chat.members.values.first { $0.username == name }?.userId
