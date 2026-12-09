@@ -19,6 +19,9 @@ const names = [
   "workflow", "x",
   // The call bar (Call/CallBar.swift), as the desktop's voice controls.
   "mic", "mic-off", "headphones", "headphone-off", "phone-off",
+  // Streams, the room's music and the soundboard (Screens/Room), as the desktop's call tabs.
+  "monitor", "music", "pause", "skip-forward", "volume-1", "volume-x", "maximize-2", "minimize-2",
+  "picture-in-picture-2", "star", "activity",
 ];
 
 mkdirSync(out, { recursive: true });

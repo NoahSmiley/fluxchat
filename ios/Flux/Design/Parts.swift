@@ -54,6 +54,18 @@ enum Icon: String {
     case headphones
     case headphonesOff = "headphone-off"
     case leaveCall = "phone-off"
+    // Streams, the room's music and the soundboard (Screens/Room).
+    case stream = "monitor"
+    case music
+    case pause
+    case skip = "skip-forward"
+    case volumeLow = "volume-1"
+    case volumeOff = "volume-x"
+    case fullScreen = "maximize-2"
+    case exitFullScreen = "minimize-2"
+    case pictureInPicture = "picture-in-picture-2"
+    case star
+    case details = "activity"
 }
 
 struct IconView: View {

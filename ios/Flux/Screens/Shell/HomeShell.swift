@@ -37,6 +37,8 @@ struct HomeShell: View {
         }
         // A person's and a channel's actions (You, Admin), over everything.
         .youActions()
+        // The call's streams, music and sounds (Screens/Room).
+        .roomOverlays(session.call.media)
         // Outside the sheets, so what they hold has it too.
         .environment(nav)
         // Join, from Home, a room's sheet or the people: into the call, the sheet closing for it.

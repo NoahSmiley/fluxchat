@@ -105,6 +105,8 @@ final class CallController: ObservableObject {
     private let gateway: Gateway
     private let knownKeys: KnownKeys
     private var voice: VoiceRoom?
+    /// The call's screen room (Call/ScreenRoom.swift), beside the voice room.
+    private var screen: ScreenRoom?
     private var e2ee: CallE2EE?
     /// Counts joins and leaves, so the end of an older one changes nothing.
     private var generation = 0
@@ -121,6 +123,8 @@ final class CallController: ObservableObject {
     private var ownFingerprint = ""
     private var interruption: AnyCancellable?
     private var chatWatch: AnyCancellable?
+    /// The call's streams, music and soundboard (Call/RoomMedia.swift).
+    let media: RoomMedia
     #if DEBUG
     let probe = CallProbe.fromLaunchArguments()
     #endif
@@ -130,6 +134,10 @@ final class CallController: ObservableObject {
         self.api = api
         self.chat = chat
         self.gateway = gateway
+        media = RoomMedia(me: me, api: api, chat: chat, gateway: gateway)
+        #if DEBUG
+        RoomProbe.shared?.media = media
+        #endif
         knownKeys = KnownKeys(file: knownKeysFile)
         newDeviceKeys = knownKeys.pending
         interruption = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
@@ -220,6 +228,8 @@ final class CallController: ObservableObject {
         switch event {
         case .voice(let voice):
             handle(voice)
+        case .room(let event):
+            if inCall { media.handle(event) }
         case let .voiceState(channelId, participants):
             guard channelId == roomId, inCall else { return }
             let mine = participants.first { $0.userId == me.id }
@@ -285,6 +295,11 @@ final class CallController: ObservableObject {
         probe?.attach(voice, controller: self)
         #endif
         self.voice = voice
+        let screen = ScreenRoom(selfId: me.id)
+        self.screen = screen
+        #if DEBUG
+        RoomProbe.shared?.attach(screen)
+        #endif
         do {
             try CallAudio.start(silent: silentCall)
             try await voice.connect(url: token.url, token: token.token)
@@ -294,6 +309,7 @@ final class CallController: ObservableObject {
         guard attempt == generation else { return }
         phase = .connected
         joinedAt = Date()
+        media.callStarted(roomId: roomId, token: token, screen: screen)
         announce(roomId)
         applyMicrophone()
         refreshFaces()
@@ -325,7 +341,8 @@ final class CallController: ObservableObject {
         }
         ownFingerprint = member.fingerprint
         let gateway = gateway
-        let call = CallE2EE(channelId: roomId, member: member, keys: voice.keys) { event in
+        let keys = screen.map { CallKeySink(voice: voice.keys, screen: $0.keys) as FrameKeySink } ?? voice.keys
+        let call = CallE2EE(channelId: roomId, member: member, keys: keys) { event in
             gateway.send(event)
         }
         #if DEBUG
@@ -341,6 +358,7 @@ final class CallController: ObservableObject {
         // key of the group.
         voice?.group = Set(status.roster.map(\.userId)).subtracting([me.id])
         voice?.canSend = status.canSend
+        media.setMembers(Set(status.roster.map(\.userId)).subtracting([me.id]))
         refreshSecurity()
         let fresh = knownKeys.observe(status.roster.filter { $0.userId != me.id })
         if !fresh.isEmpty {
@@ -420,6 +438,7 @@ final class CallController: ObservableObject {
     private func applyDeafen(announce: Bool) {
         guard let voice else { return }
         voice.deafened = isDeafened || serverDeafened
+        media.setDeafened(isDeafened || serverDeafened)
         let mine = isDeafened
         if announce { Task { await voice.announceDeafen(mine) } }
     }
@@ -459,6 +478,8 @@ final class CallController: ObservableObject {
         e2ee = nil
         let room = voice
         voice = nil
+        screen = nil
+        media.callEnded()
         #if DEBUG
         probe?.detach()
         #endif

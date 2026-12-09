@@ -59,6 +59,8 @@ struct CallBar: View {
                 .accessibilityIdentifier("call-room")
                 faces
             }
+            // Its streams, music and sounds (Screens/Room).
+            RoomStrip(media: call.media)
             if let line = noticeLine {
                 Text(line)
                     .font(Inter.font(12))

@@ -241,6 +241,8 @@ struct PersonCell: View {
 struct RoomSheet: View {
     let roomId: String
     @Environment(ChatStore.self) private var chat
+    @Environment(Session.self) private var session
+    @Environment(Navigator.self) private var nav
     @State private var person: String?
 
     var body: some View {
@@ -265,6 +267,8 @@ struct RoomSheet: View {
             .padding(.horizontal, 16)
             .padding(.top, 20)
             .padding(.bottom, 8)
+            // The streams and music of the room you're in (Screens/Room).
+            RoomSheetMedia(roomId: roomId, media: session.call.media) { nav.room = nil }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 4), spacing: 4) {
                 ForEach(people, id: \.userId) { participant in
                     if let entry = MemberEntry.of(participant.userId, in: chat) {
@@ -279,7 +283,7 @@ struct RoomSheet: View {
             .padding(.horizontal, 8)
             Spacer(minLength: 0)
         }
-        .presentationDetents([.height(people.count > 4 ? 330 : 230)])
+        .modifier(RoomSheetDetents(base: people.count > 4 ? 330 : 230, roomId: roomId, media: session.call.media, music: session.call.media.music))
         .presentationBackground(Theme.bgSecondary)
         .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
