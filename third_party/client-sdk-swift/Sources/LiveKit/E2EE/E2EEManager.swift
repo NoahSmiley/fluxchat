@@ -83,6 +83,9 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         var keyIndexGeneration: UInt64 = 0
         /// Flux: encryptors made with their sender, before its publication exists, by sender.
         var earlySenderCryptors = [ObjectIdentifier: LKRTCFrameCryptor]()
+        /// Flux: the last state of a cryptor that changed before its publication was installed.
+        /// libwebrtc reports only changes, so it is reported at the install instead of being lost.
+        var unreported = [LKRTCFrameCryptor: LKRTCFrameCryptorState]()
     }
 
     typealias CryptorKey = [Participant.Identity: Track.Sid]
@@ -161,6 +164,13 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
                 let current = keyProvider.currentKeyIndexWithGeneration()
                 frameCryptor.keyIndex = current.index
                 Self.apply(current.index, generation: current.generation, to: &$0)
+            }
+        }
+        // Flux: a change from before the install (an early encryptor that encrypted straight away,
+        // as after a full reconnect's republish) is reported now.
+        if let state = _state.mutate({ $0.unreported.removeValue(forKey: frameCryptor) }), let room = _room {
+            room.delegates.notify { delegate in
+                delegate.room?(room, trackPublication: publication, didUpdateE2EEState: state.toLKType())
             }
         }
     }
@@ -313,6 +323,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
             $0.frameCryptors.removeAll()
             $0.trackPublications.removeAll()
             $0.earlySenderCryptors.removeAll()
+            $0.unreported.removeAll()
             // The data cryptor is key-provider-scoped (not bound to a transport), and its users —
             // encrypted data payloads and the data-track subsystem — survive a full reconnect, so
             // keep it: nothing re-runs setup() until the next explicit connect.
@@ -333,6 +344,8 @@ extension E2EEManager {
         }
 
         guard let publication = _state.read({ $0.trackPublications[frameCryptor] }) else {
+            // Flux: kept for the install (see `unreported`).
+            _state.mutate { $0.unreported[frameCryptor] = state }
             log("publication is nil", .warning)
             return
         }

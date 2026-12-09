@@ -893,14 +893,18 @@ extension LocalParticipant {
                     // Flux: the encryptor goes on the sender as it is made, before negotiation and
                     // whatever the server answers, instead of once the publication exists. It sends
                     // with the key provider's current index; with no key there, frames are dropped.
-                    if let e2eeManager = room.e2eeManager, e2eeManager.frameEncryptionType != .none,
-                       let identity = self.identity,
-                       let frameCryptor = LKRTCFrameCryptor(factory: RTC.peerConnectionFactory,
-                                                            rtpSender: transceiver.sender,
-                                                            participantId: identity.stringValue,
-                                                            algorithm: .aesGcm,
-                                                            keyProvider: e2eeManager.keyProvider.rtcKeyProvider)
-                    {
+                    // Without one the publish fails: the sender would send in clear.
+                    if let e2eeManager = room.e2eeManager, e2eeManager.frameEncryptionType != .none {
+                        guard let identity = self.identity,
+                              let frameCryptor = LKRTCFrameCryptor(factory: RTC.peerConnectionFactory,
+                                                                   rtpSender: transceiver.sender,
+                                                                   participantId: identity.stringValue,
+                                                                   algorithm: .aesGcm,
+                                                                   keyProvider: e2eeManager.keyProvider.rtcKeyProvider)
+                        else {
+                            transceiver.sender.track = nil
+                            throw LiveKitError(.encryptionFailed, message: "Couldn't make the encryptor for the track")
+                        }
                         e2eeManager.adoptEarly(senderCryptor: frameCryptor, for: transceiver.sender)
                     }
 

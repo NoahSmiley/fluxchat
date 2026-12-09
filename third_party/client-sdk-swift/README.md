@@ -32,7 +32,12 @@ stream it receives, including ones the SDK never maps to a participant. So:
    publish's `negotiateFunc`; `E2EEManager.adoptEarly`), before negotiation, instead of after the
    publication exists. It sends with the key provider's current index, which has no key until the
    call's first one is in, so nothing goes out before then: libwebrtc drops a frame it has no key
-   for.
+   for. If the encryptor can't be made, the publish fails and the sender's track is taken off.
+5. **An encryptor's state from before its install is reported at the install**
+   (`E2EEManager.install`, `unreported`). libwebrtc reports only changes, and an early encryptor
+   that encrypts at once (the republish after a full reconnect, with the key already in) changes
+   before its publication exists; upstream drops that report, and the app, which opens the
+   microphone only once the current publication's encryptor has reported, would stay silent.
 
 Whatever the SDK does, the app also holds the microphone silent at its source until the current
 publication is known to be encrypted, and plays a remote track only once it has decrypted
