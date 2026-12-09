@@ -13,6 +13,7 @@ COPY crates/server/Cargo.toml crates/server/
 COPY crates/flux-audio/Cargo.toml crates/flux-audio/
 COPY crates/flux-voice/Cargo.toml crates/flux-voice/
 COPY crates/flux-e2ee/Cargo.toml crates/flux-e2ee/
+COPY crates/flux-e2ee-ffi/Cargo.toml crates/flux-e2ee-ffi/
 COPY crates/flux-stream/Cargo.toml crates/flux-stream/
 # The workspace patches webrtc-sys with its vendored copy (Cargo.toml, [patch.crates-io]), so cargo
 # needs that copy to load the workspace, though the server does not link it.
@@ -22,7 +23,7 @@ RUN mkdir -p src-tauri/src crates/server/src \
     && printf '[package]\nname = "flux-tauri"\nversion = "0.1.0"\nedition = "2021"\n' > src-tauri/Cargo.toml \
     && echo 'fn main() {}' > src-tauri/src/main.rs \
     && echo 'fn main() {}' > crates/server/src/main.rs \
-    && for member in flux-audio flux-voice flux-e2ee flux-stream; do \
+    && for member in flux-audio flux-voice flux-e2ee flux-e2ee-ffi flux-stream; do \
         mkdir -p crates/$member/src && touch crates/$member/src/lib.rs; \
     done \
     && cargo build --release -p flux-server
