@@ -1,5 +1,7 @@
 import { memo } from "react";
 import { HeadphoneOff, MicOff, Volume2, VolumeX } from "lucide-react";
+import { useDisplayName } from "@/stores/chat/index.js";
+import { profileTrigger } from "@/components/profile/cardStore.js";
 import { Avatar, Badge, IconButton, Popover } from "@/components/ui/index.js";
 import { PersonVolume } from "./PersonVolume.js";
 import { speakingLevelOf } from "./speakingLevel.js";
@@ -27,22 +29,29 @@ interface ParticipantTileProps {
 
 /**
  * One person in the call: their avatar with a speaking ring that follows their measured level,
- * their name, and whether they are muted or deafened. The ring is the only thing that moves.
- * Memoized (its callbacks are told whose tile it is): someone joining or speaking renders only
+ * the name the server shows (their nickname there), and whether they are muted or deafened. The
+ * ring is the only thing that moves. Pointing at the avatar opens their profile card; a click pins
+ * it. Memoized (its callbacks are told whose tile it is): someone joining or speaking renders only
  * the tiles that changed.
  */
 export const ParticipantTile = memo(function ParticipantTile({
-  userId, username, image, isSelf, isMuted, isDeafened, moderated, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
+  userId, username: accountName, image, isSelf, isMuted, isDeafened, moderated, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
 }: ParticipantTileProps) {
+  const username = useDisplayName(userId, accountName);
   const adjusted = volume !== undefined && Math.round(volume * 100) !== 100;
   const state = isDeafened ? "Deafened" : isMuted ? "Muted" : null;
   const said = state && moderated ? `${state} by a moderator` : state;
 
   return (
     <div className="call-tile" data-self={isSelf || undefined} data-connecting={connecting || undefined}>
-      <div className="call-tile-avatar">
+      <button
+        type="button"
+        className="call-tile-avatar profile-trigger"
+        aria-label={`${username}'s profile`}
+        {...profileTrigger(userId, "server", { side: "right", align: "center" })}
+      >
         <Avatar name={username} src={image} size={avatarSize} level={connecting ? undefined : speakingLevelOf(userId)} decorative />
-      </div>
+      </button>
 
       <div className="call-tile-footer">
         <span className="call-tile-name">{username}</span>

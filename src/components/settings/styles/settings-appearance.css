@@ -75,49 +75,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Profile: how others see you, the header with the avatar over its lower edge. */
+/* Profile: how others see you, your profile card as it opens (profile-card.css). */
 .profile-preview {
   margin: var(--space-2) 0 var(--space-8);
-  overflow: hidden;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.profile-preview-banner {
-  aspect-ratio: 3 / 1;
-  max-height: 168px;
-  width: 100%;
-  background-color: var(--bg-hover);
-  background-size: cover;
-  background-position: center;
-}
-/* No header yet: a short band, not a large blank slab. */
-.profile-preview-banner[data-empty] {
-  aspect-ratio: auto;
-  height: 72px;
-}
-
-.profile-preview-identity {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-3);
-  padding: 0 var(--space-4) var(--space-4);
-  margin-top: -36px;
-}
-
-.profile-preview-avatar {
-  display: inline-flex;
-  flex-shrink: 0;
-  padding: var(--space-1);
-  background: var(--bg-secondary);
-  border-radius: var(--radius-pill);
-}
-
-.profile-preview-name {
-  padding-bottom: var(--space-1-5);
-  font-size: var(--font-xl);
-  line-height: var(--leading-xl);
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
 }

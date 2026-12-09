@@ -5,6 +5,7 @@ import type { Attachment, Channel, DMChannel, DMMessage, Message } from "@/types
 import * as api from "@/lib/api/index.js";
 import { buildTree, type TreeNode } from "@/lib/channel-tree.js";
 import { useAuthStore } from "@/stores/auth.js";
+import { displayName } from "@/lib/names.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { forwardDmToChannel, forwardMessage, forwardToDm } from "@/stores/chat/forward.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -55,7 +56,10 @@ function channelsOf(channels: Channel[]): Destination[] {
 
 /** What is forwarded, by name, as the preview shows it and a forward into a DM or out of one says it. */
 interface Original {
+  /** As the preview shows them: a channel's author by their nickname there. */
   authorName: string;
+  /** A channel's author's username, which a forward into a direct message names (DMs keep usernames). */
+  authorUsername?: string;
   authorImage: string | null;
   /** The channel it was written in; absent for a direct message. */
   place?: string;
@@ -71,7 +75,11 @@ function useOriginal(source: ForwardSource | null): Original | null {
   const dmChannels = useDMStore((s) => s.dmChannels);
   if (!source) return null;
   const member = (id: string) => members.find((m) => m.userId === id);
-  const nameOf = (id: string) => member(id)?.username ?? (id === self?.id ? self.username : "Someone");
+  // A channel's message names its author as the server does (their nickname there).
+  const nameOf = (id: string) => {
+    const found = member(id);
+    return found ? displayName(found) : id === self?.id ? self.username : "Someone";
+  };
   const channelName = (id: string) => channels.find((c) => c.id === id)?.name ?? "unknown";
   if (source.kind === "dm") {
     const told = parseForwardText(source.text);
@@ -93,6 +101,7 @@ function useOriginal(source: ForwardSource | null): Original | null {
   const authorId = forward?.authorId ?? message.senderId;
   return {
     authorName: nameOf(authorId),
+    authorUsername: member(authorId)?.username,
     authorImage: member(authorId)?.image ?? null,
     place: channelName(forward?.channelId ?? message.channelId),
     createdAt: forward?.createdAt ?? message.createdAt,
@@ -168,7 +177,7 @@ export function ForwardDialog() {
     setProblem(null);
     if (destination.kind === "dm") {
       setSending(true);
-      const error = await forwardToDm(forwardText(original), destination.id, note);
+      const error = await forwardToDm(forwardText({ ...original, authorName: original.authorUsername ?? original.authorName }), destination.id, note);
       setSending(false);
       if (error) setProblem(error);
       else close();

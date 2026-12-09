@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Maximize2, X } from "lucide-react";
+import { useDisplayName } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { IconButton } from "@/components/ui/index.js";
 import type { FloatingCorner } from "@/stores/voice/types.js";
@@ -46,7 +47,9 @@ interface Props {
  * corner, resize from the inner corner, double-click to open it in the call. Its controls show on
  * hover. Our own native stream shows its local preview.
  */
-export function PinnedStreamFloating({ participantId, identity, username, onGoToStreams }: Props) {
+export function PinnedStreamFloating({ participantId, identity, username: accountName, onGoToStreams }: Props) {
+  // The name the server shows: their nickname there.
+  const username = useDisplayName(participantId, accountName);
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const { room, ownNative, floatingCorner, setFloatingCorner, dismissFloating, floatingSize, setFloatingSize } = useVoiceStore(useShallow((s) => ({

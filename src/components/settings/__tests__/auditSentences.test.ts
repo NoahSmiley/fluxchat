@@ -18,6 +18,8 @@ group("audit log sentences", () => {
     [entry("member_role_update", ["member", "tim"], { from: "member", to: "admin" }), "noah made tim an admin"],
     [entry("member_role_update", ["member", "tim"], { from: "admin", to: "member" }), "noah demoted tim to member"],
     [entry("member_remove", ["member", "jordan"], { role: "member" }), "noah removed jordan from the server"],
+    [entry("member_nickname", ["member", "jordan"], { from: null, to: "Jordy" }), "noah changed jordan's nickname to Jordy"],
+    [entry("member_nickname", ["member", "jordan"], { from: "Jordy", to: null }, { actor: MAYA }), "maya cleared jordan's nickname"],
     [entry("member_move", ["member", "tim"], { from: "Room 1", to: "Late night" }), "noah moved tim from Room 1 to Late night"],
     [entry("member_voice", ["member", "tim"], { muted: { from: false, to: true } }), "noah server muted tim"],
     [entry("member_voice", ["member", "tim"], { muted: { from: true, to: false }, deafened: { from: false, to: true } }),

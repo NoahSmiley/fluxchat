@@ -28,7 +28,10 @@ const STATUS_LABELS: Partial<Record<PresenceStatus, string>> = { idle: "Idle", d
 
 export interface Mentionable {
   userId: string;
+  /** What a mention writes: `@username` reaches them whatever they're called. */
   username: string;
+  /** What the server calls them, when not their username: the suggestion shows it, the username beside it. */
+  nickname?: string;
   image?: string | null;
 }
 
@@ -44,7 +47,7 @@ function usePresence(userId: string): PresenceStatus {
  */
 function MentionAvatar({ person }: { person: Mentionable }) {
   const status = usePresence(person.userId);
-  return <span className="suggest-avatar"><Avatar name={person.username} src={person.image} size={20} status={status as AvatarStatus} decorative /></span>;
+  return <span className="suggest-avatar"><Avatar name={person.nickname || person.username} src={person.image} size={20} status={status as AvatarStatus} decorative /></span>;
 }
 
 function MentionStatus({ userId }: { userId: string }) {
@@ -191,15 +194,19 @@ export function Composer({
         label: `@${s.special}`,
         hint: s.description,
       }));
+      // A nickname finds them as well as the username, as Discord's do; those that start with what
+      // was typed come first. The mention itself names the username.
+      const names = (m: Mentionable) => [m.username, ...(m.nickname ? [m.nickname] : [])].map((n) => n.toLowerCase());
+      const starts = (m: Mentionable) => names(m).some((n) => n.startsWith(q));
       const people = mentionables
-        .filter((m) => m.username.toLowerCase().includes(q))
-        .sort((a, b) => Number(!a.username.toLowerCase().startsWith(q)) - Number(!b.username.toLowerCase().startsWith(q)))
+        .filter((m) => names(m).some((n) => n.includes(q)))
+        .sort((a, b) => Number(!starts(a)) - Number(!starts(b)))
         .slice(0, MAX_MEMBER_SUGGESTIONS)
         .map((m): Option => ({
           key: m.userId,
           value: `@${m.username}`,
           leading: <MentionAvatar person={m} />,
-          label: m.username,
+          label: m.nickname ? <>{m.nickname}<span className="suggest-username">{m.username}</span></> : m.username,
           hint: <MentionStatus userId={m.userId} />,
         }));
       return [...people, ...special];
@@ -403,11 +410,11 @@ export function Composer({
         {replying && (
           <div className="composer-bar composer-reply">
             <span className="composer-bar-text">
-              Replying to <strong>{replying.author}</strong>
+              Replying to <strong>{replying.authorName ?? replying.author}</strong>
               <span className="composer-reply-snippet">{snippetOf(replying.content, 80)}</span>
             </span>
             <IconButton
-              label={replyPing ? `Mentioning ${replying.author}` : `Not mentioning ${replying.author}`}
+              label={replyPing ? `Mentioning ${replying.authorName ?? replying.author}` : `Not mentioning ${replying.authorName ?? replying.author}`}
               icon={<AtSign />}
               size="sm"
               pressed={replyPing}

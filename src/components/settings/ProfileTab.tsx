@@ -2,10 +2,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ProfileUpdate } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { bannerUrl } from "@/lib/banner.js";
 import { choosePasswordUrl, passwordTokenUsable } from "@/lib/setup-code.js";
 import { openExternal } from "@/lib/tauri.js";
-import { Avatar, Button, Input } from "@/components/ui/index.js";
+import { Button, Input } from "@/components/ui/index.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { ProfileCard } from "@/components/profile/ProfileCard.js";
+import { NicknameDialog, type NicknameTarget } from "@/components/modals/NicknameDialog.js";
 import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
 import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
 
@@ -107,6 +109,33 @@ function UsernameRow({ username, saving, error, onSave }: {
   );
 }
 
+/**
+ * What the server calls you, as Discord's server profile: your nickname there (everywhere it shows
+ * you), or your username. Direct messages and this page keep the username.
+ */
+function ServerNicknameSection() {
+  const userId = useAuthStore((s) => s.user?.id);
+  const { member, serverName } = useChatStore(useShallow((s) => {
+    const found = s.members.find((m) => m.userId === userId);
+    return { member: found, serverName: s.servers.find((sv) => sv.id === found?.serverId)?.name };
+  }));
+  const [renaming, setRenaming] = useState<NicknameTarget | null>(null);
+  if (!member || !serverName) return null;
+  return (
+    <SettingsSection label="Server profile">
+      <SettingsRow
+        label="Nickname"
+        description={member.nickname
+          ? `${serverName} shows you as ${member.nickname}.`
+          : `What ${serverName} calls you instead of your username.`}
+      >
+        <Button onClick={() => setRenaming(member)}>{member.nickname ? "Change" : "Set nickname"}</Button>
+      </SettingsRow>
+      <NicknameDialog target={renaming} onClose={() => setRenaming(null)} />
+    </SettingsSection>
+  );
+}
+
 export function ProfileTab() {
   const { user, updateProfile, logout } = useAuthStore(useShallow((s) => ({
     user: s.user, updateProfile: s.updateProfile, logout: s.logout,
@@ -152,23 +181,14 @@ export function ProfileTab() {
   }
 
   const username = user?.username ?? "";
-  const banner = bannerUrl(user?.bannerCss);
   return (
     <>
-      {/* How others see you: the header, with your avatar over its lower edge. */}
-      <div className="profile-preview">
-        <div
-          className="profile-preview-banner"
-          style={banner ? { backgroundImage: `url("${banner}")` } : undefined}
-          data-empty={!banner || undefined}
-        />
-        <div className="profile-preview-identity">
-          <span className="profile-preview-avatar">
-            <Avatar name={username} src={user?.image} size={72} decorative />
-          </span>
-          <span className="profile-preview-name">{username}</span>
+      {/* How others see you: your profile card, as it opens from your avatar (in a DM, by your username). */}
+      {user && (
+        <div className="profile-preview">
+          <ProfileCard userId={user.id} scope="account" preview />
         </div>
-      </div>
+      )}
 
       <SettingsSection label="Pictures">
         <SettingsRow label="Avatar" description="A square image. GIFs keep their animation." below={errorAt("avatar") && <SettingsError>{errorAt("avatar")}</SettingsError>}>
@@ -194,6 +214,8 @@ export function ProfileTab() {
           </div>
         </SettingsRow>
       </SettingsSection>
+
+      <ServerNicknameSection />
 
       <SettingsSection label="Account">
         <UsernameRow username={username} saving={savingProfile} error={errorAt("username")} onSave={saveUsername} />

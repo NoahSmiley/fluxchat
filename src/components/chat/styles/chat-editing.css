@@ -319,6 +319,11 @@ img.suggest-emoji {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A nickname's username, after it and a step quieter, as Discord's suggestions show both. */
+.suggest-username {
+  margin-left: var(--space-2);
+  color: var(--text-muted);
+}
 /* A person's status, empty while they are online (Composer.tsx MentionStatus): no gap for it then. */
 .suggest-hint:empty {
   display: none;

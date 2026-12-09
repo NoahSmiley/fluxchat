@@ -1,0 +1,268 @@
+/* ── Profile card ──
+   Someone's profile in a flush Popover (ProfileCardHost), and your own in Settings, Profile: their
+   header across the top at 3:1 (a graphite band when they have none), an 80px face over its lower
+   edge cut out of the card's surface, the name (a nickname with the username under it), their
+   status, what they're doing and since when they've been a member, on hairlines, then Message or
+   Edit profile with More. */
+.profile-card {
+  --profile-card-width: 340px;
+  --profile-card-face: 80px;
+  --profile-card-cut: 6px;
+  --avatar-cutout: var(--bg-tertiary);
+
+  position: relative;
+  width: var(--profile-card-width);
+  max-width: 100%;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius);
+}
+
+.profile-card-banner {
+  aspect-ratio: 3 / 1;
+  background-color: var(--bg-hover);
+  background-position: center;
+  background-size: cover;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+/* No header: a short band, not a large blank slab. */
+.profile-card-banner[data-empty] {
+  aspect-ratio: auto;
+  height: 64px;
+}
+
+.profile-card-head {
+  display: flex;
+  align-items: flex-end;
+  height: calc(var(--profile-card-face) / 2 + var(--profile-card-cut));
+  padding: 0 var(--space-4);
+}
+/* The face sits over the header's lower edge, framed in the card's own surface. */
+.profile-card-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: var(--profile-card-cut);
+  margin-left: calc(-1 * var(--profile-card-cut));
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-pill);
+}
+
+.profile-card-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.profile-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+/* The card is the one place meant to show the whole name: it wraps to a second line before it's cut. */
+.profile-card-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+.profile-card-name-row > .ui-badge {
+  flex-shrink: 0;
+}
+
+.profile-card-username {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.profile-card-status {
+  display: flex;
+  align-items: center;
+  margin-top: var(--space-2);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+.profile-card-status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.profile-card-status-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  background: var(--status-offline);
+  border-radius: var(--radius-pill);
+}
+.profile-card-status-dot[data-status="online"] { background: var(--status-online); }
+.profile-card-status-dot[data-status="idle"] { background: var(--status-idle); }
+.profile-card-status-dot[data-status="dnd"] { background: var(--status-dnd); }
+
+.profile-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.profile-card-voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+.profile-card-voice svg {
+  flex-shrink: 0;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--accent);
+}
+.profile-card-voice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-card-voice strong {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.profile-card-activity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.profile-card-album-art {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.profile-card-activity-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.profile-card-activity-label {
+  color: var(--text-muted);
+}
+.profile-card-activity-name,
+.profile-card-activity-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-card-activity-name {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.profile-card-activity-artist {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+
+.profile-card-fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.profile-card-label {
+  color: var(--text-muted);
+}
+.profile-card-fact-value {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-card-error {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--danger);
+}
+
+.profile-card-actions {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+/* Message (or Edit profile) takes the row, beside More when there is one. */
+.profile-card-actions > .ui-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Settings shows your own card as others see it, on the page's surface. */
+.profile-card[data-preview] {
+  --avatar-cutout: var(--bg-secondary);
+
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+}
+.profile-card[data-preview] .profile-card-avatar {
+  background: var(--bg-secondary);
+}
+.profile-card[data-preview] .profile-card-banner {
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+}
+
+/* Avatars and names that open someone's card: buttons that look like what they hold. The resets
+   carry no weight, so the element's own rules (a message's author line) still apply. */
+:where(.profile-trigger) {
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+:where(.profile-trigger:not([data-name])) {
+  display: inline-flex;
+  border-radius: var(--radius-pill);
+}
+:where(.profile-trigger[data-name]) {
+  display: block;
+  min-width: 0;
+  border-radius: var(--radius-xs);
+}
+.profile-trigger:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+/* A name that opens the card underlines on hover, as Discord's does. */
+.profile-trigger[data-name]:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}

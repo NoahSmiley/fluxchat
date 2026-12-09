@@ -1,6 +1,7 @@
 import { useMemo, useRef, useImperativeHandle, type Ref } from "react";
 import { AtSign, CalendarDays, FileText, Image, Link, MessageSquareText, Paperclip, User, Video, Volume2, type LucideIcon } from "lucide-react";
 import type { Channel, MemberWithUser, PresenceStatus } from "@/types/shared.js";
+import { displayName } from "@/lib/names.js";
 import { Avatar } from "@/components/ui/index.js";
 import { SearchDatePicker, type SearchDatePickerHandle } from "./SearchDatePicker.js";
 import { SuggestionList, type Suggestion } from "./SuggestionList.js";
@@ -75,8 +76,9 @@ export function SearchFilterDropdown({ ref, id, mode, selectedIndex, onActive, q
 }) {
   const datePickerRef = useRef<SearchDatePickerHandle>(null);
   const q = query.toLowerCase();
+  // Found by nickname or username; the filter itself names the username.
   const matchingMembers = useMemo(
-    () => members.filter((m) => m.username.toLowerCase().includes(q)).slice(0, MAX_SUGGESTIONS),
+    () => members.filter((m) => [m.username, m.nickname ?? ""].some((n) => n.toLowerCase().includes(q))).slice(0, MAX_SUGGESTIONS),
     [members, q],
   );
   const matchingChannels = useMemo(
@@ -91,8 +93,8 @@ export function SearchFilterDropdown({ ref, id, mode, selectedIndex, onActive, q
         label: MODE_LABELS[mode],
         items: matchingMembers.map((m) => ({
           key: m.userId,
-          leading: <span className="suggest-avatar"><Avatar name={m.username} src={m.image} size={20} status={userStatuses[m.userId] ?? "offline"} decorative /></span>,
-          label: m.username,
+          leading: <span className="suggest-avatar"><Avatar name={displayName(m)} src={m.image} size={20} status={userStatuses[m.userId] ?? "offline"} decorative /></span>,
+          label: m.nickname ? <>{m.nickname}<span className="suggest-username">{m.username}</span></> : m.username,
         })),
         pick: (i) => { const m = matchingMembers[i]; if (m) onApply(mode, m); },
       };

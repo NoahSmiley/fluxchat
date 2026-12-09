@@ -270,6 +270,18 @@
   gap: var(--space-3);
   min-width: 0;
 }
+.member-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A nickname's username, after it and a step quieter. */
+.member-row-username {
+  margin-left: var(--space-2);
+  font-weight: var(--weight-regular);
+  color: var(--text-secondary);
+}
 .member-row-you {
   font-weight: var(--weight-regular);
   color: var(--text-muted);

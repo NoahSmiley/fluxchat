@@ -165,12 +165,3 @@
   opacity: 0.75;
 }
 
-/* A member's tooltip: their name, then where they are or their status. */
-.rail-tooltip {
-  display: flex;
-  flex-direction: column;
-}
-.rail-tooltip-detail {
-  font-weight: var(--weight-regular);
-  color: var(--text-secondary);
-}

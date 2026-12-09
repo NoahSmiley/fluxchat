@@ -1,6 +1,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { namesById } from "@/lib/names.js";
 import { Avatar, Button } from "@/components/ui/index.js";
 
 const SHOWN = 6;
@@ -15,6 +16,8 @@ export function VoiceJoinPrompt({ channelId, channelName }: { channelId: string;
     present: s.channelParticipants[channelId] ?? EMPTY,
   })));
   const members = useChatStore((s) => s.members);
+  // By the names the server shows (their nicknames there).
+  const names = namesById(members);
   const count = present.length;
 
   return (
@@ -31,8 +34,8 @@ export function VoiceJoinPrompt({ channelId, channelName }: { channelId: string;
           <ul className="call-join-people" aria-label="In this room">
             {present.slice(0, SHOWN).map((p) => (
               <li key={p.userId} className="call-join-person">
-                <Avatar name={p.username} src={members.find((m) => m.userId === p.userId)?.image} size={24} decorative />
-                <span className="call-join-person-name">{p.username}</span>
+                <Avatar name={names.get(p.userId) ?? p.username} src={members.find((m) => m.userId === p.userId)?.image} size={24} decorative />
+                <span className="call-join-person-name">{names.get(p.userId) ?? p.username}</span>
               </li>
             ))}
             {count > SHOWN && <li className="call-join-more">and {count - SHOWN} more</li>}

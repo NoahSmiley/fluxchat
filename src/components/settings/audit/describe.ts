@@ -7,6 +7,7 @@ export type Part = string | { name: string };
 export const ACTION_FILTERS: { value: string; label: string; actions: readonly AuditAction[] }[] = [
   { value: "all", label: "All actions", actions: [] },
   { value: "roles", label: "Role changes", actions: ["member_role_update"] },
+  { value: "nicknames", label: "Nicknames", actions: ["member_nickname"] },
   { value: "removals", label: "Removals", actions: ["member_remove"] },
   { value: "moves", label: "Room moves", actions: ["member_move"] },
   { value: "voice", label: "Server mutes", actions: ["member_voice"] },
@@ -119,6 +120,10 @@ export function describe(entry: AuditEntry): Part[] {
   switch (entry.action) {
     case "member_role_update":
       return details.to === "admin" ? [actor, " made ", someone, " an admin"] : [actor, " demoted ", someone, " to member"];
+    case "member_nickname": {
+      const to = text(details.to);
+      return to ? [actor, " changed ", someone, "'s nickname to ", { name: to }] : [actor, " cleared ", someone, "'s nickname"];
+    }
     case "member_remove":
       return [actor, " removed ", someone, " from the server"];
     case "member_voice": {

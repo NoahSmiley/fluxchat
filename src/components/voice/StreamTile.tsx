@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowUpRight, Maximize2, Minimize2, Pin, PinOff } from "lucide-react";
+import { useDisplayName } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import { Badge, IconButton } from "@/components/ui/index.js";
@@ -106,7 +107,9 @@ export function StreamTile({ participantId, identity, username, isPinned }: Stre
   return <VideoStreamTile participantId={participantId} identity={identity} username={username} isPinned={isPinned} />;
 }
 
-function VideoStreamTile({ participantId, identity, username, isPinned }: StreamTileProps) {
+function VideoStreamTile({ participantId, identity, username: accountName, isPinned }: StreamTileProps) {
+  // The name the server shows: their nickname there.
+  const username = useDisplayName(participantId, accountName);
   const videoRef = useRef<HTMLVideoElement>(null);
   const { room, pinScreenShare, toggleTheatreMode } = useVoiceStore(useShallow((s) => ({
     room: s.screenRoom,

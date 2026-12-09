@@ -22,9 +22,15 @@ const INLINE_CODE = /`([^`\n]+)`/g;
 const REPLY_SNIPPET_LENGTH = 120;
 
 export interface ReplyQuote {
+  /** The quoted author's username, as the quote names them. */
   author: string;
   /** The quoted snippet, as plain text. */
   text: string;
+  /**
+   * The snippet as a server shows it: its mentions by nickname (`@Maya R.` for `@maya`). Only when
+   * it differs from `text`, which finding the quoted message goes by.
+   */
+  shown?: string;
   /** The reply pinged the author (the quote names them with @). */
   ping: boolean;
 }
@@ -34,6 +40,11 @@ export interface RenderContext {
   apiBase: string;
   memberNames: Set<string>;
   selfUsername?: string;
+  /**
+   * In a server, the nicknames of those who have one, by username (lib/names.ts): their mentions
+   * show the nickname. Not in direct messages, which keep usernames.
+   */
+  nicknames?: ReadonlyMap<string, string>;
 }
 
 export interface RenderedMessage {
@@ -92,11 +103,18 @@ export function composeReply(author: string, original: string, body: string, pin
   return `> ${ping ? "@" : ""}${author}: ${quoted}\n${body}`;
 }
 
-/** Marks pills that mention you (directly, @everyone or @here) so they take the mention color. */
+/**
+ * Marks pills that mention you (directly, @everyone or @here) so they take the mention color. A
+ * pill showing a nickname names its username in `data-username`.
+ */
 function markSelfMentions(html: string, selfUsername: string | undefined): string {
-  const names = ["everyone", "here", ...(selfUsername ? [selfUsername] : [])].map((n) => n.replace(/[^A-Za-z0-9_-]/g, ""));
-  const re = new RegExp(`<span class="mention">@(${names.join("|")})</span>`, "gi");
-  return html.replace(re, (_m, name: string) => `<span class="mention" data-self="">@${name}</span>`);
+  const names = new Set(["everyone", "here", ...(selfUsername ? [selfUsername] : [])].map((n) => n.toLowerCase()));
+  return html.replace(
+    /<span class="mention"( data-username="([A-Za-z0-9_-]+)")?>@([^<]*)<\/span>/g,
+    (pill: string, attr: string | undefined, username: string | undefined, shown: string) => (
+      names.has((username ?? shown).toLowerCase()) ? `<span class="mention"${attr ?? ""} data-self="">@${shown}</span>` : pill
+    ),
+  );
 }
 
 // ── Drawing the parsed text ──
@@ -115,7 +133,7 @@ function drawInline(nodes: Inline[], d: Drawing, hidden = false): string {
         if (!hidden) {
           for (const link of findLinks(node.text)) if (!link.suppressed) d.visibleLinks.add(link.url);
         }
-        return renderMessageContent(node.text, d.ctx.customEmojis, d.ctx.apiBase, d.ctx.memberNames);
+        return renderMessageContent(node.text, d.ctx.customEmojis, d.ctx.apiBase, d.ctx.memberNames, d.ctx.nicknames);
       case "code":
         return `<code class="msg-code">${escapeHtml(node.text)}</code>`;
       case "strong":
@@ -174,8 +192,21 @@ function isLinkOnly(body: string): boolean {
   return links.length === 1 && links[0].url === text;
 }
 
+/** A reply quote's snippet with the mentions of those who have nicknames shown by them (the quote's are defused). */
+function nicknamedSnippet(text: string, nicknames: ReadonlyMap<string, string> | undefined): string | undefined {
+  if (!nicknames?.size) return undefined;
+  const shown = text.replace(/@\u2060?([A-Za-z0-9_-]+)/g, (mention, username: string) => {
+    const nickname = nicknames.get(username);
+    return nickname ? `@${nickname}` : mention;
+  });
+  return shown === text ? undefined : shown;
+}
+
 export function renderMessage(content: string, ctx: RenderContext): RenderedMessage {
-  const { reply, body } = parseReply(content, ctx.memberNames);
+  const parsed = parseReply(content, ctx.memberNames);
+  const { body } = parsed;
+  const shown = parsed.reply && nicknamedSnippet(parsed.reply.text, ctx.nicknames);
+  const reply = parsed.reply && shown ? { ...parsed.reply, shown } : parsed.reply;
   const d: Drawing = { ctx, spoilers: 0, visibleLinks: new Set() };
   // Attachment-only messages carry a single space (sendMessage): no empty line for it.
   const html = content.trim() ? markSelfMentions(drawBlocks(parseMarkup(body, markupContext(ctx)), d), ctx.selfUsername) : "";
@@ -195,9 +226,18 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
 
 const rendered = new WeakMap<object, { content: string; ctx: RenderContext; result: RenderedMessage }>();
 
-/** Whether two contexts render alike: the same emoji list and names, by value. */
+/** The same nicknames, by value (none and an empty map alike). */
+function sameNicknames(a: ReadonlyMap<string, string> | undefined, b: ReadonlyMap<string, string> | undefined): boolean {
+  if (a === b) return true;
+  if ((a?.size ?? 0) !== (b?.size ?? 0)) return false;
+  for (const [username, nickname] of a ?? []) if (b?.get(username) !== nickname) return false;
+  return true;
+}
+
+/** Whether two contexts render alike: the same emoji list, names and nicknames, by value. */
 function sameContext(a: RenderContext, b: RenderContext): boolean {
   if (a.customEmojis !== b.customEmojis || a.apiBase !== b.apiBase || a.selfUsername !== b.selfUsername) return false;
+  if (!sameNicknames(a.nicknames, b.nicknames)) return false;
   if (a.memberNames === b.memberNames) return true;
   if (a.memberNames.size !== b.memberNames.size) return false;
   for (const name of a.memberNames) if (!b.memberNames.has(name)) return false;

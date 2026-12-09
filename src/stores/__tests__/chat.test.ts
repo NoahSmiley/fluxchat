@@ -693,6 +693,45 @@ describe("presence and member events", () => {
     expect(carol.otherUser.username).toBe("carol");
   });
 
+  it("gives someone their new nickname at once, in the open server and one kept for later", () => {
+    const bob = { userId: "u2", serverId: "s1", role: "member", joinedAt: "", username: "bob", image: null, bannerCss: null } as const;
+    const carol = { ...bob, userId: "u3", username: "carol" };
+    useChatStore.setState({ members: [bob, carol] });
+    serverSnapshots.set("s1", { channels: [], members: [bob], activeChannelId: null });
+
+    dispatch({ type: "member_nickname_updated", serverId: "s1", userId: "u2", nickname: "Bobby Tables" });
+    expect(useChatStore.getState().members).toEqual([{ ...bob, nickname: "Bobby Tables" }, carol]);
+    expect(serverSnapshots.get("s1")!.members).toEqual([{ ...bob, nickname: "Bobby Tables" }]);
+
+    // Cleared: back to the username. Another server's change leaves this one's members be.
+    const before = useChatStore.getState().members;
+    dispatch({ type: "member_nickname_updated", serverId: "s2", userId: "u2", nickname: "Elsewhere" });
+    expect(useChatStore.getState().members).toBe(before);
+    dispatch({ type: "member_nickname_updated", serverId: "s1", userId: "u2", nickname: null });
+    expect(useChatStore.getState().members[0].nickname).toBeNull();
+    serverSnapshots.delete("s1");
+  });
+
+  it("names a message's sender in its notification by their nickname", async () => {
+    const notifications = await import("@/lib/notifications.js");
+    vi.mocked(notifications.shouldNotifyChannel).mockReturnValueOnce(true);
+    useChatStore.setState({
+      activeChannelId: "elsewhere",
+      channels: [channel({ id: "c1" })],
+      members: [{ userId: "u2", serverId: "s1", role: "member", joinedAt: "", username: "bob", image: null, bannerCss: null, nickname: "Bobby" }],
+    });
+
+    dispatch({ type: "message", message: { id: "m1", channelId: "c1", senderId: "u2", content: "hi", createdAt: "2026-12-09T10:00:00Z" } as Message });
+
+    expect(notifications.showDesktopNotification).toHaveBeenCalledWith("Bobby", "hi");
+  });
+
+  it("keeps who sent a room invite, so the toast can call them by their nickname", () => {
+    dispatch({ type: "room_invite", channelId: "r1", channelName: "Room 1", inviterId: "u2", inviterUsername: "bob", serverId: "s1" });
+    expect(useChatStore.getState().roomInvites).toMatchObject([{ channelId: "r1", inviterId: "u2", inviterUsername: "bob" }]);
+    useChatStore.setState({ roomInvites: [] });
+  });
+
   it("updates our role on the server list when we are promoted", () => {
     useChatStore.setState({ servers: [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" }] });
 

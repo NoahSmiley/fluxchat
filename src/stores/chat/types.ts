@@ -55,7 +55,7 @@ export interface ChatState {
   customEmojis: CustomEmoji[];
   /** Toasts for a room you run being knocked on, and for an invite to one; each goes after 15 s. */
   roomKnocks: { channelId: string; userId: string; username: string; timestamp: number }[];
-  roomInvites: { channelId: string; channelName: string; inviterUsername: string; serverId: string; timestamp: number }[];
+  roomInvites: { channelId: string; channelName: string; inviterId?: string; inviterUsername: string; serverId: string; timestamp: number }[];
 
   loadServers: () => Promise<void>;
   selectServer: (serverId: string) => Promise<void>;

@@ -353,6 +353,29 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   The rail rings people in your room only in the DM view, where no room card shows them. It lists
   you first, then who is online, with the offline people together at its far end: the bottom of a
   column, the right end of a bar (they follow straight on once the list fills and scrolls).
+- **Profile card**: anyone's face, wherever it shows (the rail, a message's avatar and name, a mention,
+  a room's rows, call tiles, Members in settings, a DM's header), opens their card: pointing at it
+  for 450ms, or a click, which pins it (a second click closes it). Pointing never moves focus; the
+  pointer has 200ms to cross into the card, and pointing at the next face while one is open
+  switches at once. It doesn't open over a menu or picker, scrolling closes one opened by pointing,
+  and pressing in it or opening its menu pins it. One card at a time, 340px, on the popover
+  surface: their header across the top at 3:1 (a 64px `--bg-hover` band without one), an 80px face
+  over its lower edge cut out of the card with its presence dot, the name the server calls them
+  (18/24 semibold, wrapping to two lines) with their role as a badge, the username under it in
+  `--text-secondary` only when that is a nickname, their status (yours a status Select), then on
+  hairlines what they're doing (the room they're in, Live while they stream, a game or a song)
+  and "Member since" over the date, and last Message (Edit profile on yours) beside More: Change
+  nickname, and for admins by the server's rules Make admin or Remove admin, Server mute and
+  Server deafen while they're in a call, and Remove from server in the danger color. In direct
+  messages the card is the account's: the username, no role, date or More. Settings, Profile shows
+  your own as others see it, under it Server profile with your nickname.
+- **Nicknames** are Discord's: what a server calls someone, wherever it shows them (messages and
+  their reply quotes, mentions, the rail and its order, rooms, call tiles and streams, typing,
+  thread faces, pins, room music and soundboard credits, notifications, Members). A mention still
+  writes `@username` and shows `@nickname`; the mention suggestions match either and show the
+  username after the nickname, a step quieter, as Members does. Change nickname is a small dialog:
+  the field (placeholder the username), "Up to 32 characters. Leave it empty to go by the
+  username.", Reset nickname (ghost, on the left, when there is one), Cancel and Save.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
