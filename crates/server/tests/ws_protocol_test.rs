@@ -265,6 +265,23 @@ fn server_events() {
         json!({"type": "member_role_updated", "serverId": "s1", "userId": "u1", "role": "admin"})
     );
     assert_eq!(
+        encode(ServerEvent::MemberNicknameUpdated {
+            server_id: s("s1"),
+            user_id: s("u1"),
+            nickname: Some(s("Captain"))
+        }),
+        json!({"type": "member_nickname_updated", "serverId": "s1", "userId": "u1", "nickname": "Captain"})
+    );
+    // Cleared: null, not left out, so apps can tell it from a nickname they missed.
+    assert_eq!(
+        encode(ServerEvent::MemberNicknameUpdated {
+            server_id: s("s1"),
+            user_id: s("u1"),
+            nickname: None
+        }),
+        json!({"type": "member_nickname_updated", "serverId": "s1", "userId": "u1", "nickname": null})
+    );
+    assert_eq!(
         encode(ServerEvent::MemberLeft {
             server_id: s("s1"),
             user_id: s("u1")
@@ -349,10 +366,11 @@ fn server_events() {
         encode(ServerEvent::RoomInvite {
             channel_id: s("r1"),
             channel_name: s("Room"),
+            inviter_id: s("u1"),
             inviter_username: s("al"),
             server_id: s("s1")
         }),
-        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterUsername": "al", "serverId": "s1"})
+        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterId": "u1", "inviterUsername": "al", "serverId": "s1"})
     );
     assert_eq!(
         encode(ServerEvent::RoomForceMove {

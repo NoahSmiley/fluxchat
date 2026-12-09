@@ -366,6 +366,8 @@ pub enum ServerEvent {
     RoomInvite {
         channel_id: String,
         channel_name: String,
+        /// Who invited, so apps can call them what the server does (their nickname there).
+        inviter_id: String,
         inviter_username: String,
         server_id: String,
     },
