@@ -38,9 +38,9 @@ public struct ManagementError: Error, LocalizedError, Equatable, Sendable {
     public static func from(_ error: Error, fallback: String) -> ManagementError {
         if let known = error as? ManagementError { return known }
         if let api = error as? APIError {
-            // The server's words when it said any; its bare status or an unreadable answer aren't for people.
+            // The server's words, as it said them, when it said any; its bare status or an unreadable answer aren't for people.
             if api.kind != .unreadable, !api.message.hasPrefix("The server answered") {
-                return ManagementError(api.message.hasSuffix(".") ? api.message : api.message + ".")
+                return ManagementError(api.message)
             }
             return ManagementError(fallback)
         }

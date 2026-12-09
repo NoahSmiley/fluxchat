@@ -135,7 +135,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         #expect(store.displayName(of: "me") == "Noah S")
 
         service.refusing = APIError(status: 403, message: "Only the owner can change their nickname")
-        await #expect(throws: ManagementError("Only the owner can change their nickname.")) {
+        await #expect(throws: ManagementError("Only the owner can change their nickname")) {
             try await manage.setNickname("me", to: "Someone else")
         }
         #expect(store.members["me"]?.nickname == "Noah S", "put back as it was")
@@ -153,7 +153,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
     @Test func removingSomeoneTakesThemOffTheListUnlessTheServerRefuses() async throws {
         let (store, service, manage) = await setUp()
         service.refusing = APIError(status: 403, message: "Only the owner can remove an admin")
-        await #expect(throws: ManagementError("Only the owner can remove an admin.")) { try await manage.remove("maya") }
+        await #expect(throws: ManagementError("Only the owner can remove an admin")) { try await manage.remove("maya") }
         #expect(store.members["maya"] != nil)
         service.refusing = nil
         try await manage.remove("maya")
@@ -192,7 +192,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         store.handle(.channelCreated(made))
         #expect(store.channels.filter { $0.id == made.id }.count == 1)
         service.refusing = APIError(status: 403, message: "Insufficient permissions")
-        await #expect(throws: ManagementError("Insufficient permissions.")) { try await manage.createChannel("more", type: .text, parentId: nil) }
+        await #expect(throws: ManagementError("Insufficient permissions")) { try await manage.createChannel("more", type: .text, parentId: nil) }
         #expect(store.channel("new-more") == nil)
     }
 
@@ -226,7 +226,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         try await manage.saveNotifications(next)
         #expect(store.notificationSettings.level(channel: "general", category: nil) == "all")
         service.refusing = APIError(status: 400, message: "A mute lasts until a time, or -1")
-        await #expect(throws: ManagementError("A mute lasts until a time, or -1.")) {
+        await #expect(throws: ManagementError("A mute lasts until a time, or -1")) {
             try await manage.saveNotifications(next.muting(.channel("general"), until: -1))
         }
         #expect(!store.notificationSettings.isMuted(channel: "general", category: nil))
@@ -252,7 +252,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         #expect(store.members["me"]?.username == "noah2")
         #expect(store.members["me"]?.image == "https://flux.test/api/profile-images/new.png")
         service.refusing = APIError(status: 409, message: "Username already taken")
-        await #expect(throws: ManagementError("Username already taken.")) { try await manage.updateProfile(ProfileUpdate(username: "maya")) }
+        await #expect(throws: ManagementError("Username already taken")) { try await manage.updateProfile(ProfileUpdate(username: "maya")) }
         #expect(store.members["me"]?.username == "noah2")
         await #expect(throws: ManagementError("Username must be 2-32 characters.")) { try await manage.updateProfile(ProfileUpdate(username: "n")) }
     }
@@ -287,7 +287,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         try await manage.addSticker("  happy   cat ", attachmentId: "a2")
         #expect(store.stickers["st-1"]?.name == "happy cat")
         service.refusing = APIError(status: 409, message: "There is already a sticker named sad cat")
-        await #expect(throws: ManagementError("There is already a sticker named sad cat.")) { try await manage.renameSticker("st-1", to: "sad cat") }
+        await #expect(throws: ManagementError("There is already a sticker named sad cat")) { try await manage.renameSticker("st-1", to: "sad cat") }
         #expect(store.stickers["st-1"]?.name == "happy cat")
         service.refusing = nil
         try await manage.deleteSticker("st-1")
