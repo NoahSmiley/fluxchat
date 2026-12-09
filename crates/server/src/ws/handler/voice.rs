@@ -115,6 +115,8 @@ async fn join(
     else {
         return Ok(());
     };
+    // Back in the call: a removal for an earlier leave of it leaves them alone from here on.
+    state.voice_access.joined(channel_id, &conn.user.id);
     // A server mute or deafen holds in every call until a moderator lifts it.
     let moderation = crate::voice_moderation::of(&state.db, &conn.user.id, &channel.server_id).await?;
     state

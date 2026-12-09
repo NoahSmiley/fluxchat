@@ -14,7 +14,11 @@
 //!   an admin's move, being removed from the server or the room), their identities are removed
 //!   from both of its rooms through LiveKit's RoomService (`RemoveParticipant`): `<userId>` in
 //!   the voice room, and `<userId>`, `<userId>-stream` and `<userId>-viewer` in the screen room.
-//!   LiveKit tells their app not to reconnect, and they get no more refreshed tokens.
+//!   LiveKit tells their app not to reconnect, and they get no more refreshed tokens. LiveKit
+//!   removes by identity, so a user who comes back is never removed: not once they have been
+//!   issued a token for the call since the leave, joined it on the gateway, or are in it. That
+//!   is checked right before each call, and no token is issued between a check and its call
+//!   (`left_call`).
 //! - A deleted voice channel's rooms are deleted (`DeleteRoom`).
 //! - Every [`SWEEP_EVERY`] the server lists LiveKit's rooms and removes anyone there who isn't
 //!   entitled, seen so on two sweeps in a row: someone back with a token from before they left
@@ -46,6 +50,13 @@ pub const STARTUP_GRACE: Duration = Duration::from_secs(120);
 
 const SCREEN_SUFFIX: &str = ":screen";
 
+/// The longest a token request waits for a removal of the same user from the same call that is
+/// under way (`left_call`). Bounded: a removal holds its turn for at most four calls of
+/// [`REMOVE_TIMEOUT`] each.
+const ISSUE_WAITS_AT_MOST: Duration = Duration::from_secs(10);
+/// The longest one RemoveParticipant may take before the removal goes on without it.
+const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// When each user was last issued a token for each call, and last left it.
 #[derive(Clone)]
 pub struct VoiceAccess {
@@ -70,10 +81,17 @@ struct Inner {
     suspects: HashSet<(String, String)>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Access {
     issued: Option<Instant>,
     left: Option<Instant>,
+    /// Moved on by every token issued for the call and every join of it on the gateway. A leave's
+    /// removal goes ahead only while it is what it was at the leave: anything since is the user
+    /// coming back, and their new session is never taken out.
+    generation: u64,
+    /// Held by a leave's removal across its checks and its calls to LiveKit, and by a token being
+    /// issued: no token is handed out between a removal's check and the call it makes on it.
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl VoiceAccess {
@@ -83,24 +101,53 @@ impl VoiceAccess {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// `user_id` was issued a token for `channel_id`'s rooms.
-    pub fn issued(&self, channel_id: &str, user_id: &str) {
-        let mut inner = self.lock();
+    /// What is kept for `user_id` in `channel_id`'s call, made if need be. Under `inner`'s lock.
+    fn access<'a>(inner: &'a mut Inner, channel_id: &str, user_id: &str) -> &'a mut Access {
         inner
             .calls
             .entry((channel_id.to_string(), user_id.to_string()))
             .or_default()
-            .issued = Some(Instant::now());
     }
 
-    /// `user_id` left the call in `channel_id`.
-    pub fn left(&self, channel_id: &str, user_id: &str) {
+    /// `user_id` is being issued a token for `channel_id`'s rooms. Waits for a removal of them
+    /// from that call that is under way (at most [`ISSUE_WAITS_AT_MOST`]), so the removal's last
+    /// call to LiveKit lands before the token can be used: a rejoin's new session is never the
+    /// one it takes out. Then the token counts as theirs, and as coming back.
+    pub async fn issue(&self, channel_id: &str, user_id: &str) {
+        let turn = Self::access(&mut self.lock(), channel_id, user_id)
+            .turn
+            .clone();
+        let _turn = tokio::time::timeout(ISSUE_WAITS_AT_MOST, turn.lock_owned()).await;
         let mut inner = self.lock();
-        inner
-            .calls
-            .entry((channel_id.to_string(), user_id.to_string()))
-            .or_default()
-            .left = Some(Instant::now());
+        let access = Self::access(&mut inner, channel_id, user_id);
+        access.issued = Some(Instant::now());
+        access.generation += 1;
+    }
+
+    /// `user_id` joined the call in `channel_id` on the gateway: back, as far as a removal for an
+    /// earlier leave is concerned.
+    pub fn joined(&self, channel_id: &str, user_id: &str) {
+        Self::access(&mut self.lock(), channel_id, user_id).generation += 1;
+    }
+
+    /// `user_id` left the call in `channel_id`. Returns the generation at the leave, for
+    /// `left_call` to compare with before each removal.
+    pub fn left(&self, channel_id: &str, user_id: &str) -> u64 {
+        let mut inner = self.lock();
+        let access = Self::access(&mut inner, channel_id, user_id);
+        access.left = Some(Instant::now());
+        access.generation
+    }
+
+    fn generation(&self, channel_id: &str, user_id: &str) -> u64 {
+        Self::access(&mut self.lock(), channel_id, user_id).generation
+    }
+
+    /// The turn a removal of `user_id` from `channel_id`'s call, or a token for it, takes.
+    fn turn(&self, channel_id: &str, user_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        Self::access(&mut self.lock(), channel_id, user_id)
+            .turn
+            .clone()
     }
 
     /// Issued a token for the call since they last left it, still good.
@@ -199,8 +246,17 @@ fn identities(channel_id: &str, user_id: &str) -> [(String, String); 4] {
     ]
 }
 
-/// `user_id` left the call in `channel_id`: noted, and unless they are entitled again by the
-/// time it runs (back already), removed from its LiveKit rooms in the background.
+/// `user_id` left the call in `channel_id`: noted, and removed from its LiveKit rooms in the
+/// background, unless they come back first.
+///
+/// LiveKit removes by identity, so a removal that lands after the same user's rejoin took out
+/// the new session (the app leaves and joins again at once: its old sessions are already gone,
+/// and its new ones are what a late RemoveParticipant finds). So the removal holds the user's
+/// turn for the call across all of it, and checks before each call that nothing has happened
+/// since the leave: no token issued (`VoiceAccess::issue` waits for the turn, so none can be
+/// between a check and its call), no join on the gateway, and they aren't in the call. Once they
+/// are back, the identities not yet removed are left alone; a session the leave was meant to end
+/// and that is still there is then the sweep's to judge.
 pub fn left_call(
     config: &Config,
     gateway: &Arc<GatewayState>,
@@ -208,26 +264,49 @@ pub fn left_call(
     channel_id: &str,
     user_id: &str,
 ) {
-    access.left(channel_id, user_id);
+    let generation = access.left(channel_id, user_id);
     let Some(client) = room_client(config) else {
         return;
     };
     let (gateway, access) = (gateway.clone(), access.clone());
     let (channel_id, user_id) = (channel_id.to_string(), user_id.to_string());
     tokio::spawn(async move {
-        if entitled(&gateway, &access, &channel_id, &user_id).await {
-            return;
-        }
+        let turn = access.turn(&channel_id, &user_id);
+        let _turn = turn.lock().await;
         for (room, identity) in identities(&channel_id, &user_id) {
-            match client.remove_participant(&room, &identity).await {
-                Ok(()) => tracing::info!(
-                    "Removed {identity} from LiveKit room {room}: they left the call"
-                ),
-                Err(e) if not_found(&e) => {}
-                Err(e) => tracing::warn!("Removing {identity} from LiveKit room {room}: {e}"),
+            let back = access.generation(&channel_id, &user_id) != generation
+                || gateway
+                    .voice_connection(&channel_id, &user_id)
+                    .await
+                    .is_some();
+            if back {
+                tracing::info!(
+                    "{user_id} is back in {channel_id} since leaving: not removing them from LiveKit"
+                );
+                return;
             }
+            remove(&client, &room, &identity, "they left the call").await;
         }
     });
+}
+
+/// One RemoveParticipant, within [`REMOVE_TIMEOUT`]. Returns whether someone was removed.
+async fn remove(client: &RoomClient, room: &str, identity: &str, why: &str) -> bool {
+    match tokio::time::timeout(REMOVE_TIMEOUT, client.remove_participant(room, identity)).await {
+        Ok(Ok(())) => {
+            tracing::info!("Removed {identity} from LiveKit room {room}: {why}");
+            true
+        }
+        Ok(Err(e)) if not_found(&e) => false,
+        Ok(Err(e)) => {
+            tracing::warn!("Removing {identity} from LiveKit room {room}: {e}");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("Removing {identity} from LiveKit room {room}: no answer in time");
+            false
+        }
+    }
 }
 
 /// A voice channel was deleted: its LiveKit rooms go, with everyone in them.
@@ -280,17 +359,15 @@ pub async fn sweep(
                 suspects.insert(key);
                 continue;
             }
-            match client
-                .remove_participant(&room.name, &participant.identity)
-                .await
-            {
-                Ok(()) => removed.push(key),
-                Err(e) if not_found(&e) => {}
-                Err(e) => tracing::warn!(
-                    "Removing {} from LiveKit room {}: {e}",
-                    participant.identity,
-                    room.name
-                ),
+            // As for a leave: checked again in the user's turn, so no token can come between the
+            // check and the call.
+            let turn = access.turn(channel_id, user_id);
+            let _turn = turn.lock().await;
+            if entitled(gateway, access, channel_id, user_id).await {
+                continue;
+            }
+            if remove(client, &room.name, &participant.identity, "not in its call").await {
+                removed.push(key);
             }
         }
     }
@@ -328,13 +405,8 @@ pub fn spawn_sweeper(state: Arc<crate::AppState>) {
             )
             .await
             {
-                Ok(removed) => {
-                    for (room, identity) in removed {
-                        tracing::info!(
-                            "Removed {identity} from LiveKit room {room}: not in its call"
-                        );
-                    }
-                }
+                // Each removal is logged as it is made.
+                Ok(_) => {}
                 Err(e) => tracing::warn!("Checking who is in LiveKit's rooms: {e}"),
             }
         }
@@ -364,11 +436,38 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_token_counts_until_its_holder_leaves_or_it_expires() {
+    #[tokio::test]
+    async fn a_token_waits_for_a_removal_under_way_and_counts_as_coming_back() {
+        let access = VoiceAccess::default();
+        let at_leave = access.left("c", "u");
+        // A removal for the leave holds the user's turn.
+        let held = access.turn("c", "u").lock_owned().await;
+        let issuing = {
+            let access = access.clone();
+            tokio::spawn(async move { access.issue("c", "u").await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !issuing.is_finished(),
+            "a token went out in the middle of a removal"
+        );
+        assert_eq!(access.generation("c", "u"), at_leave);
+        // Another user's token doesn't wait for it.
+        access.issue("c", "v").await;
+        drop(held);
+        issuing.await.unwrap();
+        assert_ne!(access.generation("c", "u"), at_leave);
+        // A join on the gateway counts as coming back too.
+        let after_token = access.generation("c", "u");
+        access.joined("c", "u");
+        assert_ne!(access.generation("c", "u"), after_token);
+    }
+
+    #[tokio::test]
+    async fn a_token_counts_until_its_holder_leaves_or_it_expires() {
         let access = VoiceAccess::default();
         assert!(!access.joining("c", "u"));
-        access.issued("c", "u");
+        access.issue("c", "u").await;
         assert!(access.joining("c", "u"));
         assert!(!access.joining("c", "v"));
         assert!(!access.joining("d", "u"));
@@ -378,7 +477,7 @@ mod tests {
         assert!(!access.joining("c", "u"));
         // A new token after leaving does.
         std::thread::sleep(Duration::from_millis(2));
-        access.issued("c", "u");
+        access.issue("c", "u").await;
         assert!(access.joining("c", "u"));
         // Expired.
         access

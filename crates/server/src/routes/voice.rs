@@ -136,7 +136,9 @@ pub async fn get_token(
 
     let screen_room = screen_room(&body.channel_id);
     // On the way in: entitled to the rooms while the token lasts, before the gateway hears the join.
-    state.voice_access.issued(&body.channel_id, &user.id);
+    // A removal for an earlier leave that is under way finishes first, so it can't take out the
+    // session this token opens (crate::voice_access::left_call).
+    state.voice_access.issue(&body.channel_id, &user.id).await;
     if body.viewer.unwrap_or(false) {
         let identity = viewer_identity(&user.id);
         let name = format!("{} (viewer)", user.username);

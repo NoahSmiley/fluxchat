@@ -32,6 +32,8 @@ struct Fake {
     rooms: HashMap<String, Vec<String>>,
     removed: Vec<(String, String)>,
     deleted: Vec<String>,
+    /// How long a removal takes to land, as LiveKit's does while the old session disconnects.
+    remove_delay: Duration,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -47,6 +49,10 @@ async fn room_service(State(fake): State<Shared>, Path(method): Path<String>, he
         .is_some_and(|v| v.starts_with("Bearer "))
     {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if method == "RemoveParticipant" {
+        let delay = fake.lock().unwrap().remove_delay;
+        tokio::time::sleep(delay).await;
     }
     let mut fake = fake.lock().unwrap();
     match method.as_str() {
@@ -151,6 +157,25 @@ impl World {
         for identity in [user_id.to_string(), format!("{user_id}-stream"), format!("{user_id}-viewer")] {
             screen.push(identity);
         }
+    }
+
+    /// `user_id`'s sessions leave LiveKit on their own (the app disconnecting them).
+    fn gone_from_livekit(&self, user_id: &str) {
+        let mut fake = self.fake.lock().unwrap();
+        for people in fake.rooms.values_mut() {
+            people.retain(|identity| {
+                ![user_id.to_string(), format!("{user_id}-stream"), format!("{user_id}-viewer")].contains(identity)
+            });
+        }
+    }
+
+    /// Which of `user_id`'s identities LiveKit has, as (room, identity).
+    fn sessions_of(&self, user_id: &str) -> HashSet<(String, String)> {
+        let fake = self.fake.lock().unwrap();
+        self.lounge_identities(user_id)
+            .into_iter()
+            .filter(|(room, identity)| fake.rooms.get(room).is_some_and(|people| people.contains(identity)))
+            .collect()
     }
 
     /// Waits for the background removals to reach the fake LiveKit.
@@ -332,4 +357,79 @@ async fn a_deleted_voice_channel_takes_its_rooms_with_it() {
     let mut rooms = w.fake.lock().unwrap().deleted.clone();
     rooms.sort();
     assert_eq!(rooms, [w.lounge.clone(), format!("{}:screen", w.lounge)]);
+}
+
+#[tokio::test]
+async fn leaving_and_rejoining_at_once_never_takes_out_the_new_sessions() {
+    let w = world().await;
+    // Each removal takes a while to land, as LiveKit's does while the old session goes.
+    w.fake.lock().unwrap().remove_delay = Duration::from_millis(150);
+    let mut carol = ws_connect(&w.base, &w.member.1).await;
+    w.token(&w.member.1, json!({ "channelId": w.lounge, "stream": true })).await;
+    w.in_livekit(&w.member.0);
+    voice(&mut carol, "join", &w.lounge).await;
+
+    // Leave, and back at once (the phone's "rejoin from Home's live row"): as it leaves, the
+    // app's own sessions go; then a fresh token, its new sessions, and the join.
+    let state_update =
+        |action: &str| json!({"type": "voice_state_update", "channelId": w.lounge, "action": action, "e2ee": 1});
+    send_json(&mut carol, &state_update("leave")).await;
+    for _ in 0..200 {
+        if w.state.gateway.voice_connection(&w.lounge, &w.member.0).await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    w.gone_from_livekit(&w.member.0);
+    w.token(&w.member.1, json!({ "channelId": w.lounge, "stream": true })).await;
+    w.in_livekit(&w.member.0);
+    send_json(&mut carol, &state_update("join")).await;
+
+    // Long past every removal the leave could make (four of 150 ms).
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(
+        w.sessions_of(&w.member.0),
+        w.lounge_identities(&w.member.0),
+        "a removal for the leave took out the rejoin's sessions: {:?}",
+        w.fake.lock().unwrap().removed
+    );
+    // And the call goes on, in the gateway's voice state.
+    assert!(w.state.gateway.voice_connection(&w.lounge, &w.member.0).await.is_some());
+}
+
+#[tokio::test]
+async fn a_leave_with_no_rejoin_still_takes_every_identity_out_however_slow_livekit_is() {
+    let w = world().await;
+    w.fake.lock().unwrap().remove_delay = Duration::from_millis(50);
+    let mut carol = ws_connect(&w.base, &w.member.1).await;
+    voice(&mut carol, "join", &w.lounge).await;
+    w.in_livekit(&w.member.0);
+    voice(&mut carol, "leave", &w.lounge).await;
+    assert_eq!(w.removed(4).await, w.lounge_identities(&w.member.0));
+    assert!(w.sessions_of(&w.member.0).is_empty());
+}
+
+#[tokio::test]
+async fn a_join_on_the_gateway_in_the_middle_of_a_removal_stops_the_rest_of_it() {
+    let w = world().await;
+    w.fake.lock().unwrap().remove_delay = Duration::from_millis(300);
+    let mut carol = ws_connect(&w.base, &w.member.1).await;
+    voice(&mut carol, "join", &w.lounge).await;
+    w.in_livekit(&w.member.0);
+    let state_update =
+        |action: &str| json!({"type": "voice_state_update", "channelId": w.lounge, "action": action, "e2ee": 1});
+    // Leave, and straight back on the gateway, with no new token: the removal's first call is on
+    // its way; nothing after it is made.
+    send_json(&mut carol, &state_update("leave")).await;
+    for _ in 0..200 {
+        if w.state.gateway.voice_connection(&w.lounge, &w.member.0).await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    send_json(&mut carol, &state_update("join")).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let removed = w.fake.lock().unwrap().removed.clone();
+    assert!(removed.len() <= 1, "the removal went on after the join: {removed:?}");
+    assert!(w.state.gateway.voice_connection(&w.lounge, &w.member.0).await.is_some());
 }

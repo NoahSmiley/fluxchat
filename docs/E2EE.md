@@ -438,7 +438,13 @@ in LiveKit's rooms, and keeps no key anyone outside it could use:
 - The server (`crates/server/src/voice_access.rs`) gives LiveKit tokens that last ten minutes, and
   takes anyone who leaves a call (leaving, a drop whose grace ran out, moving, an admin's move,
   being removed from the server or the room) out of both of its rooms through LiveKit's RoomService:
-  `<userId>`, `<userId>-stream` and `<userId>-viewer`. A deleted channel's rooms are deleted. Every
+  `<userId>`, `<userId>-stream` and `<userId>-viewer`. LiveKit removes by identity, so a user who
+  comes back is never taken out: not once they have been issued a token for the call since the
+  leave, have joined it on the gateway, or are in it. That is checked right before each
+  RemoveParticipant, and issuing a token waits for a removal of the same user from the same call
+  that is under way, so none is issued between a check and its call; a leave and an immediate
+  rejoin (the phone's "rejoin from Home's live row") keeps the new sessions. A deleted channel's
+  rooms are deleted. Every
   30 seconds it sweeps LiveKit's rooms for anyone who is neither in the call nor holding a token
   issued since they last left it, and takes out whoever is found twice in a row. LiveKit refreshes
   only connected participants' tokens (as they join and every five minutes, ten minutes' worth),
