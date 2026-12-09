@@ -1,0 +1,54 @@
+[
+  {
+    "password": "correct horse battery staple",
+    "salt": "AAECAwQFBgcICQoLDA0ODw",
+    "kdf": {
+      "alg": "argon2id",
+      "m": 65536,
+      "t": 3,
+      "p": 1
+    },
+    "master": "DRo8ZSPI8G5OCvnFFapbVEjP69aDjy1Sw9i2743cPC4",
+    "authKey": "nEBJVnzVZxAbTz1lwJ9YzD1bZt3-CsWLpz_MYKoTyrI",
+    "unlockKey": "nu9iTIznpDPUtPb4Ic_m4jE14FRxuvY8ltrQfIek_2o"
+  },
+  {
+    "password": "Ünïcödé pässwörd ﬁ 12",
+    "salt": "AAECAwQFBgcICQoLDA0ODw",
+    "kdf": {
+      "alg": "argon2id",
+      "m": 131072,
+      "t": 3,
+      "p": 1
+    },
+    "master": "-7wLZQIC4HOqiH4JSiLH7s2CspNV9KGrT_QH1WmV9iM",
+    "authKey": "XOeFdJZH-aAgwAnTOrLGgUQ7VWqyJ59kGPYmxmOeQuw",
+    "unlockKey": "EiDjKMHdK47qroxYUNm98W7FWwuVSLheMlhCpZ437Wc"
+  },
+  {
+    "password": "correct horse battery staple",
+    "salt": "AAECAwQFBgcICQoLDA0ODw",
+    "kdf": {
+      "alg": "argon2id",
+      "m": 131072,
+      "t": 3,
+      "p": 1
+    },
+    "master": "BLzaEpId6es1ZxHcLEUSncX1azMPIyy7toP13YOgc2w",
+    "authKey": "fU7Xq0znVtP2YYxq4M3L7Wr9BUd5RwddFpxA7nLYbTI",
+    "unlockKey": "7xPopZ_YVpZYaIeVSPn7bDchGKLjfz4AxWV9R05psoE"
+  },
+  {
+    "password": "correct horse battery staple",
+    "salt": "AAECAwQFBgcICQoLDA0ODw",
+    "kdf": {
+      "alg": "argon2id",
+      "m": 8192,
+      "t": 1,
+      "p": 1
+    },
+    "master": "mu73UxPlhfSSwzxeEtgumtJTt914Yy1Tfomc1O3deJw",
+    "authKey": "cJwFrSwsV8lW2gch0z4phwCTlZN23T_8YIFJcgpnlmI",
+    "unlockKey": "hk8JvtunPo4RrwNffAY--8jIWW2gK3v_2wK1gtRXQLs"
+  }
+]

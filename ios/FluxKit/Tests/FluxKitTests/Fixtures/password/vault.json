@@ -1,0 +1,13 @@
+{
+  "password": "correct horse battery staple",
+  "salt": "AAECAwQFBgcICQoLDA0ODw",
+  "kdf": {
+    "alg": "argon2id",
+    "m": 131072,
+    "t": 3,
+    "p": 1
+  },
+  "unlockKey": "7xPopZ_YVpZYaIeVSPn7bDchGKLjfz4AxWV9R05psoE",
+  "vaultKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "dmVault": "v1.oHepChskyFrgEqiy.6BGgkAqfrVXPeOqSdTTlLxtEnyYzOk3XhK599cXB4ajNHMPevfh7vJgJKTWNUyEY"
+}
