@@ -310,7 +310,7 @@ fn vault_in(route: &str, answer: &Value) -> AppResult<Value> {
 }
 
 /// The email the user's Athion account has: the one they sign in with (provision::account).
-async fn email_of(state: &AppState, user_id: &str) -> AppResult<String> {
+pub(super) async fn email_of(state: &AppState, user_id: &str) -> AppResult<String> {
     let email: String = sqlx::query_scalar(r#"SELECT email FROM "user" WHERE id = ?"#)
         .bind(user_id)
         .fetch_one(&state.db)
@@ -669,6 +669,8 @@ pub async fn first(
     let ask = json!({ "email": email, "passwordToken": password_token, "salt": salt, "kdf": kdf, "authKey": auth_key });
     ask_athion(&state, "first-password", ask, &address).await?;
     prove(&state, session).await?;
+    // The account has a password now: the vault status kept says otherwise.
+    state.vault_statuses.forget(&user.id);
     Ok(Json(json!({})))
 }
 
@@ -715,7 +717,11 @@ impl VaultStatuses {
 /// one older than the epoch known here is asked again, and the answer never names an older epoch
 /// than that. A session may ask VAULT_STATUSES_PER_MINUTE (429 `busy`). Not a check of the
 /// password: the confirmation budgets don't count it. An account Athion doesn't know is
-/// `{epoch: 0, vault: false}`; 502 for an answer that isn't a whole epoch and a yes or no.
+/// `{epoch: 0, vault: false}`; 502 for an answer that isn't a whole epoch and a yes or no. When
+/// Athion says the account has no password at all (`noPassword`: a member who joined with a setup
+/// code and hasn't chosen one), the answer says so too, `noPassword: true`, so an app that holds no
+/// password token asks for a setup code to choose one with (setup_code::claim); otherwise it has
+/// no `noPassword`.
 pub async fn vault_status(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -745,7 +751,7 @@ pub async fn vault_status(
             let (Some(epoch), Some(vault)) = (answer["epoch"].as_u64(), answer["vault"].as_bool()) else {
                 return Err(invalid_response("vault-status"));
             };
-            let status = json!({ "epoch": epoch, "vault": vault });
+            let status = json!({ "epoch": epoch, "vault": vault, "noPassword": answer["noPassword"] == true });
             state.vault_statuses.keep(&user.id, status.clone(), fresh);
             status
         }
@@ -758,7 +764,11 @@ pub async fn vault_status(
             "Your Athion password changed. Sign in again.",
         ));
     }
-    Ok(Json(json!({ "epoch": epoch, "vault": status["vault"] })))
+    let mut reply = json!({ "epoch": epoch, "vault": status["vault"] });
+    if status["noPassword"] == true {
+        reply["noPassword"] = json!(true);
+    }
+    Ok(Json(reply))
 }
 
 #[cfg(test)]

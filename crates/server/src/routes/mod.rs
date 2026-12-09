@@ -70,6 +70,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/password/first", post(auth::password_first))
         .route("/setup-code", post(auth::setup_code_redeem))
         .route("/setup-code/password", post(auth::setup_code_password))
+        .route("/setup-code/claim", post(auth::setup_code_claim))
         .route("/test-signup", post(auth::test_signup))
         .route("/test-reauth", post(auth::test_reauth))
         .route("/sign-out", post(auth::sign_out))

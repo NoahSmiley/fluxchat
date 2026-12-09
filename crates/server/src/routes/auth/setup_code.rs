@@ -7,6 +7,11 @@
 //! keeps it: the credential then lets the member choose their Athion password in Flux
 //! (super::password, `first`) before they set up their DM keys, which the password opens. This
 //! server passes on what the app sends and checks only its shape.
+//!
+//! Members who joined before the app kept a token (Flux 0.7) have no password and nothing to
+//! choose one with: a new code from the owner, typed while signed in (`claim`), is spent for the
+//! session's own account only and registers a new commitment. The code stays the proof: a session
+//! alone never chooses a password.
 
 use axum::{
     extract::{ConnectInfo, State},
@@ -107,30 +112,22 @@ fn unavailable() -> AppError {
     AppError::new(StatusCode::BAD_GATEWAY, "Athion can't be reached. Try again in a minute.")
 }
 
-/// POST /api/auth/setup-code {code, passwordToken}
-///
-/// Signs in with a setup code: asks Athion to spend it (with this server's app secret), then signs
-/// in the account it belongs to exactly as Athion sign-in does. `{user, token, passwordToken}` and
-/// the session cookie, as sign-in answers, plus whether Athion kept the password token. (A `pass`
-/// that apps from before send is ignored: it approved setting up DM keys, which the password does
-/// now.) Each address gets TRIES_PER_MINUTE and TRIES_PER_HOUR (429); a code Athion turns down is
-/// 404 or 410 with what to do; 503 without the app secret; 502 if Athion refuses this server or
-/// can't be reached.
-pub async fn redeem(
-    State(state): State<Arc<AppState>>,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
-    Json(body): Json<RedeemRequest>,
-) -> AppResult<Response> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
-    let bucket = crate::limits::address_bucket(&address);
+/// Counts a code try from `address` against TRIES_PER_MINUTE and TRIES_PER_HOUR; 429 past them.
+fn count_try(state: &AppState, address: &str) -> AppResult<()> {
+    let bucket = crate::limits::address_bucket(address);
     let (minute, hour) = (format!("setup-code:minute:{bucket}"), format!("setup-code:hour:{bucket}"));
     if state.limits.reached(&minute, TRIES_PER_MINUTE, MINUTE) || state.limits.reached(&hour, TRIES_PER_HOUR, HOUR) {
         return Err(refused("busy"));
     }
     state.limits.count(&minute, MINUTE);
     state.limits.count(&hour, HOUR);
+    Ok(())
+}
 
+/// Asks Athion to spend `body`'s code, with this server's app secret: only a code of `for_email`'s
+/// account, when given (the account a session is for). Whose code it was, or what to tell the
+/// person. The code and the commitment are checked here first: what isn't one never reaches Athion.
+async fn spend(state: &AppState, body: &RedeemRequest, for_email: Option<&str>) -> AppResult<AthionMember> {
     let Some(code) = read_code(&body.code) else {
         return Err(refused("invalid"));
     };
@@ -144,11 +141,15 @@ pub async fn redeem(
         ));
     };
 
+    let mut ask = json!({ "code": code, "passwordToken": body.password_token });
+    if let Some(email) = for_email {
+        ask["email"] = json!(email);
+    }
     let response = state
         .http
         .post(format!("{}/api/auth/setup-code/redeem", state.config.athion_url))
         .bearer_auth(secret)
-        .json(&json!({ "code": code, "passwordToken": body.password_token }))
+        .json(&ask)
         .send()
         .await
         .map_err(|e| {
@@ -168,10 +169,30 @@ pub async fn redeem(
         tracing::error!("Athion setup code redeem returned {status}");
         return Err(unavailable());
     }
-    let member: AthionMember = response.json().await.map_err(|e| {
+    response.json().await.map_err(|e| {
         tracing::error!("Parsing Athion's setup code answer: {e}");
         unavailable()
-    })?;
+    })
+}
+
+/// POST /api/auth/setup-code {code, passwordToken}
+///
+/// Signs in with a setup code: asks Athion to spend it (with this server's app secret), then signs
+/// in the account it belongs to exactly as Athion sign-in does. `{user, token, passwordToken}` and
+/// the session cookie, as sign-in answers, plus whether Athion kept the password token. (A `pass`
+/// that apps from before send is ignored: it approved setting up DM keys, which the password does
+/// now.) Each address gets TRIES_PER_MINUTE and TRIES_PER_HOUR (429); a code Athion turns down is
+/// 404 or 410 with what to do; 503 without the app secret; 502 if Athion refuses this server or
+/// can't be reached.
+pub async fn redeem(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<RedeemRequest>,
+) -> AppResult<Response> {
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
+    count_try(&state, &address)?;
+    let member = spend(&state, &body, None).await?;
 
     let signing_in = provision::account(&state, &member.email, &member.display_name).await?;
     super::password::epoch_before_sign_in(&state, &signing_in.user.id, &signing_in.email, &address).await?;
@@ -179,6 +200,36 @@ pub async fn redeem(
     let cookie = auth::session_cookie(&session.token)?;
     let reply = json!({ "user": session.user, "token": session.token, "passwordToken": member.password_token });
     Ok(([(SET_COOKIE, cookie)], Json(reply)).into_response())
+}
+
+/// POST /api/auth/setup-code/claim {code, passwordToken}
+///
+/// A setup code typed by someone already signed in, whose account has no password and whose app
+/// holds no password token (they joined in Flux before it kept one): asks Athion to spend the code
+/// for the session's own account only (its email, which Athion checks the code against) and to keep
+/// the commitment to the app's new password token, as `redeem` does. `{passwordToken}`: whether
+/// Athion kept it (not when the account has a password). It signs nobody in and changes nothing
+/// about the session: the member then chooses the password (super::password, `first`) with the
+/// credential, as after `redeem`. Another account's code is refused as a wrong one (404, and left
+/// as it was at Athion). The address's tries count as `redeem`'s; 401 without a session; 503
+/// without the app secret, 502 if Athion refuses this server or can't be reached, or answers for
+/// another account.
+pub async fn claim(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    user: AuthUser,
+    headers: HeaderMap,
+    Json(body): Json<RedeemRequest>,
+) -> AppResult<Json<Value>> {
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
+    count_try(&state, &address)?;
+    let email = super::password::email_of(&state, &user.id).await?;
+    let member = spend(&state, &body, Some(&email)).await?;
+    if member.email.trim().to_lowercase() != email {
+        tracing::error!("Athion spent a setup code for another account than the session's");
+        return Err(unavailable());
+    }
+    Ok(Json(json!({ "passwordToken": member.password_token })))
 }
 
 #[derive(Deserialize)]

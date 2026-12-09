@@ -10,7 +10,7 @@ pub use password::{
     vault_status as password_vault_status, VaultStatuses,
 };
 pub use session::{get_session, sign_out};
-pub use setup_code::{password_token as setup_code_password, redeem as setup_code_redeem};
+pub use setup_code::{claim as setup_code_claim, password_token as setup_code_password, redeem as setup_code_redeem};
 pub use sso::{sso_initiate, sso_poll};
 
 use axum::{

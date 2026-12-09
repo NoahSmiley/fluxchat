@@ -618,6 +618,7 @@ fn riley() -> Account {
     riley.auth_key = None;
     riley.web_key_hash = None;
     riley.password_token = Some(athion::commitment("the-token"));
+    riley.no_password = true;
     riley
 }
 
@@ -667,6 +668,28 @@ async fn a_setup_code_member_chooses_a_first_password_once() {
         assert_eq!(post(&server, "first", Some(&token), bad.clone()).await.0, StatusCode::BAD_REQUEST, "{bad}");
     }
     assert_eq!(athion.requests().len(), asked);
+}
+
+/// An account with no password at all says so in its vault status, so an app holding no password
+/// token asks for a setup code (setup_code.rs, claim); one from before (to upgrade on athion.me)
+/// doesn't, nor does any other. Choosing the first password ends it at once, kept answer or not.
+#[tokio::test]
+async fn the_vault_status_says_when_the_account_has_no_password() {
+    let mut carol = Account::new("carol");
+    carol.auth_key = None;
+    let (server, pool, athion) = setup_with(vec![riley(), carol, Account::new("bob")], common::test_config()).await;
+    let (_, riley) = common::create_test_user(&pool, "riley").await;
+    let (_, carol) = common::create_test_user(&pool, "carol").await;
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    let (_, dana) = common::create_test_user(&pool, "dana").await;
+    assert_eq!(vault_status(&server, Some(&riley)).await, (StatusCode::OK, json!({ "epoch": 0, "vault": false, "noPassword": true })));
+    for (who, token) in [("carol", &carol), ("bob", &bob), ("dana, whom Athion doesn't know", &dana)] {
+        assert_eq!(vault_status(&server, Some(token)).await, (StatusCode::OK, json!({ "epoch": 0, "vault": false })), "{who}");
+    }
+    let (status, _) = post(&server, "first", Some(&riley), first_password(&athion::credential("the-token"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(vault_status(&server, Some(&riley)).await, (StatusCode::OK, json!({ "epoch": 0, "vault": false })));
+    assert_eq!(athion.asked("vault-status"), 5, "the kept answer from before the password was forgotten");
 }
 
 /// A session asks about its password token only so often (setup_code.rs, ASKS_PER_MINUTE: 10 a

@@ -91,6 +91,9 @@ pub struct Account {
     /// athion.me's verifier (here the key hash it was set from): None once a password was set
     /// through Flux, until an emailed link sets it again.
     pub web_key_hash: Option<String>,
+    /// No password of any kind (Athion's "none": added by the owner, joined with a setup code);
+    /// false for one from before (auth_key None, a bcrypt hash at Athion). Choosing one ends it.
+    pub no_password: bool,
 }
 
 impl Account {
@@ -108,6 +111,7 @@ impl Account {
             epoch: 0,
             password_token: None,
             web_key_hash: Some(web_key_hash(username)),
+            no_password: false,
         }
     }
 }
@@ -290,16 +294,17 @@ impl Shared {
                     return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Not from Flux" })));
                 }
                 account.password_token = None;
+                account.no_password = false;
                 account.auth_key = key("authKey");
                 account.web_key_hash = None;
                 account.salt = key("salt").unwrap_or_default();
                 account.kdf = body["kdf"].clone();
                 ok(json!({ "member": { "id": account.id, "email": account.email, "displayName": account.display_name, "username": account.username } }))
             }
-            // An email it doesn't know looks like an account with no vault yet.
+            // An email it doesn't know looks like an account with a password and no vault yet.
             "vault-status" => match self.by_email(&body["email"]) {
-                Some(account) => ok(json!({ "epoch": account.epoch, "vault": account.dm_vault.is_some() })),
-                None => ok(json!({ "epoch": 0, "vault": false })),
+                Some(account) => ok(json!({ "epoch": account.epoch, "vault": account.dm_vault.is_some(), "noPassword": account.no_password })),
+                None => ok(json!({ "epoch": 0, "vault": false, "noPassword": false })),
             },
             _ => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))),
         }

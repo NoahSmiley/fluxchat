@@ -24,8 +24,10 @@ fn hex(value: &str) -> String {
     Sha256::digest(value.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Athion's setup code API: answers only Flux's app secret. 482913057612 is RayRayD's open code;
-/// codes 1..., 2... and 3... were used, have expired, or come past the hour's budget; others
+/// Athion's setup code API: answers only Flux's app secret. 482913057612 is RayRayD's open code,
+/// 555566667777 Maya's (maya@test.com); asked for an `email`, a code works only if it is that
+/// account's. 666600001111 is RayRayD's too, but answered whatever the email, as a confused Athion
+/// would. Codes 1..., 2... and 3... were used, have expired, or come past the hour's budget; others
 /// don't exist. A password token is usable until `chosen` is set.
 #[derive(Clone, Default)]
 struct Athion {
@@ -52,10 +54,17 @@ impl Athion {
                         }
                         let code = body["code"].as_str().unwrap_or_default();
                         let refuse = |status, reason| (status, Json(json!({ "error": "no", "reason": reason })));
+                        let whose = |email: &str| body.get("email").is_none_or(|asked| asked.as_str() == Some(email));
+                        let rayrayd = || (
+                            StatusCode::OK,
+                            Json(json!({ "email": "  Riley@Example.com ", "displayName": "RayRayD", "username": "rayrayd", "passwordToken": true })),
+                        );
                         match code.as_bytes().first() {
-                            _ if code == "482913057612" => (
+                            _ if code == "482913057612" && whose("riley@example.com") => rayrayd(),
+                            _ if code == "666600001111" => rayrayd(),
+                            _ if code == "555566667777" && whose("maya@test.com") => (
                                 StatusCode::OK,
-                                Json(json!({ "email": "  Riley@Example.com ", "displayName": "RayRayD", "username": "rayrayd", "passwordToken": true })),
+                                Json(json!({ "email": "maya@test.com", "displayName": "Maya", "username": "maya", "passwordToken": true })),
                             ),
                             Some(b'1') => refuse(StatusCode::GONE, "used"),
                             Some(b'2') => refuse(StatusCode::GONE, "expired"),
@@ -249,4 +258,92 @@ async fn a_code_approves_no_key_change() {
     common::bind(&server, &token, &first).await;
     let res = server.put("/api/users/me/dm-key-backup").authorization_bearer(&token).json(&first).await;
     assert_eq!((res.status_code(), res.json::<Value>()["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
+}
+
+/// How many sessions this server has.
+async fn sessions(pool: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar(r#"SELECT COUNT(*) FROM "session""#).fetch_one(pool).await.unwrap()
+}
+
+/// A member signed in already, with no password and no password token (they joined in Flux before
+/// it kept one), types a new code from the owner: Athion is asked to spend it for the session's own
+/// account only, with the commitment to the app's new token. It signs nobody in, and another
+/// account's code is a wrong code: Maya stays Maya.
+#[tokio::test]
+async fn a_signed_in_member_redeems_a_new_code_for_their_own_account_only() {
+    let athion = Athion::default();
+    let (server, pool) = setup(&athion, common::test_config()).await;
+    let (_, maya) = common::create_test_user(&pool, "maya").await;
+    let before = sessions(&pool).await;
+    let claim = |code: &str| {
+        server
+            .post("/api/auth/setup-code/claim")
+            .authorization_bearer(&maya)
+            .json(&json!({ "code": code, "passwordToken": hex(PASSWORD_TOKEN) }))
+    };
+
+    let res = claim("5555-6666 7777").await;
+    res.assert_status_ok();
+    assert!(res.maybe_header("set-cookie").is_none());
+    assert_eq!(res.json::<Value>(), json!({ "passwordToken": true }));
+    assert_eq!(
+        athion.redeemed.lock().unwrap().last().cloned().unwrap(),
+        json!({ "code": "555566667777", "passwordToken": hex(PASSWORD_TOKEN), "email": "maya@test.com" })
+    );
+    assert_eq!(sessions(&pool).await, before, "nobody is signed in");
+
+    // RayRayD's code, typed in Maya's session.
+    let res = claim("4829 1305 7612").await;
+    assert_eq!(
+        (res.status_code(), res.json::<Value>()["error"].clone()),
+        (StatusCode::NOT_FOUND, json!("That code isn't right. Check it and try again."))
+    );
+    assert!(res.maybe_header("set-cookie").is_none());
+    let session: Value = server.get("/api/auth/get-session").authorization_bearer(&maya).await.json();
+    assert_eq!(session["user"]["email"], "maya@test.com");
+    assert_eq!(sessions(&pool).await, before);
+
+    // An Athion that answers for another account than the session's is taken for a broken one.
+    assert_eq!(claim("6666 0000 1111").await.status_code(), StatusCode::BAD_GATEWAY);
+    assert_eq!(sessions(&pool).await, before);
+
+    // Without a session, or with what isn't a code or a commitment, Athion isn't asked.
+    let asked = athion.redeemed.lock().unwrap().len();
+    let anonymous = server
+        .post("/api/auth/setup-code/claim")
+        .json(&json!({ "code": "555566667777", "passwordToken": hex(PASSWORD_TOKEN) }))
+        .await;
+    assert_eq!(anonymous.status_code(), StatusCode::UNAUTHORIZED);
+    assert_eq!(claim("5555 6666 777").await.status_code(), StatusCode::NOT_FOUND);
+    let raw_token = server
+        .post("/api/auth/setup-code/claim")
+        .authorization_bearer(&maya)
+        .json(&json!({ "code": "555566667777", "passwordToken": PASSWORD_TOKEN }))
+        .await;
+    assert_eq!(raw_token.status_code(), StatusCode::BAD_REQUEST);
+    assert_eq!(athion.redeemed.lock().unwrap().len(), asked);
+
+    // Its tries are the address's, as signing in with a code counts them: five a minute.
+    assert_eq!(claim("5555 6666 7777").await.status_code(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// A code typed while signed in is for the session's account as one typed at sign-in is:
+/// RayRayD, signed in with a code before (Flux 0.7), claims a new one and stays signed in as they were.
+#[tokio::test]
+async fn a_code_claimed_while_signed_in_keeps_the_session_as_it_was() {
+    let athion = Athion::default();
+    let (server, pool) = setup(&athion, common::test_config()).await;
+    let token = signed_in(&server).await;
+    let before = sessions(&pool).await;
+    let res = server
+        .post("/api/auth/setup-code/claim")
+        .authorization_bearer(&token)
+        .json(&json!({ "code": "4829 1305 7612", "passwordToken": hex(PASSWORD_TOKEN) }))
+        .await;
+    res.assert_status_ok();
+    assert_eq!(res.json::<Value>(), json!({ "passwordToken": true }));
+    assert_eq!(athion.redeemed.lock().unwrap().last().unwrap()["email"], "riley@example.com");
+    assert_eq!(sessions(&pool).await, before);
+    let session: Value = server.get("/api/auth/get-session").authorization_bearer(&token).await.json();
+    assert_eq!(session["user"]["username"], "RayRayD");
 }
