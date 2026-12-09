@@ -53,6 +53,7 @@
     "allow-stream-set-codec",
     "allow-stream-set-key",
     "allow-stream-set-send-key-index",
+    "allow-stream-set-upload-cap",
     "allow-stream-start",
     "allow-stream-stop",
     "allow-stream-thumbnails",

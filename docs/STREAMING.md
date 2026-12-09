@@ -116,6 +116,15 @@ pixels), read from CoreGraphics or GDI, which need no permission (`crates/flux-s
 | 1080p | 1920 x 1080 | 60 / 120 | 12 / 18 Mbps |
 | 720p | 1280 x 720 | 60 | 6 Mbps |
 
+The starting bitrate is a ceiling too, and the home's upload may hold a stream under it ("Upload").
+
+A named preset is a number of pixels and of lines, not a box: at most the pixels of its 16:9 size
+(what its bitrate is for) and at most its lines on the short side, at the target's own aspect
+ratio, never scaled up (`capture_size` in `crates/flux-voice/src/stream.rs`, `streamSize` in
+`src/stores/voice/go-live.ts`). A 16:9 display gets the sizes in the table; a 32:9 5120 x 1440
+display gets 3620 x 1018 at 1440p, 2714 x 764 at 1080p and 1810 x 508 at 720p, where fitting the
+16:9 box by width gave 2560 x 720 and 1280 x 360, half and a quarter of the pixels paid for.
+
 Two modes: **Motion** (games, video: hold the frame rate, give up resolution first) and
 **Detail** (text, code: hold resolution, give up frame rate first).
 
@@ -174,16 +183,75 @@ why a viewer that hasn't reported is sent H.264. WebKit has no `jitterBufferTarg
 
 ## Latency
 
-Target: under 100 ms glass to glass on a home network. Budget: capture under one frame, encode
-under 8 ms per frame at 1440p60, network, a receive jitter buffer kept near zero, hardware
-decode, display.
+Target: under 100 ms glass to glass on a home network, and a picture that moves smoothly for a
+viewer across the internet. Budget: capture under one frame, encode under 8 ms per frame at
+1440p60, network, a receive jitter buffer as large as the viewer's network needs and no larger,
+hardware decode, display.
 
-The server sends the playout-delay extension at 0/0 (`livekit-server/livekit.yaml`,
-`room.playout_delay`): viewers render as soon as they decode, with no jitter buffer padding
-(WebKit has no `jitterBufferTarget` and otherwise holds 16-32 ms). It costs no frames under
-loss: frames waiting for a retransmission are shown late, not dropped (harness at 1440p60
-H.264: 0 frames missing at 2%, 5% and burst loss, latency the same as without the extension
-or with a 0-100 ms one).
+The server sends no playout-delay extension (`livekit-server/livekit.yaml`, `room.playout_delay`):
+each viewer's jitter buffer sizes itself to its own path, a few ms on the LAN, more for a remote
+viewer on Wi-Fi. It used to send 0/0, which Chromium (and so WebView2) takes as "render on
+arrival" for good (`VCMTiming::UseLowLatencyRendering`: min 0 and max at most 500 ms):
+
+- no jitter buffer: the frame's render time is "now", and the extension's max overrides every
+  minimum, a receiver's `jitterBufferTarget` and audio/video sync included;
+- frames that arrive bunched (after a retransmission, a delay spike) are dropped before decoding
+  but the newest (`FrameDecodeTiming`'s fast-forward, counted in `framesDropped`);
+- the page's smoothness renderer is switched off for that video, so after decoding the newest
+  frame per display refresh wins.
+
+On one machine nothing arrives late, and that is where 0/0 was measured (0 frames missing at 2%,
+5% and burst loss). Across the internet every late packet freezes the picture. Measured with
+LiveKit 1.13.11 (the production version) and Chrome, a 1280x360 H.264 stream at 60 fps and 6 Mbps
+(production's second stream) to a viewer through a relay adding 20 ms of delay with jitter, 30 s
+per run, two runs each (freezes as WebRTC counts them: a gap over three frames and 150 ms):
+
+| Viewer's path | 0/0: freezes, time frozen, frames dropped before decode | no extension |
+| --- | --- | --- |
+| 20 ms, jitter (half-normal, 6 ms) | 0, 0 s, 0 | 0, 0 s, 0 |
+| the same, 0.5% loss, a 40 ms spike in 400 packets | 46, 8.5 s, 36 | 4.5, 0.9 s, 22 |
+
+The cost is latency. Without the extension the viewer's video waited 45 ms on a clean path and 70
+to 90 ms on the impaired ones (under 1 ms and 7 to 53 ms at 0/0): its jitter buffer, and audio
+and video sync (`sync_streams`) holding the video to the stream audio's own buffer. The time
+between frames reaching the renderer varied less (4.0 against 4.7 ms standard deviation on the
+jittery path; 4.0 against 6.3 ms with the publisher's sends 0 to 12 ms late, as Windows timer
+waits made them: "Windows", Capture). WebKit (the macOS viewer) holds 16 to 32 ms on the LAN
+where it held none.
+
+## Upload
+
+The server runs at home, and the stream leaves it once for every member of the call's screen room:
+every member's webview subscribes to every stream (it shows them as thumbnails too), and so does
+each pop-out; only native stream publishers subscribe to nothing. Remote members' copies all go
+out through the home's upload, which the publisher's own estimate never sees: its path to the
+server is the LAN. One stream at 1440p60 (20 Mbps) to two remote members is 40 Mbps, more than a
+37 to 40 Mbps upload has.
+
+So the server has a budget for streams, `STREAM_UPLOAD_KBPS` (24,000 by default, 0 for none; it
+comes with the stream token as `streamUploadKbps`), and the streamer's app holds each copy to it
+over the copies: `uploadCapKbps` in `src/stores/voice/native-stream.ts`, sent with `stream_start`
+and again through `stream_set_upload_cap` as members come and go (after 800 ms, with the codec
+check), never under 2 Mbps. The encoder takes it as the network's estimate within a frame, and the
+ladder gives way as for a low estimate (`Ladder::set_upload_cap`). With 24 Mbps:
+
+| Copies | Each | 1440p60 on a 32:9 display (3620 x 1018) |
+| --- | --- | --- |
+| 1 | 24 Mbps, so the preset's 20 | 20 Mbps |
+| 2 | 12 Mbps | 12 Mbps |
+| 3 | 8 Mbps | 8 Mbps, still above its floor (7.7) |
+| 4 | 6 Mbps | a rung down, 2560 x 720 |
+
+Three remote copies then take 24 Mbps plus about 5% for packet headers and retransmissions, room
+music's lossless listeners about 1.1 Mbps each and voice 0.5 Mbps per remote listener: about 30
+Mbps of a 37 Mbps upload, leaving room for keyframes and the rest of the house. Members on the
+LAN count too (the app can't tell them apart), which only costs them quality.
+
+Measured with LiveKit 1.13.11 and three Chrome viewers of a 2560x720 H.264 stream at 60 fps behind
+one shared 37 Mbps link (20 ms away, a 200 ms queue), two runs of 30 s each: at 20 Mbps a copy,
+with or without the playout delay, each viewer lost about 21,000 packets, asked for about 50
+keyframes and decoded 7 to 15 frames a second; held to 8 Mbps a copy, nothing was lost, nothing
+froze and each decoded 54 frames a second.
 
 ## Loss
 
@@ -334,9 +402,15 @@ default adapter (the one driving the primary display).
   textures (BT.709 limited range, signalled in the VUI) at `max_size`, letterboxed if the aspect
   differs. Desktop Duplication can only capture monitors on the shared device's GPU, draws the
   cursor in with GDI on a GPU texture, and turns rotated monitors upright. A window that resizes
-  keeps the stream's size; its content is fitted in. Below the display's rate a frame that comes
-  early waits for its slot (replaced if a newer one comes first), so the last change on screen
-  always goes out. A still screen repeats the last frame at 5 Hz.
+  keeps the stream's size; its content is fitted in. Below the display's rate a frame goes out as
+  it comes unless it is too early for the frame rate (a budget of one frame interval, spent per
+  frame, and a frame may go with half of it in hand: `Pacer` in `geometry.rs`); one too early is
+  held a little over a frame and replaced if a newer one comes first, so the last change on
+  screen always goes out. Frames the system already delivers at the frame rate never wait on a
+  timer: Windows ends a timed wait on the process's timer tick (15.6 ms, as Flux never raises its
+  timer resolution), and the earlier fixed schedule with 1 ms of slack made every frame wait for
+  its slot, sending them up to a tick late at uneven times. A still screen repeats the last frame
+  at 5 Hz.
 - Audio: a display share takes everything playing except Flux's process tree (WebView2's
   processes are in that tree); a window share only the shared app's tree.
 - Encoding: `create_encoder` uses NVENC on NVIDIA (falling back to Media Foundation if a session

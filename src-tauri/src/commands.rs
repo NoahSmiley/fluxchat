@@ -34,6 +34,7 @@ pub const COMMANDS: &[&str] = &[
     "stream_set_codec",
     "stream_set_key",
     "stream_set_send_key_index",
+    "stream_set_upload_cap",
     "stream_start",
     "stream_stop",
     "stream_thumbnails",

@@ -58,7 +58,7 @@ vi.mock("@/stores/chat/store.js", () => ({
 }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { useGoLiveStore } from "@/stores/voice/native-stream.js";
+import { uploadCapKbps, useGoLiveStore } from "@/stores/voice/native-stream.js";
 import type { CallKeys } from "@/stores/voice/e2ee.js";
 import type { NativeStreamCaps, NativeStreamTarget } from "@/stores/voice/native.js";
 
@@ -236,6 +236,44 @@ describe("going live", () => {
     publisher("bob-stream", "Bob");
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls("stream_set_codec")).toHaveLength(2);
+  });
+
+  it("shares the server's upload for streams out between the copies, as members come and go", async () => {
+    mocks.getVoiceToken.mockImplementation(async (_channelId: string, options?: { stream?: boolean }) => ({
+      token: "voice-t", url: "wss://lk", screenToken: "screen-t", screenUrl: "wss://lk",
+      ...(options?.stream && { streamToken: "stream-t", streamUploadKbps: 24_000 }),
+    }));
+    await join();
+    viewer("bob", "h264");
+    await goLive();
+    // One copy (bob's): all of it, from the first frame.
+    expect(calls("stream_start")[0]).toMatchObject({ request: { uploadCapKbps: 24_000 } });
+    vi.useFakeTimers();
+
+    // Two more members, so three copies go out through the upload: 8 Mbps each.
+    viewer("carol", "h264");
+    const dave = viewer("dave", "h264");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_upload_cap")).toEqual([{ kbps: 8_000 }]);
+
+    // Another streamer's publisher subscribes to nothing: no copy, no change.
+    publisher("bob-stream", "Bob");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_upload_cap")).toHaveLength(1);
+
+    // Dave leaves: 12 Mbps each.
+    screenRoom().remoteParticipants.delete(dave.identity);
+    screenRoom().emit("participantDisconnected", dave);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_upload_cap")).toEqual([{ kbps: 8_000 }, { kbps: 12_000 }]);
+  });
+
+  it("holds a copy to no less than 2 Mbps, and to nothing without a budget", () => {
+    expect(uploadCapKbps(24_000, 0)).toBe(24_000);
+    expect(uploadCapKbps(24_000, 3)).toBe(8_000);
+    expect(uploadCapKbps(24_000, 20)).toBe(2_000);
+    expect(uploadCapKbps(undefined, 3)).toBe(0);
+    expect(uploadCapKbps(0, 3)).toBe(0);
   });
 
   it("asks for the encoders each time the picker opens, so a larger display plugged in since counts", async () => {

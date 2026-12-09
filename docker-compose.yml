@@ -30,6 +30,7 @@ services:
       JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
       ATHION_BOOKS_URL: ${ATHION_BOOKS_URL:-}
       MUSIC_UPLOAD_KBPS: ${MUSIC_UPLOAD_KBPS:-10000}
+      STREAM_UPLOAD_KBPS: ${STREAM_UPLOAD_KBPS:-24000}
       # The iPhone app's notifications, optional: the .p8 key's path inside the container (mount it
       # read-only), its key id and the team id. Push is off without them.
       APNS_KEY_PATH: ${APNS_KEY_PATH:-}

@@ -175,6 +175,8 @@ pub struct PipelineConfig {
 struct Shared {
     stop: AtomicBool,
     secure: Arc<AtomicBool>,
+    /// The home upload each copy of the stream may use, bits a second (0: no limit).
+    upload_cap: Arc<AtomicU64>,
     slot: Slot,
     counters: Arc<Counters>,
     video: NativeVideoSource,
@@ -315,11 +317,13 @@ impl Pipeline {
         capturer: Box<dyn Capturer>,
         slot: &Arc<SlotHandle>,
         secure: Arc<AtomicBool>,
+        upload_cap: Arc<AtomicU64>,
         counters: Arc<Counters>,
     ) -> Result<Pipeline, String> {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             secure,
+            upload_cap,
             slot: Slot {
                 frames: Mutex::new(VecDeque::new()),
                 ready: Condvar::new(),
@@ -491,6 +495,8 @@ fn encode_loop(
     let mut session_started = Instant::now();
     let mut done_seen = 0u64;
     let mut gate = StartGate::new();
+    // The upload cap the ladder has.
+    let mut upload_cap = 0u64;
     loop {
         if shared.stop.load(Ordering::Relaxed) {
             break;
@@ -514,8 +520,16 @@ fn encode_loop(
         let now = Instant::now();
         gate.poll();
         let mut change = Change::None;
-        if let Some(bps) = shared.take_target().filter(|&bps| bps > 0) {
-            change = ladder.on_target(bps, now);
+        let cap = shared.upload_cap.load(Ordering::Relaxed);
+        if cap != upload_cap {
+            upload_cap = cap;
+            change = ladder.set_upload_cap(cap, now);
+        }
+        // A new rung is applied before anything else changes (the estimate waits its turn).
+        if !matches!(change, Change::Resize { .. }) {
+            if let Some(bps) = shared.take_target().filter(|&bps| bps > 0) {
+                change = ladder.on_target(bps, now);
+            }
         }
         if shared.video.take_keyframe_request() {
             log::info!("stream: keyframe requested");

@@ -42,6 +42,10 @@ pub struct VoiceTokenResponse {
     screen_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_token: Option<String>,
+    /// With `streamToken`: the home upload the stream may use in all, in kbps, shared by its
+    /// copies (`STREAM_UPLOAD_KBPS`; absent: no limit). Docs/STREAMING.md, "Upload".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_upload_kbps: Option<u32>,
 }
 
 /// The native stream publisher's identity in the screen room.
@@ -136,6 +140,7 @@ pub async fn get_token(
             token,
             url: config.livekit_url.clone(),
             stream_token: None,
+            stream_upload_kbps: None,
         }));
     }
 
@@ -164,11 +169,16 @@ pub async fn get_token(
     } else {
         None
     };
+    let stream_upload_kbps = stream_token
+        .as_ref()
+        .and(Some(config.stream_upload_kbps))
+        .filter(|&kbps| kbps > 0);
     Ok(Json(VoiceTokenResponse {
         token,
         url: config.livekit_url.clone(),
         screen_token,
         screen_url: config.livekit_url.clone(),
         stream_token,
+        stream_upload_kbps,
     }))
 }
