@@ -35,12 +35,17 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     /// This person's read point moved: by them here, or on another device.
     case readState(channelId: String, lastReadAt: String?, lastReadMessageId: String?)
     case notificationSettings(NotificationSettings)
+    /// A thread started, or changed (its name, its count and recent senders, archived or back).
+    case threadCreated(ChatThread)
+    case threadUpdate(ChatThread)
+    case threadDeleted(threadId: String, parentChannelId: String, starterMessageId: String?)
     case other(type: String)
 
     private enum Key: String, CodingKey {
         case type, message, attachments, messageId, channelId, serverId, userId, content, editedAt
         case embeds, suppressEmbeds, active, emoji, status, username, image, participants, name
         case role, channel, pinnedAt, voterCount, results, ended, lastReadAt, lastReadMessageId, settings
+        case thread, threadId, parentChannelId, starterMessageId
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,6 +175,16 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
             self = .notificationSettings(try c.decode(NotificationSettings.self, forKey: .settings))
         case "stickers_changed":
             self = .stickersChanged(serverId: try c.decode(String.self, forKey: .serverId))
+        case "thread_created":
+            self = .threadCreated(try c.decode(ChatThread.self, forKey: .thread))
+        case "thread_update":
+            self = .threadUpdate(try c.decode(ChatThread.self, forKey: .thread))
+        case "thread_deleted":
+            self = .threadDeleted(
+                threadId: try c.decode(String.self, forKey: .threadId),
+                parentChannelId: try c.decode(String.self, forKey: .parentChannelId),
+                starterMessageId: try c.decodeIfPresent(String.self, forKey: .starterMessageId)
+            )
         default:
             self = .other(type: type)
         }

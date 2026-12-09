@@ -247,6 +247,52 @@ import Testing
         #expect(store.name(of: "maya") == "maya-2")
         #expect(store.image(of: "maya") == "https://x/a.png")
     }
+
+    @Test func threadsAreListedSubscribedAndHangFromTheirMessages() async throws {
+        let service = FakeService()
+        let old = ChatThread(id: "t1", serverId: "s", parentChannelId: "general", name: "Plans", starterMessageId: "a",
+                             creatorId: "maya", createdAt: "2026-12-07T12:00:00Z", lastMessageAt: "2026-12-07T12:00:00Z")
+        service.threadList = [old]
+        service.setPages("general", [MessagesPage(items: [message("a", at: 1), message("b", at: 2)], cursor: nil, hasMore: false)])
+        let gateway = FakeGateway()
+        let store = await store(service, gateway: gateway)
+        #expect(store.activeThreads(in: "general").map(\.name) == ["Plans"])
+        // A thread is a channel of its own: its messages arrive like any channel's.
+        #expect(gateway.sent.contains(.joinChannel(channelId: "t1")))
+        await store.open("general")
+        let starter = try #require(store.histories["general"]?.messages.first)
+        #expect(store.thread(startedBy: starter)?.id == "t1")
+
+        // Someone writes in it; then it goes quiet and is archived, leaving the list but not its message.
+        var busier = old
+        busier.messageCount = 3
+        busier.recentSenderIds = ["maya", "me"]
+        store.handle(.threadUpdate(busier))
+        #expect(store.thread(startedBy: starter)?.messageCount == 3)
+        busier.archived = true
+        store.handle(.threadUpdate(busier))
+        #expect(store.activeThreads(in: "general").isEmpty)
+        #expect(store.histories["general"]?.messages.first?.thread?.archived == true)
+
+        // Starting one from another message; deleting it takes its card away.
+        let second = try #require(store.histories["general"]?.messages.last)
+        let started = try await store.startThread(from: second, name: "  ")
+        #expect(started.name == "Thread" && store.thread(startedBy: second)?.id == started.id)
+        #expect(gateway.sent.contains(.joinChannel(channelId: started.id)))
+        store.handle(.threadDeleted(threadId: started.id, parentChannelId: "general", starterMessageId: second.id))
+        #expect(store.histories["general"]?.messages.last?.thread == nil)
+        #expect(store.thread(started.id) == nil)
+    }
+
+    @Test func roomsSayWhoIsInThem() async {
+        let store = await store()
+        #expect(store.rooms.map(\.name) == ["Room 1"])
+        let maya = try! JSONDecoder().decode(VoiceParticipant.self, from: Data(#"{"userId":"maya","username":"maya"}"#.utf8))
+        store.handle(.voiceState(channelId: "room", participants: [maya]))
+        #expect(store.voiceStates["room"]?.map(\.userId) == ["maya"])
+        store.handle(.voiceState(channelId: "room", participants: []))
+        #expect(store.voiceStates["room"] == nil)
+    }
 }
 
 extension ClientEvent {

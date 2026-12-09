@@ -59,11 +59,25 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .signedIn(let session):
-                ChannelsScreen()
+                HomeShell()
                     .environment(session)
                     .environment(session.chat)
+                    .id(session.me.id)
             }
         }
+        #if DEBUG
+        // For the end-to-end tests: there once the server can push to this phone, so a test
+        // leaves the app only when a push can reach it.
+        .overlay(alignment: .topLeading) {
+            if PushCenter.shared.isRegistered {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel("Push ready")
+                    .accessibilityIdentifier("push-registered")
+            }
+        }
+        #endif
         .task { await auth.restore() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

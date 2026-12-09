@@ -22,7 +22,12 @@ final class PushCenter {
     /// This phone's APNs token (hex), once the system has given it.
     @ObservationIgnored private var deviceToken: String?
     /// The token the server has for this session.
-    @ObservationIgnored private var registeredToken: String?
+    @ObservationIgnored private var registeredToken: String? {
+        didSet { isRegistered = registeredToken != nil }
+    }
+    /// The server has this phone for this session: pushes reach it from now on. (A new phone, or
+    /// a new simulator, can take several seconds to be given its token.)
+    private(set) var isRegistered = false
 
     /// A channel's notifications offer Reply and Mark as read; a DM's only Mark as read until the
     /// phone can seal a DM (Phase 5).
@@ -53,6 +58,10 @@ final class PushCenter {
 
     private func askAndRegister() async {
         guard session != nil else { return }
+        #if DEBUG
+        // Screenshots: no question over the screen (`-FluxNoPush YES`).
+        if UserDefaults.standard.bool(forKey: "FluxNoPush") { return }
+        #endif
         let center = UNUserNotificationCenter.current()
         switch await center.notificationSettings().authorizationStatus {
         case .notDetermined:

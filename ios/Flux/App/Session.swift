@@ -20,6 +20,8 @@ final class Session {
     @ObservationIgnored private var network: NWPathMonitor?
     @ObservationIgnored private var lastPath: NWPath.Status?
     @ObservationIgnored private var uploadQueues: [String: UploadQueue] = [:]
+    /// What was being written in each channel and thread, kept while you look elsewhere.
+    @ObservationIgnored var drafts: [String: String] = [:]
 
     /// The files picked for a channel's next message; they wait there while you look elsewhere.
     func uploads(for channelId: String) -> UploadQueue {
@@ -79,6 +81,7 @@ final class Session {
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
         SharedDirectory.clear()
+        Navigator.forgetLastPlace()
     }
 
     func end() {

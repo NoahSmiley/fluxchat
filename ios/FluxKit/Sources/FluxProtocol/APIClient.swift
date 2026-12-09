@@ -182,6 +182,53 @@ public final class APIClient: Sendable {
         return results.items
     }
 
+    /// The newest messages that mention `username` (by name, @everyone and @here aside), as the
+    /// desktop's search filter "mentions:" finds them.
+    public func mentions(serverId: String, username: String) async throws -> [Message] {
+        struct Results: Decodable { let items: [Message] }
+        let results: Results = try await request(
+            "GET", "/api/servers/\(serverId.pathSafe)/messages/search",
+            query: [URLQueryItem(name: "mentions_username", value: username)]
+        )
+        return results.items
+    }
+
+    // MARK: Threads
+
+    /// The community's active threads.
+    public func threads(serverId: String) async throws -> [ChatThread] {
+        struct Page: Decodable { let items: [ChatThread] }
+        let page: Page = try await request("GET", "/api/servers/\(serverId.pathSafe)/threads")
+        return page.items
+    }
+
+    /// A thread and the message it started from (nil once that message is deleted).
+    public func thread(id: String) async throws -> (thread: ChatThread, starter: Message?) {
+        // The thread's fields, flattened, beside the message it started from.
+        struct Answer: Decodable {
+            let thread: ChatThread
+            let starter: Message?
+
+            private enum Key: String, CodingKey { case starterMessage }
+
+            init(from decoder: Decoder) throws {
+                thread = try ChatThread(from: decoder)
+                starter = try? decoder.container(keyedBy: Key.self).decodeIfPresent(Message.self, forKey: .starterMessage)
+            }
+        }
+        let answer: Answer = try await request("GET", "/api/threads/\(id.pathSafe)")
+        return (answer.thread, answer.starter)
+    }
+
+    /// Starts a thread from a channel's message; `name` blank takes the start of the message.
+    public func createThread(channelId: String, messageId: String, name: String?) async throws -> ChatThread {
+        struct Body: Encodable {
+            let messageId: String
+            let name: String?
+        }
+        return try await request("POST", "/api/channels/\(channelId.pathSafe)/threads", body: Body(messageId: messageId, name: name))
+    }
+
     /// Uploads a file as one multipart part (`POST /api/upload`), streamed from disk so a long video
     /// never sits in memory. `progress` hears the share sent so far, from 0 to 1.
     public func upload(
