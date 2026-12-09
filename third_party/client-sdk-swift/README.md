@@ -48,6 +48,11 @@ server's trailer skip decryption. So:
    `capture(micAudio:)`), the twin of upstream's `capture(appAudio:)`: the voice test's calls run
    without an audio device, and their tone goes in where a device microphone would, through
    `micVolume`, the gate the app holds the microphone with.
+8. **A subscription asked for again** (`TrackPublications/RemoteTrackPublication.swift`,
+   `set(subscribed:)`): after a full reconnect a remote publication still prefers the subscription
+   it had but has no track, and upstream's `set(subscribed: true)` sends nothing then, so with
+   `autoSubscribe` off nobody was heard again until the call was rejoined. Asked while it has no
+   track, it now sends the request.
 
 Whatever the SDK does, the app also holds the microphone silent at its source until the current
 publication is known to be encrypted, and plays a remote track only once it has decrypted

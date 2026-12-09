@@ -267,6 +267,8 @@ final class VoiceRoom: NSObject {
         // LiveKit's identity is the server's word (its token). Under someone else's, our sender
         // would encrypt with their key, which we hold as one of theirs: never as anyone but us.
         if !identityIsOurs {
+            // Left for this reason, not dropped: the SDK's disconnect isn't passed on.
+            room.remove(delegate: self)
             await room.disconnect()
             throw CallFailure.wrongIdentity
         }
@@ -362,12 +364,11 @@ final class VoiceRoom: NSObject {
                     untracked.append((identity, publication, track))
                 }
                 if !publication.isSubscribed, !subscribing.contains(sid) {
+                    note("asked for \(sid) \(ObjectIdentifier(publication).hashValue % 10000) track \(publication.track != nil)")
                     subscribing.insert(sid)
                     Task { [weak self] in
-                        // After a full reconnect the SDK still prefers the track subscribed while it
-                        // has none, and asking for what it prefers sends nothing: the preference is
-                        // cleared first, so the subscription is asked for again.
-                        try? await publication.set(subscribed: false)
+                        // After a full reconnect too: the SDK asks again for a subscription it
+                        // prefers but has no track for (third_party/client-sdk-swift, patch 8).
                         try? await publication.set(subscribed: true)
                         self?.subscribing.remove(sid)
                     }
@@ -517,6 +518,11 @@ final class VoiceRoom: NSObject {
 
     /// After any reconnect: still ourselves to LiveKit, or the call is given up.
     fileprivate func reconnected() {
+        note("reconnected, \(room.remoteParticipants.count) others, " + room.remoteParticipants.values.map { participant in
+            "\(participant.identity?.stringValue.prefix(8) ?? "?"): " + participant.audioTracks.map { p in
+                "\(p.sid.stringValue) sub \(p.isSubscribed) track \((p as? RemoteTrackPublication)?.track != nil)"
+            }.joined(separator: ",")
+        }.joined(separator: "; "))
         guard identityIsOurs else {
             micSourceOpen = false
             setSource(open: false)
@@ -525,9 +531,13 @@ final class VoiceRoom: NSObject {
             return
         }
         localPublicationsChanged()
+        // The others' microphones may be new publications now, of which the SDK says nothing
+        // else: subscribed to as they are.
+        refresh()
     }
 
     fileprivate func reconnecting(full: Bool) {
+        note("reconnecting \(full ? "in full" : "quickly")")
         // LiveKit is about to unpublish and republish the microphone: nothing reaches the encoder
         // until the new publication's encryptor has reported in.
         if full { encryptorReported.removeAll() }

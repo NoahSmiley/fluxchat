@@ -61,7 +61,9 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
     /// Subscribe or unsubscribe from this track.
     public func set(subscribed newValue: Bool) async throws {
-        guard _state.isSubscribePreferred != newValue else { return }
+        // Flux: a subscription preferred but without a track (a full reconnect keeps the preference
+        // and loses the subscription) is asked for again.
+        guard _state.isSubscribePreferred != newValue || (newValue && track == nil) else { return }
 
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
