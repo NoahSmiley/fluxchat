@@ -1,5 +1,6 @@
 import Combine
 import FluxChat
+import FluxDM
 import FluxProtocol
 import Foundation
 
@@ -9,7 +10,8 @@ import Foundation
 ///   your exit sound, when it ends (not when you move to another room);
 /// - mute, unmute, deafen and undeafen as you press them;
 /// - someone else joining or leaving the call you're in, with their sound, unless you're deafened;
-/// - the message chime for a message that notifies you, in a channel you're not looking at, while
+/// - the message chime for a message that notifies you, in a channel you're not looking at, or a
+///   direct message in a conversation you don't have open, while
 ///   the app is on screen (away, the push says it).
 /// Locking and unlocking a room play where you do it. All of it goes through `Sounds`, the app's
 /// own player, outside the call's audio gates. Streams' cues and soundboard clips are the room's
@@ -27,6 +29,8 @@ final class SoundCues {
     /// Your own sounds, from your profile.
     private var intro: URL?
     private var exit: URL?
+    /// The conversations, for the direct message chime.
+    weak var dms: DMStore?
     /// On screen: the chime plays only then.
     var onScreen = true
 
@@ -79,6 +83,12 @@ final class SoundCues {
             Sounds.shared.presence(action, sound: soundUrl.flatMap(soundURL))
         case .message(let message):
             guard onScreen, chat.openChannel != message.channelId, chat.chimes(for: message) else { return }
+            Sounds.shared.play(.message)
+        case .dm(.message(let message)):
+            // As the desktop's DM events: anyone else's message, unless that conversation is
+            // open, and not in do not disturb.
+            guard onScreen, message.senderId != chat.me.id, chat.myStatus != "dnd",
+                  dms?.openId != message.dmChannelId else { return }
             Sounds.shared.play(.message)
         default:
             break

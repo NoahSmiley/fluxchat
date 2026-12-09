@@ -60,6 +60,7 @@ final class Session {
         }
         let dms = DMStore(me: user, service: client, gateway: gateway, keys: keys)
         let cues = SoundCues(call: call, chat: chat, api: api)
+        cues.dms = dms
         self.gateway = gateway
         self.chat = chat
         self.dms = dms
