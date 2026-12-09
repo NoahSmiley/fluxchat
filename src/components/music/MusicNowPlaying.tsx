@@ -7,7 +7,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { Button, IconButton, Slider, Spinner, Toggle } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
-import { artAt, fileQuality, formatTime, opusReason, streamLabel } from "./format.js";
+import { artAt, fileQuality, formatTime, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
 import { useRoomPosition } from "./useNowPlaying.js";
 
 /**
@@ -71,13 +71,14 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
     play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice, requests: s.room?.requests ?? false,
   })));
   const admin = useIsAdmin();
+  const me = useAuthStore((s) => s.user?.id);
   const { entry, loading } = current;
   const paused = current.startedAt === null;
   const muted = volume === 0;
   const shown = scrub ?? position;
 
   return (
-    <div className="music-now-playing">
+    <div className="music-now-playing" data-state={loading ? "loading" : paused ? "paused" : "playing"}>
       {entry.art
         ? <img src={artAt(entry.art, 300)} alt="" className="music-art" data-source={entry.source} />
         : <span className="music-art music-art-empty" aria-hidden="true" />}
@@ -85,6 +86,7 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
       <div className="music-track-info">
         <span className="music-track-name">{entry.title}</span>
         <span className="music-track-artist">{entry.album ? `${entry.artist} · ${entry.album}` : entry.artist}</span>
+        <span className="music-track-credits">{sentence(musicCredits(current, me))}</span>
         <QualityLine current={current} />
       </div>
 

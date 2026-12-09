@@ -1,12 +1,12 @@
 /* ── Toasts: one stack in the bottom-right corner, on the toast layer ──
    Clear of the rail, and above the open view's bottom bar (the composer or the call's controls),
-   which MainLayout reports as --main-floor; the stack moves when the bar does. */
+   which MainLayout reports as --main-floor; the stack moves when the bar does. It moves on the
+   compositor, on the handoff's timing: the bar changes when the open view does (the composer for
+   the call's controls), as the sidebar's voice panel comes or goes. */
 .toast-viewport {
-  --toast-bottom: calc(var(--main-floor, 0px) + var(--space-4));
-
   position: fixed;
   right: var(--space-4);
-  bottom: var(--toast-bottom);
+  bottom: var(--space-4);
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -14,7 +14,8 @@
   gap: var(--space-2);
   width: min(340px, calc(100vw - var(--space-8)));
   pointer-events: none;
-  transition: bottom var(--dur-4) var(--ease-in-out);
+  transform: translateY(calc(-1 * var(--main-floor, 0px)));
+  transition: transform var(--dur-handoff) var(--ease-handoff);
   /* A toast that closes fades under the ones sliding over its place. */
   isolation: isolate;
 }
@@ -22,7 +23,7 @@
   right: calc(var(--rail-size) + var(--space-4));
 }
 :root[data-rail="bottom"] .toast-viewport {
-  bottom: calc(var(--rail-bar-size) + var(--toast-bottom));
+  bottom: calc(var(--rail-bar-size) + var(--space-4));
 }
 
 /* Toasts come and go through Glide's flow mode (Toasts.tsx): a new one fades in rising, one that

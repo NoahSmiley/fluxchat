@@ -91,6 +91,19 @@
   color: var(--text-secondary);
 }
 
+/* Who queued it, and who last started, paused or resumed it. */
+.music-track-credits {
+  margin-top: var(--space-1-5);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+
+/* Paused, the cover dims: the button under it offers Play. */
+.music-now-playing[data-state="paused"] .music-art {
+  opacity: 0.55;
+}
+
 .music-track-source {
   display: inline-flex;
   align-items: center;

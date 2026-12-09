@@ -70,6 +70,8 @@ describe("MusicPanel", () => {
     expect(text()).toContain("0:30");
     expect(text()).toContain("Around the World");
     expect(text()).toContain("added by tim");
+    expect(container.querySelector(".music-track-credits")!.textContent).toBe("Added by you");
+    expect(container.querySelector<HTMLElement>(".music-now-playing")!.dataset.state).toBe("playing");
     expect(container.querySelector('.music-queue [title="YouTube"]')).not.toBeNull();
     expect(container.querySelector<HTMLImageElement>(".music-art")!.src).toMatch(/\/api\/music\/art\/al1\?w=\d+$/);
   });
@@ -86,6 +88,19 @@ describe("MusicPanel", () => {
     expect(pause).toHaveBeenCalled();
     expect(skip).toHaveBeenCalled();
     expect(remove).toHaveBeenCalledWith("e2");
+  });
+
+  it("shows a paused track as paused, with who paused it after who played it", async () => {
+    const current = {
+      entry: flac, startedAt: null, pausedAt: 30_000, loading: false,
+      startedBy: { userId: "u2", username: "tim" }, toggled: { paused: true, by: { userId: "u3", username: "sam" } },
+    };
+    useMusicStore.setState({ room: room({ current }) });
+    await render();
+    expect(container.querySelector<HTMLElement>(".music-now-playing")!.dataset.state).toBe("paused");
+    expect(button("Play")).toBeDefined();
+    expect(button("Pause")).toBeUndefined();
+    expect(container.querySelector(".music-track-credits")!.textContent).toBe("Added by you · started by tim · paused by sam");
   });
 
   it("says what plays, why Opus when lossless was chosen, and switches lossless", async () => {

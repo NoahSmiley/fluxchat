@@ -110,7 +110,14 @@ labels. No emoji in UI copy, no exclamation marks.
   is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
   from behind it, covering "Create room"; leaving, both slide back down out of the edge and
   uncover it. Opening your connected room slides the panel away the same way, and looking
-  elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
+  elsewhere brings it back up. Nothing in that swap fades. The panel's comings and goings are a
+  handoff with the call's controls, so they move on the handoff's timing instead (`--dur-handoff`
+  240ms, `--ease-handoff` `cubic-bezier(0.2, 0, 0, 1)`, HANDOFF in glide.ts): the main view
+  changes at once, and a curve that eases in would leave the sidebar a beat behind it, so this one
+  moves from the first frame and settles. Opening your room, the call view's control tray rises
+  from the main view's foot as the panel sinks, both started in the same frame: the controls leave
+  one edge as they arrive at the other, and never show in both places. The toast stack follows the
+  view's bottom bar on the same timing, by transform. Elsewhere new pieces fade in rising
   8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
   surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
@@ -393,8 +400,17 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Opus comes, a few words say why ("upload full", "screen share on", "your connection" with Try
   lossless in the accent). The Lossless switch sits quietly between the buttons and the volume, its
   track the accent only when on, and the same choice is in Settings, Voice & Audio, "Room music". A
-  queued row says where it plays from (the badge or the mark) and who added it. What went wrong
-  lately ("Skipped ...") is one line in `--danger` under the title.
+  queued row says where it plays from (the badge or the mark) and who added it. Under the artist,
+  one line says who is behind the track: who queued it ("Added by maya", or "Played by maya" when
+  she also started it), whoever else started it (a skip), and its last pause or resume ("paused by
+  tim"); you are "you". Paused, the cover dims. What went wrong lately ("Skipped ...") is one line in
+  `--danger` under the title.
+- **The call's music strip** (under the Voice tab's tiles) is a small player: the cover, which
+  holds a solid pause mark while the room's track is paused (a spinner while the server gets it
+  ready), the title and artist, then two short lines of credits set right (who queued or played
+  it over its latest start, pause or resume; the whole story in their title), Play or Pause, Skip
+  (its tooltip names what comes next), and the music volume. The cover and title open the Music tab;
+  only the buttons play, pause or skip.
 - **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
   the choices, so every choice shows without scrolling.
 - **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's

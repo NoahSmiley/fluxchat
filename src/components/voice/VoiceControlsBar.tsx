@@ -1,4 +1,6 @@
+import { useLayoutEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { handIn } from "@/lib/glide.js";
 import { Headphones, HeadphoneOff, MonitorOff, MonitorUp, PhoneOff, Settings } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
@@ -32,9 +34,17 @@ export function VoiceControlsBar() {
   const deafenKey = useKeybind("toggle-deafen");
   const startingStream = useGoLiveStore((s) => s.starting);
   const sharing = isScreenSharing || startingStream;
+  // Opening the call, the controls rise into the view's foot as the sidebar's voice panel goes
+  // (src/lib/glide.ts, HANDOFF): in the same commit, so both start on the same frame.
+  const controls = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = controls.current;
+    const frame = el?.closest<HTMLElement>(".app-main");
+    if (el && frame) handIn(el, frame);
+  }, []);
 
   return (
-    <div className="call-controls">
+    <div ref={controls} className="call-controls">
       <div className="call-controls-tray" role="toolbar" aria-label="Call controls">
         <MicButton size="lg" shortcut={muteKey} />
         <IconButton

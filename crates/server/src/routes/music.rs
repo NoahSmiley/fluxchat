@@ -19,7 +19,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::music::library::{Quality, Status, Track};
-use crate::music::room::{Entry, Readiness, Refusal, RoomState, Source};
+use crate::music::room::{By, Entry, Readiness, Refusal, RoomState, Source};
 use crate::music::stream::{self, Grant, Paced};
 use crate::music::youtube::{self, FetchState};
 use crate::music::copies::{Kind, OPUS_BITRATE};
@@ -262,6 +262,11 @@ async fn youtube_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
     })
 }
 
+/// The person doing something to the music, as the room shows them.
+fn by(user: &AuthUser) -> By {
+    By { user_id: user.id.clone(), username: user.username.clone() }
+}
+
 /// Stores a change to a room's music and tells the room.
 async fn changed(state: &AppState, channel_id: &str, room: &RoomState) -> Json<RoomView> {
     broadcast(state, channel_id, room).await;
@@ -310,7 +315,7 @@ pub async fn remove(
         .rooms
         .update(&channel_id, |room| {
             let next = room.next().map(|e| music.readiness(e)).unwrap_or(Readiness::Waiting);
-            room.remove(&entry_id, now, &next)
+            room.remove(&entry_id, now, &next, Some(by(&user)))
         })
         .await?;
     if !removed {
@@ -354,12 +359,12 @@ pub async fn control(
                 return false;
             }
             match body.action.as_str() {
-                "play" => room.resume(now),
-                "pause" => room.pause(now),
+                "play" => room.resume(now, Some(by(&user))),
+                "pause" => room.pause(now, Some(by(&user))),
                 "seek" => room.seek(body.position_ms.unwrap_or(0), now),
                 _ => {
                     let next = room.next().map(|e| music.readiness(e)).unwrap_or(Readiness::Waiting);
-                    room.skip(now, &next);
+                    room.skip(now, &next, Some(by(&user)));
                 }
             }
             true
@@ -658,7 +663,7 @@ async fn library_down(state: &AppState, grant: &Grant, entry: &Entry, e: reqwest
         .update(&grant.channel_id, |room| {
             let current = room.current.as_ref().is_some_and(|c| c.entry.id == entry.id);
             if current && room.is_playing() {
-                room.pause(now);
+                room.pause(now, None);
                 room.say("Paused: the library isn't answering", now);
             }
         })
