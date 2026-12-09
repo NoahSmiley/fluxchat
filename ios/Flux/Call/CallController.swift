@@ -58,6 +58,14 @@ final class CallController: ObservableObject {
     @Published private(set) var newDeviceKeys: [KnownKeys.NewKey] = []
     /// People this phone can't hear: their microphone isn't encrypted, or doesn't decrypt.
     @Published private(set) var unheard: Set<String> = []
+    /// Hold the call's keys but aren't among the people the call shows, for 4 seconds straight:
+    /// the server added a listener (the desktop's CallSecurity.tsx).
+    @Published private(set) var hiddenHolders: [String] = []
+    /// Key holders whose audio doesn't decrypt here.
+    var unreadableHolders: [String] {
+        let holders = Set(encryption?.roster.map(\.userId) ?? [])
+        return unheard.filter { holders.contains($0) && $0 != me.id }.sorted()
+    }
     /// What went wrong, in a sentence, until the next join or dismissal.
     @Published var problem: String?
 
@@ -73,6 +81,17 @@ final class CallController: ObservableObject {
     /// The call ended (left, moved out, dropped), for the session.
     var onEnded: (() -> Void)?
 
+    var selfId: String { me.id }
+
+    /// The name this server shows for someone.
+    func displayName(of userId: String) -> String {
+        chat.displayName(of: userId)
+    }
+
+    func dismissNewDeviceKeys() {
+        newDeviceKeys = []
+    }
+
     private let me: User
     private let api: APIClient
     private let chat: ChatStore
@@ -87,6 +106,9 @@ final class CallController: ObservableObject {
     /// This person showed up in the room's occupants since the join was said.
     private var seenInRoom = false
     private var mutedBeforeDeafen = false
+    /// When each key holder not shown in the call was first seen so.
+    private var hiddenSince: [String: Date] = [:]
+    private static let hiddenGrace: TimeInterval = 4
     private var interruption: AnyCancellable?
     private var chatWatch: AnyCancellable?
     #if DEBUG
@@ -111,14 +133,20 @@ final class CallController: ObservableObject {
     /// Joins the call in a voice channel or room, or knocks on it if it's locked to this person.
     /// Joining another room leaves the one the phone is in.
     func join(_ roomId: String) {
-        if self.roomId == roomId, phase != .idle { return }
+        join(roomId, letIn: false)
+    }
+
+    /// `letIn`: the server already lets this person in (their knock was accepted, an admin moved
+    /// them), which the lock on the room's row doesn't show; the desktop joins straight away too.
+    private func join(_ roomId: String, letIn: Bool) {
+        if self.roomId == roomId, inCall { return }
         if phase != .idle { end(announce: true) }
         problem = nil
         guard let room = chat.channel(roomId) else {
             problem = "That room is gone."
             return
         }
-        if mustKnock(room) { return knock(room) }
+        if !letIn, mustKnock(room) { return knock(room) }
         generation += 1
         let attempt = generation
         self.roomId = roomId
@@ -143,7 +171,7 @@ final class CallController: ObservableObject {
     /// so unmuting never undoes a deafen or a moderator's mute.
     func toggleMute() {
         guard inCall else { return }
-        if isMuted, !micAllowed {
+        if !micAllowed {
             problem = "Flux can't use the microphone. Allow it in Settings to talk."
             return
         }
@@ -218,6 +246,8 @@ final class CallController: ObservableObject {
     private func connect(_ roomId: String, attempt: Int) async {
         micAllowed = await CallAudio.requestMicrophone()
         guard attempt == generation else { return }
+        // Listen-only: the bar says Unmute, and a tap says why it can't.
+        if !micAllowed { isMuted = true }
         let token: VoiceToken
         do {
             token = try await api.voiceToken(channelId: roomId)
@@ -265,6 +295,9 @@ final class CallController: ObservableObject {
         e2ee?.dispose()
         e2ee = nil
         encryption = CallE2EE.Status(state: .securing, epoch: nil, callCode: nil, roster: [])
+        // Occupants from before this join (a reconnect's greeting, sent before the server has
+        // it) don't list this phone yet; that isn't being taken out.
+        seenInRoom = false
         announced = gateway.send(.voiceJoin(channelId: roomId))
         guard announced, let voice else { return }
         let identity: Data
@@ -288,6 +321,7 @@ final class CallController: ObservableObject {
 
     private func encryptionChanged(_ status: CallE2EE.Status) {
         encryption = status
+        refreshSecurity()
         let fresh = knownKeys.observe(status.roster.filter { $0.userId != me.id })
         if !fresh.isEmpty {
             newDeviceKeys = newDeviceKeys.filter { old in !fresh.contains { $0.userId == old.userId } } + fresh
@@ -317,13 +351,10 @@ final class CallController: ObservableObject {
     private func handle(_ event: VoiceEvent) {
         switch event {
         case .knockAccepted(let channelId):
-            if phase == .knocking, roomId == channelId {
-                phase = .idle
-                join(channelId)
-            }
+            if phase == .knocking, roomId == channelId { join(channelId, letIn: true) }
         case .forceMove(let target, _):
             // An admin moved this person: the server has already taken them out of this call.
-            if inCall { join(target) }
+            if inCall { join(target, letIn: true) }
         default:
             if event.isEncryption { e2ee?.handle(event) }
         }
@@ -406,6 +437,8 @@ final class CallController: ObservableObject {
         faces = []
         unheard = []
         newDeviceKeys = []
+        hiddenHolders = []
+        hiddenSince = [:]
         if wasInCall, !silentCall { CallAudio.stop() }
         if wasInCall { onEnded?() }
     }
@@ -430,7 +463,7 @@ final class CallController: ObservableObject {
             let live = remote[person.userId]
             return CallFace(
                 id: person.userId,
-                name: chat.name(of: person.userId),
+                name: chat.displayName(of: person.userId),
                 image: chat.image(of: person.userId),
                 // The server's speaker list lags a moment behind a mute: our own ring goes with it.
                 talking: speaking.contains(person.userId) && (!isMe || sending),
@@ -439,6 +472,30 @@ final class CallController: ObservableObject {
             )
         }
         unheard = Set(remote.filter { $0.value.unencrypted || $0.value.unreadable }.keys)
+        refreshSecurity()
+    }
+
+    /// Who holds the call's keys without being shown in it. Group changes trail the occupants by
+    /// a moment (a leaver is out of the call before the group drops them), so it takes 4 seconds
+    /// straight to count.
+    private func refreshSecurity() {
+        guard let status = encryption, status.epoch != nil, inCall else {
+            hiddenSince = [:]
+            if !hiddenHolders.isEmpty { hiddenHolders = [] }
+            return
+        }
+        let shown = Set(faces.map(\.id))
+        let now = Date()
+        let hidden = status.roster.map(\.userId).filter { !shown.contains($0) && $0 != me.id }
+        hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0, hiddenSince[$0] ?? now) })
+        let lasting = hidden.filter { now.timeIntervalSince(hiddenSince[$0]!) >= Self.hiddenGrace }.sorted()
+        if lasting != hiddenHolders { hiddenHolders = lasting }
+        if lasting.count < hidden.count {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.hiddenGrace))
+                self?.refreshSecurity()
+            }
+        }
     }
 
     /// The tests' calls make no sound and open no microphone (CallProbe).

@@ -100,6 +100,8 @@ class Peer {
   private readonly identity: Uint8Array;
   private channelId = "";
   occupants: string[] = [];
+  /** Who knocked on a room this peer may open. */
+  knocks: string[] = [];
 
   constructor(readonly spec: PeerSpec) {
     this.identity = generateIdentity();
@@ -164,8 +166,9 @@ class Peer {
       ws.onerror = () => reject(new Error("gateway"));
     });
     ws.onmessage = (message) => {
-      const event = JSON.parse(String(message.data)) as { type: string; channelId?: string; participants?: { userId: string }[] };
+      const event = JSON.parse(String(message.data)) as { type: string; channelId?: string; userId?: string; participants?: { userId: string }[] };
       if (event.type === "voice_state" && event.channelId === channelId) this.occupants = (event.participants ?? []).map((p) => p.userId);
+      if (event.type === "room_knock" && event.userId) this.knocks.push(event.userId);
       if (event.type.startsWith("e2ee_")) this.e2ee?.handle(event as E2EEServerEvent);
     };
     ws.send(JSON.stringify({ type: "voice_state_update", channelId, action: "join", e2ee: 1 }));
@@ -250,6 +253,7 @@ class Peer {
       callCode: this.status?.callCode ?? null,
       roster: this.status?.roster ?? [],
       occupants: this.occupants,
+      knocks: this.knocks,
       heard,
       others,
       log: this.log,

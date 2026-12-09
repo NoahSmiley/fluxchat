@@ -4,7 +4,8 @@
 // headless Chrome with its sound muted. It is the meeting point of the three sides:
 //
 //   GET  /setup     the people (tokens, ids) and the room, for the page and the UI test
-//   POST /command   {peer, action: join|leave, channelId?}: the page does it; answers once done
+//   POST /command   {peer, action: join|leave, channelId?}: the page does it; answers once done.
+//                   lock and accept (a knock, {userId}) the harness does itself, as that peer
 //   POST /report    the page's peers, four times a second
 //   POST /phone     the app's probe (CallProbe.swift), twice a second
 //   GET  /state     {setup, peers, phone}: what each side last said
@@ -138,6 +139,16 @@ const http = createServer(async (req, res) => {
     if (url.pathname === "/command" && req.method === "POST") {
       const command = { ...JSON.parse(await read(req)), id: nextId++ };
       log("command", JSON.stringify(command));
+      // The room rules, over REST as the desktop's owner would: lock the room, let a knock in.
+      const who = people[command.peer];
+      if (command.action === "lock" && who) {
+        await api("PATCH", `/api/servers/${community.id}/channels/${command.channelId}`, who.token, { isLocked: true });
+        return json({ error: null });
+      }
+      if (command.action === "accept" && who) {
+        await api("POST", `/api/servers/${community.id}/rooms/${command.channelId}/accept-knock`, who.token, { userId: command.userId });
+        return json({ error: null });
+      }
       const done = new Promise((resolve) => {
         pending.set(command.id, resolve);
         setTimeout(() => resolve({ error: "the page didn't answer in 30 s" }), 30_000);

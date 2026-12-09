@@ -99,14 +99,14 @@ struct JoinButton: View {
     }
 }
 
-/// What it holds, unless the phone is in (or joining) this room's call.
+/// What it holds, unless the phone is in this room's call, joining it or knocking on it.
 private struct InCall<Content: View>: View {
     @ObservedObject var call: CallController
     let room: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        if !(call.inCall && call.roomId == room) { content() }
+        if !(call.phase != .idle && call.roomId == room) { content() }
     }
 }
 

@@ -7,6 +7,7 @@ import SwiftUI
 /// a call, except what stopped the last join until it's dismissed.
 struct CallBar: View {
     @ObservedObject var call: CallController
+    @State private var details = false
     /// Where it hangs: under a header (`.top`) or over the tab bar (`.bottom`), the gap on the
     /// side that faces the page.
     var edge: VerticalEdge = .top
@@ -34,16 +35,23 @@ struct CallBar: View {
     private var inCall: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Circle().fill(statusColor).frame(width: 8, height: 8)
-                    .accessibilityLabel(statusLabel)
-                    .accessibilityIdentifier("call-status")
-                Text(call.roomName)
-                    .font(Inter.font(14, .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("call-room")
-                elapsed
+                // The room's name opens what the call's encryption says (the call code, who can
+                // hear it), as the desktop's lock does.
+                Button { details = true } label: {
+                    HStack(spacing: 8) {
+                        Circle().fill(statusColor).frame(width: 8, height: 8)
+                        Text(call.roomName)
+                            .font(Inter.font(14, .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                        elapsed
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(call.roomName), \(statusLabel)")
+                .accessibilityIdentifier("call-room")
                 faces
             }
             if let line = noticeLine {
@@ -72,6 +80,7 @@ struct CallBar: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusLarge).strokeBorder(CallColors.cardLine, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-bar")
+        .sheet(isPresented: $details) { CallDetails(call: call) }
     }
 
     /// How long since the join; "Securing" until the call's keys are in.
@@ -108,6 +117,9 @@ struct CallBar: View {
     /// failed group, a new device, someone who can't be heard.
     private var noticeLine: String? {
         if call.encryption?.state == .failed { return "Not encrypted, so you can't hear or be heard." }
+        if !call.hiddenHolders.isEmpty {
+            return "Someone not shown in the call holds its keys. Tap the room's name to see who."
+        }
         if call.serverDeafened { return "A moderator deafened you." }
         if call.serverMuted { return "A moderator muted you." }
         if !call.micAllowed { return "Listening only: allow the microphone in Settings to talk." }
@@ -141,7 +153,8 @@ struct CallBar: View {
     }
 
     private var statusColor: Color {
-        switch call.encryption?.state {
+        if !call.hiddenHolders.isEmpty { return Theme.danger }
+        return switch call.encryption?.state {
         case .encrypted: Theme.statusOnline
         case .failed: Theme.danger
         default: Theme.statusIdle
@@ -149,7 +162,8 @@ struct CallBar: View {
     }
 
     private var statusLabel: String {
-        switch call.encryption?.state {
+        if !call.hiddenHolders.isEmpty { return "End-to-end encrypted, with a problem" }
+        return switch call.encryption?.state {
         case .encrypted: "End-to-end encrypted"
         case .failed: "Not encrypted"
         default: "Securing the call"

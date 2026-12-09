@@ -52,6 +52,17 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(app.buttons["join-\(room)"].exists, "no Join for the room you're in")
         keep(app, "2 with dana")
 
+        // The room's name opens the call's code and who can hear it, the same as dana's.
+        app.buttons["call-room"].tap()
+        let code = app.descendants(matching: .any)["call-code"]
+        try require(code, "the call's details show its code", timeout: 5)
+        let danaCode = try await harness.state().peer("dana")?.callCode
+        XCTAssertEqual(code.label, danaCode, "the phone shows the code dana has")
+        XCTAssertTrue(app.descendants(matching: .any)["call-holder-\(dana)"].exists, "dana is among who can hear the call")
+        XCTAssertFalse(app.descendants(matching: .any)["call-alert"].exists, "nobody hidden holds the keys")
+        keep(app, "2a the call's code")
+        app.buttons["call-details-done"].tap()
+
         // In a conversation the bar hangs under its header.
         app.buttons["channel-general"].tap()
         try require(app.buttons["back"], "general opens", timeout: 10)
@@ -149,6 +160,23 @@ final class VoiceCallTests: XCTestCase {
         }
         keep(app, "5 back in")
         app.buttons["call-leave"].tap()
+        try await until("out again") { $0.phone?.phase == "idle" }
+
+        // Locked: Join knocks, and dana's yes brings the phone in.
+        try await harness.command("dana", "lock", room)
+        try await Task.sleep(for: .seconds(1))
+        try require(again, "Join still shows on the locked room", timeout: 10)
+        again.tap()
+        try require(app.descendants(matching: .any)["call-knocking"], "the bar says the phone knocked", timeout: 10)
+        try await until("dana hears the knock") { ($0.peer("dana")?.knocks ?? []).contains(phone) }
+        keep(app, "6 knocking")
+        try await harness.command("dana", "accept", room, userId: phone)
+        try await until("let in, the phone joins dana's call") { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.e2ee == "encrypted" && p.epoch == d.epoch && p.callCode == d.callCode
+                && p.hears(dana, 440) && d.hears(phone, 660)
+        }
+        app.buttons["call-leave"].tap()
         for peer in ["dana", "eve", "mallory"] { try await harness.command(peer, "leave", nil) }
     }
 
@@ -226,6 +254,7 @@ struct Harness {
         let heard: [String: [String: Any]]
         let others: [String: [String: Any]]
         let occupants: [String]
+        let knocks: [String]
         let unheard: [String]
 
         init(_ json: [String: Any]) {
@@ -243,6 +272,7 @@ struct Harness {
             heard = json["heard"] as? [String: [String: Any]] ?? [:]
             others = json["others"] as? [String: [String: Any]] ?? [:]
             occupants = json["occupants"] as? [String] ?? []
+            knocks = json["knocks"] as? [String] ?? []
             unheard = json["unheard"] as? [String] ?? []
         }
 
@@ -310,11 +340,12 @@ struct Harness {
     }
 
     /// Has the page's peer do something, and returns once it's done.
-    func command(_ peer: String, _ action: String, _ channelId: String?) async throws {
+    func command(_ peer: String, _ action: String, _ channelId: String?, userId: String? = nil) async throws {
         var request = URLRequest(url: url.appending(path: "command"), timeoutInterval: 40)
         request.httpMethod = "POST"
         var body: [String: Any] = ["peer": peer, "action": action]
         if let channelId { body["channelId"] = channelId }
+        if let userId { body["userId"] = userId }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         if (response as? HTTPURLResponse)?.statusCode != 200 {
