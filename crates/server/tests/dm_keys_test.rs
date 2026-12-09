@@ -1,6 +1,5 @@
 //! DM keys (docs/E2EE.md, "Direct messages"): the public key history, key backups, the
-//! computers' last-seen times, re-shared conversation keys, the gateway events they cause and
-//! the linking relay.
+//! computers' last-seen times, re-shared conversation keys and the gateway events they cause.
 
 mod common;
 
@@ -598,59 +597,6 @@ async fn once_set_up_only_a_sealed_computer_shares_keys() {
     assert_eq!(share(alice.clone()).await.unwrap().status(), 403);
     assert_eq!(share(laptop.clone()).await.unwrap().status(), 403);
     assert_eq!(share(mac.clone()).await.unwrap().status(), 204);
-}
-
-/// The id the server gave `ws`'s connection, learned from a link message it relays.
-async fn connection_id(sender: &mut WsStream, receiver: &mut WsStream) -> u64 {
-    send_json(sender, &json!({ "type": "dm_link", "payload": { "kind": "hello" } })).await;
-    let events = drain_messages(receiver).await;
-    of_type(&events, "dm_link")[0]["from"].as_u64().unwrap()
-}
-
-#[tokio::test]
-async fn link_messages_stay_between_one_users_connections() {
-    let (base, pool) = start_server().await;
-    let (_, alice) = common::create_test_user(&pool, "alice").await;
-    let (_, bob) = common::create_test_user(&pool, "bob").await;
-    let mut new_computer = ws_connect(&base, &alice).await;
-    let mut old_computer = ws_connect(&base, &alice).await;
-    let mut third = ws_connect(&base, &alice).await;
-    let mut bob_ws = ws_connect(&base, &bob).await;
-    for ws in [&mut new_computer, &mut old_computer, &mut third, &mut bob_ws] {
-        drain_messages(ws).await;
-    }
-
-    // A request goes to all of Alice's other connections, not back to the sender or to Bob.
-    let request = json!({ "kind": "request", "requestId": "r1", "commitment": "c" });
-    send_json(&mut new_computer, &json!({ "type": "dm_link", "payload": request })).await;
-    let heard = drain_messages(&mut old_computer).await;
-    let relayed = of_type(&heard, "dm_link");
-    assert_eq!(relayed.len(), 1);
-    assert_eq!(relayed[0]["payload"], request);
-    let new_id = relayed[0]["from"].as_u64().unwrap();
-    assert_eq!(of_type(&drain_messages(&mut third).await, "dm_link").len(), 1);
-    assert!(drain_messages(&mut new_computer).await.is_empty());
-    assert!(drain_messages(&mut bob_ws).await.is_empty());
-
-    // An answer to one connection reaches only it.
-    let accept = json!({ "kind": "accept", "requestId": "r1", "publicKey": "k" });
-    send_json(&mut old_computer, &json!({ "type": "dm_link", "to": new_id, "payload": accept })).await;
-    let heard = drain_messages(&mut new_computer).await;
-    assert_eq!(of_type(&heard, "dm_link")[0]["payload"], accept);
-    assert!(drain_messages(&mut third).await.is_empty());
-
-    // Bob can't reach Alice's connections, even by id; junk goes nowhere.
-    let old_id = connection_id(&mut old_computer, &mut third).await;
-    drain_messages(&mut new_computer).await;
-    for to in [new_id, old_id] {
-        send_json(&mut bob_ws, &json!({ "type": "dm_link", "to": to, "payload": accept })).await;
-    }
-    send_json(&mut old_computer, &json!({ "type": "dm_link", "payload": "not an object" })).await;
-    let huge = json!({ "kind": "payload", "sealed": "x".repeat(70_000) });
-    send_json(&mut old_computer, &json!({ "type": "dm_link", "payload": huge })).await;
-    for ws in [&mut new_computer, &mut old_computer, &mut third] {
-        assert!(drain_messages(ws).await.is_empty());
-    }
 }
 
 /// Each key share costs the other person's app some work, so one person may send only a few a

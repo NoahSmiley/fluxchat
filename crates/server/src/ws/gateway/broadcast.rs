@@ -98,21 +98,6 @@ impl GatewayState {
         }
     }
 
-    /// Sends to the connection `client_id` if it is one of the user's.
-    pub async fn send_to_own_connection(
-        &self,
-        user_id: &str,
-        client_id: ClientId,
-        event: &ServerEvent,
-    ) {
-        let Some(text) = encode(event) else { return };
-        if let Some(client) = self.clients.read().await.get(&client_id) {
-            if client.user_id == user_id {
-                client.outbox.send(text);
-            }
-        }
-    }
-
     /// Sends to every connection of the given users, except `exclude`.
     pub async fn send_to_users(
         &self,

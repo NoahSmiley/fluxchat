@@ -159,13 +159,6 @@ pub enum ClientEvent {
         channel_id: String,
         key_package: String,
     },
-    /// Linking a computer to the account (docs/E2EE.md, "Linking a computer"): `payload` goes
-    /// to the user's own connection `to`, or to all their other connections without `to`.
-    /// It is opaque to the server.
-    DmLink {
-        to: Option<u64>,
-        payload: serde_json::Value,
-    },
     // Pins: admins pin and unpin channel messages.
     PinMessage {
         message_id: String,
@@ -415,11 +408,6 @@ pub enum ServerEvent {
     /// The other person in the DM re-shared earlier conversation keys.
     DmKeyShare {
         dm_channel_id: String,
-    },
-    /// A linking message from another connection of the same user, as it was sent.
-    DmLink {
-        from: u64,
-        payload: serde_json::Value,
     },
     // Pins: a message was pinned, or unpinned (`pinned_at` and `pinned_by` null).
     MessagePin {
