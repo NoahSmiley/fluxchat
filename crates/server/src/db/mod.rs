@@ -78,6 +78,11 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "push_devices" ADD COLUMN badge INTEGER"#,
     // The newest DM vault epoch learned from Athion (routes::auth::password, take_epoch).
     r#"ALTER TABLE "user" ADD COLUMN vault_epoch INTEGER NOT NULL DEFAULT 0"#,
+    // Sessions that proved the Athion password (routes::auth::password), and which session claimed
+    // each new computer id, proven or not (routes::keys, touch_device).
+    r#"ALTER TABLE "session" ADD COLUMN password_proven INTEGER NOT NULL DEFAULT 0"#,
+    r#"ALTER TABLE "dm_device_claims" ADD COLUMN session_id TEXT"#,
+    r#"ALTER TABLE "dm_device_claims" ADD COLUMN proven INTEGER NOT NULL DEFAULT 0"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

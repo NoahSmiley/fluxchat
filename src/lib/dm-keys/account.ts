@@ -385,6 +385,8 @@ export class DMKeyAccount {
   private serverCurrent: string | null = null;
   /** This computer's claim on its session, made on each start; writes wait for it (the server wants it). */
   private claimed: Promise<void> = Promise.resolve();
+  /** Its last claim was refused as one new computer too many today (429): claimedNow makes it again. */
+  private claimRefused = false;
   /** The new account key the next start over or removal uses, made before its approval names it. */
   private pendingKey: StoredKey | null = null;
   /**
@@ -736,18 +738,45 @@ export class DMKeyAccount {
     local.removedDevices = [...new Set([...(local.removedDevices ?? []), old])];
   }
 
-  /** Tells the server this computer started; one removed comes back as a new computer. */
+  /**
+   * Tells the server this computer started; one removed comes back as a new computer. A claim
+   * refused as one new computer too many today (429) is made again before this computer next
+   * writes (claimedNow).
+   */
   private touch(): void {
     const local = this.local;
     if (!local) return;
     const claim = () => this.claimSession().then((c) => this.api.touchDevice(local.deviceId, c));
+    this.claimRefused = false;
     this.claimed = claim().catch(async (e: unknown) => {
+      if (statusOf(e) === 429) this.claimRefused = true;
       if (statusOf(e) !== 410) return;
       // Removed: this computer comes back as a new one, and says so.
       await this.comeBackAsNew();
       await this.save();
-      await claim().catch(() => {});
+      await claim().catch((again: unknown) => {
+        if (statusOf(again) === 429) this.claimRefused = true;
+      });
     });
+  }
+
+  /**
+   * Waits for this computer's claim of its session, and makes it again if the server refused it as
+   * one new computer too many today: the server lets a session that proved the password (signed in
+   * with it, or entered it since, as unlocking does) claim on its own allowance, so a new computer
+   * signed in another way is let in once the password is entered on it. Refused again, it throws.
+   */
+  private async claimedNow(): Promise<void> {
+    await this.claimed;
+    const local = this.local;
+    if (!this.claimRefused || !local) return;
+    try {
+      await this.api.touchDevice(local.deviceId, await this.claimSession());
+    } catch (e) {
+      if (statusOf(e) === 429) throw new Error("Too many new computers joined your account today. Try again tomorrow.", { cause: e });
+      throw e;
+    }
+    this.claimRefused = false;
   }
 
   /**
@@ -1832,7 +1861,7 @@ export class DMKeyAccount {
     },
   ): Promise<boolean> {
     const local = this.state;
-    await this.claimed;
+    await this.claimedNow();
     const version = expected + 1;
     const current = await this.findKey(next.ring, next.ring.current);
     const deviceKeys: Record<string, string> = {};
@@ -2079,7 +2108,7 @@ export class DMKeyAccount {
   startOver(grant?: string): Promise<string> {
     return this.serial(async () => {
       // A removed computer has its new id first (touch).
-      await this.claimed;
+      await this.claimedNow();
       if (this.mode !== "locked" && !(await this.cantOpenServer())) throw new Error("Only a computer that can't open the backup starts over");
       const account = this.pendingKey ?? (await newStoredKey());
       const vaultKey = (this.pendingVault ??= newVaultKey());

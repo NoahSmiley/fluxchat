@@ -8,8 +8,13 @@
 //! this server's app secret, as setup codes do: 503 without the secret, 502 when Athion can't be
 //! reached or doesn't take the secret. Nothing here ever forwards a field it wasn't built to: a
 //! request's body is made anew from the fields checked. Each check of a key from a session names
-//! the session to Athion (`session`, the SHA-256 of its token, and `sealed` for one of the
-//! account's computers: named_session), whose failure limits are per account and session.
+//! the session to Athion (named_session: `session`, the SHA-256 of its token; `proven` once it
+//! proved the password; `sealed` and `device` for one of the account's computers), which gives the
+//! sessions that hold the password or the keys failure budgets of their own.
+//!
+//! A session proved the password (`session.password_proven`, prove) when it was made by signing
+//! in with it, chose the first one, or Athion took a key from it; sessions from Athion's page or a
+//! setup code start without.
 //!
 //! The vault's epoch counts the times Athion dropped it (a password change, a reset by email).
 //! This server keeps the newest it learned for each account (`user.vault_epoch`, take_epoch):
@@ -46,9 +51,10 @@ pub const PRELOGINS_PER_MINUTE: usize = 20;
 pub const SIGN_INS_PER_ADDRESS: usize = 10;
 /// Wrong passwords at one login (an email or a username, however it is written) in SIGN_IN_WINDOW,
 /// counted only once the address's limit let the try through and only when Athion says the
-/// password is wrong: a sign-in that works, or one held off by its address, counts nothing, so
-/// nobody can lock a member out of signing in from a few addresses with tries that never reach a
-/// check of the password.
+/// password is wrong. They never refuse a sign-in by themselves: while there are this many, an
+/// address that already gave a wrong one for the login in the window is held off before Athion is
+/// asked, and any other address is still asked, so a correct password always gets through within
+/// its address's limit and nobody can lock a member out with guesses.
 pub const WRONG_PASSWORDS_PER_LOGIN: usize = 10;
 pub const SIGN_IN_WINDOW: Duration = Duration::from_secs(15 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -123,16 +129,37 @@ fn session_id(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
 
-/// `ask`, a key check from `session` of `user_id`, with the session named for Athion: its id, and
-/// `sealed: true` only when the session's computer is one the latest key backup version seals the
-/// backup key for (keys::sealed_device). Athion gives such a computer a failure budget no other
-/// session can use up; any other session also counts in the account's shared one.
+/// `ask`, a key check from `session` of `user_id`, with the session named for Athion: its id;
+/// `proven: true` when the session proved the password (prove); and `sealed: true` with `device`
+/// (base64url of the SHA-256 of its id) when the session's computer is one the latest key backup
+/// version seals the backup key for (keys::sealed_device). Athion gives such sessions failure
+/// budgets of their own (a sealed computer's by its device, however many sessions it has), which
+/// guesses from other sessions can't use up; any other session counts in the account's shared one.
 async fn named_session(state: &AppState, user_id: &str, session: &str, mut ask: Value) -> AppResult<Value> {
     ask["session"] = json!(session_id(session));
-    if crate::routes::keys::sealed_device(&state.db, user_id, session).await?.is_some() {
+    let proven: Option<bool> = sqlx::query_scalar(r#"SELECT password_proven != 0 FROM "session" WHERE token = ?"#)
+        .bind(session)
+        .fetch_optional(&state.db)
+        .await?;
+    if proven == Some(true) {
+        ask["proven"] = json!(true);
+    }
+    if let Some(device) = crate::routes::keys::sealed_device(&state.db, user_id, session).await? {
         ask["sealed"] = json!(true);
+        ask["device"] = json!(URL_SAFE_NO_PAD.encode(Sha256::digest(device.as_bytes())));
     }
     Ok(ask)
+}
+
+/// Marks the session `token` as having proved the password: it was made by signing in with it or
+/// choosing the first one, or Athion just took a key from it. Kept on the session row, so a
+/// restart doesn't forget it.
+async fn prove(state: &AppState, token: &str) -> AppResult<()> {
+    sqlx::query(r#"UPDATE "session" SET password_proven = 1 WHERE token = ?"#)
+        .bind(token)
+        .execute(&state.db)
+        .await?;
+    Ok(())
 }
 
 /// A password set through Flux sets only Flux's verifier at Athion: a body that names athion.me's
@@ -394,10 +421,11 @@ struct AthionMember {
 /// username, normalized), signs in the account it names as Athion sign-in and setup codes do
 /// (provision), and answers `{user, token, vault: {dmVault, epoch}}` with the session cookie. The
 /// vault's epoch is taken in first: a newer one ends every other session of the user, and the new
-/// one starts after. 401 `invalid` for a wrong login or password, 409 `upgrade` for an account that
-/// has to sign in on athion.me once first, 429 `busy` past SIGN_INS_PER_ADDRESS (an IPv6 address by
-/// its /64; every try counts, before anything is checked) or WRONG_PASSWORDS_PER_LOGIN (only wrong
-/// passwords count) in SIGN_IN_WINDOW, or past Athion's own limits.
+/// one starts after, proven (prove). 401 `invalid` for a wrong login or password, 409 `upgrade` for
+/// an account that has to sign in on athion.me once first, 429 `busy` past SIGN_INS_PER_ADDRESS
+/// (an IPv6 address by its /64; every try counts, before anything is checked), or from an address
+/// that already gave a wrong password for the login while it has WRONG_PASSWORDS_PER_LOGIN in
+/// SIGN_IN_WINDOW, or past Athion's own limits.
 pub async fn login(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -407,13 +435,15 @@ pub async fn login(
     let address = address_of(&state, &headers, peer);
     let login = body.login.as_str().map(normalize_login).unwrap_or_default();
     let by_address = format!("password-login:address:{}", address_bucket(&address));
-    let by_login = format!("password-login:login:{}", STANDARD.encode(Sha256::digest(login.as_bytes())));
+    let login_key = STANDARD.encode(Sha256::digest(login.as_bytes()));
+    let by_login = format!("password-login:login:{login_key}");
+    let by_login_here = format!("password-login:wrong-from:{login_key}:{}", address_bucket(&address));
     let limits = &state.limits;
     if limits.reached(&by_address, SIGN_INS_PER_ADDRESS, SIGN_IN_WINDOW) {
         return Err(busy());
     }
     limits.count(&by_address, SIGN_IN_WINDOW);
-    if limits.reached(&by_login, WRONG_PASSWORDS_PER_LOGIN, SIGN_IN_WINDOW) {
+    if limits.reached(&by_login, WRONG_PASSWORDS_PER_LOGIN, SIGN_IN_WINDOW) && limits.reached(&by_login_here, 1, SIGN_IN_WINDOW) {
         return Err(busy());
     }
 
@@ -424,6 +454,7 @@ pub async fn login(
     let answer = match ask_athion(&state, "login", json!({ "login": login, "authKey": auth_key }), &address).await {
         Err(wrong @ AppError::Refused(StatusCode::UNAUTHORIZED, "invalid", _)) => {
             limits.count(&by_login, SIGN_IN_WINDOW);
+            limits.count(&by_login_here, SIGN_IN_WINDOW);
             return Err(wrong);
         }
         answered => answered?,
@@ -437,6 +468,7 @@ pub async fn login(
     let signing_in = provision::account(&state, &member.email, &member.display_name).await?;
     take_epoch(&state, &signing_in.user.id, vault["epoch"].as_u64().unwrap_or_default(), None).await?;
     let session = provision::start_session(&state, signing_in).await?;
+    prove(&state, &session.token).await?;
     let cookie = auth::session_cookie(&session.token)?;
     let reply = json!({ "user": session.user, "token": session.token, "vault": vault });
     Ok(([(axum::http::header::SET_COOKIE, cookie)], Json(reply)).into_response())
@@ -446,8 +478,8 @@ pub async fn login(
 ///
 /// Confirms it's the person, with their Athion password, on a computer already signed in: Athion
 /// checks the authKey for the session user's account (by its email, naming the session) and gives
-/// its DM vault, `{vault: {dmVault, epoch}}`; the epoch is taken in (a newer one ends the user's
-/// other sessions). With `binding` (crate::reauth::Binding: the key change about to be made), the
+/// its DM vault, `{vault: {dmVault, epoch}}`; the session is proven from then on, and the epoch is
+/// taken in (a newer one ends the user's other sessions). With `binding` (crate::reauth::Binding: the key change about to be made), the
 /// answer also carries a grant for exactly that change by this session (`grant`), which the key
 /// backup routes take in `x-flux-reauth`. 400 for a binding that isn't one, 401 `invalid` for the
 /// wrong password, 429 `busy` past the budgets (may_confirm) or Athion's limits.
@@ -475,6 +507,7 @@ pub async fn confirm(
     let ask = named_session(&state, &user.id, session, json!({ "email": email, "authKey": auth_key })).await?;
     let answer = ask_athion(&state, "confirm", ask, &address).await?;
     let vault = vault_in("confirm", &answer)?;
+    prove(&state, session).await?;
     take_epoch(&state, &user.id, vault["epoch"].as_u64().unwrap_or_default(), Some(session)).await?;
     let mut reply = json!({ "vault": vault });
     if let Some(binding) = binding {
@@ -485,8 +518,8 @@ pub async fn confirm(
 
 /// Athion's answer to a vault write (`vault`, `vault-replace`) by `session`, which proved the
 /// password: `{epoch}`, or a 409 that names the epoch the vault is at (`exists`, `epoch`,
-/// `changed`), passed on with it. Either way the epoch is taken in, keeping the caller's session,
-/// and the vault's kept status is forgotten. Any other refusal is told as ask_athion tells it; an
+/// `changed`), passed on with it: Athion took the key either way, so the session is proven, the
+/// epoch is taken in, keeping the caller's session, and the vault's kept status is forgotten. Any other refusal is told as ask_athion tells it; an
 /// answer without a whole epoch is 502.
 async fn vault_written(
     state: &AppState,
@@ -501,6 +534,7 @@ async fn vault_written(
         return Err(refused_by_athion(route, status, reason));
     }
     let epoch = answer["epoch"].as_u64().ok_or_else(|| invalid_response(route))?;
+    prove(state, session).await?;
     take_epoch(state, user_id, epoch, Some(session)).await?;
     state.vault_statuses.forget(user_id);
     if status.is_success() {
@@ -572,8 +606,8 @@ pub async fn vault_replace(
 /// Athion sets only Flux's verifier from it (athion.me's is cleared, and set again from an emailed
 /// link at the next sign-in there; a body with `webKeyHash` is 400), drops the vault and raises its
 /// epoch: `{epoch}`, the new one. Every other session of the user ends (deleted, connections
-/// closed); the caller's stays. 401 `invalid` for the wrong old password, 400, 429 `busy` as
-/// `confirm`.
+/// closed); the caller's stays, proven. 401 `invalid` for the wrong old password, 400, 429 `busy`
+/// as `confirm`.
 pub async fn change(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -593,6 +627,7 @@ pub async fn change(
     let ask = json!({ "email": email, "oldAuthKey": old_auth_key, "salt": salt, "kdf": kdf, "authKey": auth_key });
     let ask = named_session(&state, &user.id, session, ask).await?;
     let answer = ask_athion(&state, "password", ask, &address).await?;
+    prove(&state, session).await?;
     // The password changed: whatever the answer says next, the other sessions end.
     let mut conn = state.db.acquire().await?;
     let ended = crate::routes::keys::sign_out_others(&mut conn, &user.id, session).await?;
@@ -610,9 +645,9 @@ pub async fn change(
 /// (`passwordToken`, hex SHA-256 of the token the app keeps; the code's redemption registered the
 /// SHA-256 of it, the commitment), and the new password's salt, parameters and authKey, for the
 /// session's own account (its email: Athion takes the credential only for that account, once). It
-/// sets only Flux's verifier, as `change` does (a body with `webKeyHash` is 400). `{}`; 410
-/// `invalid` once it no longer works, 409 `has_password` if the member already chose one; the
-/// session's password-token asks count (setup_code::may_ask, 429 `busy`).
+/// sets only Flux's verifier, as `change` does (a body with `webKeyHash` is 400). `{}`, and the
+/// session is proven; 410 `invalid` once it no longer works, 409 `has_password` if the member
+/// already chose one; the session's password-token asks count (setup_code::may_ask, 429 `busy`).
 pub async fn first(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -621,7 +656,8 @@ pub async fn first(
     Json(body): Json<Fields>,
 ) -> AppResult<Json<Value>> {
     let address = address_of(&state, &headers, peer);
-    if !setup_code::may_ask(&state, auth::session_token(&headers).unwrap_or_default()) {
+    let session = auth::session_token(&headers).unwrap_or_default();
+    if !setup_code::may_ask(&state, session) {
         return Err(busy());
     }
     let password_token = required(&body.password_token, setup_code::is_digest)?;
@@ -632,6 +668,7 @@ pub async fn first(
     let email = email_of(&state, &user.id).await?;
     let ask = json!({ "email": email, "passwordToken": password_token, "salt": salt, "kdf": kdf, "authKey": auth_key });
     ask_athion(&state, "first-password", ask, &address).await?;
+    prove(&state, session).await?;
     Ok(Json(json!({})))
 }
 

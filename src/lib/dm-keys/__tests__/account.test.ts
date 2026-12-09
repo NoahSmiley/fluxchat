@@ -1,6 +1,8 @@
 // One account's DM keys on a computer (src/lib/dm-keys/account.ts) against the server's rules.
 import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
+import { ApiError } from "@/lib/api/base.js";
+import type { DeviceClaim } from "@/lib/api/dmKeys.js";
 import { ApprovalNeeded, DECRYPTION_FAILED } from "../account.js";
 import { readLegacyIdentity, saveAccount, loadAccount } from "../local.js";
 import { fromBase64, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
@@ -400,5 +402,41 @@ describe("DM keys on one computer", () => {
       await c.account.start();
       expect(Object.keys(c.account.ring!.contacts).sort()).toEqual(["bob", "carol"]);
     }
+  });
+
+  it("a new computer the server refused as one too many today claims its session again before it writes, once the password is entered on it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const V = newVaultKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(V);
+    // Ten new computers joined today: the server refuses the laptop's claim (crates/server keys.rs
+    // touch_device, 429), until its session proves the password (entering it to unlock does).
+    let refuse = true;
+    const claims: string[] = [];
+    const apiFor = server.apiFor.bind(server);
+    server.apiFor = (userId: string) => {
+      const api = apiFor(userId);
+      return {
+        ...api,
+        touchDevice: async (id: string, claim?: DeviceClaim) => {
+          claims.push(id);
+          if (refuse) throw new ApiError(429, { error: "busy" });
+          return api.touchDevice(id, claim);
+        },
+      };
+    };
+    const laptop = new Computer(server, "Laptop");
+    await laptop.signIn("alice");
+    expect(claims).toHaveLength(1);
+    // Still refused: unlocking says why, and writes nothing.
+    await expect(laptop.account.unlock(V)).rejects.toThrow(/Too many new computers/);
+    expect(claims).toHaveLength(2);
+    refuse = false;
+    expect(await laptop.account.unlock(V)).toEqual({ ok: true });
+    expect(claims).toHaveLength(3);
+    server.apiFor = apiFor;
+    await server.settle();
+    expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac"]);
   });
 });

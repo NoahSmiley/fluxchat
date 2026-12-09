@@ -285,10 +285,11 @@ async fn sign_ins_are_limited_per_address_and_per_login() {
     assert_eq!(held.json::<Value>()["reason"], "busy");
     // That address can't try another login either.
     try_from("198.51.100.1", "bob", key("bob")).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    // From anywhere else, Alice's login (however written) has had its tries; Bob's hasn't.
-    try_from("198.51.100.2", " ALICE ", key("alice")).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    // Her login's wrong passwords never refuse a sign-in by themselves: from anywhere else her
+    // right password (however written) goes through; Bob's too.
+    try_from("198.51.100.2", " ALICE ", key("alice")).await.assert_status_ok();
     try_from("198.51.100.2", "bob", key("bob")).await.assert_status_ok();
-    assert_eq!(athion.asked("login"), 11);
+    assert_eq!(athion.asked("login"), 12);
 }
 
 #[tokio::test]
@@ -343,7 +344,10 @@ async fn confirming_gives_the_vault_and_with_a_key_change_its_grant() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["vault"]["dmVault"], athion::dm_vault(1));
     assert_eq!(body["grant"].as_str().map(str::len), Some(64));
-    assert_eq!(athion.requests()[1].1, asked);
+    // The first one proved the password: the session says so from then on.
+    let mut proven = asked.clone();
+    proven["proven"] = json!(true);
+    assert_eq!(athion.requests()[1].1, proven);
 
     // The wrong password: nothing.
     let (status, body) = post(&server, "confirm", Some(&token), json!({ "authKey": key("guess"), "binding": binding("start-over", 1) })).await;
@@ -486,9 +490,10 @@ async fn the_first_vault_is_kept_and_only_the_first() {
     assert_eq!((status, body), (StatusCode::OK, json!({ "epoch": 1 })));
     assert_eq!(athion.account("bob@test.com").dm_vault, Some(athion::dm_vault(7)));
     let last = athion.requests().last().cloned().unwrap();
+    // The 409 before took the key: the session proved the password.
     let sent = json!({
         "email": "bob@test.com", "authKey": key("bob"), "dmVault": athion::dm_vault(7), "epoch": 1,
-        "session": athion::session_id(&token),
+        "session": athion::session_id(&token), "proven": true,
     });
     assert_eq!(last, ("vault".to_string(), sent));
 
@@ -763,10 +768,10 @@ async fn a_password_an_app_sends_never_reaches_athion() {
         [
             ("prelogin".to_string(), fields(&["login"])),
             ("login".to_string(), fields(&["authKey", "login"])),
-            ("confirm".to_string(), fields(&["authKey", "email", "session"])),
+            ("confirm".to_string(), fields(&["authKey", "email", "proven", "session"])),
             ("vault".to_string(), fields(&["authKey", "dmVault", "email", "epoch", "session"])),
-            ("vault-replace".to_string(), fields(&["authKey", "current", "dmVault", "email", "session"])),
-            ("password".to_string(), fields(&["authKey", "email", "kdf", "oldAuthKey", "salt", "session"])),
+            ("vault-replace".to_string(), fields(&["authKey", "current", "dmVault", "email", "proven", "session"])),
+            ("password".to_string(), fields(&["authKey", "email", "kdf", "oldAuthKey", "proven", "salt", "session"])),
             ("first-password".to_string(), fields(&["authKey", "email", "kdf", "passwordToken", "salt"])),
         ]
     );
@@ -958,9 +963,10 @@ async fn a_key_change_replaces_the_vault_it_was_made_against() {
     assert_eq!((status, body), (StatusCode::OK, json!({ "epoch": 2 })));
     let now = athion.account("alice@test.com");
     assert_eq!((now.dm_vault, now.epoch), (Some(athion::dm_vault(2)), 2));
+    // The 409 before took the key: the session proved the password.
     let sent = json!({
         "email": "alice@test.com", "authKey": key("alice"), "dmVault": athion::dm_vault(2),
-        "current": athion::dm_vault(1), "session": athion::session_id(&token),
+        "current": athion::dm_vault(1), "session": athion::session_id(&token), "proven": true,
     });
     assert_eq!(athion.requests().last().cloned().unwrap(), ("vault-replace".to_string(), sent));
     // The one it replaced is no longer current; the wrong password replaces nothing.
@@ -1110,7 +1116,8 @@ async fn a_login_is_trimmed_as_javascript_trims_and_lowercased() {
             ("login".to_string(), sign_in("alice@test.com", &key("alice"))),
         ]
     );
-    // However it is written, one login's wrong passwords are counted together (10 in 15 minutes).
+    // However it is written, one login's wrong passwords are counted together (10 in 15 minutes):
+    // past them, an address that gave one is held off, whichever way it writes the login.
     for i in 0..10 {
         let written = if i % 2 == 0 { "alice@test.com" } else { typed };
         let res = server
@@ -1122,7 +1129,7 @@ async fn a_login_is_trimmed_as_javascript_trims_and_lowercased() {
     }
     let res = server
         .post("/api/auth/password/login")
-        .add_header("x-forwarded-for", "198.51.100.99")
+        .add_header("x-forwarded-for", "198.51.100.0")
         .json(&sign_in(typed, &key("alice")))
         .await;
     assert_eq!(res.status_code(), StatusCode::TOO_MANY_REQUESTS);
@@ -1176,16 +1183,17 @@ async fn only_wrong_passwords_count_against_a_login() {
     for _ in 0..5 {
         try_from("203.0.113.1".into(), "alice", key("guess")).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
-    // So Alice's login has all ten wrong passwords left, each from its own address; then even the
-    // right one waits.
+    // So Alice's login has all ten wrong passwords left, each from its own address; then an
+    // address that gave one waits, even with the right password, and a fresh one is still asked.
     for i in 0..10 {
         try_from(format!("198.51.102.{i}"), "alice", key("guess")).await.assert_status(StatusCode::UNAUTHORIZED);
     }
-    let held = try_from("198.51.103.1".into(), "alice", key("alice")).await;
+    let held = try_from("198.51.102.0".into(), "alice", key("alice")).await;
     held.assert_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(held.json::<Value>()["reason"], "busy");
-    // Athion saw every try the address let through, and none past the login's limit.
-    assert_eq!(athion.asked("login"), 12 + 12 + 10 + 10);
+    try_from("198.51.103.1".into(), "alice", key("alice")).await.assert_status_ok();
+    // Athion saw every try the address let through but the held one.
+    assert_eq!(athion.asked("login"), 12 + 12 + 10 + 10 + 1);
 }
 
 /// A key check from one of the account's computers (its session said which computer it is, and the
@@ -1211,10 +1219,14 @@ async fn a_key_check_says_sealed_only_from_a_sealed_computer() {
     let fresh = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
 
     let confirm = json!({ "authKey": key("alice") });
-    for (token, sealed) in [(&mac, Some(true)), (&laptop, None), (&fresh, None)] {
+    let mac_device = athion::session_id("test-computer");
+    for (token, sealed, device) in [(&mac, Some(true), Some(mac_device.clone())), (&laptop, None, None), (&fresh, None, None)] {
         assert_eq!(post(&server, "confirm", Some(token), confirm.clone()).await.0, StatusCode::OK);
         let (_, sent) = athion.requests().last().cloned().unwrap();
-        assert_eq!((sent["session"].clone(), sent.get("sealed").cloned()), (json!(athion::session_id(token)), sealed.map(Value::from)));
+        assert_eq!(
+            (sent["session"].clone(), sent.get("sealed").cloned(), sent.get("device").cloned()),
+            (json!(athion::session_id(token)), sealed.map(Value::from), device.map(Value::from))
+        );
     }
     // The other key checks say it the same way.
     let keep = json!({ "authKey": key("alice"), "dmVault": athion::dm_vault(3), "epoch": 2 });
@@ -1245,4 +1257,132 @@ async fn athion_me_s_key_hash_never_goes_through_flux() {
     assert_eq!(post(&server, "first", Some(&riley), first).await.0, StatusCode::BAD_REQUEST);
     assert!(athion.requests().is_empty());
     assert_eq!(athion.account("alice@test.com").web_key_hash, Some(athion::web_key_hash("alice")));
+}
+
+/// A session proves the password by signing in with it, choosing the first one, or having Athion
+/// take a key from it; from then on its key checks say `proven: true` (kept on the session row).
+/// Sessions from Athion's page or a setup code start without; a session a password change keeps
+/// is proven.
+#[tokio::test]
+async fn a_session_that_proved_the_password_says_so() {
+    let (server, pool, athion) = setup_with(vec![alice(), riley()], common::test_config()).await;
+    let proven_flag = |sent: &Value| sent.get("proven").cloned();
+    let confirm = json!({ "authKey": key("alice") });
+    // Signed in with the password: proven from its first check.
+    let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
+    let signed_in = body["token"].as_str().unwrap().to_string();
+    post(&server, "confirm", Some(&signed_in), confirm.clone()).await;
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), Some(json!(true)));
+    // From Athion's page (any session made without the password): not until a check goes through.
+    let alice_id: String = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE email = 'alice@test.com'"#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let by_page = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    assert_eq!(post(&server, "confirm", Some(&by_page), json!({ "authKey": key("guess") })).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), None);
+    post(&server, "confirm", Some(&by_page), confirm.clone()).await;
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), None);
+    post(&server, "confirm", Some(&by_page), confirm.clone()).await;
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), Some(json!(true)));
+    // A restart doesn't forget it.
+    let server = common::serve(pool.clone(), Config { athion_url: athion.url.clone(), ..common::test_config() });
+    post(&server, "confirm", Some(&by_page), confirm.clone()).await;
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), Some(json!(true)));
+    // The session a password change keeps is proven: here one that never checked before.
+    let changer = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    assert_eq!(post(&server, "change", Some(&changer), new_password("alice", "alice-new")).await.0, StatusCode::OK);
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), None);
+    post(&server, "confirm", Some(&changer), json!({ "authKey": key("alice-new") })).await;
+    assert_eq!(proven_flag(&athion.requests().last().unwrap().1), Some(json!(true)));
+    // Choosing the first password proves it.
+    let (_, riley_token) = common::create_test_user(&pool, "riley").await;
+    let proven: bool = sqlx::query_scalar(r#"SELECT password_proven != 0 FROM "session" WHERE token = ?"#)
+        .bind(&riley_token)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!proven);
+    assert_eq!(post(&server, "first", Some(&riley_token), first_password(&athion::credential("the-token"))).await.0, StatusCode::OK);
+    let proven: bool = sqlx::query_scalar(r#"SELECT password_proven != 0 FROM "session" WHERE token = ?"#)
+        .bind(&riley_token)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(proven);
+}
+
+/// Claiming computers: the sessions that never proved the password share the account's ten new
+/// ids a day; one that proved it isn't held off by them, and has ten of its own. A session from
+/// Athion's page that couldn't claim can once a check with the password went through.
+#[tokio::test]
+async fn a_session_that_proved_the_password_claims_on_its_own_budget() {
+    let (server, pool, _athion) = setup().await;
+    let (alice_id, _) = signed_in_at(&pool, "alice", 2).await;
+    let touch = |token: String, id: String| server.put(&format!("/api/users/me/dm-devices/{id}")).authorization_bearer(token);
+    let new_session = || flux_server::auth::create_session(&pool, &alice_id);
+    // Ten new ids from sessions that never proved the password: the account's shared ten.
+    for i in 0..10 {
+        touch(new_session().await.unwrap(), format!("pc-{i}")).await.assert_status(StatusCode::NO_CONTENT);
+    }
+    let by_page = new_session().await.unwrap();
+    let held = touch(by_page.clone(), "laptop".into()).await;
+    assert_eq!((held.status_code(), held.json::<Value>()["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
+    // It proves the password, and claims.
+    assert_eq!(post(&server, "confirm", Some(&by_page), json!({ "authKey": key("alice") })).await.0, StatusCode::OK);
+    touch(by_page.clone(), "laptop".into()).await.assert_status(StatusCode::NO_CONTENT);
+    // A session signed in with the password claims too, the shared ten used up or not.
+    let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
+    let signed_in = body["token"].as_str().unwrap().to_string();
+    touch(signed_in, "mac".into()).await.assert_status(StatusCode::NO_CONTENT);
+    // The shared ten stay used up for the others.
+    touch(new_session().await.unwrap(), "pc-10".into()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    // A proven session's own ten hold: here one that has claimed ten today already (a session is
+    // one computer, so it can't through the app; the count stands in for it).
+    let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
+    let busy = body["token"].as_str().unwrap().to_string();
+    let busy_id: String = sqlx::query_scalar(r#"SELECT id FROM "session" WHERE token = ?"#).bind(&busy).fetch_one(&pool).await.unwrap();
+    for i in 0..10 {
+        sqlx::query("INSERT INTO dm_device_claims (user_id, device_id, claimed_at, session_id, proven) VALUES (?, ?, ?, ?, 1)")
+            .bind(&alice_id)
+            .bind(format!("gone-{i}"))
+            .bind(chrono::Utc::now().to_rfc3339())
+            .bind(&busy_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    touch(busy, "eleventh".into()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    // Another proven session is not held off by that one's.
+    let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
+    touch(body["token"].as_str().unwrap().to_string(), "phone".into()).await.assert_status(StatusCode::NO_CONTENT);
+}
+
+/// A login's wrong passwords never refuse a sign-in by themselves. While there are ten in the
+/// window, an address that gave one is held off before Athion is asked, the right password too; a
+/// fresh address is still asked, and gets in with the right one.
+#[tokio::test]
+async fn a_login_full_of_wrong_passwords_holds_off_only_the_addresses_that_gave_them() {
+    let (server, _, athion) = setup().await;
+    let try_from = |from: &str, auth_key: String| {
+        server
+            .post("/api/auth/password/login")
+            .add_header("x-forwarded-for", from.to_string())
+            .json(&sign_in("alice", &auth_key))
+    };
+    for i in 0..10 {
+        try_from(&format!("203.0.113.{i}"), key("guess")).await.assert_status(StatusCode::UNAUTHORIZED);
+    }
+    // A repeat address, wrong or right: held off, and Athion isn't asked.
+    for auth_key in [key("guess"), key("alice")] {
+        let held = try_from("203.0.113.3", auth_key).await;
+        assert_eq!((held.status_code(), held.json::<Value>()["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
+    }
+    assert_eq!(athion.asked("login"), 10);
+    // A fresh address is asked: a wrong password is wrong (and counted), the right one gets in.
+    try_from("203.0.113.50", key("guess")).await.assert_status(StatusCode::UNAUTHORIZED);
+    try_from("203.0.113.51", key("alice")).await.assert_status_ok();
+    // The one that just gave a wrong one is held off now too.
+    try_from("203.0.113.50", key("alice")).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(athion.asked("login"), 12);
 }

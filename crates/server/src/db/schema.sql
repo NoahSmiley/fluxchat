@@ -33,7 +33,11 @@ CREATE TABLE IF NOT EXISTS "session" (
     createdAt TEXT NOT NULL,
     updatedAt TEXT NOT NULL,
     -- The DM computer (docs/E2EE.md, "Computers") this session belongs to, once its app says.
-    dm_device_id TEXT
+    dm_device_id TEXT,
+    -- 1 once the session proved the Athion password: made by signing in with it or by choosing the
+    -- first one, or Athion took a key from it (routes::auth::password). Sessions from Athion's
+    -- page or a setup code start at 0.
+    password_proven INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS "account" (
@@ -450,12 +454,15 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_i
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at);
 
 -- The new computer ids each user claimed in the last day that the latest key backup version
--- didn't seal (routes::keys, touch_device, at most 10 a day), kept here so a restart doesn't
--- forget them. Older ones are cleared as the user claims more.
+-- didn't seal (routes::keys, touch_device), kept here so a restart doesn't forget them: by which
+-- session (its id) and whether it had proved the password then. Sessions that hadn't share 10 a
+-- day per user, and each that had has 10 of its own. Older ones are cleared as the user claims more.
 CREATE TABLE IF NOT EXISTS "dm_device_claims" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     device_id TEXT NOT NULL,
     claimed_at TEXT NOT NULL,
+    session_id TEXT,
+    proven INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, device_id)
 );
 

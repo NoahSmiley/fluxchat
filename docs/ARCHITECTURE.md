@@ -105,8 +105,12 @@ the app and neither server can open (docs/E2EE.md). The server checks the shape 
 without it, 502 when Athion can't be reached or doesn't take it), in a body it builds from those
 fields alone (`routes/auth/password.rs`), naming the session for every check from one (`session`,
 the SHA-256 of its token) and saying whether its computer is sealed in the latest key backup version
-(`sealed: true`): Athion gives each sealed computer its own budget of wrong keys, and every other
-session of the account one shared budget. Refusals carry a `reason`
+(`sealed: true`, with `device`, the SHA-256 of the computer's id) and whether the session proved the
+password (`proven: true`: made by signing in with it or by choosing the first password, or Athion
+took a key from it since; kept on the session row, `password_proven`). Athion gives each such
+keyholder its own budget of wrong keys (a sealed computer's by computer, so sessions minted on one
+stolen computer share one), and every other session of the account, with sign-ins, one shared
+budget that never refuses a correct key by itself (review 9, R9-2). Refusals carry a `reason`
 the app acts on (`invalid`, `upgrade`, `busy`, `epoch`, `exists`, `changed`, `has_password`,
 `password_changed`). A login is trimmed as JavaScript trims (Unicode white space but U+0085, and
 U+FEFF) and lowercased, as Athion does. Per-address limits count an IPv6 address by its /64.
@@ -116,7 +120,9 @@ U+FEFF) and lowercased, as Athion does. Per-address limits count an IPv6 address
   minute per address.
 - `POST /api/auth/password/login {login, authKey}`: signs in as step 2 does, `{user, token, vault}`.
   10 tries per address in 15 minutes, and 10 wrong ones per login (only those Athion turns down, once
-  the address's limit let them through).
+  the address's limit let them through). The login's 10 never refuse a sign-in by themselves: while
+  they are full, an address that gave one of them is held off before Athion is asked, and any other
+  address is asked as usual, so anonymous wrong guesses can't keep the right password out.
 - `POST /api/auth/password/confirm {authKey, binding?}` (signed in, as are the rest): the vault, and
   with `binding` (the key change about to be made) a grant for it, below.
 - `POST /api/auth/password/vault {authKey, dmVault, epoch}` keeps the account's first vault;

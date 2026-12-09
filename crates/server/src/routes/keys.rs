@@ -53,11 +53,13 @@ const KEPT_VERSIONS: i64 = 8;
 const KEPT_EARLIER_SEALS: i64 = 0;
 /// Key shares kept per DM and sender, the newest.
 const KEPT_SHARES: i64 = 16;
-/// New computer ids one user may claim a day that the latest key backup version doesn't seal
-/// (touch_device): enough for someone setting up all their computers in a day (a Mac, a PC, a
-/// laptop, a new one, and more), few enough that a stolen session can't mint them without end.
-/// Guesses at the password are limited by Athion's budget shared by every unsealed session; this
-/// only stops the minting. One the user has, or one sealed in the latest, always works.
+/// New computer ids a day that the latest key backup version doesn't seal (touch_device), claimed
+/// by the user's sessions that never proved the password, all together; and as many again for
+/// each session that did (routes::auth::password marks them), which the shared ones can't use up.
+/// Enough for someone setting up all their computers in a day (a Mac, a PC, a laptop, a new one,
+/// and more), few enough that a stolen session can't mint them without end. Guesses at the
+/// password are limited at Athion; this only stops the minting. One the user has, or one sealed in
+/// the latest, always works. (A session is one computer, so a proven one in practice claims one.)
 const NEW_DEVICES_PER_DAY: i64 = 10;
 
 fn now() -> String {
@@ -938,9 +940,11 @@ pub async fn list_devices(
 
 /// PUT /api/users/me/dm-devices/{deviceId}: this computer started now. The calling session
 /// becomes that computer's, so removing the computer signs it out: 409 if it is already
-/// another computer's, 410 if the computer was removed. A user claims at most
-/// NEW_DEVICES_PER_DAY new ids a day that the latest key backup version doesn't seal (counted in
-/// the database, `dm_device_claims`, so a restart doesn't forget them): 429 `busy` past it.
+/// another computer's, 410 if the computer was removed. New ids the latest key backup version
+/// doesn't seal are limited to NEW_DEVICES_PER_DAY a day shared by the user's sessions that never
+/// proved the password, and as many for each session that did (counted in the database,
+/// `dm_device_claims`, so a restart doesn't forget them): 429 `busy` past it. The app claims again
+/// before it next writes the keys, by when a session that entered the password is proven.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TouchRequest {
@@ -1047,7 +1051,7 @@ pub async fn touch_device(
             .execute(&mut *tx)
             .await?;
     }
-    if !may_claim(&mut tx, &user.id, &device_id).await? {
+    if !may_claim(&mut tx, &user.id, session, &device_id).await? {
         return Err(AppError::refused(
             StatusCode::TOO_MANY_REQUESTS,
             "busy",
@@ -1071,10 +1075,11 @@ pub async fn touch_device(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whether `user_id` may claim the computer id `device_id` now, counting it if it is new. One the
-/// user has (dm_devices), or one the latest key backup version seals, always may; a new one only
-/// while the user claimed fewer than NEW_DEVICES_PER_DAY in the last day.
-async fn may_claim(conn: &mut sqlx::SqliteConnection, user_id: &str, device_id: &str) -> sqlx::Result<bool> {
+/// Whether the session `session` of `user_id` may claim the computer id `device_id` now, counting
+/// it if it is new. One the user has (dm_devices), or one the latest key backup version seals,
+/// always may; a new one only while fewer than NEW_DEVICES_PER_DAY were claimed in the last day by
+/// this session, if it proved the password, or else by all the user's sessions that hadn't.
+async fn may_claim(conn: &mut sqlx::SqliteConnection, user_id: &str, session: &str, device_id: &str) -> sqlx::Result<bool> {
     let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dm_devices WHERE user_id = ? AND id = ?)")
         .bind(user_id)
         .bind(device_id)
@@ -1098,19 +1103,37 @@ async fn may_claim(conn: &mut sqlx::SqliteConnection, user_id: &str, device_id: 
         .bind(&day_ago)
         .execute(&mut *conn)
         .await?;
-    let claimed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dm_device_claims WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let (session_id, proven): (String, bool) =
+        sqlx::query_as(r#"SELECT id, password_proven != 0 FROM "session" WHERE token = ? AND userId = ?"#)
+            .bind(session)
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let claimed: i64 = if proven {
+        sqlx::query_scalar("SELECT COUNT(*) FROM dm_device_claims WHERE user_id = ? AND proven = 1 AND session_id = ?")
+            .bind(user_id)
+            .bind(&session_id)
+            .fetch_one(&mut *conn)
+            .await?
+    } else {
+        sqlx::query_scalar("SELECT COUNT(*) FROM dm_device_claims WHERE user_id = ? AND proven = 0")
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await?
+    };
     if claimed >= NEW_DEVICES_PER_DAY {
         return Ok(false);
     }
-    sqlx::query("INSERT OR IGNORE INTO dm_device_claims (user_id, device_id, claimed_at) VALUES (?, ?, ?)")
-        .bind(user_id)
-        .bind(device_id)
-        .bind(now())
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO dm_device_claims (user_id, device_id, claimed_at, session_id, proven) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(user_id)
+    .bind(device_id)
+    .bind(now())
+    .bind(&session_id)
+    .bind(proven)
+    .execute(&mut *conn)
+    .await?;
     Ok(true)
 }
 

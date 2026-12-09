@@ -197,6 +197,16 @@ impl Shared {
         if matches!(route, "confirm" | "vault" | "vault-replace" | "password") && !is_43(&body["session"]) {
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "A key check names its Flux session" })));
         }
+        // A sealed computer is named by its device (round 9), and only a sealed one; `proven` and
+        // `sealed` are only ever true.
+        let device_ok = match body.get("device") {
+            None => body["sealed"] != json!(true),
+            Some(device) => is_43(device) && body["sealed"] == json!(true),
+        };
+        let flags_ok = ["proven", "sealed"].iter().all(|flag| body.get(*flag).is_none_or(|v| *v == json!(true)));
+        if !device_ok || !flags_ok {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Not a session as Flux names one" })));
+        }
         match route {
             "prelogin" => match self.by_login(body["login"].as_str().unwrap_or_default()) {
                 Some(account) => ok(json!({ "salt": account.salt, "kdf": account.kdf })),
