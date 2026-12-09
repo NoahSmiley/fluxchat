@@ -98,10 +98,7 @@ async fn alive(server: &TestServer, token: &str) -> bool {
 
 /// A password change as the app sends it, from the old password's key to `new`'s.
 fn new_password(old: &str, new: &str) -> Value {
-    json!({
-        "oldAuthKey": key(old), "salt": athion::salt(9), "kdf": athion::issued_kdf(),
-        "authKey": key(new), "webKeyHash": athion::web_key_hash(new),
-    })
+    json!({ "oldAuthKey": key(old), "salt": athion::salt(9), "kdf": athion::issued_kdf(), "authKey": key(new) })
 }
 
 /// A closed port on this machine: Athion out of reach.
@@ -519,9 +516,9 @@ async fn the_first_vault_is_kept_and_only_the_first() {
     assert_eq!(athion.requests().len(), asked);
 }
 
-/// A password change from Flux: Athion sets both verifiers from the new keys (the hash of
-/// athion.me's), drops the vault and raises the epoch. The caller's session goes on; every other
-/// one of the user's ends.
+/// A password change from Flux: Athion sets Flux's verifier from the new key and clears
+/// athion.me's (set again from an emailed link at the next sign-in there), drops the vault and
+/// raises the epoch. The caller's session goes on; every other one of the user's ends.
 #[tokio::test]
 async fn a_password_change_drops_the_vault_and_ends_the_other_sessions() {
     let (server, pool, athion) = setup().await;
@@ -540,7 +537,7 @@ async fn a_password_change_drops_the_vault_and_ends_the_other_sessions() {
     let changed = athion.account("alice@test.com");
     assert_eq!(
         (changed.auth_key, changed.web_key_hash, changed.dm_vault, changed.epoch),
-        (Some(key("alice-new")), Some(athion::web_key_hash("alice-new")), None, 3)
+        (Some(key("alice-new")), None, None, 3)
     );
     assert!(alive(&server, &token).await);
     assert!(!alive(&server, &other).await);
@@ -553,8 +550,8 @@ async fn a_password_change_drops_the_vault_and_ends_the_other_sessions() {
     assert_eq!(post(&server, "login", None, sign_in("alice", &key("alice"))).await.0, StatusCode::UNAUTHORIZED);
     assert!(alive(&server, &token).await);
 
-    // What isn't a salt, Argon2id parameters every client takes, or a key or its hash never
-    // reaches Athion.
+    // What isn't a salt, Argon2id parameters every client takes, or a key never reaches Athion;
+    // nor athion.me's key hash, which a password set in Flux can't set.
     let asked = athion.requests().len();
     let valid = new_password("alice-new", "alice-3");
     for (field, bad) in [
@@ -563,8 +560,8 @@ async fn a_password_change_drops_the_vault_and_ends_the_other_sessions() {
         ("kdf", json!({ "alg": "argon2id", "m": 8192, "t": 3, "p": 1 })),
         ("kdf", json!({ "alg": "argon2id", "m": 131_072, "t": 3, "p": 1, "secret": 1 })),
         ("kdf", Value::Null),
-        ("webKeyHash", Value::Null),
-        ("webKeyHash", json!(&athion::web_key_hash("x")[..42])),
+        ("webKeyHash", json!(athion::web_key_hash("alice-3"))),
+        ("webKeyHash", json!("anything")),
         ("oldAuthKey", Value::Null),
         ("authKey", json!(&key("x")[..40])),
     ] {
@@ -614,16 +611,14 @@ async fn a_password_change_closes_the_other_sessions_connections() {
 fn riley() -> Account {
     let mut riley = Account::new("riley");
     riley.auth_key = None;
+    riley.web_key_hash = None;
     riley.password_token = Some(athion::commitment("the-token"));
     riley
 }
 
 /// Choosing a first password with `credential`.
 fn first_password(credential: &str) -> Value {
-    json!({
-        "passwordToken": credential, "salt": athion::salt(4), "kdf": athion::issued_kdf(),
-        "authKey": key("riley"), "webKeyHash": athion::web_key_hash("riley"),
-    })
+    json!({ "passwordToken": credential, "salt": athion::salt(4), "kdf": athion::issued_kdf(), "authKey": key("riley") })
 }
 
 #[tokio::test]
@@ -644,7 +639,8 @@ async fn a_setup_code_member_chooses_a_first_password_once() {
     sent["email"] = json!("riley@test.com");
     assert_eq!(athion.requests().last().cloned().unwrap(), ("first-password".to_string(), sent));
     let chosen = athion.account("riley@test.com");
-    assert_eq!((chosen.auth_key, chosen.web_key_hash), (Some(key("riley")), Some(athion::web_key_hash("riley"))));
+    // Flux's verifier only: athion.me's stays unset.
+    assert_eq!((chosen.auth_key, chosen.web_key_hash), (Some(key("riley")), None));
     // Once: it is used up.
     let (status, body) = post(&server, "first", Some(&token), first_password(&credential)).await;
     assert_eq!((status, body["reason"].clone()), (StatusCode::GONE, json!("invalid")));
@@ -655,13 +651,14 @@ async fn a_setup_code_member_chooses_a_first_password_once() {
     let (status, body) = post(&server, "first", Some(&token), first_password(&credential)).await;
     assert_eq!((status, body["reason"].clone()), (StatusCode::CONFLICT, json!("has_password")));
 
-    // What isn't a hex SHA-256, parameters no client takes, or no web key hash, never reach Athion.
+    // What isn't a hex SHA-256, parameters no client takes, or athion.me's key hash, never reach
+    // Athion.
     let asked = athion.requests().len();
     let mut weak = first_password(&credential);
     weak["kdf"] = json!({ "alg": "argon2id", "m": 1024, "t": 1, "p": 1 });
-    let mut no_web_key = first_password(&credential);
-    no_web_key["webKeyHash"] = Value::Null;
-    for bad in [first_password("the-token"), first_password(&credential.to_uppercase()), weak, no_web_key] {
+    let mut web_key = first_password(&credential);
+    web_key["webKeyHash"] = json!(athion::web_key_hash("riley"));
+    for bad in [first_password("the-token"), first_password(&credential.to_uppercase()), weak, web_key] {
         assert_eq!(post(&server, "first", Some(&token), bad.clone()).await.0, StatusCode::BAD_REQUEST, "{bad}");
     }
     assert_eq!(athion.requests().len(), asked);
@@ -769,8 +766,8 @@ async fn a_password_an_app_sends_never_reaches_athion() {
             ("confirm".to_string(), fields(&["authKey", "email", "session"])),
             ("vault".to_string(), fields(&["authKey", "dmVault", "email", "epoch", "session"])),
             ("vault-replace".to_string(), fields(&["authKey", "current", "dmVault", "email", "session"])),
-            ("password".to_string(), fields(&["authKey", "email", "kdf", "oldAuthKey", "salt", "session", "webKeyHash"])),
-            ("first-password".to_string(), fields(&["authKey", "email", "kdf", "passwordToken", "salt", "webKeyHash"])),
+            ("password".to_string(), fields(&["authKey", "email", "kdf", "oldAuthKey", "salt", "session"])),
+            ("first-password".to_string(), fields(&["authKey", "email", "kdf", "passwordToken", "salt"])),
         ]
     );
 
@@ -1189,4 +1186,63 @@ async fn only_wrong_passwords_count_against_a_login() {
     assert_eq!(held.json::<Value>()["reason"], "busy");
     // Athion saw every try the address let through, and none past the login's limit.
     assert_eq!(athion.asked("login"), 12 + 12 + 10 + 10);
+}
+
+/// A key check from one of the account's computers (its session said which computer it is, and the
+/// latest key backup version seals the backup key for that computer) says so to Athion
+/// (`sealed: true`), which gives such a computer a failure budget nothing else can use up. Any
+/// other session (none said, or one not sealed) says nothing of the kind.
+#[tokio::test]
+async fn a_key_check_says_sealed_only_from_a_sealed_computer() {
+    let (server, pool, athion) = setup().await;
+    let (alice_id, mac) = signed_in_at(&pool, "alice", 2).await;
+    // Alice's Mac sets up, sealing the backup key for itself.
+    let first = common::as_computer(json!({
+        "expectedVersion": 0, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
+        "deviceKeys": { "test-computer": "c2VhbGVk" }, "data": "ring", "pastPublicKeys": [],
+    }));
+    common::bind(&server, &mac, &first).await;
+    let grant = common::grant_for(&server, &mac, &first).await;
+    let res = server.put("/api/users/me/dm-key-backup").authorization_bearer(&mac).add_header("x-flux-reauth", grant).json(&first).await;
+    res.assert_status_ok();
+    // A computer of hers the backup doesn't seal, and a session that never said which it is.
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    server.put("/api/users/me/dm-devices/laptop").authorization_bearer(&laptop).await.assert_status(StatusCode::NO_CONTENT);
+    let fresh = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+
+    let confirm = json!({ "authKey": key("alice") });
+    for (token, sealed) in [(&mac, Some(true)), (&laptop, None), (&fresh, None)] {
+        assert_eq!(post(&server, "confirm", Some(token), confirm.clone()).await.0, StatusCode::OK);
+        let (_, sent) = athion.requests().last().cloned().unwrap();
+        assert_eq!((sent["session"].clone(), sent.get("sealed").cloned()), (json!(athion::session_id(token)), sealed.map(Value::from)));
+    }
+    // The other key checks say it the same way.
+    let keep = json!({ "authKey": key("alice"), "dmVault": athion::dm_vault(3), "epoch": 2 });
+    let replace = json!({ "authKey": key("alice"), "dmVault": athion::dm_vault(4), "current": athion::dm_vault(1) });
+    for (route, body) in [("vault", keep.clone()), ("vault-replace", replace)] {
+        post(&server, route, Some(&mac), body.clone()).await;
+        assert_eq!(athion.requests().last().unwrap().1["sealed"], true, "{route}");
+        post(&server, route, Some(&fresh), body).await;
+        assert!(athion.requests().last().unwrap().1.get("sealed").is_none(), "{route}");
+    }
+    assert_eq!(post(&server, "change", Some(&mac), new_password("alice", "alice-new")).await.0, StatusCode::OK);
+    assert_eq!(athion.requests().last().unwrap().1["sealed"], true);
+}
+
+/// A password set through Flux can't set athion.me's sign-in: a body with athion.me's key hash is
+/// refused before Athion, for a change and for a first password.
+#[tokio::test]
+async fn athion_me_s_key_hash_never_goes_through_flux() {
+    let (server, pool, athion) = setup_with(vec![alice(), riley()], common::test_config()).await;
+    let (_, alice) = signed_in_at(&pool, "alice", 2).await;
+    let (_, riley) = common::create_test_user(&pool, "riley").await;
+    let mut change = new_password("alice", "alice-new");
+    change["webKeyHash"] = json!(athion::web_key_hash("alice-new"));
+    let (status, _) = post(&server, "change", Some(&alice), change).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let mut first = first_password(&athion::credential("the-token"));
+    first["webKeyHash"] = json!(athion::web_key_hash("riley"));
+    assert_eq!(post(&server, "first", Some(&riley), first).await.0, StatusCode::BAD_REQUEST);
+    assert!(athion.requests().is_empty());
+    assert_eq!(athion.account("alice@test.com").web_key_hash, Some(athion::web_key_hash("alice")));
 }

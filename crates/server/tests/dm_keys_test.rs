@@ -1169,3 +1169,73 @@ async fn partners_hear_a_run_of_0_6_uploads_at_most_once_a_window() {
     let at_the_end = of_type(&drain_messages(&mut bob_ws).await, "dm_key_changed").len();
     assert_eq!((at_once, at_the_end), (1, 1));
 }
+
+/// The person rotates (a new account key, every computer kept): the people with DMs with them
+/// hear the key changed, as for any key change.
+#[tokio::test]
+async fn partners_hear_a_rotation() {
+    let (base, pool) = start_server().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, bob) = common::create_test_user(&pool, "bob").await;
+    dm_between(&pool, &alice_id, &bob_id).await;
+    assert_eq!(rest_put_backup(&base, &alice, &backup(0, "k1")).await, 200);
+    let mut bob_ws = ws_connect(&base, &bob).await;
+    drain_messages(&mut bob_ws).await;
+    let rotation = backup(1, "k2");
+    assert_eq!(common::binding_for(&rotation)["action"], "rotate");
+    assert_eq!(rest_put_backup(&base, &alice, &rotation).await, 200);
+    let events = drain_messages(&mut bob_ws).await;
+    assert_eq!(of_type(&events, "dm_key_changed"), [&json!({ "type": "dm_key_changed", "userId": alice_id })]);
+}
+
+/// A user claims at most three new computer ids a day that the latest key backup version doesn't
+/// seal (each such session gets a failure budget of its own at Athion). An id the user has, or one
+/// the latest version seals, always works; the count is in the database, so a restart doesn't
+/// forget it; it is per user, and a day long.
+#[tokio::test]
+async fn a_user_claims_at_most_three_new_computers_a_day() {
+    let pool = common::setup_test_db().await;
+    let server = common::serve(pool.clone(), common::test_config());
+    let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
+    let touch = |server: &TestServer, token: &str, id: &str| {
+        server.put(&format!("/api/users/me/dm-devices/{id}")).authorization_bearer(token.to_string())
+    };
+    let session = || flux_server::auth::create_session(&pool, &alice_id);
+    // The Mac (her first new id) sets up, sealing the backup key for itself and her laptop.
+    let mut first = common::as_computer(json!({
+        "expectedVersion": 0, "publicKey": k("k1"), "sealedKey": "c2VhbGVk",
+        "deviceKeys": { "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" }, "data": "ring", "pastPublicKeys": [],
+    }));
+    first["writer"] = json!("mac");
+    assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
+    // Two more new ids, each its own session's: the second and the third of the day.
+    for id in ["new-1", "new-2"] {
+        touch(&server, &session().await.unwrap(), id).await.assert_status(StatusCode::NO_CONTENT);
+    }
+    let res = touch(&server, &session().await.unwrap(), "new-3").await;
+    assert_eq!((res.status_code(), res.json::<Value>()["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
+    // A restart doesn't forget them.
+    let server = common::serve(pool.clone(), common::test_config());
+    touch(&server, &session().await.unwrap(), "new-4").await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    // A computer she has, and one the latest version seals, still go.
+    touch(&server, &mac, "mac").await.assert_status(StatusCode::NO_CONTENT);
+    touch(&server, &session().await.unwrap(), "laptop").await.assert_status(StatusCode::NO_CONTENT);
+    let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dm_devices WHERE user_id = ?")
+        .bind(&alice_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(devices, 4, "mac, new-1, new-2 and laptop");
+    // Another user's are their own.
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    touch(&server, &bob, "bobs-pc").await.assert_status(StatusCode::NO_CONTENT);
+    // A day on, she may claim new ones again.
+    let day_ago = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
+    sqlx::query("UPDATE dm_device_claims SET claimed_at = ? WHERE user_id = ?")
+        .bind(day_ago)
+        .bind(&alice_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    touch(&server, &session().await.unwrap(), "new-5").await.assert_status(StatusCode::NO_CONTENT);
+}

@@ -449,6 +449,16 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_server_time ON audit_log(server_id, cre
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_id, actor_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at);
 
+-- The new computer ids each user claimed in the last day that the latest key backup version
+-- didn't seal (routes::keys, touch_device, at most 3 a day), kept here so a restart doesn't
+-- forget them. Older ones are cleared as the user claims more.
+CREATE TABLE IF NOT EXISTS "dm_device_claims" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    claimed_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, device_id)
+);
+
 -- Unused: nothing reads or writes it any more. It held a setup code's approval for setting up
 -- DM keys (the SHA-256 of a secret only the app that redeemed the code held, for the session the
 -- code started), which the Athion password replaced. Kept so the schema stays as databases

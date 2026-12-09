@@ -1,9 +1,11 @@
 //! A stand-in for Athion's `/api/auth/flux/*`, what the Flux server relays the Athion password's
-//! routes to (crates/server/src/routes/auth/password.rs), with the bodies of the round 7 contract:
-//! accounts with a fluxKey (`authKey`), a salt, a DM vault and its epoch (the times the vault was
-//! dropped), and members who joined with a setup code and have no password yet. It answers only
-//! Flux's app secret, as Athion does, and refuses (400) a key check that doesn't name the Flux
-//! session (`session`), or a password change that still sends a vault.
+//! routes to (crates/server/src/routes/auth/password.rs), with the bodies of the round 8 contract:
+//! accounts with a fluxKey (`authKey`), athion.me's verifier, a salt, a DM vault and its epoch (the
+//! times the vault was dropped), and members who joined with a setup code and have no password yet.
+//! It answers only Flux's app secret, as Athion does, and refuses (400) a key check that doesn't
+//! name the Flux session (`session`), and a password set through Flux that sends a vault or
+//! athion.me's key hash (`webKeyHash`): such a password sets only Flux's verifier and clears
+//! athion.me's.
 //!
 //! The Flux server must never send Athion a password: the fake records any request with a field
 //! named `password` (or `...Password`) anywhere in it, or with PASSWORD in its text, and the test
@@ -67,7 +69,7 @@ pub fn session_id(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
 
-/// A webKeyHash as apps send them (43 characters of base64url), here from `seed`.
+/// A webKeyHash as athion.me's pages make them (43 characters of base64url), here from `seed`.
 pub fn web_key_hash(seed: &str) -> String {
     auth_key(&format!("web:{seed}"))
 }
@@ -86,7 +88,8 @@ pub struct Account {
     pub epoch: u64,
     /// The commitment a setup code's redemption registered (no password yet; commitment()).
     pub password_token: Option<String>,
-    /// The hash of the key athion.me's pages check, as the last password set from Flux sent it.
+    /// athion.me's verifier (here the key hash it was set from): None once a password was set
+    /// through Flux, until an emailed link sets it again.
     pub web_key_hash: Option<String>,
 }
 
@@ -104,7 +107,7 @@ impl Account {
             dm_vault: None,
             epoch: 0,
             password_token: None,
-            web_key_hash: None,
+            web_key_hash: Some(web_key_hash(username)),
         }
     }
 }
@@ -246,14 +249,15 @@ impl Shared {
                 }
                 _ => invalid(),
             },
-            // Both verifiers from the new keys; the vault dropped, the epoch up by one.
+            // Flux's verifier from the new key, athion.me's cleared; the vault dropped, the epoch
+            // up by one.
             "password" => match self.by_email(&body["email"]) {
                 Some(account) if account.auth_key.is_some() && account.auth_key == key("oldAuthKey") => {
-                    if !body["dmVault"].is_null() || !is_43(&body["webKeyHash"]) {
+                    if body.get("dmVault").is_some() || body.get("webKeyHash").is_some() {
                         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Not a password change" })));
                     }
                     account.auth_key = key("authKey");
-                    account.web_key_hash = key("webKeyHash");
+                    account.web_key_hash = None;
                     account.salt = key("salt").unwrap_or_default();
                     account.kdf = body["kdf"].clone();
                     account.dm_vault = None;
@@ -272,12 +276,12 @@ impl Shared {
                 if account.auth_key.is_some() {
                     return refuse(StatusCode::CONFLICT, "has_password");
                 }
-                if !is_43(&body["webKeyHash"]) {
-                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": "No webKeyHash" })));
+                if body.get("webKeyHash").is_some() {
+                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Not from Flux" })));
                 }
                 account.password_token = None;
                 account.auth_key = key("authKey");
-                account.web_key_hash = key("webKeyHash");
+                account.web_key_hash = None;
                 account.salt = key("salt").unwrap_or_default();
                 account.kdf = body["kdf"].clone();
                 ok(json!({ "member": { "id": account.id, "email": account.email, "displayName": account.display_name, "username": account.username } }))

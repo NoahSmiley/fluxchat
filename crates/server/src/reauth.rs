@@ -1,5 +1,5 @@
 //! Fresh confirmations for changing an account's DM key (docs/E2EE.md): setting up, removing a
-//! computer, starting over. The app says exactly what it will do (the action, the computer it
+//! computer, starting over, rotating (a new key, every computer kept). The app says exactly what it will do (the action, the computer it
 //! removes, the id of the new key) and confirms it's the person with their Athion password
 //! (routes::auth::password, `confirm`); once Athion accepts it for this user's account, the
 //! server answers with a grant. A grant is good for that one change, by the session that asked,
@@ -20,6 +20,9 @@ pub enum Action {
     Setup,
     StartOver,
     Remove,
+    /// A new account key that keeps every computer: the app makes one when it moves its keys to a
+    /// vault a password change or reset dropped.
+    Rotate,
 }
 
 /// What one confirmation allows: one change of that kind (removing that computer), to that key.
@@ -43,7 +46,7 @@ impl Binding {
             && self.key_id.len() == 43
             && match (self.action, self.device_id.as_deref()) {
                 (Action::Remove, Some(device)) => id(device, 64),
-                (Action::Setup | Action::StartOver, None) => true,
+                (Action::Setup | Action::StartOver | Action::Rotate, None) => true,
                 _ => false,
             }
     }
@@ -166,6 +169,8 @@ mod tests {
     fn a_binding_names_a_computer_only_to_remove_it() {
         assert!(binding(Action::Remove, Some("laptop-1")).is_valid());
         assert!(binding(Action::StartOver, None).is_valid());
+        assert!(binding(Action::Rotate, None).is_valid());
+        assert!(!binding(Action::Rotate, Some("laptop")).is_valid());
         assert!(!binding(Action::Remove, None).is_valid());
         assert!(!binding(Action::StartOver, Some("laptop")).is_valid());
         assert!(!binding(Action::Remove, Some("bad id")).is_valid());

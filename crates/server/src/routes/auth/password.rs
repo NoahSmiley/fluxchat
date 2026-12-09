@@ -1,14 +1,15 @@
 //! Signing in with the Athion password, and confirming it's the person with it (docs/ARCHITECTURE.md,
 //! "Authentication"). The app derives everything from the password itself (Argon2id, then HKDF):
-//! this server sees only the key Athion checks for Flux (`authKey`, the fluxKey), the hash of the
-//! one athion.me's pages use (`webKeyHash`, when a password is set), the salt and Argon2id
-//! parameters they are derived with, and the account's DM vault, which Athion keeps for the app and
-//! neither server can open. Each route checks what it is given, then relays it to Athion's
-//! `/api/auth/flux/*`, server to server, with this server's app secret, as setup codes do: 503
-//! without the secret, 502 when Athion can't be reached or doesn't take the secret. Nothing here
-//! ever forwards a field it wasn't built to: a request's body is made anew from the fields checked.
-//! Each check of a key from a session names the session to Athion (`session`, the SHA-256 of its
-//! token), whose failure limits are per account and session.
+//! this server sees only the key Athion checks for Flux (`authKey`, the fluxKey), the salt and
+//! Argon2id parameters it is derived with, and the account's DM vault, which Athion keeps for the
+//! app and neither server can open. Nothing from it opens athion.me: a password set through Flux
+//! sets only Flux's verifier there (a body with athion.me's `webKeyHash` is refused). Each route
+//! checks what it is given, then relays it to Athion's `/api/auth/flux/*`, server to server, with
+//! this server's app secret, as setup codes do: 503 without the secret, 502 when Athion can't be
+//! reached or doesn't take the secret. Nothing here ever forwards a field it wasn't built to: a
+//! request's body is made anew from the fields checked. Each check of a key from a session names
+//! the session to Athion (`session`, the SHA-256 of its token, and `sealed` for one of the
+//! account's computers: named_session), whose failure limits are per account and session.
 //!
 //! The vault's epoch counts the times Athion dropped it (a password change, a reset by email).
 //! This server keeps the newest it learned for each account (`user.vault_epoch`, take_epoch):
@@ -90,11 +91,6 @@ fn is_auth_key(value: &str) -> bool {
     base64url(value, 43)
 }
 
-/// A key's hash (`webKeyHash`): a SHA-256, base64url.
-fn is_key_hash(value: &str) -> bool {
-    base64url(value, 43)
-}
-
 /// A salt: 16 bytes, base64url.
 fn is_salt(value: &str) -> bool {
     base64url(value, 22)
@@ -125,6 +121,28 @@ fn is_login(value: &str) -> bool {
 /// What Athion knows a Flux session by: base64url (unpadded) of the SHA-256 of its token.
 fn session_id(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+}
+
+/// `ask`, a key check from `session` of `user_id`, with the session named for Athion: its id, and
+/// `sealed: true` only when the session's computer is one the latest key backup version seals the
+/// backup key for (keys::sealed_device). Athion gives such a computer a failure budget no other
+/// session can use up; any other session also counts in the account's shared one.
+async fn named_session(state: &AppState, user_id: &str, session: &str, mut ask: Value) -> AppResult<Value> {
+    ask["session"] = json!(session_id(session));
+    if crate::routes::keys::sealed_device(&state.db, user_id, session).await?.is_some() {
+        ask["sealed"] = json!(true);
+    }
+    Ok(ask)
+}
+
+/// A password set through Flux sets only Flux's verifier at Athion: a body that names athion.me's
+/// (`webKeyHash`) is refused, as Athion refuses it.
+fn no_web_key(body: &Fields) -> AppResult<()> {
+    if body.web_key_hash.is_null() {
+        Ok(())
+    } else {
+        Err(AppError::bad_request("A password set in Flux can't set athion.me's sign-in"))
+    }
 }
 
 /// The Argon2id parameters in `value`, if they are exactly `{alg: "argon2id", m, t, p}` with
@@ -454,7 +472,7 @@ pub async fn confirm(
     };
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    let ask = json!({ "email": email, "authKey": auth_key, "session": session_id(session) });
+    let ask = named_session(&state, &user.id, session, json!({ "email": email, "authKey": auth_key })).await?;
     let answer = ask_athion(&state, "confirm", ask, &address).await?;
     let vault = vault_in("confirm", &answer)?;
     take_epoch(&state, &user.id, vault["epoch"].as_u64().unwrap_or_default(), Some(session)).await?;
@@ -516,9 +534,8 @@ pub async fn vault(
     let epoch = body.epoch.as_u64().ok_or_else(invalid_request)?;
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    let ask = json!({
-        "email": email, "authKey": auth_key, "dmVault": dm_vault, "epoch": epoch, "session": session_id(session),
-    });
+    let ask = json!({ "email": email, "authKey": auth_key, "dmVault": dm_vault, "epoch": epoch });
+    let ask = named_session(&state, &user.id, session, ask).await?;
     let answered = athion_answer(&state, "vault", ask, &address).await?;
     vault_written(&state, "vault", &user.id, session, answered).await
 }
@@ -543,20 +560,20 @@ pub async fn vault_replace(
     let current = required(&body.current, is_dm_vault)?;
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    let ask = json!({
-        "email": email, "authKey": auth_key, "dmVault": dm_vault, "current": current, "session": session_id(session),
-    });
+    let ask = json!({ "email": email, "authKey": auth_key, "dmVault": dm_vault, "current": current });
+    let ask = named_session(&state, &user.id, session, ask).await?;
     let answered = athion_answer(&state, "vault-replace", ask, &address).await?;
     vault_written(&state, "vault-replace", &user.id, session, answered).await
 }
 
-/// POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, webKeyHash}
+/// POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey}
 ///
-/// Changes the Athion password: the old one's authKey, the new one's salt, parameters and authKey,
-/// and the hash of the key athion.me's pages will derive from it (`webKeyHash`). Athion drops the
-/// vault and raises its epoch: `{epoch}`, the new one. Every other session of the user ends
-/// (deleted, connections closed); the caller's stays. 401 `invalid` for the wrong old password, 400,
-/// 429 `busy` as `confirm`.
+/// Changes the Athion password: the old one's authKey, the new one's salt, parameters and authKey.
+/// Athion sets only Flux's verifier from it (athion.me's is cleared, and set again from an emailed
+/// link at the next sign-in there; a body with `webKeyHash` is 400), drops the vault and raises its
+/// epoch: `{epoch}`, the new one. Every other session of the user ends (deleted, connections
+/// closed); the caller's stays. 401 `invalid` for the wrong old password, 400, 429 `busy` as
+/// `confirm`.
 pub async fn change(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -570,13 +587,11 @@ pub async fn change(
     let salt = required(&body.salt, is_salt)?;
     let kdf = kdf_of(&body.kdf)?;
     let auth_key = required(&body.auth_key, is_auth_key)?;
-    let web_key_hash = required(&body.web_key_hash, is_key_hash)?;
+    no_web_key(&body)?;
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    let ask = json!({
-        "email": email, "oldAuthKey": old_auth_key, "salt": salt, "kdf": kdf,
-        "authKey": auth_key, "webKeyHash": web_key_hash, "session": session_id(session),
-    });
+    let ask = json!({ "email": email, "oldAuthKey": old_auth_key, "salt": salt, "kdf": kdf, "authKey": auth_key });
+    let ask = named_session(&state, &user.id, session, ask).await?;
     let answer = ask_athion(&state, "password", ask, &address).await?;
     // The password changed: whatever the answer says next, the other sessions end.
     let mut conn = state.db.acquire().await?;
@@ -589,15 +604,15 @@ pub async fn change(
     Ok(Json(json!({ "epoch": epoch })))
 }
 
-/// POST /api/auth/password/first {passwordToken, salt, kdf, authKey, webKeyHash}
+/// POST /api/auth/password/first {passwordToken, salt, kdf, authKey}
 ///
 /// Chooses the first Athion password of a member who joined with a setup code: the credential
 /// (`passwordToken`, hex SHA-256 of the token the app keeps; the code's redemption registered the
-/// SHA-256 of it, the commitment), and the new password's salt, parameters, authKey and
-/// `webKeyHash`, for the session's own account (its email: Athion takes the credential only for
-/// that account, once). `{}`; 410 `invalid` once it no longer works, 409 `has_password` if the
-/// member already chose one; the session's password-token asks count (setup_code::may_ask, 429
-/// `busy`).
+/// SHA-256 of it, the commitment), and the new password's salt, parameters and authKey, for the
+/// session's own account (its email: Athion takes the credential only for that account, once). It
+/// sets only Flux's verifier, as `change` does (a body with `webKeyHash` is 400). `{}`; 410
+/// `invalid` once it no longer works, 409 `has_password` if the member already chose one; the
+/// session's password-token asks count (setup_code::may_ask, 429 `busy`).
 pub async fn first(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -613,12 +628,9 @@ pub async fn first(
     let salt = required(&body.salt, is_salt)?;
     let kdf = kdf_of(&body.kdf)?;
     let auth_key = required(&body.auth_key, is_auth_key)?;
-    let web_key_hash = required(&body.web_key_hash, is_key_hash)?;
+    no_web_key(&body)?;
     let email = email_of(&state, &user.id).await?;
-    let ask = json!({
-        "email": email, "passwordToken": password_token, "salt": salt, "kdf": kdf,
-        "authKey": auth_key, "webKeyHash": web_key_hash,
-    });
+    let ask = json!({ "email": email, "passwordToken": password_token, "salt": salt, "kdf": kdf, "authKey": auth_key });
     ask_athion(&state, "first-password", ask, &address).await?;
     Ok(Json(json!({})))
 }

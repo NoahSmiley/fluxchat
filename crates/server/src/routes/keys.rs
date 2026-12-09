@@ -53,6 +53,10 @@ const KEPT_VERSIONS: i64 = 8;
 const KEPT_EARLIER_SEALS: i64 = 0;
 /// Key shares kept per DM and sender, the newest.
 const KEPT_SHARES: i64 = 16;
+/// New computer ids one user may claim a day that the latest key backup version doesn't seal
+/// (touch_device): each is a session with its own failure budget at Athion, so a stolen session
+/// can't mint them without end. One the user has, or one sealed in the latest, always works.
+const NEW_DEVICES_PER_DAY: i64 = 3;
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
@@ -655,20 +659,43 @@ async fn write_backup(
     if body.device_keys.keys().any(|id| removed.contains(id)) {
         return Err(AppError::bad_request("A removed computer can't come back into your key backup"));
     }
+    // The computers the latest version seals the backup key for.
+    let previous: Map<String, Value> = if latest > 0 {
+        let sealed: String = sqlx::query_scalar(
+            "SELECT device_keys FROM dm_key_backups WHERE user_id = ? AND version = ?",
+        )
+        .bind(&user.id)
+        .bind(latest)
+        .fetch_one(&mut *tx)
+        .await?;
+        serde_json::from_str(&sealed).unwrap_or_default()
+    } else {
+        Map::new()
+    };
     // Used up here, under the grant's lock, so one approval can't allow two changes; and only
-    // for the change it was asked for: this removal or this start over, to this key.
+    // for the change it was asked for: this removal, this start over or this rotation (a new key
+    // and no computer removed), to this key.
     let wanted = Binding {
         action: if setting_up {
             Action::Setup
         } else if body.sign_out_others {
             Action::StartOver
-        } else {
+        } else if !body.remove_devices.is_empty() {
             Action::Remove
+        } else {
+            Action::Rotate
         },
         device_id: (!setting_up && !body.sign_out_others && body.remove_devices.len() == 1)
             .then(|| body.remove_devices[0].clone()),
         key_id: key_id(&body.public_key),
     };
+    // A rotation keeps every computer: one that leaves a computer out is refused before its
+    // approval is used, as a removal is a change of its own.
+    if changes_key && wanted.action == Action::Rotate && previous.keys().any(|id| !body.device_keys.contains_key(id)) {
+        return Err(AppError::bad_request(
+            "A new key keeps every computer: leaving one out is removing it",
+        ));
+    }
     let approved = changes_key && wanted.is_valid() && state.reauth.take(grant, &user.id, session, &wanted);
     if changes_key && !approved {
         return Ok((
@@ -717,16 +744,9 @@ async fn write_backup(
     // latest version didn't only if that computer is the one writing it: a computer joins by
     // writing itself in, and no computer can add another (one about to be removed can't plant a
     // computer of its own). And it leaves out one the latest sealed it for only as an approved
-    // removal or start over: an ordinary write can't lock the others out.
+    // removal or start over (a rotation never does, above): an ordinary write can't lock the
+    // others out.
     if latest > 0 {
-        let previous: String = sqlx::query_scalar(
-            "SELECT device_keys FROM dm_key_backups WHERE user_id = ? AND version = ?",
-        )
-        .bind(&user.id)
-        .bind(latest)
-        .fetch_one(&mut *tx)
-        .await?;
-        let previous: Map<String, Value> = serde_json::from_str(&previous).unwrap_or_default();
         let writer = body.writer.as_deref();
         if body.device_keys.keys().any(|id| !previous.contains_key(id) && Some(id.as_str()) != writer) {
             return Err(AppError::bad_request(
@@ -916,7 +936,9 @@ pub async fn list_devices(
 
 /// PUT /api/users/me/dm-devices/{deviceId}: this computer started now. The calling session
 /// becomes that computer's, so removing the computer signs it out: 409 if it is already
-/// another computer's, 410 if the computer was removed.
+/// another computer's, 410 if the computer was removed. A user claims at most
+/// NEW_DEVICES_PER_DAY new ids a day that the latest key backup version doesn't seal (counted in
+/// the database, `dm_device_claims`, so a restart doesn't forget them): 429 `busy` past it.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TouchRequest {
@@ -1023,6 +1045,13 @@ pub async fn touch_device(
             .execute(&mut *tx)
             .await?;
     }
+    if !may_claim(&mut tx, &user.id, &device_id).await? {
+        return Err(AppError::refused(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "Too many new computers today. Try again tomorrow.",
+        ));
+    }
     let now = now();
     sqlx::query(
         "INSERT INTO dm_devices (user_id, id, created_at, last_seen, signing_key) VALUES (?, ?, ?, ?, ?)
@@ -1038,6 +1067,49 @@ pub async fn touch_device(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether `user_id` may claim the computer id `device_id` now, counting it if it is new. One the
+/// user has (dm_devices), or one the latest key backup version seals, always may; a new one only
+/// while the user claimed fewer than NEW_DEVICES_PER_DAY in the last day.
+async fn may_claim(conn: &mut sqlx::SqliteConnection, user_id: &str, device_id: &str) -> sqlx::Result<bool> {
+    let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dm_devices WHERE user_id = ? AND id = ?)")
+        .bind(user_id)
+        .bind(device_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT device_keys FROM dm_key_backups WHERE user_id = ? ORDER BY version DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let sealed = latest
+        .and_then(|keys| serde_json::from_str::<Map<String, Value>>(&keys).ok())
+        .is_some_and(|keys| keys.contains_key(device_id));
+    if known || sealed {
+        return Ok(true);
+    }
+    let day_ago = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    sqlx::query("DELETE FROM dm_device_claims WHERE user_id = ? AND claimed_at < ?")
+        .bind(user_id)
+        .bind(&day_ago)
+        .execute(&mut *conn)
+        .await?;
+    let claimed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dm_device_claims WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if claimed >= NEW_DEVICES_PER_DAY {
+        return Ok(false);
+    }
+    sqlx::query("INSERT OR IGNORE INTO dm_device_claims (user_id, device_id, claimed_at) VALUES (?, ?, ?)")
+        .bind(user_id)
+        .bind(device_id)
+        .bind(now())
+        .execute(&mut *conn)
+        .await?;
+    Ok(true)
 }
 
 /// The other person in a DM the caller is in.

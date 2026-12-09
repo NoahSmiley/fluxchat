@@ -405,3 +405,54 @@ async fn review5_a_stolen_session_cant_hold_off_the_approval_that_removes_it() {
     let (status, answer) = confirm(&server, &mac, "alice", &remove_laptop).await;
     assert_eq!(status, StatusCode::OK, "Alice's own confirmation to remove the laptop is refused: {answer}");
 }
+
+/// A rotation: a new account key that keeps every computer (the app makes one when it moves its
+/// keys to a vault a password change dropped). Its confirmation allows exactly that: not a removal,
+/// not a start over; theirs don't allow a rotation; and a rotation that leaves a computer out is
+/// refused, without using its confirmation up.
+#[tokio::test]
+async fn a_rotation_keeps_every_computer() {
+    let (server, pool, _athion) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let both = json!({ "test-computer": "c2VhbGVk", "laptop": "c2VhbGVk" });
+    let mut first = backup(0, "a1");
+    first["deviceKeys"] = both.clone();
+    let setup = common::grant_for(&server, &token, &first).await;
+    assert_eq!(put(&server, &token, &first, Some(&setup)).await.0, StatusCode::OK);
+
+    let mut rotate = backup(1, "a2");
+    rotate["deviceKeys"] = both.clone();
+    assert_eq!(common::binding_for(&rotate), json!({ "action": "rotate", "keyId": common::key_id(&k("a2")) }));
+    let (status, body) = put(&server, &token, &rotate, None).await;
+    assert_eq!((status, body["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
+    // A start over's or a removal's confirmation, to the same key, isn't one for a rotation.
+    let mut remove = backup(1, "a2");
+    remove["removeDevices"] = json!(["laptop"]);
+    let start_over_grant = grant(&server, &token, &start_over(1, "a2")).await;
+    let removal_grant = grant(&server, &token, &remove).await;
+    for other in [&start_over_grant, &removal_grant] {
+        assert_eq!(put(&server, &token, &rotate, Some(other)).await.0, StatusCode::FORBIDDEN);
+    }
+    // The rotation's own allows neither of those.
+    let rotation = grant(&server, &token, &rotate).await;
+    assert_eq!(put(&server, &token, &remove, Some(&rotation)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(put(&server, &token, &start_over(1, "a2"), Some(&rotation)).await.0, StatusCode::FORBIDDEN);
+    // Leaving the laptop out is a removal, not a rotation: refused, and the confirmation is kept.
+    let mut drops = rotate.clone();
+    drops["deviceKeys"] = json!({ "test-computer": "c2VhbGVk" });
+    assert_eq!(put(&server, &token, &drops, Some(&rotation)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(put(&server, &token, &rotate, Some(&rotation)).await.0, StatusCode::OK);
+    let (current, sealed): (Option<String>, String) = sqlx::query_as(
+        r#"SELECT u.public_key, b.device_keys FROM "user" u JOIN dm_key_backups b ON b.user_id = u.id
+           ORDER BY b.version DESC LIMIT 1"#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(current, Some(k("a2")));
+    assert_eq!(serde_json::from_str::<Value>(&sealed).unwrap(), both);
+    // Used once.
+    let mut again = backup(2, "a3");
+    again["deviceKeys"] = both;
+    assert_eq!(put(&server, &token, &again, Some(&rotation)).await.0, StatusCode::FORBIDDEN);
+}

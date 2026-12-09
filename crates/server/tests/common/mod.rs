@@ -35,23 +35,28 @@ pub fn key_id(wire: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(&point))
 }
 
-/// What the approval for a key backup write must allow (crate::reauth::Binding): the removal
-/// (of the one computer it names) or the start over it is, to its key.
+/// What the approval for a key backup write must allow (crate::reauth::Binding), as the server
+/// infers it (routes::keys): setting up, the start over it is, the removal (of the one computer it
+/// names), or else a rotation (a new key, every computer kept), to its key.
 pub fn binding_for(body: &serde_json::Value) -> serde_json::Value {
     let key_id = key_id(body["publicKey"].as_str().unwrap_or_default());
     if body["expectedVersion"] == serde_json::json!(0) {
         return serde_json::json!({ "action": "setup", "keyId": key_id });
     }
-    match body["removeDevices"].as_array() {
-        Some(removed) if removed.len() == 1 && body["signOutOthers"] != serde_json::json!(true) => {
+    if body["signOutOthers"] == serde_json::json!(true) {
+        return serde_json::json!({ "action": "start-over", "keyId": key_id });
+    }
+    match body["removeDevices"].as_array().filter(|removed| !removed.is_empty()) {
+        Some(removed) if removed.len() == 1 => {
             serde_json::json!({ "action": "remove", "deviceId": removed[0], "keyId": key_id })
         }
-        _ => serde_json::json!({ "action": "start-over", "keyId": key_id }),
+        Some(_) => serde_json::json!({ "action": "remove", "keyId": key_id }),
+        None => serde_json::json!({ "action": "rotate", "keyId": key_id }),
     }
 }
 
-/// A grant from a test deployment for the key backup write `body` (setting up, starting over or a
-/// removal), as the app gets one from a fresh Athion approval.
+/// A grant from a test deployment for the key backup write `body` (setting up, starting over, a
+/// removal or a rotation), as the app gets one from a fresh confirmation.
 pub async fn grant_for(server: &TestServer, token: &str, body: &serde_json::Value) -> String {
     let answer: serde_json::Value = server
         .post("/api/auth/test-reauth")
