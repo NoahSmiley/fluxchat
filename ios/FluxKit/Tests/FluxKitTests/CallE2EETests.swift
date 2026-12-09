@@ -25,6 +25,7 @@ import Testing
 
         relay.leave("dave")
         joiners[2].e2ee.dispose()
+        #expect(joiners[2].sink.stops >= 1, "leaving stops dave's sending")
         let stay = [alice, joiners[0], joiners[1]]
         let before = alice.e2ee.status.epoch!
         try await settle(relay, stay)
@@ -32,6 +33,39 @@ import Testing
         try expectAgreement(stay)
         expectOwnKeysOnlyAtExecute(all)
         #expect(!all.flatMap(\.states).contains(.failed))
+        // Everyone who stayed replaced dave's keys at every index, and nobody else's.
+        for client in stay {
+            #expect(client.sink.forgotten == ["dave"], "\(client.userId) forgot \(client.sink.forgotten)")
+            #expect(!client.sink.remote.keys.contains { $0.contains("|dave|") })
+        }
+    }
+
+    /// The phone's rule: when e2ee_execute doesn't come in time, it stops sending under the last
+    /// epoch's key (which whoever left at the new epoch still holds), and starts again with the
+    /// next execute it gets.
+    @Test func stopsSendingWhenExecuteDoesNotCome() async throws {
+        let relay = TestRelay(channelId: Self.channel)
+        let alice = try Client(relay, "alice")
+        let bob = try Client(relay, "bob", executeDeadline: .milliseconds(150))
+        try await settle(relay, [alice, bob])
+        #expect(bob.e2ee.status.canSend)
+        let stopsBefore = bob.sink.stops
+        var dropping = true
+        relay.tamper = { to, event in
+            if dropping, to == "bob", case .e2eeExecute = event { return nil }
+            return event
+        }
+        let carol = try Client(relay, "carol")
+        try await settle(relay, [alice, bob, carol])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(bob.sink.stops == stopsBefore + 1, "bob stopped sending")
+        #expect(!bob.e2ee.status.canSend && bob.e2ee.status.state == .securing)
+        // The next change's execute arrives: bob sends again, with that epoch's key.
+        dropping = false
+        let dave = try Client(relay, "dave")
+        try await settle(relay, [alice, bob, carol, dave])
+        #expect(bob.e2ee.status.canSend && bob.e2ee.status.state == .encrypted)
+        try expectAgreement([alice, bob, carol, dave])
     }
 
     @Test func addsBackAMemberThatCouldNotProcessACommit() async throws {
@@ -55,6 +89,8 @@ import Testing
         try await settle(relay, all)
 
         #expect(relay.received.filter { $0.event.type == "e2ee_reset" }.map(\.from) == ["carol"])
+        #expect(carol.sink.stops >= 1, "a reset stops carol's sending")
+        #expect(carol.sending.contains(false) && carol.sending.last == true, "and it starts again once she's back in")
         // carol was encrypted, dropped to securing for the reset, and came back.
         let encrypted = try #require(carol.states.firstIndex(of: .encrypted))
         let fell = try #require(carol.states[encrypted...].firstIndex(of: .securing))
@@ -121,6 +157,7 @@ import Testing
         let bob = try Client(relay, "bob")
         try await settle(relay, [alice, bob], allowStuck: true)
         #expect(bob.e2ee.status.state == .failed)
+        #expect(!bob.e2ee.status.canSend && bob.sink.stops >= 3, "a failed call sends nothing")
         #expect(relay.received.filter { $0.event.type == "e2ee_reset" && $0.from == "bob" }.count == 3)
     }
 
@@ -155,15 +192,75 @@ import Testing
 
     // MARK: Known keys
 
-    @Test func knownKeysNoticeOnlyANewKeyForSomeoneKnown() {
-        var saved: [String: [String]] = [:]
-        let keys = KnownKeys(stored: [:]) { saved = $0 }
+    @Test func knownKeysNoticeOnlyANewKeyForSomeoneKnownAndKeepItUntilSeen() throws {
+        var saved = KnownKeys.Record()
+        let keys = KnownKeys(record: KnownKeys.Record()) { saved = $0 }
         #expect(keys.observe([CallRosterEntry(userId: "bob", fingerprint: "aa")]).isEmpty, "the first sighting is remembered")
         #expect(keys.observe([CallRosterEntry(userId: "bob", fingerprint: "aa")]).isEmpty)
-        #expect(keys.observe([CallRosterEntry(userId: "bob", fingerprint: "bb")]) == [KnownKeys.NewKey(userId: "bob", fingerprint: "bb")])
-        #expect(saved["bob"] == ["aa", "bb"])
-        let again = KnownKeys(stored: saved) { _ in }
-        #expect(again.observe([CallRosterEntry(userId: "bob", fingerprint: "bb")]).isEmpty, "kept across launches")
+        let fresh = KnownKeys.NewKey(userId: "bob", fingerprint: "bb")
+        #expect(keys.observe([CallRosterEntry(userId: "bob", fingerprint: "bb")]) == [fresh])
+        #expect(saved.known["bob"] == ["aa", "bb"])
+        // The notice stays, across launches, until it is acknowledged.
+        #expect(saved.pending == [fresh])
+        let again = KnownKeys(record: saved) { saved = $0 }
+        #expect(again.pending == [fresh])
+        #expect(again.observe([CallRosterEntry(userId: "bob", fingerprint: "bb")]).isEmpty, "the key is known now")
+        again.acknowledge()
+        #expect(again.pending.isEmpty && saved.pending.isEmpty)
+
+        // A file the first version wrote (the fingerprints alone) still reads.
+        let file = FileManager.default.temporaryDirectory.appending(path: "known-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONEncoder().encode(["bob": ["aa"]]).write(to: file)
+        let legacy = KnownKeys(file: file)
+        #expect(legacy.record.known == ["bob": ["aa"]])
+        #expect(legacy.observe([CallRosterEntry(userId: "bob", fingerprint: "cc")]).count == 1)
+        #expect(KnownKeys(file: file).pending.map(\.fingerprint) == ["cc"], "the notice was saved")
+    }
+
+    // MARK: What the call shows and plays
+
+    @Test func theRosterIsCheckedAgainstWhoTheCallShows() {
+        let roster = [
+            CallRosterEntry(userId: "me", fingerprint: "m1"),
+            CallRosterEntry(userId: "me", fingerprint: "m2"),
+            CallRosterEntry(userId: "ana", fingerprint: "a1"),
+            CallRosterEntry(userId: "ana", fingerprint: "a2"),
+            CallRosterEntry(userId: "eve", fingerprint: "e1"),
+        ]
+        let found = CallSecurity.assess(roster: roster, shown: ["me", "ana", "bo"], selfId: "me", ownFingerprint: "m1")
+        #expect(found.hidden == ["eve"], "a key holder the call doesn't show")
+        #expect(found.securing == ["bo"], "shown, no keys yet")
+        #expect(found.duplicated == ["ana"], "two devices of one person")
+        #expect(found.otherOwnDevices == ["m2"], "another device of this account")
+        #expect(found.hasProblem)
+        let fine = CallSecurity.assess(roster: [roster[0], roster[2]], shown: ["me", "ana"], selfId: "me", ownFingerprint: "m1")
+        #expect(fine == CallSecurityAssessment() && !fine.hasProblem)
+        #expect(CallSecurity.assess(roster: [], shown: ["ana"], selfId: "me", ownFingerprint: "m1") == CallSecurityAssessment(),
+                "nothing is flagged before this device has the roster")
+    }
+
+    @Test func aRemoteMicrophonePlaysOnlyDecryptedAndFromTheGroup() {
+        let group: Set = ["ana"]
+        #expect(PlaybackPolicy.mayPlay(identity: "ana", markedEncrypted: true, decrypted: true, group: group, deafened: false))
+        #expect(!PlaybackPolicy.mayPlay(identity: "ana", markedEncrypted: false, decrypted: true, group: group, deafened: false),
+                "marked unencrypted")
+        #expect(!PlaybackPolicy.mayPlay(identity: "ana", markedEncrypted: true, decrypted: false, group: group, deafened: false),
+                "nothing has decrypted yet")
+        #expect(!PlaybackPolicy.mayPlay(identity: "finn", markedEncrypted: true, decrypted: true, group: group, deafened: false),
+                "not in the group (any more)")
+        #expect(!PlaybackPolicy.mayPlay(identity: "ana", markedEncrypted: true, decrypted: true, group: group, deafened: true))
+    }
+
+    @Test func theMicrophoneSourceOpensOnlyForTheCurrentEncryptedPublication() {
+        let current = MicSourceGate.Publication(sid: "TR_2", markedEncrypted: true)
+        #expect(MicSourceGate.isOpen(current: current, encryptorReported: ["TR_2"], canSend: true))
+        #expect(!MicSourceGate.isOpen(current: nil, encryptorReported: ["TR_2"], canSend: true), "nothing published")
+        #expect(!MicSourceGate.isOpen(current: current, encryptorReported: ["TR_1"], canSend: true),
+                "a republish whose encryptor hasn't reported (the old one had)")
+        #expect(!MicSourceGate.isOpen(current: MicSourceGate.Publication(sid: "TR_2", markedEncrypted: false),
+                                      encryptorReported: ["TR_2"], canSend: true), "the server answered unencrypted")
+        #expect(!MicSourceGate.isOpen(current: current, encryptorReported: ["TR_2"], canSend: false), "no key of the group")
     }
 
     // MARK: Helpers
@@ -253,9 +350,25 @@ final class RecordingSink: FrameKeySink, @unchecked Sendable {
     }
     private var _processing: (String, UInt64?)?
 
+    private var _forgotten: [String] = []
+    private var _stops = 0
+
     var remote: [String: Data] { lock.withLock { _remote } }
     var own: [String: Data] { lock.withLock { _own } }
     var ownSets: [OwnSet] { lock.withLock { _ownSets } }
+    var forgotten: [String] { lock.withLock { _forgotten } }
+    var stops: Int { lock.withLock { _stops } }
+
+    func forgetKeys(identity: String) {
+        lock.withLock {
+            _forgotten.append(identity)
+            for key in _remote.keys where key.contains("|\(identity)|") { _remote[key] = nil }
+        }
+    }
+
+    func stopSending() {
+        lock.withLock { _stops += 1 }
+    }
 
     func setRemoteKey(_ purpose: FramePurpose, identity: String, index: Int32, key: Data) async {
         lock.withLock { _remote["\(purpose)|\(identity)|\(index)"] = key }
@@ -278,15 +391,21 @@ final class Client {
     let sink = RecordingSink()
     private(set) var e2ee: CallE2EE!
     private(set) var states: [CallE2EE.State] = []
+    /// `canSend` at every status change.
+    private(set) var sending: [Bool] = []
     private var chain: Task<Void, Never>?
 
-    init(_ relay: TestRelay, _ userId: String) throws {
+    init(_ relay: TestRelay, _ userId: String, executeDeadline: Duration = .seconds(5)) throws {
         self.userId = userId
         identity = try DeviceKey.generate()
         fingerprint = try DeviceKey.fingerprint(of: identity)
         let send = relay.connect(userId) { [weak self] event in self?.deliver(event) }
-        e2ee = CallE2EE(channelId: relay.channelId, selfUserId: userId, identity: identity, keys: sink, send: send)
-        e2ee.onStatus = { [weak self] status in self?.states.append(status.state) }
+        e2ee = try CallE2EE(channelId: relay.channelId, selfUserId: userId, identity: identity, keys: sink,
+                            executeDeadline: executeDeadline, send: send)
+        e2ee.onStatus = { [weak self] status in
+            self?.states.append(status.state)
+            self?.sending.append(status.canSend)
+        }
     }
 
     private func deliver(_ event: VoiceEvent) {

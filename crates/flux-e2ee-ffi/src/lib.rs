@@ -13,6 +13,9 @@
 //!   that may be half changed.
 //! - Bytes handed out (`FluxBytes`) are the caller's until it passes them to `flux_bytes_free`,
 //!   which wipes them before freeing: a seed and the frame secrets pass through these buffers.
+//! - Every `FluxBytes` the caller passes to be written (an out buffer, `err`) must be empty (null,
+//!   0) or hold bytes from this library: what it holds is freed (and wiped) before the new bytes
+//!   go in, so passing the same one twice leaks nothing.
 //! - A member is used from one thread at a time (the Swift side serialises every call).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -106,13 +109,23 @@ unsafe fn read_str<'a>(slice: FluxSlice) -> Outcome<&'a str> {
     std::str::from_utf8(read(slice)?).map_err(|_| Failure::Argument("text that is not UTF-8"))
 }
 
+/// Puts `bytes` in `slot`, freeing what it held first.
+///
+/// # Safety
+/// `slot` must point to a writable `FluxBytes` that is empty or holds bytes from this library.
+unsafe fn put(slot: *mut FluxBytes, bytes: Vec<u8>) {
+    flux_bytes_free(std::ptr::replace(slot, FluxBytes::EMPTY));
+    *slot = FluxBytes::from_vec(bytes);
+}
+
 /// Writes `text` to `err` if the caller asked for it.
 ///
 /// # Safety
-/// `err` must be null or point to a writable `FluxBytes`.
+/// `err` must be null or point to a writable `FluxBytes` that is empty or holds bytes from this
+/// library.
 unsafe fn report(err: *mut FluxBytes, text: String) {
     if !err.is_null() {
-        *err = FluxBytes::from_vec(text.into_bytes());
+        put(err, text.into_bytes());
     }
 }
 
@@ -199,7 +212,7 @@ pub unsafe extern "C" fn flux_identity_generate(
             return Err(Failure::Argument("no place for the seed"));
         }
         let identity = DeviceIdentity::generate()?;
-        *out_seed = FluxBytes::from_vec(identity.to_bytes());
+        put(out_seed, identity.to_bytes());
         Ok(())
     })
 }
@@ -220,7 +233,7 @@ pub unsafe extern "C" fn flux_identity_fingerprint(
             return Err(Failure::Argument("no place for the fingerprint"));
         }
         let identity = DeviceIdentity::from_bytes(read(seed)?)?;
-        *out_hex = FluxBytes::from_vec(hex(&identity.fingerprint()).into_bytes());
+        put(out_hex, hex(&identity.fingerprint()).into_bytes());
         Ok(())
     })
 }
@@ -235,7 +248,7 @@ pub unsafe extern "C" fn flux_call_code(authenticator: FluxSlice, out_code: *mut
         if out_code.is_null() {
             return Err(Failure::Argument("no place for the code"));
         }
-        *out_code = FluxBytes::from_vec(call_code(read(authenticator)?).into_bytes());
+        put(out_code, call_code(read(authenticator)?).into_bytes());
         Ok(())
     })
 }
@@ -290,7 +303,7 @@ pub unsafe extern "C" fn flux_member_fingerprint(
         if out_hex.is_null() {
             return Err(Failure::Argument("no place for the fingerprint"));
         }
-        *out_hex = FluxBytes::from_vec(hex(&m.identity().fingerprint()).into_bytes());
+        put(out_hex, hex(&m.identity().fingerprint()).into_bytes());
         Ok(())
     })
 }
@@ -309,7 +322,7 @@ pub unsafe extern "C" fn flux_member_key_package(
         if out.is_null() {
             return Err(Failure::Argument("no place for the key package"));
         }
-        *out = FluxBytes::from_vec(m.key_package()?);
+        put(out, m.key_package()?);
         Ok(())
     })
 }
@@ -393,9 +406,12 @@ pub unsafe extern "C" fn flux_member_commit(
             put_len(&mut rejected, reason.len());
             rejected.extend_from_slice(reason.as_bytes());
         }
-        *out_commit = FluxBytes::from_vec(out.commit);
-        *out_welcome = out.welcome.map_or(FluxBytes::EMPTY, FluxBytes::from_vec);
-        *out_rejected = FluxBytes::from_vec(rejected);
+        put(out_commit, out.commit);
+        match out.welcome {
+            Some(welcome) => put(out_welcome, welcome),
+            None => flux_bytes_free(std::ptr::replace(out_welcome, FluxBytes::EMPTY)),
+        }
+        put(out_rejected, rejected);
         Ok(())
     })
 }
@@ -484,7 +500,7 @@ pub unsafe extern "C" fn flux_member_members(
             list.extend_from_slice(info.user_id.as_bytes());
             list.extend_from_slice(&info.fingerprint);
         }
-        *out = FluxBytes::from_vec(list);
+        put(out, list);
         Ok(())
     })
 }
@@ -532,7 +548,7 @@ pub unsafe extern "C" fn flux_member_call_code(
         if out.is_null() {
             return Err(Failure::Argument("no place for the code"));
         }
-        *out = FluxBytes::from_vec(m.call_code()?.into_bytes());
+        put(out, m.call_code()?.into_bytes());
         Ok(())
     })
 }
@@ -703,6 +719,29 @@ mod tests {
                 flux_member_frame_secret(m, slice(b"x"), 7, out.as_mut_ptr(), &mut err),
                 FLUX_INVALID_ARGUMENT
             );
+            take(err);
+            flux_member_free(m);
+        }
+    }
+
+    /// An error slot used twice holds the second error; the first is freed, not leaked.
+    #[test]
+    fn a_reused_error_slot_is_freed_first() {
+        unsafe {
+            let m = member("dave");
+            let mut err = FluxBytes::EMPTY;
+            let mut epoch = 0;
+            assert_eq!(
+                flux_member_join(m, slice(b"one"), &mut epoch, &mut err),
+                FLUX_ERROR
+            );
+            let first = err.ptr;
+            assert!(!first.is_null());
+            assert_eq!(
+                flux_member_join(m, slice(b"two"), &mut epoch, &mut err),
+                FLUX_ERROR
+            );
+            assert!(!err.ptr.is_null() && err.len > 0);
             take(err);
             flux_member_free(m);
         }

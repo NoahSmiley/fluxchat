@@ -15,10 +15,19 @@ public protocol FrameKeySink: AnyObject, Sendable {
     func setRemoteKey(_ purpose: FramePurpose, identity: String, index: Int32, key: Data) async
     /// The key this device sends with. Sending switches to it as soon as it is set.
     func setOwnKey(_ purpose: FramePurpose, index: Int32, key: Data)
+    /// `identity` left the call's group: every key this device holds for them, at every index of
+    /// the ring, is replaced with random bytes, so nothing they send from now on decrypts here.
+    func forgetKeys(identity: String)
+    /// This device's sending key no longer belongs to a group it is in (a reset, the group
+    /// failed, `e2ee_execute` never came, the call ended): the key it sends with is replaced with
+    /// random bytes, so whatever still goes out can't be decrypted by anyone, former members
+    /// included, until `setOwnKey` gives it a key of the current group.
+    func stopSending()
 }
 
 /// One call's end-to-end encryption on the phone: the desktop's src/lib/e2ee/call.ts, rule for
-/// rule, over the same protocol core (crates/flux-e2ee through CallMember).
+/// rule, over the same protocol core (crates/flux-e2ee through CallMember), with three rules of the
+/// phone's own:
 ///
 /// - Events are processed strictly in order, one at a time.
 /// - After every epoch change the other members' keys go in at once, then `e2ee_ready` is sent.
@@ -28,6 +37,12 @@ public protocol FrameKeySink: AnyObject, Sendable {
 /// - A commit or welcome this device can't process sends `e2ee_reset` with a fresh KeyPackage;
 ///   the server takes it out and adds it back. Three in a row without reaching a working epoch
 ///   and the call is "failed": it can neither hear nor be heard.
+/// - Phone: the key it sends with must belong to the group it is in (`Status.canSend`). On a
+///   reset, a failure or the end, and when `e2ee_execute` doesn't come within `executeDeadline`
+///   of `e2ee_ready` (the server sends it within 1.5 s), sending stops (`FrameKeySink.stopSending`)
+///   until a key of the current group is in.
+/// - Phone: someone who leaves the group has every key of theirs replaced (`forgetKeys`).
+/// - Phone: frame secrets are wiped from this side's memory once handed over.
 @MainActor
 public final class CallE2EE {
     public enum State: String, Sendable {
@@ -45,12 +60,16 @@ public final class CallE2EE {
         public var callCode: String?
         /// Who holds the keys (the MLS group), this device included.
         public var roster: [CallRosterEntry]
+        /// This device sends with a key of the group it is in. False before the first key, and
+        /// whenever sending was stopped (see the type's rules).
+        public var canSend: Bool
 
-        public init(state: State, epoch: UInt64? = nil, callCode: String? = nil, roster: [CallRosterEntry] = []) {
+        public init(state: State, epoch: UInt64? = nil, callCode: String? = nil, roster: [CallRosterEntry] = [], canSend: Bool = false) {
             self.state = state
             self.epoch = epoch
             self.callCode = callCode
             self.roster = roster
+            self.canSend = canSend
         }
 
         public static let securing = Status(state: .securing)
@@ -67,32 +86,45 @@ public final class CallE2EE {
 
     private let send: (ClientEvent) -> Void
     private let keys: any FrameKeySink
+    private let executeDeadline: Duration
     private var member: CallMember?
     private var disposed = false
     private var tail: Task<Void, Never>?
     /// This device's keys for an epoch whose `e2ee_execute` hasn't come yet.
     private var heldOwnKeys: (epoch: UInt64, keys: [(FramePurpose, Data)])?
+    private var executeTimer: Task<Void, Never>?
+    /// Who held keys at the last epoch this device was in.
+    private var lastRoster: Set<String> = []
     private var resetsInARow = 0
     private static let maxResetsInARow = 3
 
-    /// Starts right away: makes the member and sends `e2ee_key_package`. Create it once the
-    /// gateway has the voice join, pass it every voice event, and `dispose()` it on leaving.
-    public init(channelId: String, selfUserId: String, identity: Data, keys: any FrameKeySink, send: @escaping (ClientEvent) -> Void) {
+    /// Starts right away with `member` (made from this device's identity, CallIdentity): sends
+    /// `e2ee_key_package`. Create it once the gateway has the voice join, pass it every voice
+    /// event, and `dispose()` it on leaving.
+    public init(channelId: String, member: CallMember, keys: any FrameKeySink, executeDeadline: Duration = .seconds(5),
+                send: @escaping (ClientEvent) -> Void) {
         self.channelId = channelId
-        self.selfUserId = selfUserId
+        selfUserId = member.userId
         self.keys = keys
         self.send = send
+        self.executeDeadline = executeDeadline
+        self.member = member
         enqueue { [weak self] in
-            guard let self, !self.disposed else { return }
+            guard let self, !self.disposed, let member = self.member else { return }
             do {
-                let member = try CallMember(identity: identity, userId: selfUserId)
-                self.member = member
                 self.emit(.e2eeKeyPackage(channelId: channelId, keyPackage: try member.keyPackage().base64EncodedString()))
             } catch {
                 self.log("could not start: \(error)")
-                self.status = Status(state: .failed, epoch: nil, callCode: nil, roster: [])
+                self.fail()
             }
         }
+    }
+
+    /// For tests: a member made here from the identity's seed.
+    public convenience init(channelId: String, selfUserId: String, identity: Data, keys: any FrameKeySink,
+                            executeDeadline: Duration = .seconds(5), send: @escaping (ClientEvent) -> Void) throws {
+        try self.init(channelId: channelId, member: CallMember(identity: identity, userId: selfUserId), keys: keys,
+                      executeDeadline: executeDeadline, send: send)
     }
 
     /// Queues a gateway event; events for other channels, and ones that aren't the relay's, are
@@ -107,11 +139,14 @@ public final class CallE2EE {
         await tail?.value
     }
 
+    /// The call is over for this device: it stops sending, and the member and its group go.
     public func dispose() {
         guard !disposed else { return }
+        keys.stopSending()
         disposed = true
         onStatus = nil
-        heldOwnKeys = nil
+        executeTimer?.cancel()
+        dropHeldKeys()
         member = nil
     }
 
@@ -203,10 +238,16 @@ public final class CallE2EE {
     }
 
     private func onExecute(_ epoch: UInt64) {
-        guard let held = heldOwnKeys, held.epoch == epoch else { return }
+        guard var held = heldOwnKeys, held.epoch == epoch else { return }
         heldOwnKeys = nil
-        for (purpose, key) in held.keys { keys.setOwnKey(purpose, index: frameKeyIndex(epoch), key: key) }
+        executeTimer?.cancel()
+        executeTimer = nil
+        for i in held.keys.indices {
+            keys.setOwnKey(held.keys[i].0, index: frameKeyIndex(epoch), key: held.keys[i].1)
+            held.keys[i].1.wipe()
+        }
         status.state = .encrypted
+        status.canSend = true
     }
 
     /// Installs the keys for a new epoch. `holdOwn`: keep the own key until `e2ee_execute`.
@@ -229,6 +270,10 @@ public final class CallE2EE {
         }
         resetsInARow = 0
         let code = try? member.callCode()
+        // Whoever left the group since this device's last epoch: their keys go, at every index.
+        let holders = Set(roster.map(\.userId))
+        for gone in lastRoster.subtracting(holders) where gone != selfUserId { keys.forgetKeys(identity: gone) }
+        lastRoster = holders
         // A failed install shows up as frames that don't decrypt; it must not hold up the group.
         let sink = keys
         await withTaskGroup(of: Void.self) { group in
@@ -236,27 +281,54 @@ public final class CallE2EE {
                 group.addTask { await sink.setRemoteKey(purpose, identity: identity, index: index, key: key) }
             }
         }
-        guard !disposed else { return }
+        for i in remote.indices { remote[i].2.wipe() }
+        guard !disposed else {
+            for i in own.indices { own[i].1.wipe() }
+            return
+        }
+        dropHeldKeys()
         if holdOwn {
             heldOwnKeys = (epoch, own)
-            // Until the first execute this device can hear but not be heard.
-            status = Status(state: status.state == .encrypted ? .encrypted : .securing, epoch: epoch, callCode: code, roster: roster)
+            // Until the first execute this device can hear but not be heard; after it, it goes on
+            // with the last epoch's key until this one's execute (or the deadline).
+            status = Status(state: status.state == .encrypted ? .encrypted : .securing, epoch: epoch, callCode: code,
+                            roster: roster, canSend: status.canSend)
             emit(.e2eeReady(channelId: channelId, epoch: epoch))
+            startExecuteDeadline(epoch)
         } else {
-            heldOwnKeys = nil
-            for (purpose, key) in own { keys.setOwnKey(purpose, index: index, key: key) }
-            status = Status(state: .encrypted, epoch: epoch, callCode: code, roster: roster)
+            for i in own.indices {
+                keys.setOwnKey(own[i].0, index: index, key: own[i].1)
+                own[i].1.wipe()
+            }
+            status = Status(state: .encrypted, epoch: epoch, callCode: code, roster: roster, canSend: true)
+        }
+    }
+
+    /// `e2ee_execute` for `epoch` must come within the deadline; if it doesn't, this device stops
+    /// sending under the last epoch's key, which members who left at this epoch still hold.
+    private func startExecuteDeadline(_ epoch: UInt64) {
+        executeTimer?.cancel()
+        let deadline = executeDeadline
+        executeTimer = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: deadline)) != nil, let self, !self.disposed,
+                  self.heldOwnKeys?.epoch == epoch else { return }
+            self.log("no e2ee_execute for epoch \(epoch) in time: sending stops until it comes")
+            self.stopSending()
+            self.status.state = .securing
         }
     }
 
     /// Drops the group and asks the server to take this device out and add it back.
     private func reset(_ member: CallMember, _ reason: String, _ error: Error? = nil) {
         log("reset: \(reason)\(error.map { ": \($0)" } ?? "")")
-        heldOwnKeys = nil
+        dropHeldKeys()
+        executeTimer?.cancel()
+        stopSending()
         member.leaveGroup()
+        // `lastRoster` stays: whoever left while this device was out has their keys replaced when
+        // it is back in.
         if resetsInARow >= Self.maxResetsInARow {
-            status = Status(state: .failed, epoch: nil, callCode: nil, roster: [])
-            return
+            return fail()
         }
         resetsInARow += 1
         let keyPackage: Data
@@ -264,14 +336,40 @@ public final class CallE2EE {
             keyPackage = try member.keyPackage()
         } catch {
             log("could not make a key package: \(error)")
-            status = Status(state: .failed, epoch: nil, callCode: nil, roster: [])
-            return
+            return fail()
         }
         status = .securing
         emit(.e2eeReset(channelId: channelId, keyPackage: keyPackage.base64EncodedString()))
     }
 
+    private func fail() {
+        stopSending()
+        status = Status(state: .failed)
+    }
+
+    private func stopSending() {
+        keys.stopSending()
+        status.canSend = false
+    }
+
+    private func dropHeldKeys() {
+        guard var held = heldOwnKeys else { return }
+        for i in held.keys.indices { held.keys[i].1.wipe() }
+        heldOwnKeys = nil
+    }
+
     private func emit(_ event: ClientEvent) {
         if !disposed { send(event) }
+    }
+}
+
+extension Data {
+    /// Overwrites the bytes with zeros, in place when this is the only reference to them (a
+    /// copy that was shared keeps its bytes: Swift makes the copy here first).
+    public mutating func wipe() {
+        withUnsafeMutableBytes { buffer in
+            guard let base = buffer.baseAddress, buffer.count > 0 else { return }
+            _ = memset_s(base, buffer.count, 0, buffer.count)
+        }
     }
 }

@@ -1,8 +1,10 @@
 // The call protocol core (crates/flux-e2ee, docs/E2EE.md) for the iPhone app. Implemented in
 // crates/flux-e2ee-ffi/src/lib.rs, where the rules at the boundary are: every function returns
 // FLUX_OK or an error code with the error's text in `err` when one is passed; bytes handed out
-// are the caller's until flux_bytes_free, which wipes them; a member is used from one thread at a
-// time; after an internal error (FLUX_POISONED) a member refuses everything.
+// are the caller's until flux_bytes_free, which wipes them; every FluxBytes passed in to be
+// written (an out buffer, `err`) must be empty ({NULL, 0}) or hold bytes from this library, which
+// are freed before the new ones go in; a member is used from one thread at a time; after an
+// internal error (FLUX_POISONED) a member refuses everything.
 #ifndef FLUX_E2EE_H
 #define FLUX_E2EE_H
 
