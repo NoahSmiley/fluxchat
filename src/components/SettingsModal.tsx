@@ -57,6 +57,13 @@ export function SettingsModal() {
   const server = useChatStore((s) => s.servers.find((sv) => sv.id === s.activeServerId));
   // Stays mounted while closed, so reopening returns to the last page.
   const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+  // Opened at a page (the mic button's menu opens Voice & Audio to set the push-to-talk key).
+  const settingsPage = useUIStore((s) => s.settingsPage);
+  const [takenPage, setTakenPage] = useState<string | null>(null);
+  if (settingsPage !== takenPage) {
+    setTakenPage(settingsPage);
+    if (settingsPage && settingsPage in TAB_LABELS) setActiveTab(settingsPage as SettingsTab);
+  }
   const isAdmin = server?.role === "owner" || server?.role === "admin";
   // Someone demoted while reading the audit log lands on the server's overview.
   const tab = !server && activeTab.startsWith("server-") ? "profile" : !isAdmin && activeTab === "server-audit" ? "server-overview" : activeTab;

@@ -27,11 +27,34 @@ function withSavedTypes(saved: Record<string, unknown>): Partial<AudioSettings> 
   return settings as Partial<AudioSettings>;
 }
 
+/** Where the keybinds store keeps its keys (src/stores/keybinds.ts, zustand's persist format). */
+const KEYBINDS_KEY = "flux-keybinds";
+
+/**
+ * Before push to talk had its own switch, binding its key turned it on. Someone with a key bound
+ * starts with the switch on; everyone else with it off.
+ */
+function pushToTalkKeyWasBound(): boolean {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEYBINDS_KEY) ?? "null") as
+      { state?: { keybinds?: { action?: unknown; key?: unknown }[] } } | null;
+    const keybinds = saved?.state?.keybinds;
+    return Array.isArray(keybinds)
+      && keybinds.some((kb) => kb?.action === "push-to-talk" && typeof kb.key === "string" && kb.key !== "");
+  } catch {
+    return false;
+  }
+}
+
 export function loadAudioSettings(): AudioSettings {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...withSavedTypes(fromModelChoice(JSON.parse(saved))) };
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const saved = raw ? withSavedTypes(fromModelChoice(JSON.parse(raw))) : {};
+    if (saved.pushToTalk !== undefined) return { ...DEFAULT_SETTINGS, ...saved };
+    // Settings from before the switch: decided once from the key, and kept from then on.
+    const settings = { ...DEFAULT_SETTINGS, ...saved, pushToTalk: pushToTalkKeyWasBound() };
+    saveAudioSettings(settings);
+    return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

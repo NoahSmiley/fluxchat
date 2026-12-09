@@ -25,6 +25,121 @@ pub struct UpdateMemberRoleRequest {
     role: String,
 }
 
+#[derive(Deserialize)]
+pub struct VoiceModerationRequest {
+    muted: bool,
+    deafened: bool,
+}
+
+/// PUT /api/servers/{serverId}/members/{userId}/voice
+///
+/// Server mute and deafen (crate::voice_moderation), with removal's rules: admins moderate
+/// members, only the owner moderates an admin, and nobody the owner. Kept until lifted; in a call
+/// it applies at once (LiveKit takes the microphone down, or stops what they hear), and everyone
+/// sees it in the call's occupants. Saved even when LiveKit can't be told (502): their next
+/// join holds them to it.
+pub async fn set_voice_moderation(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path((server_id, target_user_id)): Path<(String, String)>,
+    Json(body): Json<VoiceModerationRequest>,
+) -> AppResult<StatusCode> {
+    use crate::voice_moderation::{self, Moderation};
+
+    let caller_role = membership::role(&state.db, &user.id, &server_id).await?;
+    if !caller_role.as_deref().is_some_and(membership::is_admin) {
+        return Err(AppError::forbidden("Insufficient permissions"));
+    }
+    let (target_role, target_name) = sqlx::query_as::<_, (String, String)>(
+        r#"SELECT m.role, u.username FROM memberships m JOIN "user" u ON u.id = m.user_id
+           WHERE m.user_id = ? AND m.server_id = ?"#,
+    )
+    .bind(&target_user_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Member not found"))?;
+    match target_role.as_str() {
+        "owner" => return Err(AppError::forbidden("The owner can't be muted or deafened")),
+        "admin" if caller_role.as_deref() != Some("owner") => {
+            return Err(AppError::forbidden("Only the owner can mute or deafen an admin"));
+        }
+        _ => {}
+    }
+
+    let before = voice_moderation::of(&state.db, &target_user_id, &server_id).await?;
+    let after = Moderation {
+        muted: body.muted,
+        deafened: body.deafened,
+    };
+    if before == after {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    sqlx::query(
+        "UPDATE memberships SET voice_muted = ?, voice_deafened = ? WHERE user_id = ? AND server_id = ?",
+    )
+    .bind(after.muted)
+    .bind(after.deafened)
+    .bind(&target_user_id)
+    .bind(&server_id)
+    .execute(&state.db)
+    .await?;
+    let mut changed = serde_json::Map::new();
+    if before.muted != after.muted {
+        changed.insert("muted".into(), json!({ "from": before.muted, "to": after.muted }));
+    }
+    if before.deafened != after.deafened {
+        changed.insert("deafened".into(), json!({ "from": before.deafened, "to": after.deafened }));
+    }
+    audit::record(
+        &state.db,
+        &server_id,
+        &user.id,
+        Action::MemberVoice,
+        Target::new("member", &target_user_id, &target_name),
+        Some(serde_json::Value::Object(changed)),
+    )
+    .await;
+
+    // The calls of this server they are in: everyone sees it, and LiveKit holds them to it.
+    let channels: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM channels WHERE server_id = ? AND type = 'voice'")
+            .bind(&server_id)
+            .fetch_all(&state.db)
+            .await?;
+    let mut failed = None;
+    for channel_id in channels {
+        if !state
+            .gateway
+            .set_voice_moderation(&channel_id, &target_user_id, after)
+            .await
+        {
+            continue;
+        }
+        let participants = state.gateway.voice_channel_participants(&channel_id).await;
+        state
+            .gateway
+            .broadcast_all(&ServerEvent::VoiceState {
+                channel_id: channel_id.clone(),
+                participants,
+            })
+            .await;
+        if let Err(e) =
+            voice_moderation::tell_livekit(&state.config, &channel_id, &target_user_id, after).await
+        {
+            tracing::error!("Telling LiveKit of {target_user_id}'s server mute in {channel_id}: {e}");
+            failed = Some(e);
+        }
+    }
+    match failed {
+        None => Ok(StatusCode::NO_CONTENT),
+        Some(e) => Err(AppError::new(
+            StatusCode::BAD_GATEWAY,
+            format!("Saved, but the call couldn't be told: {e}"),
+        )),
+    }
+}
+
 /// GET /api/servers/{serverId}/members
 pub async fn list_members(
     State(state): State<Arc<AppState>>,

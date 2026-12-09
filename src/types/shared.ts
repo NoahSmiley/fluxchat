@@ -31,7 +31,7 @@ export interface UpdateServerRequest {
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
 export type AuditAction =
-  | "member_role_update" | "member_remove" | "member_move"
+  | "member_role_update" | "member_remove" | "member_move" | "member_voice"
   | "channel_create" | "channel_update" | "channel_delete" | "channel_reorder"
   | "message_delete" | "message_pin" | "message_unpin" | "poll_end"
   | "emoji_create" | "emoji_delete"
@@ -203,6 +203,10 @@ export interface Thread {
 export interface VoiceParticipant {
   userId: string;
   username: string;
+  /** A moderator muted them in this server (they can't be heard until it's lifted). */
+  serverMuted?: boolean;
+  /** A moderator deafened them (they hear nobody, and are muted too). */
+  serverDeafened?: boolean;
 }
 
 export interface CreateChannelRequest {

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Headphones, HeadphoneOff, Lock, Mic, MicOff, PhoneOff } from "lucide-react";
+import { Headphones, HeadphoneOff, Lock, PhoneOff } from "lucide-react";
 import type { E2EEState } from "@/lib/e2ee/call.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -11,6 +11,7 @@ import { AnimatedList } from "@/components/AnimatedList.js";
 import { ROW_MOTION_MS } from "@/components/sidebar/JoinVoiceHelpers.js";
 import { qualityDetail, qualityLabel, useCallQuality, type CallQuality } from "./callQuality.js";
 import { SignalBars } from "./ConnectionReadout.js";
+import { MicButton } from "./MicButton.js";
 
 const MEASURING: CallQuality = { grade: "unknown", reconnecting: false, rttMs: null, jitterMs: null };
 
@@ -35,7 +36,9 @@ function useKeybindLabel(action: KeybindAction) {
  * The panel's word for the call: the connection's grade, in the call header's words. Encryption
  * that failed or is still being set up says so instead, unless the call is reconnecting.
  */
-function panelState(quality: CallQuality, encryption: E2EEState | null): string {
+function panelState(quality: CallQuality, encryption: E2EEState | null, moderated: "muted" | "deafened" | null): string {
+  if (moderated === "deafened") return "Deafened by a moderator";
+  if (moderated === "muted") return "Muted by a moderator";
   if (!quality.reconnecting && encryption === "failed") return "Not encrypted";
   if (!quality.reconnecting && encryption === "securing") return "Securing";
   return qualityLabel(quality);
@@ -46,11 +49,13 @@ function panelState(quality: CallQuality, encryption: E2EEState | null): string 
  * the room you're in on the left, mute, deafen and disconnect on the right.
  */
 function LiveVoicePanel() {
-  const { connectedChannelId, isMuted, isDeafened, encryption, leaveVoiceChannel, toggleMute, toggleDeafen } =
+  const { connectedChannelId, isMuted, isDeafened, serverMuted, serverDeafened, encryption, leaveVoiceChannel, toggleDeafen } =
     useVoiceStore(useShallow((s) => ({
       connectedChannelId: s.connectedChannelId, isMuted: s.isMuted, isDeafened: s.isDeafened, encryption: s.e2ee?.state ?? null,
-      leaveVoiceChannel: s.leaveVoiceChannel, toggleMute: s.toggleMute, toggleDeafen: s.toggleDeafen,
+      serverMuted: s.serverMuted, serverDeafened: s.serverDeafened,
+      leaveVoiceChannel: s.leaveVoiceChannel, toggleDeafen: s.toggleDeafen,
     })));
+  const moderated = serverDeafened ? "deafened" : serverMuted ? "muted" : null;
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
   if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
   const quality = useCallQuality();
@@ -89,29 +94,22 @@ function LiveVoicePanel() {
         <Tooltip content={shownEncryption === "encrypted" ? `${detail}. End-to-end encrypted` : detail} side="top" align="start">
           <span className="voice-panel-status" data-grade={shownQuality.grade} data-encryption={shownEncryption ?? undefined} tabIndex={0}>
             <SignalBars grade={shownQuality.grade} />
-            <span className="voice-panel-state">{panelState(shownQuality, shownEncryption)}</span>
+            <span className="voice-panel-state">{panelState(shownQuality, shownEncryption, connectedChannelId ? moderated : null)}</span>
             {shownEncryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
           </span>
         </Tooltip>
         <button type="button" className="voice-panel-room" onClick={openRoom}>{known?.name ?? "Room"}</button>
       </div>
       <div className="voice-panel-controls">
+        <MicButton variant="ghost" muted={muted} shortcut={muteShortcut} />
         <IconButton
-          label={muted ? "Unmute" : "Mute"}
-          shortcut={muteShortcut}
-          pressed={muted}
+          label={serverDeafened ? "Deafened by a moderator" : deafened ? "Undeafen" : "Deafen"}
+          shortcut={serverDeafened ? undefined : deafenShortcut}
+          pressed={deafened || serverDeafened}
           pressedTone="danger"
           variant="ghost"
-          icon={muted ? <MicOff /> : <Mic />}
-          onClick={toggleMute}
-        />
-        <IconButton
-          label={deafened ? "Undeafen" : "Deafen"}
-          shortcut={deafenShortcut}
-          pressed={deafened}
-          pressedTone="danger"
-          variant="ghost"
-          icon={deafened ? <HeadphoneOff /> : <Headphones />}
+          disabled={serverDeafened}
+          icon={deafened || serverDeafened ? <HeadphoneOff /> : <Headphones />}
           onClick={toggleDeafen}
         />
         <IconButton label="Disconnect" variant="ghost" icon={<PhoneOff />} className="call-leave" onClick={leaveVoiceChannel} />

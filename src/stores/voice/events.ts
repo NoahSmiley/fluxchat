@@ -4,7 +4,7 @@ import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { updateLobbyMusic } from "./lobby.js";
 import { noteRename, syncScreenSharers } from "./participants.js";
-import { activeSession, initNativeVoice, reannounceVoiceState } from "./session.js";
+import { activeSession, initNativeVoice, noteOccupants, reannounceVoiceState } from "./session.js";
 import type { VoiceState, VoiceStore } from "./types.js";
 
 type VoiceStateEvent = Extract<WSServerEvent, { type: "voice_state" }>;
@@ -28,7 +28,10 @@ function handleVoiceState(store: VoiceStore, { channelId, participants }: VoiceS
     if (userId) occupants = occupants.filter((p) => p.userId !== userId);
   }
   store.setState((s) => ({ channelParticipants: { ...s.channelParticipants, [channelId]: occupants } }));
-  if (connectedHere) updateLobbyMusic(store);
+  if (connectedHere) {
+    noteOccupants(store, occupants.find((p) => p.userId === localIdentity));
+    updateLobbyMusic(store);
+  }
 }
 
 /** Someone renamed themselves: every list that shows them takes the new name. */

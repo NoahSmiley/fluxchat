@@ -67,6 +67,16 @@ pub fn start_global_key_listen(
     }
     APP.get_or_init(|| app);
     crate::hold_channel::listen(on_key);
+    // A hold of the previous binding ends with it, for the action it drove.
+    let_go();
+    crate::hold_channel::set_status(crate::hold_channel::KeyStatus {
+        listening: true,
+        key_code: Some(key_code.clone()),
+        action: action.clone(),
+        hook_installed: true,
+        ..Default::default()
+    });
+    log::info!("global keys: watching {key_code} for {}", action.as_deref().unwrap_or("the page only"));
     match action.as_deref() {
         Some("push-to-talk") => {
             PUSH_TO_TALK.store(true, Ordering::Relaxed);
@@ -95,6 +105,8 @@ pub fn stop_global_key_listen() {
         tap.stop();
     }
     BOUND.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let_go();
+    crate::hold_channel::update_status(|s| s.listening = false);
     crate::hold_channel::stop();
 }
 
@@ -374,10 +386,29 @@ impl Hold {
 fn report_hold(down: bool) {
     if NATIVE_HOLD.load(Ordering::Relaxed) {
         if let Some(app) = APP.get() {
-            crate::voice::hold(app, PUSH_TO_TALK.load(Ordering::Relaxed), down);
+            let key = if PUSH_TO_TALK.load(Ordering::Relaxed) {
+                flux_voice::HoldKey::Talk
+            } else {
+                flux_voice::HoldKey::Mute
+            };
+            crate::voice::hold(app, key, down);
         }
     }
+    crate::hold_channel::update_status(|s| {
+        s.held = down;
+        if down {
+            s.hook_presses += 1;
+        } else {
+            s.hook_releases += 1;
+        }
+    });
     crate::hold_channel::report(down);
+}
+
+/// What the tap did since its binding was last set, for "Copy logs".
+#[tauri::command]
+pub fn global_key_status() -> crate::hold_channel::KeyStatus {
+    crate::hold_channel::status()
 }
 
 /// Lets go of the hold (the Mac goes to sleep, or another session takes the screen).

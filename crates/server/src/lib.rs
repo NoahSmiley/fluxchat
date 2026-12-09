@@ -22,6 +22,7 @@ pub mod routes;
 pub mod sending;
 pub mod threads;
 pub mod validation;
+pub mod voice_moderation;
 pub mod ws;
 
 use std::sync::Arc;

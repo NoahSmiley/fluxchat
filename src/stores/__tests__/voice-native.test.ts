@@ -63,7 +63,7 @@ import { audioContext } from "@/lib/audioContext.js";
 import { resetAudioOutput } from "@/lib/audioOutput.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore } from "@/stores/voice/native.js";
-import { useKeybindsStore } from "@/stores/keybinds.js";
+import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
 
 class FakeWorker {
   static created: FakeWorker[] = [];
@@ -182,14 +182,6 @@ describe("native voice in the desktop app", () => {
     expect(room.options.webAudioMix).toEqual({ audioContext: FakeAudioContext.created[0] });
   });
 
-  it("starts muted under push-to-talk", async () => {
-    useKeybindsStore.getState().setKeybind("push-to-talk", "KeyV", "V");
-    await join();
-
-    expect(calls("voice_join")[0]).toMatchObject({ request: { muted: true } });
-    expect(useVoiceStore.getState().isMuted).toBe(true);
-  });
-
   it("takes participants and speaking indicators from the engine, without ghosts", async () => {
     await join();
     // Someone sharing their screen is in the screen room too; that must not add a tile.
@@ -197,8 +189,8 @@ describe("native voice in the desktop app", () => {
     emit(participants({ muted: true }));
 
     expect(useVoiceStore.getState().participants).toEqual([
-      { userId: "me", username: "Me", isMuted: false, isDeafened: false },
-      { userId: "bob", username: "Bob", isMuted: true, isDeafened: false },
+      { userId: "me", username: "Me", isMuted: false, isDeafened: false, moderated: false },
+      { userId: "bob", username: "Bob", isMuted: true, isDeafened: false, moderated: false },
     ]);
 
     emit({ type: "speaking", identities: ["me", "bob"] });
@@ -285,11 +277,6 @@ describe("native voice in the desktop app", () => {
       { settings: { inputDevice: "coreaudio:usb-mic" } },
       { settings: { micVolume: 1.5 } },
     ])));
-  });
-
-  it("stands the engine's speech gate down while push-to-talk is bound", async () => {
-    useKeybindsStore.getState().setKeybind("push-to-talk", "KeyV", "V");
-    await vi.waitFor(() => expect(calls("voice_configure").slice(-1)).toMatchObject([{ settings: { voiceGating: false } }]));
   });
 
   it("turns noise suppression off and on, saved", async () => {
@@ -431,15 +418,17 @@ describe("deafen", () => {
     expect(useVoiceStore.getState().isMuted).toBe(true);
   });
 
-  it("stays muted under push-to-talk, which can't unmute while deafened", async () => {
-    await join();
+  it("restores exactly the mute from before, push to talk or not", async () => {
     useKeybindsStore.getState().setKeybind("push-to-talk", "KeyV", "V");
-    const { toggleDeafen, setMuted } = useVoiceStore.getState();
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+    const { toggleDeafen } = useVoiceStore.getState();
     toggleDeafen();
-    setMuted(false, true);
     expect(useVoiceStore.getState().isMuted).toBe(true);
     toggleDeafen();
-    expect(useVoiceStore.getState().isMuted).toBe(true);
+    // Unmuted, as before: push to talk is the engine's to hold back, not a mute.
+    expect(useVoiceStore.getState().isMuted).toBe(false);
+    expect(calls("voice_set_hold")).toEqual([]);
   });
 
   it("silences screen share audio, and follows speaker volume except while deafened", async () => {
@@ -512,5 +501,167 @@ describe("the webview's sound on voice's output device", () => {
     await vi.waitFor(() => expect(context().sinkId).toBe(""));
     emit({ type: "devices", devices: { inputs: [], outputs: [SPEAKERS, HEADSET] }, status: STATUS });
     await vi.waitFor(() => expect(context().sinkId).toBe("hs"));
+  });
+});
+
+describe("push to talk", () => {
+  const bindKey = (key: string | null = "Backquote") => {
+    if (key) useKeybindsStore.getState().setKeybind("push-to-talk", key, key);
+    else useKeybindsStore.getState().clearKeybind("push-to-talk");
+  };
+  /** The input mode the engine was last told. */
+  const mode = () => calls("voice_configure")
+    .map((args) => (args as { settings: Record<string, unknown> }).settings)
+    .filter((settings) => "inputMode" in settings)
+    .map((settings) => settings.inputMode)
+    .slice(-1)[0];
+  const mic = (transmitting: boolean, server: { muted?: boolean; deafened?: boolean } = {}) =>
+    emit({ type: "mic", transmitting, serverMuted: server.muted ?? false, serverDeafened: server.deafened ?? false });
+
+  afterEach(() => {
+    useKeybindsStore.getState().stopRecording();
+  });
+
+  it("joins in push to talk once it is on and a key is bound: unmuted, and not sending", async () => {
+    bindKey();
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+
+    expect(mode()).toBe("pushToTalk");
+    expect(calls("voice_join")[0]).toMatchObject({ request: { muted: false } });
+    // The gate itself is the engine's; voice gating is sent as set, the engine stands it down.
+    expect(calls("voice_configure").slice(-1)[0]).toMatchObject({ settings: { voiceGating: true, inputMode: "pushToTalk" } });
+    expect(useVoiceStore.getState()).toMatchObject({ isMuted: false, transmitting: false });
+  });
+
+  it("is voice activity with a key bound but the switch off, which keeps the key", async () => {
+    bindKey();
+    await join();
+    expect(mode()).toBe("voiceActivity");
+    useVoiceStore.getState().setPushToTalk(true);
+    await vi.waitFor(() => expect(mode()).toBe("pushToTalk"));
+    useVoiceStore.getState().setPushToTalk(false);
+    await vi.waitFor(() => expect(mode()).toBe("voiceActivity"));
+    expect(pushToTalkKey()).toBe("Backquote");
+  });
+
+  it("turned on with no key, records one and stays voice activity until it is set", async () => {
+    await join();
+    useVoiceStore.getState().setPushToTalk(true);
+    expect(useKeybindsStore.getState().recording).toBe("push-to-talk");
+    await vi.waitFor(() => expect(mode()).toBe("voiceActivity"));
+    useKeybindsStore.getState().setKeybind("push-to-talk", "Backquote", "`");
+    await vi.waitFor(() => expect(mode()).toBe("pushToTalk"));
+    // Turned off while still recording: the recording ends too.
+    bindKey(null);
+    useVoiceStore.getState().setPushToTalk(true);
+    useVoiceStore.getState().setPushToTalk(false);
+    expect(useKeybindsStore.getState().recording).toBeNull();
+  });
+
+  it("follows the key being bound, moved or cleared mid-call", async () => {
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+    expect(mode()).toBe("voiceActivity");
+    bindKey("KeyV");
+    await vi.waitFor(() => expect(mode()).toBe("pushToTalk"));
+    const sent = calls("voice_configure").length;
+    bindKey("KeyB");
+    await flush();
+    expect(calls("voice_configure")).toHaveLength(sent);
+    bindKey(null);
+    await vi.waitFor(() => expect(mode()).toBe("voiceActivity"));
+  });
+
+  it("opens for nothing but the key: unmuting, the toggle and undeafening move only the mute", async () => {
+    bindKey();
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+    const configured = calls("voice_configure").length;
+    const { toggleMute, toggleDeafen } = useVoiceStore.getState();
+    toggleMute();
+    toggleMute();
+    toggleDeafen();
+    toggleDeafen();
+    await flush();
+    expect(calls("voice_set_muted")).toEqual([{ muted: true }, { muted: false }, { muted: true }, { muted: false }]);
+    expect(calls("voice_set_hold")).toEqual([]);
+    expect(calls("voice_configure")).toHaveLength(configured);
+  });
+
+  it("holds the key in the engine, apart from the mute", async () => {
+    bindKey();
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+    const { holdKey } = useVoiceStore.getState();
+    holdKey("talk", true);
+    holdKey("talk", false);
+    holdKey("mute", true);
+    await vi.waitFor(() => expect(calls("voice_set_hold")).toEqual([
+      { key: "talk", down: true }, { key: "talk", down: false }, { key: "mute", down: true },
+    ]));
+    expect(calls("voice_set_muted")).toEqual([]);
+    expect(useVoiceStore.getState().isMuted).toBe(false);
+  });
+
+  it("sends no key outside a call", () => {
+    useVoiceStore.getState().holdKey("talk", true);
+    expect(calls("voice_set_hold")).toEqual([]);
+  });
+
+  it("shows what the engine says it sends, and what the server holds back", async () => {
+    bindKey();
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+    mic(true);
+    expect(useVoiceStore.getState().transmitting).toBe(true);
+    mic(false, { muted: true });
+    expect(useVoiceStore.getState()).toMatchObject({ transmitting: false, serverMuted: true, serverDeafened: false });
+    useVoiceStore.getState().leaveVoiceChannel();
+    expect(useVoiceStore.getState()).toMatchObject({ transmitting: false, serverMuted: false });
+  });
+
+  it("keeps the engine's word from before the call counts as joined", async () => {
+    let joined!: (value: unknown) => void;
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "voice_join") return new Promise((resolve) => { joined = resolve; });
+      return undefined;
+    });
+    const joining = useVoiceStore.getState().joinVoiceChannel("ch1");
+    await vi.waitFor(() => expect(calls("voice_join")).toHaveLength(1));
+    // The engine says where the gate stands as the call starts, before join resolves.
+    mic(true);
+    expect(useVoiceStore.getState().transmitting).toBe(false);
+    joined({ identity: "me", name: "Me" });
+    await joining;
+    expect(useVoiceStore.getState().transmitting).toBe(true);
+  });
+});
+
+describe("server mute and deafen", () => {
+  const gatewayEvent = (event: object) => mocks.gatewayHandlers.forEach((handler) => handler(event));
+  const occupants = (me: object, bob: object = {}) => gatewayEvent({
+    type: "voice_state",
+    channelId: "ch1",
+    participants: [{ userId: "me", username: "Me", ...me }, { userId: "bob", username: "Bob", ...bob }],
+  });
+
+  it("shows a moderator's mute and deafen of us and of others, from the gateway and the engine", async () => {
+    await join();
+    emit(participants());
+    occupants({ serverMuted: true }, { serverDeafened: true });
+    expect(useVoiceStore.getState()).toMatchObject({ serverMuted: true, serverDeafened: false, isMuted: false });
+    expect(useVoiceStore.getState().participants).toEqual([
+      { userId: "me", username: "Me", isMuted: true, isDeafened: false, moderated: true },
+      { userId: "bob", username: "Bob", isMuted: true, isDeafened: true, moderated: true },
+    ]);
+    // LiveKit's word alone (the engine's) is enough too.
+    occupants({});
+    expect(useVoiceStore.getState().serverMuted).toBe(false);
+    emit({ type: "mic", transmitting: false, serverMuted: false, serverDeafened: true });
+    expect(useVoiceStore.getState()).toMatchObject({ serverDeafened: true, transmitting: false });
+    // Lifted: our own mute is as we left it.
+    emit({ type: "mic", transmitting: true, serverMuted: false, serverDeafened: false });
+    expect(useVoiceStore.getState()).toMatchObject({ serverMuted: false, serverDeafened: false, isMuted: false, transmitting: true });
   });
 });

@@ -12,7 +12,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use flux_audio::ns::{NoiseSuppressor, NsOptions, Passthrough};
-use flux_audio::NsModel;
+use flux_audio::{KeptGain, NsModel};
 use futures_util::StreamExt;
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{AudioEncoding, TrackPublishOptions};
@@ -33,7 +33,7 @@ use crate::events::{
     ConnectionState, EchoStats, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats,
 };
 use crate::playout::SourceKind;
-use crate::settings::{SettingsPatch, VoiceSettings};
+use crate::settings::{InputMode, SettingsPatch, VoiceSettings};
 use crate::speaking::SpeakingTracker;
 use crate::{VoiceError, RATE};
 
@@ -74,6 +74,76 @@ pub struct JoinInfo {
     pub identity: String,
     pub name: String,
 }
+
+/// A key held to talk (push to talk) or to keep quiet (push to mute).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoldKey {
+    Talk,
+    Mute,
+}
+
+/// Who reports a hold key: the desktop shell's global input hook (whatever
+/// app is in front) or the app window's own key events (Flux in front). Each
+/// holds the key on its own and the key counts as held while either does, so
+/// neither has to be right alone and neither undoes what the other did: a
+/// hook that never hears the key leaves the window's presses working, and
+/// two reports of one press change nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldSource {
+    Shell,
+    Window,
+}
+
+impl HoldSource {
+    fn bit(self) -> u8 {
+        match self {
+            Self::Shell => 1,
+            Self::Window => 2,
+        }
+    }
+}
+
+/// Everything that decides whether the microphone is sent. Each layer is
+/// kept on its own, so none can undo another: unmuting doesn't open push to
+/// talk, letting go of push to mute doesn't unmute, the server's mute holds
+/// whatever the user does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MicGate {
+    /// The user's mute (the mute button, the toggle-mute key).
+    muted: bool,
+    deafened: bool,
+    /// A moderator's mute or deafen, as the server's permissions say.
+    server_muted: bool,
+    server_deafened: bool,
+    push_to_talk: bool,
+    /// The [`HoldSource`]s holding the push-to-talk key, one bit each.
+    talk: u8,
+    /// The sources holding the push-to-mute key.
+    hush: u8,
+}
+
+impl MicGate {
+    /// transmit = not muted, not deafened (by the user or the server), push
+    /// to mute not held and, under push to talk, the key held.
+    fn transmit(&self) -> bool {
+        !self.muted
+            && !self.deafened
+            && !self.server_muted
+            && !self.server_deafened
+            && self.hush == 0
+            && (!self.push_to_talk || self.talk != 0)
+    }
+
+    /// Nothing we hear is played.
+    fn silent(&self) -> bool {
+        self.deafened || self.server_deafened
+    }
+}
+
+/// Gate changes logged per call: enough to follow the first presses of a
+/// call in "Copy logs" without filling the log.
+const GATE_LOG_LINES: u32 = 24;
 
 struct RemoteSource {
     identity: String,
@@ -162,6 +232,10 @@ struct Inner {
     /// the mic test starts without building it (DPDFNet-2: about 0.5 s).
     /// Dropped when noise suppression is turned on or off.
     kept_model: Mutex<Option<Box<dyn NoiseSuppressor>>>,
+    /// AGC2 as the last runtime left it, for the next (flux_audio::KeptGain):
+    /// a call starts at the level the last one ended at. Dropped when gain
+    /// control is turned off or on.
+    kept_gain: Mutex<Option<KeptGain>>,
     /// Building the noise model ahead of the next runtime; `prepared` wakes
     /// a runtime start waiting for that build. Taken before `kept_model` and
     /// the settings when held with them.
@@ -173,8 +247,11 @@ struct Inner {
     /// Serializes join, leave and republish.
     op: tokio::sync::Mutex<()>,
     mic_test: AtomicBool,
-    muted: AtomicBool,
-    deafened: AtomicBool,
+    /// What decides whether the microphone is sent. Taken before `audio`,
+    /// `call`, a call's `mic` and `settings` when held with them.
+    gate: Mutex<MicGate>,
+    /// Gate changes logged this call (up to [`GATE_LOG_LINES`]).
+    gate_logs: AtomicU32,
     gains: Mutex<HashMap<String, Arc<AtomicU32>>>,
     /// Why noise suppression is off although the settings have it on: its
     /// model could not load, or this computer could not keep up with it.
@@ -215,6 +292,10 @@ impl VoiceClient {
             .enable_all()
             .build()
             .map_err(|e| VoiceError::Audio(format!("cannot start the voice runtime: {e}")))?;
+        let gate = MicGate {
+            push_to_talk: config.settings.input_mode == InputMode::PushToTalk,
+            ..MicGate::default()
+        };
         let inner = Arc::new(Inner {
             backend: config.backend,
             events: config.events,
@@ -222,14 +303,15 @@ impl VoiceClient {
             ns_options: config.ns_options,
             audio: Mutex::new(None),
             kept_model: Mutex::new(None),
+            kept_gain: Mutex::new(None),
             prepare: Mutex::new(Prepare::default()),
             prepared: Condvar::new(),
             audio_lifecycle: Mutex::new(()),
             call: Mutex::new(None),
             op: tokio::sync::Mutex::new(()),
             mic_test: AtomicBool::new(false),
-            muted: AtomicBool::new(false),
-            deafened: AtomicBool::new(false),
+            gate: Mutex::new(gate),
+            gate_logs: AtomicU32::new(0),
             gains: Mutex::new(HashMap::new()),
             noise_off: Mutex::new(None),
             e2ee: Mutex::new(FrameKeys::default()),
@@ -305,31 +387,17 @@ impl VoiceClient {
         self.run(async move { inner.leave().await }).await
     }
 
+    /// The user's mute. Unmuting sends the microphone only if nothing else
+    /// holds it back: under push to talk, only while the key is held.
     pub fn set_muted(&self, muted: bool) {
-        let inner = &self.inner;
-        inner.muted.store(muted, Ordering::Relaxed);
-        if let Some(a) = inner.audio() {
-            a.set_transmit(!muted);
-        }
-        if let Some(call) = inner.call() {
-            let mic = call.mic.lock().clone();
-            // LiveKit signals the mute from a Tokio task; callers (UI
-            // commands, the global key hook) need not be on a runtime.
-            let _rt = inner.rt.enter();
-            if muted {
-                mic.mute();
-            } else {
-                mic.unmute();
-            }
-            inner.emit_participants(&call);
-        }
+        self.inner.update_gate("mute", |g| g.muted = muted);
     }
 
     pub fn set_deafened(&self, deafened: bool) {
         let inner = &self.inner;
-        inner.deafened.store(deafened, Ordering::Relaxed);
-        if let Some(a) = inner.audio() {
-            a.set_deafened(deafened);
+        let (before, _) = inner.update_gate("deafen", |g| g.deafened = deafened);
+        if before.deafened == deafened {
+            return;
         }
         if let Some(call) = inner.call() {
             let local = call.room.local_participant();
@@ -339,12 +407,34 @@ impl VoiceClient {
                     log::warn!("publishing deafen state failed: {e}");
                 }
             });
-            inner.emit_participants(&call);
         }
     }
 
-    pub fn is_deafened(&self) -> bool {
-        self.inner.deafened.load(Ordering::Relaxed)
+    /// A hold key went down or up, as `source` saw it. Never waits on the
+    /// network: the global hook's worker calls it for every press.
+    pub fn set_hold(&self, key: HoldKey, source: HoldSource, down: bool) {
+        let what = match (key, source) {
+            (HoldKey::Talk, HoldSource::Shell) => "talk key (shell)",
+            (HoldKey::Talk, HoldSource::Window) => "talk key (window)",
+            (HoldKey::Mute, HoldSource::Shell) => "mute key (shell)",
+            (HoldKey::Mute, HoldSource::Window) => "mute key (window)",
+        };
+        self.inner.update_gate(what, |g| {
+            let held = match key {
+                HoldKey::Talk => &mut g.talk,
+                HoldKey::Mute => &mut g.hush,
+            };
+            if down {
+                *held |= source.bit();
+            } else {
+                *held &= !source.bit();
+            }
+        });
+    }
+
+    /// Whether the microphone is sent now.
+    pub fn transmitting(&self) -> bool {
+        self.inner.gate.lock().transmit()
     }
 
     pub fn in_call(&self) -> bool {
@@ -485,6 +575,25 @@ fn source_options() -> AudioSourceOptions {
     }
 }
 
+/// What the server's permissions say of us: muted (we may not publish) and
+/// deafened (we may not subscribe either). A moderator sets them (and they
+/// are in the token of a member still muted or deafened from before), and
+/// the SFU enforces them whatever this client does; the gate follows them so
+/// the UI says so and nothing is captured for nobody. No permissions yet:
+/// neither. Takes `(can_publish, can_subscribe)`: LiveKit doesn't export
+/// the permission's type.
+fn server_state(allowed: Option<(bool, bool)>) -> (bool, bool) {
+    allowed.map_or((false, false), |(publish, subscribe)| (!publish, !subscribe))
+}
+
+/// Identities that only watch: the screen room's viewers (`<userId>-viewer`)
+/// and stream publishers (`<userId>-stream`), should one ever be in the voice
+/// room. Not a participant whose permissions say it may not publish: that is
+/// someone a moderator muted, who is still in the call.
+fn is_watcher(identity: &str) -> bool {
+    identity.ends_with("-viewer") || identity.ends_with("-stream")
+}
+
 fn is_deafened(metadata: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(metadata)
         .ok()
@@ -519,6 +628,101 @@ impl Inner {
 
     fn call(&self) -> Option<Arc<Call>> {
         self.call.lock().clone()
+    }
+
+    /// Changes what decides the microphone (`what` names the change in the
+    /// log) and applies the result wherever it acts. Applied under the
+    /// gate's lock, so two changes from different threads (the hook's
+    /// worker, a UI command) land in the order they took it and the last one
+    /// always wins. Returns the gate before and after.
+    fn update_gate(&self, what: &str, change: impl FnOnce(&mut MicGate)) -> (MicGate, MicGate) {
+        let (before, after) = {
+            let mut gate = self.gate.lock();
+            let before = *gate;
+            change(&mut gate);
+            let after = *gate;
+            self.apply_gate(&after);
+            (before, after)
+        };
+        if before != after {
+            self.log_gate(what, &after);
+            if before.transmit() != after.transmit()
+                || before.server_muted != after.server_muted
+                || before.server_deafened != after.server_deafened
+            {
+                self.say_gate(&after);
+            }
+            if let Some(call) = self.call() {
+                self.emit_participants(&call);
+            }
+        }
+        (before, after)
+    }
+
+    /// Applies the gate as it is now (a call or a new track came in since it
+    /// last changed) and tells the UI.
+    fn reapply_gate(&self) {
+        let gate = {
+            let gate = self.gate.lock();
+            self.apply_gate(&gate);
+            *gate
+        };
+        self.say_gate(&gate);
+    }
+
+    /// Where the gate acts: the capture sends silence unless the microphone
+    /// is sent, the playout is silent while deafened, and the LiveKit track
+    /// is muted whenever the microphone isn't sent, so the SFU forwards
+    /// nothing and the others see it. Called with the gate locked.
+    fn apply_gate(&self, gate: &MicGate) {
+        let on = gate.transmit();
+        if let Some(a) = self.audio() {
+            a.set_transmit(on);
+            a.set_deafened(gate.silent());
+        }
+        if let Some(call) = self.call() {
+            let track = call.mic.lock().clone();
+            if track.is_muted() == on {
+                // LiveKit signals the mute from a Tokio task; callers (UI
+                // commands, the global key hook's worker) need not be on a
+                // runtime.
+                let _rt = self.rt.enter();
+                if on {
+                    track.unmute();
+                } else {
+                    track.mute();
+                }
+            }
+        }
+    }
+
+    fn say_gate(&self, gate: &MicGate) {
+        self.emit(VoiceEvent::Mic {
+            transmitting: gate.transmit(),
+            server_muted: gate.server_muted,
+            server_deafened: gate.server_deafened,
+        });
+    }
+
+    /// The first changes of each call, for "Copy logs": enough to see where
+    /// a press stopped, never a line per press for a whole evening.
+    fn log_gate(&self, what: &str, g: &MicGate) {
+        let n = self.gate_logs.fetch_add(1, Ordering::Relaxed);
+        if n >= GATE_LOG_LINES {
+            return;
+        }
+        log::info!(
+            "microphone {} after {what}: muted {}, deafened {}, server muted {}, server deafened {}, push to talk {}, talk key {:02b}, mute key {:02b}{}",
+            if g.transmit() { "sent" } else { "not sent" },
+            g.muted,
+            g.deafened,
+            g.server_muted,
+            g.server_deafened,
+            g.push_to_talk,
+            g.talk,
+            g.hush,
+            if n + 1 == GATE_LOG_LINES { " (no more this call)" } else { "" },
+        );
     }
 
     fn gain_for(&self, identity: &str) -> Arc<AtomicU32> {
@@ -648,11 +852,11 @@ impl Inner {
             noise_model: self.effective_model(&s),
             ns_options: self.ns_options.clone(),
             vad: s.vad(),
+            voice_gating: s.gating(),
             input_device: s.input_device,
             output_device: s.output_device,
             echo_cancellation: s.echo_cancellation,
             auto_gain: s.auto_gain_control,
-            voice_gating: s.voice_gating,
             mic_gain: s.mic_volume,
             master_volume: s.speaker_volume,
         }
@@ -693,10 +897,16 @@ impl Inner {
                 });
             }
         });
-        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, ns)?;
-        rt.set_transmit(!self.muted.load(Ordering::Relaxed));
-        rt.set_deafened(self.deafened.load(Ordering::Relaxed));
-        *self.audio.lock() = Some(rt.clone());
+        let gain = self.kept_gain.lock().take();
+        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, ns, gain)?;
+        {
+            // Under the gate's lock: a change made while the runtime started
+            // either reaches it here or, once it is stored, by itself.
+            let gate = self.gate.lock();
+            rt.set_transmit(gate.transmit());
+            rt.set_deafened(gate.silent());
+            *self.audio.lock() = Some(rt.clone());
+        }
         self.ticker_wake.notify_one();
         Ok(rt)
     }
@@ -729,7 +939,8 @@ impl Inner {
             }
             let rt = self.audio.lock().take();
             if let Some(rt) = rt {
-                let model = rt.shutdown();
+                let (model, gain) = rt.shutdown();
+                *self.kept_gain.lock() = gain;
                 let replaced = std::mem::replace(&mut *self.kept_model.lock(), model);
                 drop(replaced);
                 self.emit(VoiceEvent::Stats {
@@ -871,11 +1082,25 @@ impl Inner {
         if after.noise_suppression != before.noise_suppression {
             self.clear_noise_off();
         }
+        if after.auto_gain_control != before.auto_gain_control {
+            // Turned off or on: the next runtime starts a fresh gain control.
+            self.kept_gain.lock().take();
+        }
         let model_after = self.effective_model(&after);
         if model_after != model_before {
             // The next runtime runs another model (built now, ahead of it,
             // when no runtime runs and that was asked for).
             self.forget_model();
+        }
+        if after.input_mode != before.input_mode {
+            // Read again under the gate's lock, so of two quick switches the
+            // last one wins. A key held across the switch counts again only
+            // once it is pressed again: turning push to talk on closes the
+            // microphone until the key goes down.
+            self.update_gate("input mode", |g| {
+                g.push_to_talk = self.settings.lock().input_mode == InputMode::PushToTalk;
+                g.talk = 0;
+            });
         }
         let Some(audio) = self.audio() else {
             return Ok(after);
@@ -895,8 +1120,8 @@ impl Inner {
         if after.sensitivity != before.sensitivity {
             audio.set_vad(after.vad())?;
         }
-        if after.voice_gating != before.voice_gating {
-            audio.set_voice_gating(after.voice_gating);
+        if after.gating() != before.gating() {
+            audio.set_voice_gating(after.gating());
             // Gating relies on DTX to stop sending in pauses.
             let me = self.clone();
             self.rt.spawn(async move {
@@ -952,8 +1177,17 @@ impl Inner {
         if let Some(call) = previous {
             self.close_call(&call, None).await;
         }
-        self.muted.store(req.muted, Ordering::Relaxed);
-        self.deafened.store(req.deafened, Ordering::Relaxed);
+        self.gate_logs.store(0, Ordering::Relaxed);
+        // A key held in an earlier call counts again only once pressed
+        // again in this one.
+        self.update_gate("join", |g| {
+            g.muted = req.muted;
+            g.deafened = req.deafened;
+            g.server_muted = false;
+            g.server_deafened = false;
+            g.talk = 0;
+            g.hush = 0;
+        });
         for (identity, volume) in &req.volumes {
             self.gain_for(identity)
                 .store(volume.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
@@ -982,41 +1216,59 @@ impl Inner {
             }
         };
         let audio = self.audio().ok_or(VoiceError::NotRunning)?;
+        let (server_muted, server_deafened) =
+            server_state(room.local_participant().permission().map(|p| (p.can_publish, p.can_subscribe)));
+        self.update_gate("the server's permissions", |g| {
+            g.server_muted = server_muted;
+            g.server_deafened = server_deafened;
+        });
 
         let source = NativeAudioSource::new(source_options(), RATE, 1, 0);
         let mic = LocalAudioTrack::create_audio_track(
             "microphone",
             RtcAudioSource::Native(source.clone()),
         );
-        if req.muted {
-            mic.mute();
+        {
+            let gate = self.gate.lock();
+            if !gate.transmit() {
+                mic.mute();
+            }
+            audio.set_transmit(gate.transmit());
+            audio.set_deafened(gate.silent());
         }
-        audio.set_transmit(!req.muted);
-        audio.set_deafened(req.deafened);
         // The microphone feeds the source only once its publication is known
         // to be encrypted.
         audio.set_publisher(None);
         let local = room.local_participant();
-        let dtx = req.dtx || self.settings.lock().voice_gating;
-        let publication = match local
-            .publish_track(
-                LocalTrack::Audio(mic.clone()),
-                publish_options(req.bitrate, dtx),
-            )
-            .await
-        {
-            Ok(p) => p,
-            Err(e) => {
+        let dtx = req.dtx || self.settings.lock().gating();
+        // Muted by a moderator: in the call, listening, publishing nothing
+        // until the server allows it again (`restore_mic`).
+        let publication = if server_muted {
+            log::info!("joined muted by the server: not publishing the microphone");
+            None
+        } else {
+            let publication = match local
+                .publish_track(
+                    LocalTrack::Audio(mic.clone()),
+                    publish_options(req.bitrate, dtx),
+                )
+                .await
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = room.close().await;
+                    return Err(self.join_failed(VoiceError::LiveKit(e.to_string())).await);
+                }
+            };
+            if e2ee::local_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
                 let _ = room.close().await;
-                return Err(self.join_failed(VoiceError::LiveKit(e.to_string())).await);
+                let e =
+                    VoiceError::E2ee("the server did not take an encrypted microphone".into());
+                return Err(self.join_failed(e).await);
             }
+            audio.set_publisher(Some(source.clone()));
+            Some(publication)
         };
-        if e2ee::local_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
-            let _ = room.close().await;
-            let e = VoiceError::E2ee("the server did not take an encrypted microphone".into());
-            return Err(self.join_failed(e).await);
-        }
-        audio.set_publisher(Some(source.clone()));
         if req.deafened {
             let _ = local
                 .set_metadata(serde_json::json!({ "deafened": true }).to_string())
@@ -1029,7 +1281,7 @@ impl Inner {
             room,
             source,
             mic: Mutex::new(mic),
-            publication: Mutex::new(Some(publication)),
+            publication: Mutex::new(publication),
             bitrate: AtomicU32::new(req.bitrate),
             dtx: req.dtx,
             published_dtx: AtomicBool::new(dtx),
@@ -1041,6 +1293,9 @@ impl Inner {
             encryption: Mutex::new(HashMap::new()),
         });
         *self.call.lock() = Some(call.clone());
+        // A gate change made while joining reached the capture but not this
+        // track; and the UI hears where the gate stands as the call starts.
+        self.reapply_gate();
         // A send index set while the call was being stored.
         e2ee::apply_send_index(&call.room, self.e2ee.lock().send_index());
         let task = self
@@ -1074,8 +1329,17 @@ impl Inner {
         if let Some(call) = call {
             self.close_call(&call, None).await;
         }
+        self.release_holds();
         let me = self.clone();
         let _ = self.rt.spawn_blocking(move || me.release_audio()).await;
+    }
+
+    /// Lets go of every hold key: none carries over to the next call.
+    fn release_holds(&self) {
+        self.update_gate("leave", |g| {
+            g.talk = 0;
+            g.hush = 0;
+        });
     }
 
     /// The server or the network ended the call.
@@ -1090,6 +1354,7 @@ impl Inner {
         };
         if let Some(call) = current {
             self.close_call(&call, Some(reason)).await;
+            self.release_holds();
             let me = self.clone();
             let _ = self.rt.spawn_blocking(move || me.release_audio()).await;
         }
@@ -1132,7 +1397,16 @@ impl Inner {
         let Some(call) = self.call() else {
             return Ok(());
         };
-        let dtx = call.dtx || self.settings.lock().voice_gating;
+        if call.publication.lock().is_none() {
+            // Muted by the server: published again, with these, once allowed.
+            if let Some(bitrate) = bitrate {
+                call.bitrate.store(bitrate, Ordering::Relaxed);
+            }
+            let dtx = call.dtx || self.settings.lock().gating();
+            call.published_dtx.store(dtx, Ordering::Relaxed);
+            return Ok(());
+        }
+        let dtx = call.dtx || self.settings.lock().gating();
         let old_bitrate = call.bitrate.load(Ordering::Relaxed);
         let bitrate = bitrate.unwrap_or(old_bitrate);
         if bitrate == old_bitrate && dtx == call.published_dtx.load(Ordering::Relaxed) {
@@ -1157,6 +1431,67 @@ impl Inner {
         Ok(())
     }
 
+    /// The server changed what we may do. Muted: the SFU has stopped taking
+    /// the microphone (and takes the track down), and the gate holds it back
+    /// too. Unmuted again: the microphone is published again. Undeafened:
+    /// everyone's audio is subscribed to again.
+    fn on_server_permission(
+        self: &Arc<Self>,
+        call: &Arc<Call>,
+        allowed: Option<(bool, bool)>,
+    ) {
+        let (muted, deafened) = server_state(allowed);
+        let (before, _) = self.update_gate("the server's permissions", |g| {
+            g.server_muted = muted;
+            g.server_deafened = deafened;
+        });
+        log::info!("the server's permissions: muted {muted}, deafened {deafened}");
+        if before.server_muted && !muted {
+            let me = self.clone();
+            self.rt.spawn(async move {
+                if let Err(e) = me.restore_mic().await {
+                    log::warn!("publishing the microphone again failed: {e}");
+                }
+            });
+        }
+        if before.server_deafened && !deafened {
+            for p in call.room.remote_participants().into_values() {
+                for publication in p.track_publications().into_values() {
+                    if publication.kind() == TrackKind::Audio && !publication.is_subscribed() {
+                        publication.set_subscribed(true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Publishes the microphone again after the server allowed it, unless it
+    /// is published already.
+    async fn restore_mic(self: &Arc<Self>) -> Result<(), VoiceError> {
+        let _op = self.op.lock().await;
+        let Some(call) = self.call() else {
+            return Ok(());
+        };
+        if call.publication.lock().is_some() || self.gate.lock().server_muted {
+            return Ok(());
+        }
+        if let Some(a) = self.audio() {
+            a.set_publisher(None);
+        }
+        let bitrate = call.bitrate.load(Ordering::Relaxed);
+        let dtx = call.published_dtx.load(Ordering::Relaxed);
+        let published = self.publish_again(&call, bitrate, dtx).await;
+        let secure = self.secure_mic(&call);
+        published?;
+        if !secure {
+            return Err(VoiceError::E2ee(
+                "the server did not take an encrypted microphone".into(),
+            ));
+        }
+        log::info!("the microphone is published again");
+        Ok(())
+    }
+
     async fn publish_again(&self, call: &Call, bitrate: u32, dtx: bool) -> Result<(), VoiceError> {
         let local = call.room.local_participant();
         let old = call.publication.lock().take();
@@ -1170,7 +1505,7 @@ impl Inner {
             "microphone",
             RtcAudioSource::Native(call.source.clone()),
         );
-        if self.muted.load(Ordering::Relaxed) {
+        if !self.gate.lock().transmit() {
             let _rt = self.rt.enter();
             mic.mute();
         }
@@ -1183,23 +1518,25 @@ impl Inner {
             .map_err(|e| VoiceError::LiveKit(e.to_string()))?;
         *call.mic.lock() = mic;
         *call.publication.lock() = Some(publication);
+        // A gate change made while publishing reached the old track only.
+        self.reapply_gate();
         Ok(())
     }
 
     fn participants(&self, call: &Call) -> Vec<Participant> {
+        let gate = *self.gate.lock();
         let mut list = vec![Participant {
             identity: call.identity.clone(),
             name: call.name.clone(),
             is_local: true,
-            muted: self.muted.load(Ordering::Relaxed),
-            deafened: self.deafened.load(Ordering::Relaxed),
+            muted: gate.muted || gate.server_muted,
+            deafened: gate.silent(),
         }];
         let mut remote: Vec<Participant> = call
             .room
             .remote_participants()
             .into_values()
-            // Subscribe-only identities are watchers, not people in the channel.
-            .filter(|p| p.permission().is_none_or(|perm| perm.can_publish))
+            .filter(|p| !is_watcher(&p.identity().0))
             .map(|p| {
                 let mic_live = p
                     .track_publications()
@@ -1348,6 +1685,7 @@ impl Inner {
         s.limiter_blocks = p.limited_blocks.load(Ordering::Relaxed);
         s.gate_open = c.gate_open.load(Ordering::Relaxed);
         s.gate_openings = c.gate_openings.load(Ordering::Relaxed);
+        s.transmitting = c.transmit.load(Ordering::Relaxed);
         s.devices = a.status.lock().clone();
         s
     }
@@ -1417,10 +1755,24 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
             // own: nothing reaches the source from the unpublish until the
             // new publication is known to be encrypted. Every sender it
             // creates starts at index 0, so the check also points it at ours.
-            RoomEvent::LocalTrackUnpublished { .. } => {
+            RoomEvent::LocalTrackUnpublished { publication, .. } => {
                 if let Some(a) = inner.audio() {
                     a.set_publisher(None);
                 }
+                // The server took it down (a moderator muted us): there is
+                // nothing to unpublish when it is allowed again.
+                let mut current = call.publication.lock();
+                if current.as_ref().is_some_and(|p| p.sid() == publication.sid()) {
+                    *current = None;
+                }
+            }
+            RoomEvent::ParticipantPermissionChanged {
+                participant: livekit::prelude::Participant::Local(_),
+                permission,
+            } => {
+                let allowed = permission.as_ref().map(|p| (p.can_publish, p.can_subscribe));
+                inner.on_server_permission(&call, allowed);
+                inner.emit_participants(&call);
             }
             RoomEvent::LocalTrackPublished { .. } => {
                 inner.secure_mic(&call);
@@ -1502,7 +1854,9 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
                     let e = by_identity.entry(r.identity.clone()).or_insert(-150.0);
                     *e = e.max(db);
                 }
-                let speaking = !inner.muted.load(Ordering::Relaxed)
+                // What the capture actually sends: never while muted, held
+                // back by push to talk or by the server.
+                let speaking = audio.capture.transmit.load(Ordering::Relaxed)
                     && audio.capture.voice_active.load(Ordering::Relaxed);
                 (
                     by_identity.into_iter().collect::<Vec<_>>(),
@@ -1707,6 +2061,28 @@ mod tests {
         assert_eq!(kept(&client), None);
     }
 
+    /// The gain control outlives the audio runtime as the noise model does,
+    /// so a call starts at the level the last one ended at; turning gain
+    /// control off or on starts it fresh.
+    #[test]
+    fn the_gain_control_is_kept_between_runs() {
+        let rt = runtime();
+        let client = client_with(false, NsOptions::default(), quiet());
+        assert!(client.inner.kept_gain.lock().is_none());
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert!(client.inner.kept_gain.lock().is_some(), "handed back");
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        assert!(client.inner.kept_gain.lock().is_none(), "in use");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        rt.block_on(client.configure(SettingsPatch {
+            auto_gain_control: Some(false),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert!(client.inner.kept_gain.lock().is_none(), "turned off: dropped");
+    }
+
     /// Once asked (at launch), the client builds the settings' model before
     /// any run needs it, the first run takes it, and turning noise
     /// suppression on before the next run builds DPDFNet-2.
@@ -1908,5 +2284,288 @@ mod tests {
         std::thread::sleep(Duration::from_millis(700));
         assert!(stats.load(Ordering::Relaxed) >= after + 4);
         rt.block_on(client.set_mic_test(false)).unwrap();
+    }
+
+    // ---- The microphone gate ----
+
+    fn input_mode(mode: InputMode) -> SettingsPatch {
+        SettingsPatch {
+            input_mode: Some(mode),
+            ..Default::default()
+        }
+    }
+
+    /// What the capture sends now: the microphone (true) or silence.
+    fn sending(c: &VoiceClient) -> bool {
+        let audio = c.inner.audio().expect("audio running");
+        let on = audio.capture.transmit.load(Ordering::Relaxed);
+        assert_eq!(on, c.transmitting(), "the capture follows the gate");
+        on
+    }
+
+    /// The `Mic` events, in order: whether the microphone was sent.
+    fn mic_events() -> (EventSink, Arc<Mutex<Vec<bool>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink: EventSink = {
+            let seen = seen.clone();
+            Arc::new(move |e| {
+                if let VoiceEvent::Mic { transmitting, .. } = e {
+                    seen.lock().push(transmitting);
+                }
+            })
+        };
+        (sink, seen)
+    }
+
+    /// A client in push to talk with its audio running (the mic test, which
+    /// starts the same runtime a call does).
+    fn push_to_talk_client(events: EventSink) -> (VoiceClient, tokio::runtime::Runtime) {
+        let rt = runtime();
+        let client = client_with(false, NsOptions::default(), events);
+        rt.block_on(client.configure(input_mode(InputMode::PushToTalk)))
+            .unwrap();
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        (client, rt)
+    }
+
+    /// Under push to talk the microphone is sent only while the key is
+    /// held. Unmuting, undeafening and letting go of push to mute open
+    /// nothing; muting and deafening close it even while the key is held.
+    #[test]
+    fn push_to_talk_sends_only_while_the_key_is_held() {
+        let (events, said) = mic_events();
+        let (c, rt) = push_to_talk_client(events);
+        assert!(!sending(&c), "idle under push to talk");
+
+        c.set_muted(false);
+        assert!(!sending(&c), "unmuting doesn't open it");
+        c.set_deafened(true);
+        c.set_deafened(false);
+        assert!(!sending(&c), "undeafening doesn't open it");
+        c.set_hold(HoldKey::Mute, HoldSource::Window, true);
+        c.set_hold(HoldKey::Mute, HoldSource::Window, false);
+        assert!(!sending(&c), "push to mute's release doesn't open it");
+
+        c.set_hold(HoldKey::Talk, HoldSource::Window, true);
+        assert!(sending(&c), "held");
+        c.set_muted(true);
+        assert!(!sending(&c), "muted means silent, key or not");
+        c.set_muted(false);
+        assert!(sending(&c));
+        c.set_deafened(true);
+        assert!(!sending(&c), "deafened means silent, key or not");
+        c.set_deafened(false);
+        assert!(sending(&c));
+        c.set_hold(HoldKey::Mute, HoldSource::Shell, true);
+        assert!(!sending(&c), "push to mute wins over push to talk");
+        c.set_hold(HoldKey::Mute, HoldSource::Shell, false);
+        assert!(sending(&c));
+        c.set_hold(HoldKey::Talk, HoldSource::Window, false);
+        assert!(!sending(&c), "released");
+
+        assert_eq!(
+            *said.lock(),
+            // Closed by turning push to talk on, then each change.
+            [false, true, false, true, false, true, false, true, false],
+            "the UI hears every change, and only changes"
+        );
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// The shell's hook and the window each hold the key on their own: two
+    /// reports of one press change nothing, and the key is let go only when
+    /// both have let go of it.
+    #[test]
+    fn the_hook_and_the_window_hold_the_key_together() {
+        let (c, rt) = push_to_talk_client(quiet());
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+        c.set_hold(HoldKey::Talk, HoldSource::Window, true);
+        assert!(sending(&c));
+        c.set_hold(HoldKey::Talk, HoldSource::Window, false);
+        assert!(sending(&c), "the hook still holds it");
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, false);
+        assert!(!sending(&c));
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, false);
+        c.set_hold(HoldKey::Talk, HoldSource::Window, false);
+        assert!(!sending(&c), "a second release changes nothing");
+
+        // A hook that never hears the key leaves the window's presses working.
+        c.set_hold(HoldKey::Talk, HoldSource::Window, true);
+        assert!(sending(&c));
+        c.set_hold(HoldKey::Talk, HoldSource::Window, false);
+        assert!(!sending(&c));
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// Switching the input mode applies at once: turning push to talk on
+    /// closes the microphone until the key is pressed again, even one held
+    /// across the switch; turning it off returns to voice activity with the
+    /// mute as it was.
+    #[test]
+    fn switching_the_input_mode_applies_at_once() {
+        let rt = runtime();
+        let c = client_with(false, NsOptions::default(), quiet());
+        rt.block_on(c.set_mic_test(true)).unwrap();
+        assert!(sending(&c), "voice activity, unmuted");
+        // The key does nothing in voice activity, but it is held.
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+
+        rt.block_on(c.configure(input_mode(InputMode::PushToTalk)))
+            .unwrap();
+        assert!(!sending(&c), "on: closed until the key goes down again");
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+        assert!(sending(&c));
+
+        rt.block_on(c.configure(input_mode(InputMode::VoiceActivity)))
+            .unwrap();
+        assert!(sending(&c), "off: voice activity, unmuted");
+        c.set_muted(true);
+        rt.block_on(c.configure(input_mode(InputMode::PushToTalk)))
+            .unwrap();
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+        assert!(!sending(&c), "the mute stays a layer of its own");
+        rt.block_on(c.configure(input_mode(InputMode::VoiceActivity)))
+            .unwrap();
+        assert!(!sending(&c), "off: still muted");
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// Restarting the audio runtime, switching devices and changing any
+    /// other setting never opens push to talk.
+    #[test]
+    fn restarts_and_settings_never_open_push_to_talk() {
+        let (c, rt) = push_to_talk_client(quiet());
+        for patch in [
+            SettingsPatch {
+                input_device: Some("sim:mic".into()),
+                ..Default::default()
+            },
+            SettingsPatch {
+                output_device: Some("sim:speaker".into()),
+                ..Default::default()
+            },
+            SettingsPatch {
+                voice_gating: Some(true),
+                ..Default::default()
+            },
+            SettingsPatch {
+                voice_gating: Some(false),
+                echo_cancellation: Some(false),
+                auto_gain_control: Some(false),
+                mic_volume: Some(1.5),
+                sensitivity: Some(0.1),
+                ..Default::default()
+            },
+            noise_suppression(false),
+            // The input mode sent again, as every join does.
+            input_mode(InputMode::PushToTalk),
+        ] {
+            rt.block_on(c.configure(patch)).unwrap();
+            assert!(!sending(&c));
+        }
+        assert!(!c.inner.audio().unwrap().capture.gating.load(Ordering::Relaxed), "the key decides, not the speech gate");
+
+        // A new runtime starts closed.
+        rt.block_on(c.set_mic_test(false)).unwrap();
+        rt.block_on(c.set_mic_test(true)).unwrap();
+        assert!(!sending(&c));
+        // And one started while the key is held starts open.
+        c.set_hold(HoldKey::Talk, HoldSource::Window, true);
+        rt.block_on(c.set_mic_test(false)).unwrap();
+        rt.block_on(c.set_mic_test(true)).unwrap();
+        assert!(sending(&c));
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// Leaving lets go of every hold key, so a key-up lost at the end of one
+    /// call can't open the next.
+    #[test]
+    fn leaving_lets_go_of_the_keys() {
+        let (c, rt) = push_to_talk_client(quiet());
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+        c.set_hold(HoldKey::Talk, HoldSource::Window, true);
+        assert!(sending(&c));
+        rt.block_on(c.leave());
+        // The mic test kept the runtime running.
+        assert!(!sending(&c));
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// Push to mute is a layer of its own: letting go of it never unmutes
+    /// someone who had muted themselves.
+    #[test]
+    fn push_to_mute_never_unmutes() {
+        let rt = runtime();
+        let c = client_with(false, NsOptions::default(), quiet());
+        rt.block_on(c.set_mic_test(true)).unwrap();
+        c.set_hold(HoldKey::Mute, HoldSource::Shell, true);
+        assert!(!sending(&c));
+        c.set_hold(HoldKey::Mute, HoldSource::Shell, false);
+        assert!(sending(&c));
+        c.set_muted(true);
+        c.set_hold(HoldKey::Mute, HoldSource::Shell, true);
+        c.set_hold(HoldKey::Mute, HoldSource::Shell, false);
+        assert!(!sending(&c), "still muted");
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// A moderator's mute and deafen hold whatever the user does, key and
+    /// unmute included.
+    #[test]
+    fn the_servers_mute_holds_whatever_the_user_does() {
+        let (c, rt) = push_to_talk_client(quiet());
+        c.inner.update_gate("test", |g| g.server_muted = true);
+        c.set_hold(HoldKey::Talk, HoldSource::Window, true);
+        c.set_muted(false);
+        assert!(!sending(&c));
+        c.inner.update_gate("test", |g| {
+            g.server_muted = false;
+            g.server_deafened = true;
+        });
+        assert!(!sending(&c), "deafened by the server: muted too");
+        c.inner.update_gate("test", |g| g.server_deafened = false);
+        assert!(sending(&c), "lifted, with the key still held");
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// The server's permissions as the gate reads them, and who counts as
+    /// someone in the call: a member a moderator muted (who may not publish)
+    /// still does; only the screen room's watcher identities don't.
+    #[test]
+    fn a_member_the_server_muted_is_still_in_the_call() {
+        assert_eq!(server_state(None), (false, false));
+        assert_eq!(server_state(Some((true, true))), (false, false));
+        assert_eq!(server_state(Some((false, true))), (true, false));
+        assert_eq!(server_state(Some((false, false))), (true, true));
+        assert!(!is_watcher("2f7c9a"));
+        assert!(is_watcher("2f7c9a-viewer"));
+        assert!(is_watcher("2f7c9a-stream"));
+    }
+
+    /// Many threads pressing and releasing at once (the hook's worker, UI
+    /// commands): whatever came last is what the capture does.
+    #[test]
+    fn concurrent_changes_end_where_the_last_one_left_them() {
+        let (c, rt) = push_to_talk_client(quiet());
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let c = &c;
+                s.spawn(move || {
+                    for i in 0..500 {
+                        let source = if t % 2 == 0 { HoldSource::Shell } else { HoldSource::Window };
+                        c.set_hold(HoldKey::Talk, source, i % 2 == 0);
+                        if t == 3 {
+                            c.set_muted(i % 3 == 0);
+                        }
+                    }
+                });
+            }
+        });
+        c.set_muted(false);
+        c.set_hold(HoldKey::Talk, HoldSource::Shell, false);
+        c.set_hold(HoldKey::Talk, HoldSource::Window, false);
+        assert!(!sending(&c));
+        rt.block_on(c.set_mic_test(false)).unwrap();
     }
 }

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { toggleDeafen, toggleMute, toggleScreenShare, setMuted } from "./controls.js";
+import { holdKey, setPushToTalk, toggleDeafen, toggleMute, toggleScreenShare } from "./controls.js";
 import { initVoiceEvents } from "./events.js";
 import { LOBBY_DEFAULT_VOLUME, rampLobbyMusic, stopLobbyMusic } from "./lobby.js";
 import { activeSession, applyAudioSetting, applyBitrate, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
@@ -21,6 +21,9 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   connectionError: null,
   isMuted: false,
   isDeafened: false,
+  transmitting: false,
+  serverMuted: false,
+  serverDeafened: false,
   audioSettings: loadAudioSettings(),
   participantVolumes: {},
   speakingUserIds: new Set<string>(),
@@ -44,7 +47,8 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   leaveVoiceChannel: () => leaveVoiceChannel(store),
   toggleMute: () => toggleMute(store),
   toggleDeafen: () => toggleDeafen(store),
-  setMuted: (muted, silent) => setMuted(store, muted, silent),
+  holdKey: (key, down) => holdKey(store, key, down),
+  setPushToTalk: (on) => setPushToTalk(store, on),
 
   setParticipantVolume: (participantId, volume) => {
     set((s) => ({ participantVolumes: { ...s.participantVolumes, [participantId]: volume } }));

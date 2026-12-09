@@ -37,3 +37,56 @@ pub fn report(down: bool) {
         let _ = channel.send(HoldKey { down });
     }
 }
+
+/// What the global hook did since its binding was last set: `global_key_status`, which Settings,
+/// Debug, "Copy logs" puts at the top of what it copies, so a key that does nothing on someone's
+/// computer shows where it stopped.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyStatus {
+    /// A binding is watched (in a call with a hold key bound).
+    pub listening: bool,
+    /// The `KeyboardEvent.code` watched, and what it drives ("talk", "mute", or none).
+    pub key_code: Option<String>,
+    pub action: Option<String>,
+    pub hook_installed: bool,
+    /// The input is held now.
+    pub held: bool,
+    /// Presses and releases the hook reported.
+    pub hook_presses: u32,
+    pub hook_releases: u32,
+    /// Presses and releases only the input's state showed (Windows): the hook missed them.
+    pub polled_presses: u32,
+    pub polled_releases: u32,
+    /// Times the hook was installed again after missing presses (Windows).
+    pub reinstalls: u32,
+    /// The last event the hook matched, as the system described it.
+    pub last_event: Option<String>,
+    /// The longest the hook's callback took, microseconds (Windows).
+    pub hook_max_us: u32,
+    /// Why the hook couldn't start, if it couldn't.
+    pub error: Option<String>,
+}
+
+static STATUS: Mutex<Option<KeyStatus>> = Mutex::new(None);
+
+pub fn status() -> KeyStatus {
+    STATUS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_default()
+}
+
+pub fn set_status(status: KeyStatus) {
+    *STATUS.lock().unwrap_or_else(PoisonError::into_inner) = Some(status);
+}
+
+pub fn update_status(change: impl FnOnce(&mut KeyStatus)) {
+    change(
+        STATUS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(KeyStatus::default),
+    );
+}

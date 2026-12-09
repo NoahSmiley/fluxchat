@@ -58,7 +58,7 @@ function VoiceUserCard({ member, userId, close }: { member: MemberWithUser; user
  */
 export const VoiceUserRow = memo(function VoiceUserRow({
   userId, username, image, member, live = true,
-  isMuted, isDeafened, isStreaming, roomId, onContextMenu,
+  isMuted, isDeafened, moderated, isStreaming, roomId, onContextMenu,
 }: {
   userId: string;
   username: string;
@@ -68,6 +68,8 @@ export const VoiceUserRow = memo(function VoiceUserRow({
   live?: boolean;
   isMuted?: boolean;
   isDeafened?: boolean;
+  /** The mute or deafen is a moderator's. */
+  moderated?: boolean;
   isStreaming?: boolean;
   /** The room the row is in, for the context menu. */
   roomId: string;
@@ -118,8 +120,8 @@ export const VoiceUserRow = memo(function VoiceUserRow({
       {(isStreaming || isMuted || isDeafened) && (
         <span className="voice-user-state">
           {isStreaming && <StateIcon label="Sharing screen" className="voice-user-live"><ScreenShare /></StateIcon>}
-          {isMuted && <StateIcon label="Muted" className="voice-user-off"><MicOff /></StateIcon>}
-          {isDeafened && <StateIcon label="Deafened" className="voice-user-off"><HeadphoneOff /></StateIcon>}
+          {isMuted && <StateIcon label={moderated ? "Muted by a moderator" : "Muted"} className="voice-user-off"><MicOff /></StateIcon>}
+          {isDeafened && <StateIcon label={moderated ? "Deafened by a moderator" : "Deafened"} className="voice-user-off"><HeadphoneOff /></StateIcon>}
         </span>
       )}
     </div>

@@ -60,3 +60,48 @@ describe("saved voice settings", () => {
     expect(loadAudioSettings().noiseSuppression).toBe(false);
   });
 });
+
+describe("the push to talk switch, for settings saved before it", () => {
+  beforeEach(() => localStorage.clear());
+
+  const keybinds = (pushToTalk: string | null) => localStorage.setItem("flux-keybinds", JSON.stringify({
+    state: {
+      keybinds: [
+        { action: "push-to-talk", key: pushToTalk, label: pushToTalk },
+        { action: "toggle-mute", key: "KeyM", label: "M" },
+      ],
+    },
+    version: 0,
+  }));
+  const saved = () => JSON.parse(localStorage.getItem("flux-audio-settings")!);
+
+  it("starts on for someone with a push-to-talk key bound", () => {
+    keybinds("Backquote");
+    save({ micVolume: 0.5 });
+    expect(loadAudioSettings()).toMatchObject({ pushToTalk: true, micVolume: 0.5 });
+    // Decided once: clearing the key later doesn't turn it off behind their back.
+    expect(saved().pushToTalk).toBe(true);
+    keybinds(null);
+    expect(loadAudioSettings().pushToTalk).toBe(true);
+  });
+
+  it("starts on with no settings saved at all, if the key was bound", () => {
+    keybinds("KeyV");
+    expect(loadAudioSettings().pushToTalk).toBe(true);
+  });
+
+  it("starts off for everyone else", () => {
+    keybinds(null);
+    expect(loadAudioSettings().pushToTalk).toBe(false);
+    localStorage.clear();
+    expect(loadAudioSettings().pushToTalk).toBe(false);
+    localStorage.setItem("flux-keybinds", "not json");
+    expect(loadAudioSettings().pushToTalk).toBe(false);
+  });
+
+  it("keeps the switch as it was set from then on", () => {
+    keybinds("KeyV");
+    saveAudioSettings({ ...DEFAULT_SETTINGS, pushToTalk: false });
+    expect(loadAudioSettings().pushToTalk).toBe(false);
+  });
+});

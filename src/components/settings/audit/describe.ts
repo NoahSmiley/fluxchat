@@ -9,6 +9,7 @@ export const ACTION_FILTERS: { value: string; label: string; actions: readonly A
   { value: "roles", label: "Role changes", actions: ["member_role_update"] },
   { value: "removals", label: "Removals", actions: ["member_remove"] },
   { value: "moves", label: "Room moves", actions: ["member_move"] },
+  { value: "voice", label: "Server mutes", actions: ["member_voice"] },
   { value: "channels", label: "Channels", actions: ["channel_create", "channel_update", "channel_delete", "channel_reorder"] },
   { value: "messages", label: "Deleted messages", actions: ["message_delete"] },
   { value: "pins", label: "Pins", actions: ["message_pin", "message_unpin"] },
@@ -120,6 +121,15 @@ export function describe(entry: AuditEntry): Part[] {
       return details.to === "admin" ? [actor, " made ", someone, " an admin"] : [actor, " demoted ", someone, " to member"];
     case "member_remove":
       return [actor, " removed ", someone, " from the server"];
+    case "member_voice": {
+      const change = (key: string, set: string, lifted: string) => {
+        const to = (details[key] as { to?: unknown } | undefined)?.to;
+        return to === true ? set : to === false ? lifted : null;
+      };
+      const did = [change("muted", "server muted", "lifted the server mute of"), change("deafened", "server deafened", "lifted the server deafen of")]
+        .filter((d): d is string => d !== null);
+      return [actor, ` ${did.length > 0 ? did.join(" and ") : "changed the server mute of"} `, someone];
+    }
     case "member_move": {
       const from = text(details.from);
       const to = text(details.to);

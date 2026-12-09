@@ -350,6 +350,12 @@ pub struct MemberWithUser {
 pub struct VoiceParticipant {
     pub user_id: String,
     pub username: String,
+    /// A moderator muted them (crate::voice_moderation); left out when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_muted: bool,
+    /// A moderator deafened them; left out when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_deafened: bool,
 }
 
 /// SQL selecting `intro_sound_url` and `exit_sound_url`, the paths clients fetch
