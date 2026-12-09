@@ -393,8 +393,17 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Opus comes, a few words say why ("upload full", "screen share on", "your connection" with Try
   lossless in the accent). The Lossless switch sits quietly between the buttons and the volume, its
   track the accent only when on, and the same choice is in Settings, Voice & Audio, "Room music". A
-  queued row says where it plays from (the badge or the mark) and who added it. What went wrong
-  lately ("Skipped ...") is one line in `--danger` under the title.
+  queued row says where it plays from (the badge or the mark) and who added it. Under the artist,
+  one line says who is behind the track: who queued it ("Added by maya", or "Played by maya" when
+  she also started it), whoever else started it (a skip), and its last pause or resume ("paused by
+  tim"); you are "you". Paused, the cover dims. What went wrong lately ("Skipped ...") is one line in
+  `--danger` under the title.
+- **The call's music strip** (under the Voice tab's tiles) is a small player: the cover, which
+  holds a solid pause mark while the room's track is paused (a spinner while the server gets it
+  ready), the title and artist, then two short lines of credits set right (who queued or played
+  it over its latest start, pause or resume; the whole story in their title), Play or Pause, Skip
+  (its tooltip names what comes next), and the music volume. The cover and title open the Music tab;
+  only the buttons play, pause or skip.
 - **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
   the choices, so every choice shows without scrolling.
 - **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's

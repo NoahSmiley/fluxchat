@@ -488,6 +488,19 @@ export interface MusicCurrent {
   pausedAt: number | null;
   /** Waiting for its audio: a YouTube fetch, or the library track's Opus copy. */
   loading: boolean;
+  /**
+   * Who started it: played it now, added it to a quiet room, or skipped to it. Absent when it came
+   * up in turn, and from older servers.
+   */
+  startedBy?: MusicBy;
+  /** Its last pause or resume; `by` is absent when Flux paused it (nobody left to hear it). */
+  toggled?: { paused: boolean; by?: MusicBy };
+}
+
+/** Someone who did something to a room's music. */
+export interface MusicBy {
+  userId: string;
+  username: string;
 }
 
 /** A voice room's music as the server sends it. */

@@ -639,21 +639,38 @@ async fn the_queue_and_its_controls_move_one_timeline_for_everyone() {
     assert_eq!((entry["source"].as_str(), entry["sourceId"].as_str()), (Some("library"), Some("t1")));
     assert_eq!(entry["quality"]["bitrate"], 1_000_000, "from the file itself");
     assert_eq!(entry["addedByName"], "maya");
+    assert_eq!(state["current"]["startedBy"]["username"], "maya", "she started it, adding it to a quiet room");
+    assert!(state["current"].get("toggled").is_none(), "nobody has paused it");
     // Tim hears the same state; Sam, in the server but not the call, hears nothing.
     let heard = next_state(&mut tim).await;
     assert_eq!(heard["current"]["startedAt"], started);
+    assert_eq!(heard["current"]["startedBy"], state["current"]["startedBy"]);
     assert!(!drain_messages(&mut sam).await.iter().any(|m| m["type"] == "music_state"));
 
     let (_, state) = w.add("tim", "library", "t2", false).await;
     assert_eq!(state["queue"][0]["sourceId"], "t2");
+    assert_eq!(state["queue"][0]["addedByName"], "tim");
     let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
 
+    // Who paused and who resumed go to everyone with the state.
+    let tim_id = state["queue"][0]["addedBy"].clone();
     let (_, state) = w.control("tim", json!({ "action": "pause" })).await;
     assert!(state["current"]["startedAt"].is_null());
+    assert_eq!(state["current"]["toggled"], json!({ "paused": true, "by": { "userId": tim_id, "username": "tim" } }));
+    let heard = loop {
+        let heard = next_state(&mut maya).await;
+        if heard["current"]["toggled"].is_object() {
+            break heard;
+        }
+    };
+    assert_eq!(heard["current"]["toggled"], state["current"]["toggled"]);
     let paused_at = state["current"]["pausedAt"].as_i64().unwrap();
     let (_, state) = w.control("maya", json!({ "action": "play" })).await;
     let resumed = state["current"]["startedAt"].as_i64().unwrap();
     assert!((resumed + paused_at - now_ms()).abs() < 600, "resumes where it paused");
+    assert_eq!(state["current"]["toggled"]["paused"], false);
+    assert_eq!(state["current"]["toggled"]["by"]["username"], "maya");
+    assert_eq!(state["current"]["startedBy"]["username"], "maya", "still started by maya");
     let (_, state) = w.control("maya", json!({ "action": "seek", "positionMs": 60_000 })).await;
     let position = now_ms() + 300 - state["current"]["startedAt"].as_i64().unwrap();
     assert!((position - 60_000).abs() < 300, "{position}");
@@ -662,6 +679,9 @@ async fn the_queue_and_its_controls_move_one_timeline_for_everyone() {
     let (status, state) = w.control("maya", json!({ "action": "skip", "entryId": current })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(state["current"]["entry"]["sourceId"], "t2");
+    assert_eq!(state["current"]["entry"]["addedByName"], "tim", "tim queued it");
+    assert_eq!(state["current"]["startedBy"]["username"], "maya", "maya's skip started it");
+    assert!(state["current"].get("toggled").is_none(), "a new track starts with no pauses");
     let (status, body) = w.control("tim", json!({ "action": "skip", "entryId": current })).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "The track changed meanwhile");
@@ -991,6 +1011,7 @@ async fn the_room_pauses_when_everyone_leaves_or_the_library_stops_answering() {
         .unwrap();
     let stored: Value = serde_json::from_str(&stored).unwrap();
     assert!(stored["current"]["startedAt"].is_null() && stored["current"]["pausedAt"].is_i64(), "{stored}");
+    assert_eq!(stored["current"]["toggled"], json!({ "paused": true }), "Flux paused it, not a person");
 
     let mut maya = w.join("maya").await;
     let (_, state) = w.control("maya", json!({ "action": "play" })).await;

@@ -841,8 +841,11 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
     going with it): the server time at which the current track's position 0 plays, or the position
     while paused. A library track starts once its Opus copy is made, YouTube's once it is fetched; new
     tracks start a second ahead, so every listener buffers and starts together, and a track that ends
-    hands over to the next at that instant. Changes go to the room as `music_state`, and
-    the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
+    hands over to the next at that instant. The current track carries who started it (`startedBy`:
+    played it now, added it to a quiet room, or skipped to it; absent when it came up in turn) and its
+    last pause or resume (`toggled`, with `by` absent when the server paused it), beside each entry's
+    `addedBy`; a state an older server stored reads as having neither. Changes go to the room as
+    `music_state`, and the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
     s of a restart pauses too. A YouTube video that can't be fetched is skipped with a notice; a library
     the server can't stream pauses the room with one.
   - *Listening.* Each client measures its clock against the server's (`GET /api/music/clock`, the

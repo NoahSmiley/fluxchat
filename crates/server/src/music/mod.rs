@@ -68,6 +68,12 @@ pub struct CurrentView {
     pub started_at: Option<i64>,
     pub paused_at: Option<i64>,
     pub loading: bool,
+    /// Who started it; absent when it came up in turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<room::By>,
+    /// Its last pause or resume, and whose; absent until there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toggled: Option<room::Toggle>,
 }
 
 /// A room's music as clients see it.
@@ -175,6 +181,8 @@ impl Music {
                 started_at: c.started_at,
                 paused_at: c.paused_at,
                 loading: c.loading,
+                started_by: c.started_by.clone(),
+                toggled: c.toggled.clone(),
             }),
             queue: state.queue.iter().map(|e| self.entry_view(e)).collect(),
             notice: state.notice.clone(),
@@ -389,7 +397,7 @@ pub fn start(app: Arc<crate::AppState>) {
 /// Pauses a room's music once nobody is left to hear it.
 pub async fn pause_empty(app: &crate::AppState, channel_id: &str) {
     let now = now_ms();
-    if let Err(e) = app.music.rooms.update(channel_id, |state| state.pause(now)).await {
+    if let Err(e) = app.music.rooms.update(channel_id, |state| state.pause(now, None)).await {
         tracing::error!("Pausing the music of {channel_id}: {e}");
     }
 }
