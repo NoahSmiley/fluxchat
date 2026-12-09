@@ -268,12 +268,55 @@ describe("scenario simulator, review 6's reproductions", () => {
     [
       // Found at scale under the password (extended seed 200387, 45 steps). Her password is reset by
       // email while the Mac, the only computer with her keys, sleeps; the Mac wakes and sends, and
-      // is reinstalled before her new password was entered anywhere, which nothing asked of it (a
-      // reset ends no session): what only it had is gone, the risk she accepted of a reset.
-      "a reinstall after a reset by email no computer has recovered from: the loss she accepted, and only that",
+      // is reinstalled before her new password was entered anywhere, which nothing asked of it:
+      // what only it had was gone, then excused as the risk she accepted of a reset. Now the Mac
+      // learns of the reset from the vault's epoch and asks for the new password before she can
+      // reinstall it, which moves its keys to the new vault: nothing is lost, and nothing excused.
+      "a reinstall after a reset by email the computer slept through: it asks for the new password first, and nothing is lost",
       [
         { op: "remove", a: 38, b: 515 }, { op: "sleep", a: 666, b: 647 }, { op: "newRecoveryKey", a: 824, b: 113 }, { op: "wake", a: 46, b: 842 },
         { op: "aliceSends", a: 432, b: 928 }, { op: "reinstall", a: 352, b: 877 }, { op: "race", a: 189, b: 630 }, { op: "bobRemoves", a: 75, b: 393 },
+      ],
+    ],
+    [
+      // Found at scale once computers asked for the new password (extended seed 100255, 60 steps).
+      // A reset nobody has answered yet; a new computer can open nothing; the thief, holding the
+      // laptop, writes a version that raises the Mac's tampering alert; she starts over on the new
+      // computer; then, on the Mac, which asks, she enters the new password. The start over is
+      // sealed with the new vault already, so the Mac took that as done, though it never took the
+      // start over in (the tampering alert kept it from showing as a version it couldn't trust):
+      // its keys weren't in the account, and reinstalled, it lost them. Now the password takes in a
+      // newer version the vault opens, as unlocking does, carrying the Mac's keys into it.
+      "after a start over elsewhere that a tampering alert hid, the new password brings the keys into it",
+      [
+        { op: "race", a: 928, b: 289 }, { op: "steal", a: 647, b: 72 }, { op: "hostileWrite", a: 78, b: 563 }, { op: "startOver", a: 95, b: 863 },
+        { op: "reinstall", a: 638, b: 515 },
+      ],
+    ],
+    [
+      // Found at scale (extended seed 100264, 60 steps). The Mac removes the laptop with the new
+      // vault before anyone answered the reset; a restore loses that; the laptop, back, can't open
+      // the restored version with the new vault (no computer moved the keys to it yet), and is
+      // reinstalled while locked. Nothing is lost: the Mac holds the key, and the laptop reads
+      // again once it unlocks. The reinstall's excuse used to call it lost; now a locked computer's
+      // reading is on its way back while another of hers holds the key.
+      "a computer reinstalled while locked after a reset reads again once unlocked: nothing is excused as lost",
+      [
+        { op: "addByKey", a: 702, b: 261 }, { op: "addByLink", a: 407, b: 387 }, { op: "snapshot", a: 659, b: 233 }, { op: "newRecoveryKey", a: 315, b: 429 },
+        { op: "race", a: 223, b: 639 }, { op: "restore", a: 584, b: 611 }, { op: "unlock", a: 904, b: 184 }, { op: "reinstall", a: 391, b: 368 },
+        { op: "remove", a: 828, b: 755 }, { op: "snapshot", a: 937, b: 51 }, { op: "failNextWrite", a: 837, b: 42 }, { op: "aliceAccepts", a: 532, b: 523 },
+      ],
+    ],
+    [
+      // Found at scale (extended seed 785, 30 steps). After a reset nobody answered yet, a computer
+      // added then can open nothing; the thief links a computer of its own, which the Mac announces;
+      // the Mac, asked, takes the new password and is reinstalled (its notes go). The added computer
+      // unlocks only later, so it never saw the thief's computer join: it isn't one that should have
+      // said so (the run counted it by when it was made, not when it came in).
+      "a computer that came into the account after the thief's joined isn't held to announcing it",
+      [
+        { op: "newRecoveryKey", a: 564, b: 167 }, { op: "steal", a: 754, b: 255 }, { op: "addByLink", a: 370, b: 329 }, { op: "thiefLinks", a: 284, b: 9 },
+        { op: "reinstall", a: 750, b: 123 },
       ],
     ],
   ];
