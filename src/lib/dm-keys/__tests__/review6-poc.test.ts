@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { DMMessage } from "@/types/shared.js";
 import { decryptV2, deriveDMKey, messageHeader } from "@/lib/crypto.js";
-import { generateRecoveryKey } from "../recovery-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import { SET_UP_MARK } from "../account.js";
 import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
 import { writeFields } from "../versions.js";
@@ -53,7 +53,7 @@ describe("review 6 PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     // The night's backup of the server's database: Alice has set up on her Mac.
@@ -91,7 +91,7 @@ describe("review 6 PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Old laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -99,13 +99,13 @@ describe("review 6 PoCs", () => {
     await mac.signIn("alice");
     mac.account.dismissJoined();
     // Alice gives the old laptop away and removes it (the real server signs it out).
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // Months later her Mac is lost, and its recovery key with it. The old laptop is what she has:
     // she signs in there, it is locked, and she starts over, as the app offers.
     await laptop.signIn("alice");
     expect(laptop.account.mode).toBe("locked");
-    const fresh = generateRecoveryKey();
+    const fresh = newVaultKey();
     await laptop.account.startOver(fresh, server.approve("alice"));
     // She finds the Mac again; it says the backup changed, and she enters her new recovery key.
     await mac.signIn("alice");
@@ -120,7 +120,7 @@ describe("review 6 PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await pc.signIn("alice");
@@ -133,7 +133,7 @@ describe("review 6 PoCs", () => {
     const first = await pc.account.unlock(recovery).then((r) => r, (e: Error) => e.message);
     expect(first).toBe("Failed to fetch");
     // Before she tries again, she makes a new recovery key on the Mac (Settings, Privacy).
-    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    await mac.account.anchor(newVaultKey());
     await server.settle();
     await pc.signIn("alice");
     const backups = server.user("alice").backups;
@@ -148,7 +148,7 @@ describe("review 6 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "PC");
     const bob = new Computer(server, "Bob");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await bob.signIn("bob");
@@ -179,9 +179,9 @@ describe("review 6 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const bob = new Computer(server, "Bob");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await bob.signIn("bob");
-    await bob.account.setUp(generateRecoveryKey());
+    await bob.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     // The night's backup of the server's database.
     const nightly = snapshot(server);
@@ -190,7 +190,7 @@ describe("review 6 PoCs", () => {
     const pc = new Computer(server, "PC");
     await pc.signIn("alice");
     expect(pc.account.mode).toBe("locked");
-    const newRecovery = generateRecoveryKey();
+    const newRecovery = newVaultKey();
     await pc.account.startOver(newRecovery, server.approve("alice"));
     expect(pc.account.mode).toBe("ready");
     // The server is restored from the night's backup. Alice signs in again (her session is newer).
@@ -204,7 +204,7 @@ describe("review 6 PoCs", () => {
       send: await pc.send(DM, "bob", "are you there?").then(() => "sent", (e: Error) => e.message),
       putBack: await pc.account.restoreServer().then(() => "put back", (e: Error) => e.message),
       recoveryKey: await pc.account.unlock(newRecovery).then((r) => (r.ok ? "ok" : r.reason), (e: Error) => e.message),
-      startOver: await pc.account.startOver(generateRecoveryKey(), server.approve("alice")).then(() => "started over", (e: Error) => e.message),
+      startOver: await pc.account.startOver(newVaultKey(), server.approve("alice")).then(() => "started over", (e: Error) => e.message),
     };
     // Something must get her sending again.
     const sends = await pc.send(DM, "bob", "are you there?").then(() => true, () => false);
@@ -217,13 +217,13 @@ describe("review 6 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const bob = new Computer(server, "Bob");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     expect((await laptop.account.unlock(recovery)).ok).toBe(true);
     await bob.signIn("bob");
-    await bob.account.setUp(generateRecoveryKey());
+    await bob.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await laptop.send(DM, "bob", "hi from the laptop");
     await server.settle();
@@ -241,7 +241,7 @@ describe("review 6 PoCs", () => {
     expect((await pc.account.unlock(recovery)).ok).toBe(true);
     await server.settle();
     // She sees "A computer was added" for the PC (hers) and removes the stolen laptop from the Mac.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     await pc.signIn("alice");
     const thiefReads = async (m: DMMessage) => {
@@ -286,7 +286,7 @@ describe("review 6 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const bob = new Computer(server, "Bob");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -294,7 +294,7 @@ describe("review 6 PoCs", () => {
     await bob.signIn("bob");
     await mac.signIn("alice");
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // A server that wants Alice to change her key again puts one version it made on top: her
     // current key, a seal (any bytes) said to be for the laptop, a ring nobody can open.
@@ -320,7 +320,7 @@ describe("review 6 PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const bob06 = new App06(server, new IDBFactory(), "bob");
     await bob06.start();
     // Alice (set up) writes to Bob (on 0.6): v1, with the set-up mark before her text.

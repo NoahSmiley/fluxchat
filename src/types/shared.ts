@@ -572,8 +572,6 @@ export type WSClientEvent =
   | { type: "update_status"; status: string }
   | { type: "play_sound"; channelId: string; soundId: string }
   | { type: "room_knock"; channelId: string }
-  /** Linking a computer (docs/E2EE.md): to one of this account's connections, or to all its others. */
-  | { type: "dm_link"; to?: number; payload: object }
   /** Read up to this message (docs/ARCHITECTURE.md, "Read state"); it never moves the read point back. */
   | { type: "ack"; channelId: string; messageId: string }
   | { type: "ping" }
@@ -625,7 +623,6 @@ export type WSServerEvent =
   | { type: "dm_key_changed"; userId: string }
   | { type: "dm_key_backup_changed"; version: number }
   | { type: "dm_key_share"; dmChannelId: string }
-  | { type: "dm_link"; from: number; payload: unknown }
   /** Your read point in a channel moved, on this device or another. */
   | { type: "read_state"; channelId: string; lastReadAt: string; lastReadMessageId: string }
   /** You saved your notification settings on another device. */

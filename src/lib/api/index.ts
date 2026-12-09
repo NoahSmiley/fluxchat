@@ -7,46 +7,23 @@ import type {
 import type { AuditLogPage } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
-import type { KeyChange } from "./dmKeys.js";
 
 export { getStoredToken } from "./base.js";
 export * from "./dmKeys.js";
+export * from "./password.js";
 export * from "./voice.js";
 export * from "./music.js";
 
-interface SsoInitiateResponse {
-  code: string;
-  expiresAt: string;
-  loginUrl: string;
-}
-
-interface SsoPollResponse {
-  status?: string;
-  user?: SessionUser;
-  token?: string;
-}
-
-export const ssoInitiate = () => post<SsoInitiateResponse>("/auth/sso/initiate");
-
-export async function ssoPoll(code: string) {
-  const result = await post<SsoPollResponse>("/auth/sso/poll", { code });
-  if (result.token) setStoredToken(result.token);
-  return result;
-}
-
 /**
- * Signs in with a setup code (src/lib/setup-code.ts): the code and the SHA-256 of the app's two
- * secrets. `passwordToken` says whether Athion kept the password token's hash.
+ * Signs in with a setup code (src/lib/setup-code.ts): the code and the SHA-256 of the app's
+ * password token. `passwordToken` says whether Athion kept the token's hash (the account has no
+ * password yet).
  */
-export async function redeemSetupCode(body: { code: string; pass: string; passwordToken: string }) {
+export async function redeemSetupCode(body: { code: string; passwordToken: string }) {
   const result = await post<{ user: SessionUser; token: string; passwordToken: boolean }>("/auth/setup-code", body);
   setStoredToken(result.token);
   return result;
 }
-
-/** The setup code's approval for setting up DM keys: a grant, as an Athion approval gives. */
-export const approveWithSetupCode = (body: KeyChange & { pass: string }) =>
-  post<{ status: string; grant?: string }>("/auth/setup-code/approve", body);
 
 /** Whether Athion still takes the app's password token (its SHA-256): only until a password is chosen. */
 export const setupCodePasswordUsable = (passwordToken: string) =>

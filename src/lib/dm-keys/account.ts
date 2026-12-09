@@ -8,8 +8,8 @@
 //   new one) is uploaded on start as before; reading tries every key.
 // - ready: the account has a backup and this computer holds a ring it trusts.
 // - locked: the account has a backup this computer can't open (a new computer, cleared data,
-//   a removed computer). It reads what its own keys open and can't send until it is unlocked
-//   with the recovery key or linked from another computer.
+//   a removed computer). It reads what its own keys open and can't send until the person signs
+//   in with the account's password here, which opens the account's vault (docs/E2EE.md).
 //
 // A computer trusts a backup version it opens with the backup key it holds (only holders could
 // have sealed it), or one signed by a computer of the account it already trusts and hasn't seen
@@ -24,7 +24,6 @@ import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyChange, Key
 import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
 import { safetyCode } from "./codes.js";
 import { observe as observeContact, trustedIds } from "./contacts.js";
-import { isConfirmedLink, LinkNotConfirmed, type ConfirmedLink } from "./link.js";
 import {
   claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type JoinedDevice, type JoinedWhile,
   type KnownDevice, type LocalAccount,
@@ -33,7 +32,7 @@ import {
   aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, rawPublic, seal, sign, toBase64,
   toWireKey, utf8, verify,
 } from "./primitives.js";
-import { openBackupKey, parseRecoveryKey, sealBackupKey } from "./recovery-key.js";
+import { isVaultSeal, openBackupKey, sealBackupKey } from "./vault-key.js";
 import {
   addKeys, after, contactStatement, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings,
   newStoredKey, nowIso, deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
@@ -1893,13 +1892,13 @@ export class DMKeyAccount {
     return storedKeyId(this.pendingKey);
   }
 
-  setUp(digits: string, grant?: string): Promise<void> {
+  setUp(vaultKey: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       if (this.mode !== "unset" || !this.state.installKey) throw new Error("This account is already set up");
       await this.prepareSetup();
       const account = this.pendingKey!;
       const backupKey = randomBytes(32);
-      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       try {
         await this.writeOver(async (latest) => {
           if (latest) throw new AlreadySetUp();
@@ -1916,20 +1915,20 @@ export class DMKeyAccount {
   }
 
   /**
-   * Unlocks this computer with the recovery key and adds it to the account: from the newest
-   * version the key opens, if nothing an account's computer wrote since replaced it.
+   * Unlocks this computer with the account's vault key (opened with the password) and adds it to
+   * the account: from the newest version the key opens, if nothing an account's computer wrote
+   * since replaced it.
    */
-  unlock(input: string): Promise<UnlockResult> {
+  unlock(vaultKey: string): Promise<UnlockResult> {
     return this.serial(async () => {
-      const parsed = parseRecoveryKey(input);
-      if (!parsed.ok) return { ok: false, reason: "format" };
+      if (!/^[A-Za-z0-9_-]{43}$/.test(vaultKey)) return { ok: false, reason: "format" };
       const latest = (await this.api.getKeyBackup()).backup;
       if (!latest) return { ok: false, reason: "mismatch" };
       const { versions } = await this.api.listKeyBackups();
       for (const v of versions) {
         let backupKey: Uint8Array<ArrayBuffer>;
         try {
-          backupKey = await openBackupKey(v.sealedKey, parsed.digits, this.userId);
+          backupKey = await openBackupKey(v.sealedKey, vaultKey, this.userId);
         } catch {
           continue;
         }
@@ -1940,8 +1939,9 @@ export class DMKeyAccount {
         if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
         const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data }, false, backup);
         // Replaced by a computer of the account, or the key changed in ways this can't check: an
-        // older recovery key. And never back to an account key this computer saw replaced (a removal,
-        // starting over): that is a server gone back, which Put mine back mends, not the recovery key.
+        // older vault (one a reset by email replaced). And never back to an account key this computer
+        // saw replaced (a removal, starting over): that is a server gone back, which Put mine back
+        // mends, not the password.
         const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
         const replacedAt = this.local?.replacedKeys?.[caught.trusted.ring.current];
         if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey || replacedAt) {
@@ -1988,43 +1988,6 @@ export class DMKeyAccount {
   }
 
   /**
-   * Linking handed this computer the backup key and the version it opens, and the person typed the
-   * other computer's second code here (`link`, from LinkRequester.confirm): nothing else is taken
-   * (LinkNotConfirmed). A server whose latest is older than that version has gone back: refused.
-   */
-  joinWithBackupKey(backupKey: Uint8Array<ArrayBuffer>, version: number, link?: ConfirmedLink): Promise<void> {
-    return this.serial(async () => {
-      if (!isConfirmedLink(link, backupKey, version)) throw new LinkNotConfirmed();
-      const latest = (await this.api.getKeyBackup()).backup;
-      if (!latest || latest.version < version) throw new Error("The server's copy of your keys is older than your other computer's. Try again later.");
-      let opened = await this.openVersion(version, latest, backupKey);
-      if (!opened) throw new Error("That key doesn't open your account's backup");
-      // One that leaves out a computer it seals for was tampered with: walked to from an older one.
-      if (!listsItsSeals(opened.ring, opened.backup)) {
-        const { versions } = await this.api.listKeyBackups();
-        for (const v of versions.filter((x) => x.version < version)) {
-          const older = await this.openVersion(v.version, latest, backupKey);
-          if (older && listsItsSeals(older.ring, older.backup)) {
-            opened = older;
-            break;
-          }
-        }
-      }
-      const { backup, ring } = opened;
-      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: backup.version, data: backup.data }, false, backup);
-      if (caught.state === "excluded" || caught.state === "gap") throw new Error("Your keys changed while linking. Try again.");
-      await this.joinFrom(caught);
-    });
-  }
-
-  /** Version `version` and its ring, if `backupKey` opens it. */
-  private async openVersion(version: number, latest: KeyBackup, backupKey: Uint8Array<ArrayBuffer>): Promise<{ backup: KeyBackup; ring: Ring } | null> {
-    const backup = version === latest.version ? latest : await this.fetchVersion(version);
-    const ring = backup && (await this.openWith(backup, backupKey));
-    return backup && ring ? { backup, ring } : null;
-  }
-
-  /**
    * For someone with no recovery key and no other computer: a new account key, backup key and
    * recovery key, and the server signs out every other session of the account (the lost
    * computers', and old apps'). Others keep reading earlier messages; this account's earlier keys
@@ -2039,14 +2002,14 @@ export class DMKeyAccount {
     return storedKeyId(this.pendingKey);
   }
 
-  startOver(digits: string, grant?: string): Promise<void> {
+  startOver(vaultKey: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       // A removed computer has its new id first (touch).
       await this.claimed;
       if (this.mode !== "locked" && !(await this.cantOpenServer())) throw new Error("Only a computer that can't open the backup starts over");
       const account = this.pendingKey ?? (await newStoredKey());
       const backupKey = randomBytes(32);
-      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       let replaced: string | null = null;
       await this.writeOver(async (latest) => {
         replaced = latest ? await wireKeyId(latest.publicKey) : null;
@@ -2227,25 +2190,45 @@ export class DMKeyAccount {
     return entry;
   }
 
-  /** A new recovery key, and a new backup key with it, so the old recovery key opens no later version. */
-  replaceRecoveryKey(digits: string): Promise<void> {
+  /**
+   * Whether the version this computer trusts is sealed with a 0.7 recovery key rather than the
+   * account's vault: the account moves to its password on this computer (anchor) once the person
+   * enters it here.
+   */
+  get onRecoveryKey(): boolean {
+    const sealedKey = this.local?.sealedKey;
+    return this.mode === "ready" && !!sealedKey && !isVaultSeal(sealedKey);
+  }
+
+  /**
+   * Seals the account's key backup with the vault key `vaultKey` (opened with the password) where
+   * the server's latest version isn't: an account moving from its 0.7 recovery key, or one whose
+   * vault a reset by email replaced. A new backup key with it, so a recovery key or vault from
+   * before opens no later version. Only a computer that holds the keys can. Whether it wrote.
+   */
+  anchor(vaultKey: string): Promise<boolean> {
     return this.serial(async () => {
+      if (this.mode !== "ready" || !this.state.backupKey) return false;
+      const latest = (await this.api.getKeyBackup()).backup;
+      if (latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false))) return false;
       const backupKey = randomBytes(32);
-      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       await this.write(async (base) => ({ ring: await this.mergeLocal(base.ring), backupKey, sealedKey }));
+      return true;
     });
   }
 
   /**
-   * Removes a computer: a new account key, backup key and recovery key. The removed computer
-   * keeps what it could read but opens nothing written after, and the server signs it out.
+   * Removes a computer: a new account key and backup key (sealed with the vault key, which the
+   * removed computer never held). It keeps what it could read but opens nothing written after,
+   * and the server signs it out.
    */
-  removeDevice(deviceId: string, digits: string, grant?: string): Promise<void> {
+  removeDevice(deviceId: string, vaultKey: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       if (deviceId === this.state.deviceId) throw new Error("A computer can't remove itself");
       const account = this.pendingKey ?? (await newStoredKey());
       const backupKey = randomBytes(32);
-      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       let removed: RingDevice | undefined;
       try {
         await this.write(async (base) => {
@@ -2281,42 +2264,12 @@ export class DMKeyAccount {
     this.changed();
   }
 
-  /** Adds the keys of the backup an older recovery key opens (after starting over). */
-  addOlderRecoveryKey(input: string): Promise<"ok" | "format" | "mismatch"> {
-    return this.serial(async () => {
-      const parsed = parseRecoveryKey(input);
-      if (!parsed.ok) return "format";
-      if (this.mode !== "ready" || !this.state.backupKey) return "mismatch";
-      const { versions } = await this.api.listKeyBackups();
-      for (const v of versions) {
-        let backupKey: Uint8Array<ArrayBuffer>;
-        try {
-          backupKey = await openBackupKey(v.sealedKey, parsed.digits, this.userId);
-        } catch {
-          continue;
-        }
-        const backup = await this.fetchVersion(v.version);
-        const old = backup && (await this.openWith(backup, backupKey));
-        if (!old) continue;
-        await this.write(async (base) => ({ ...base, ring: await this.mergeLocal(base.ring, [this.ring, { ...old, removedDevices: [] }]) }));
-        return "ok";
-      }
-      return "mismatch";
-    });
-  }
-
   /** A new backup version was written (dm_key_backup_changed). */
   backupChanged(version: number): Promise<void> {
     // An older number is news too while the server is off this computer's line (gone back):
     // another computer put its version back, or changed the account key since.
     if (this.local && this.mode === "ready" && version <= this.local.version && !this.serverBehind && this.alert !== "untrusted-backup") return Promise.resolve();
     return this.start();
-  }
-
-  /** The backup key and its version, to hand to a computer being linked. */
-  backupKeyForLink(): { backupKey: Uint8Array; version: number } | null {
-    const local = this.local;
-    return this.mode === "ready" && local?.backupKey ? { backupKey: fromBase64(local.backupKey), version: local.version } : null;
   }
 
   /** The person saw the alert. */
@@ -2327,12 +2280,6 @@ export class DMKeyAccount {
       void this.save().catch(() => {});
     }
     this.changed();
-  }
-
-  /** "Save your recovery key" is offered once per account and computer. */
-  async markAskedSetup(): Promise<void> {
-    this.state.askedSetup = true;
-    await this.save();
   }
 
   // ---- People's keys, safety codes and re-sharing ----

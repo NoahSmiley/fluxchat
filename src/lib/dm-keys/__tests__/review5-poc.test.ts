@@ -8,10 +8,10 @@ import { decryptV2, deriveDMKey, messageHeader } from "@/lib/crypto.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMKeysApi } from "../account.js";
 import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, toWireKey } from "../primitives.js";
-import { generateRecoveryKey } from "../recovery-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import { newStoredKey, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
-import { App06, Computer, link } from "./computers.js";
+import { App06, Computer, joinWithBackupKey } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -78,7 +78,7 @@ describe("review 5 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "PC");
     const laptop = new Computer(server, "Stolen laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [pc, laptop]) {
@@ -101,10 +101,10 @@ describe("review 5 PoCs", () => {
       alert: mac.account.alert,
       computers: (await mac.account.devices()).map((d) => d.name).sort(),
       // An ordinary write of the Mac's (Settings > Privacy > Make a new one).
-      newRecoveryKey: await mac.account.replaceRecoveryKey(generateRecoveryKey()).then(() => "made", (e: Error) => e.message),
+      newRecoveryKey: await mac.account.anchor(newVaultKey()).then(() => "made", (e: Error) => e.message),
     };
     // Alice removes the stolen laptop, as she should: a fresh approval, a new recovery key.
-    const newRecovery = generateRecoveryKey();
+    const newRecovery = newVaultKey();
     const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"))
       .then(() => "removed", (e: Error) => e.message);
     await server.settle();
@@ -132,7 +132,7 @@ describe("review 5 PoCs", () => {
     const pc = new Computer(server, "PC");
     const laptop = new Computer(server, "Stolen laptop");
     const bobPc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [pc, laptop]) {
@@ -140,7 +140,7 @@ describe("review 5 PoCs", () => {
       await c.account.unlock(recovery);
     }
     await bobPc.signIn("bob");
-    await bobPc.account.setUp(generateRecoveryKey());
+    await bobPc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await bobPc.send(DM, "alice", "hi back");
     await server.settle();
@@ -159,7 +159,7 @@ describe("review 5 PoCs", () => {
     // The laptop is stolen; it holds the account key of now.
     const old = await currentKey(laptop.account.ring!);
     // Alice removes it from her Mac. Bob accepts her new key.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     expect(await bobPc.account.acknowledge("alice")).toBe(true);
 
@@ -206,7 +206,7 @@ describe("review 5 PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -216,7 +216,7 @@ describe("review 5 PoCs", () => {
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
     // Alice makes a new recovery key (Settings, Privacy): a new backup key, the same account key.
-    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    await mac.account.anchor(newVaultKey());
     await server.settle();
 
     // The disk dies and last night's flux.db is restored.
@@ -227,7 +227,7 @@ describe("review 5 PoCs", () => {
     const offer = await mac.account.restoreChange();
     const putBack = await mac.account.restoreServer(offer ? server.approve("alice") : undefined).then(() => "put back", (e: Error) => e.message);
     // Then the laptop is stolen, and she removes it.
-    const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"))
+    const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"))
       .then(() => "removed", (e: Error) => e.message);
     expect({ alert, putBack, removal }).toEqual({ alert: "server-behind", putBack: "put back", removal: "removed" });
   });
@@ -241,7 +241,7 @@ describe("review 5 PoCs", () => {
     // The nightly backup of flux.db is taken here, the night before Alice set up.
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
@@ -253,7 +253,7 @@ describe("review 5 PoCs", () => {
     const seen = { mode: mac.account.mode, alert: mac.account.alert };
     const offer = await mac.account.restoreChange().catch(() => null);
     const putBack = await mac.account.restoreServer(offer ? server.approve("alice") : undefined).then(() => "put back", (e: Error) => e.message);
-    const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"))
+    const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"))
       .then(() => "removed", (e: Error) => e.message);
     expect({ ...seen, putBack, removal }).toEqual({ mode: "ready", alert: "server-behind", putBack: "put back", removal: "removed" });
   });
@@ -269,9 +269,9 @@ describe("review 5 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     // They talk, and each app reads what the other sends, as the app does as messages arrive.
     expect(await pc.read(await mac.send(DM, "bob", "hi"), "alice")).toBe("hi");
     expect(await mac.read(await pc.send(DM, "alice", "hi back"), "bob")).toBe("hi back");
@@ -298,14 +298,14 @@ describe("review 5 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
     // They meet before Bob sets up, and talk.
     expect(await pc.read(await mac.send(DM, "bob", "hi"), "alice")).toBe("hi");
     expect(await mac.read(await pc.send(DM, "alice", "hi back"), "bob")).toBe("hi back");
 
     // Bob sets up. Before he writes again, the server hands Alice its own key as his.
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     const evil = await newStoredKey();
     swapped = toWireKey(evil.publicKey);
@@ -326,7 +326,7 @@ describe("review 5 PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Lost laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -338,7 +338,7 @@ describe("review 5 PoCs", () => {
     expect(await mac.read(await bob.send(DM, "alice", "lunch at noon?"), "bob")).toBe("lunch at noon?");
 
     // Alice loses her laptop and removes it, as she should.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // Bob's app is still running, as desktop apps are for days.
     const later = await bob.send(DM, "alice", "running 10 minutes late");
@@ -367,20 +367,20 @@ describe("review 5 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const bobPc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await bobPc.signIn("bob");
-    await bobPc.account.setUp(generateRecoveryKey());
+    await bobPc.account.setUp(newVaultKey());
     const fromBefore = await mac.send(DM, "bob", "the flat's wifi password is hunter2");
     await server.settle();
 
     // The Mac is lost. Away from home with no recovery key, Alice starts over on a new PC.
     const pc = new Computer(server, "New PC");
     await pc.signIn("alice");
-    const fresh = generateRecoveryKey();
+    const fresh = newVaultKey();
     await pc.account.startOver(fresh, server.approve("alice"));
     await server.settle();
     // Back home, the laptop signs in again: it kept its keys, and reads what the account wrote before.
@@ -407,27 +407,27 @@ describe("review 5 PoCs", () => {
     // The thief's own machine, which it names as Alice's is.
     const thief = new Computer(server, "Mac");
     const bobPc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await bobPc.signIn("bob");
-    await bobPc.account.setUp(generateRecoveryKey());
+    await bobPc.account.setUp(newVaultKey());
     await mac.signIn("alice");
     mac.account.dismissJoined();
     // The thief signs in to Flux on its machine (approving the sign-in in the laptop's browser,
     // which is signed in to Athion), and links it from the laptop with the app's own Add a
     // computer, typing both codes: the honest server takes it, as it does any link.
     await thief.signIn("alice");
-    await link(thief, laptop);
+    await joinWithBackupKey(thief, laptop);
     await server.settle();
     const whileRunning = mac.account.joined.map((d) => d.name);
     // Alice's Mac restarts (an update, a reboot) before she opens a DM and sees the notice.
     await mac.signIn("alice");
     const afterRestart = mac.account.joined.map((d) => d.name);
     // She learns the laptop was stolen and removes it.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     await bobPc.account.acknowledge("alice");
     const secret = await bobPc.send(DM, "alice", "sent after the laptop was removed");

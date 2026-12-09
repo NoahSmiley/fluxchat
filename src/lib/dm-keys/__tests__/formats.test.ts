@@ -4,10 +4,9 @@
 import { describe, expect, it } from "vitest";
 import { decryptV2, encryptV2, messageHeader } from "@/lib/crypto.js";
 import { importAesKey } from "../primitives.js";
-import { digitGroups, linkCode, linkConfirmCode, safetyCode } from "../codes.js";
-import { linkCommitment } from "../link.js";
-import { fromBase64, importPrivate, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
-import { openBackupKey } from "../recovery-key.js";
+import { digitGroups, safetyCode } from "../codes.js";
+import { fromBase64, importPrivate, keyId, parseWireKey, toWireKey } from "../primitives.js";
+import { isVaultSeal, openBackupKey, VaultKeyMismatch } from "../vault-key.js";
 import { openForDevice, openRing } from "../ring.js";
 import { ALICE_PUBLIC, BOB_PRIVATE, KAT } from "./vectors.js";
 
@@ -34,8 +33,11 @@ describe("DM key formats", () => {
     expect(await digitGroups(Uint8Array.from({ length: 32 }, (_, i) => i), 6)).toBe("97037 54593 04436 82166 47746 11492");
   });
 
-  it("opens a backup key sealed by a recovery key", async () => {
-    expect([...(await openBackupKey(KAT.sealedKey, "0123456789".repeat(4), "user-alice"))]).toEqual([...BACKUP_KEY]);
+  it("opens a backup key sealed with the vault key, and tells a 0.7 recovery key's seal from one", async () => {
+    expect([...(await openBackupKey(KAT.vaultSealedKey, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "user-alice"))]).toEqual([...BACKUP_KEY]);
+    expect(isVaultSeal(KAT.vaultSealedKey)).toBe(true);
+    expect(isVaultSeal(KAT.sealedKey)).toBe(false);
+    await expect(openBackupKey(KAT.sealedKey, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "user-alice")).rejects.toBeInstanceOf(VaultKeyMismatch);
   });
 
   it("opens a sealed ring, bound to its account, version and current key", async () => {
@@ -88,11 +90,5 @@ describe("DM key formats", () => {
     ]) {
       expect(messageHeader(other)).toBeNull();
     }
-  });
-
-  it("makes the linking code and commitment from both keys and the request", async () => {
-    expect(await linkCode(point(ALICE_PUBLIC), point(BOB_PRIVATE), "req-123")).toBe(KAT.linkCode);
-    expect(await linkConfirmCode(point(ALICE_PUBLIC), point(BOB_PRIVATE), "req-123")).toBe(KAT.linkConfirmCode);
-    expect(toBase64(await linkCommitment("req-123", point(ALICE_PUBLIC)))).toBe(KAT.linkCommitment);
   });
 });

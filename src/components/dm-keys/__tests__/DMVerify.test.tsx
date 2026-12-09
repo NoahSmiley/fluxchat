@@ -35,7 +35,8 @@ describe("Verify in a conversation's header", () => {
 
   it("is there whenever this computer has the account's key, and not otherwise", () => {
     const shown = (mode: DMKeyMode) => {
-      useCryptoStore.setState({ mode });
+      // Under act: the earlier renders are still mounted, and follow the store.
+      act(() => useCryptoStore.setState({ mode }));
       render(<DMVerify dm={dm} />);
       const there = !!verify();
       document.body.innerHTML = "";

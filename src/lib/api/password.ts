@@ -1,0 +1,52 @@
+// The Athion password, through the Flux server (crates/server, /api/auth/password/*; docs/E2EE.md,
+// "The password"). The password itself never goes anywhere: the app derives its keys here
+// (src/lib/password/derive.ts) and sends only the authKey, the salt and cost a new one is made
+// with, and the DM vault sealed with the unlockKey, which Athion can't open.
+import type { SessionUser } from "@/types/shared.js";
+import type { Kdf } from "@/lib/password/derive.js";
+import { post, setStoredToken } from "./base.js";
+import type { KeyChange } from "./dmKeys.js";
+
+/** The account's DM vault at Athion: V sealed with the password's unlockKey, or null, and its epoch. */
+export interface DmVault {
+  dmVault: string | null;
+  /** Goes up when a reset by email clears the vault: a vault is made only at the current one. */
+  epoch: number;
+}
+
+/** The salt and Argon2 cost to derive with for `login` (an email or a username). */
+export const passwordPrelogin = (login: string) => post<{ salt: string; kdf: unknown }>("/auth/password/prelogin", { login });
+
+/**
+ * Signs in with the password's authKey: the session, and the account's vault. 401 a wrong login
+ * or password, 409 `{reason: "upgrade"}` an account that hasn't signed in on athion.me since
+ * passwords changed there.
+ */
+export async function passwordLogin(body: { login: string; authKey: string }) {
+  const result = await post<{ user: SessionUser; token: string; vault: DmVault }>("/auth/password/login", body);
+  setStoredToken(result.token);
+  return result;
+}
+
+/**
+ * Confirms it's the signed-in person with their password's authKey: the account's vault, and with
+ * `binding`, a grant for exactly that key change (the key backup takes it in `x-flux-reauth`).
+ */
+export const passwordConfirm = (body: { authKey: string; binding?: KeyChange }) =>
+  post<{ vault: DmVault; grant?: string }>("/auth/password/confirm", body);
+
+/** Makes the account's vault where it has none, at `epoch`; 409 `exists` or `epoch` otherwise. */
+export const passwordVault = (body: { authKey: string; dmVault: string; epoch: number }) =>
+  post<{ epoch: number }>("/auth/password/vault", body);
+
+/** A new password: its salt, cost and authKey, and the vault sealed again with its unlockKey. */
+export const passwordChange = (body: { oldAuthKey: string; salt: string; kdf: Kdf; authKey: string; dmVault: string | null }) =>
+  post<Record<string, never>>("/auth/password/change", body);
+
+/**
+ * The first password of someone who joined with a setup code: `passwordToken` is the SHA-256 of
+ * the token this computer keeps (src/lib/setup-code.ts). 410 a token Athion no longer takes, 409
+ * an account that has a password already.
+ */
+export const passwordFirst = (body: { passwordToken: string; salt: string; kdf: Kdf; authKey: string }) =>
+  post<Record<string, never>>("/auth/password/first", body);

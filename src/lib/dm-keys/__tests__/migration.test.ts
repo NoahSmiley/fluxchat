@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { DECRYPTION_FAILED, FROM_OLD_APP, setUpMark } from "../account.js";
 import { randomBytes, toBase64 } from "../primitives.js";
-import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import { App06, Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -62,8 +62,8 @@ describe("from 0.6 to key backups", () => {
       const pc = new Computer(server, "Bob's PC");
       const { messages, texts } = await era06(server, mac, win, pc);
 
-      const aliceKey = generateRecoveryKey();
-      const bobKey = generateRecoveryKey();
+      const aliceKey = newVaultKey();
+      const bobKey = newVaultKey();
       const updateAlice = async () => {
         await mac.signIn("alice");
         expect(mac.account.mode).toBe("unset");
@@ -78,7 +78,7 @@ describe("from 0.6 to key backups", () => {
         await readsAll(win, "bob", messages, [DECRYPTION_FAILED, DECRYPTION_FAILED, texts[2], DECRYPTION_FAILED]);
         await expect(win.send(DM, "bob", "from a locked computer")).rejects.toThrow("Unlock this computer");
         // Typed with dashes: its own key joins the ring, and both computers read everything.
-        expect(await win.account.unlock(formatRecoveryKey(aliceKey).replace(/ /g, "-"))).toEqual({ ok: true });
+        expect(await win.account.unlock(aliceKey.replace(/ /g, "-"))).toEqual({ ok: true });
         await server.settle();
         expect([mac.account.mode, win.account.mode]).toEqual(["ready", "ready"]);
       };
@@ -122,7 +122,7 @@ describe("from 0.6 to key backups", () => {
     const pc = new Computer(server, "Bob's PC");
     const { messages, texts } = await era06(server, mac, win, pc);
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await server.settle();
     const aliceCurrent = server.user("alice").current;
 
@@ -160,7 +160,7 @@ describe("from 0.6 to key backups", () => {
     const mac = new Computer(server, "Alice's Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
     // A new computer of hers still on 0.6.1: its key isn't recorded, so nobody can open what it sends.
     const laptop06 = new App06(server, new IDBFactory(), "alice");
@@ -183,14 +183,14 @@ describe("from 0.6 to key backups", () => {
     const win = new Computer(server, "Alice's PC");
     const pc = new Computer(server, "Bob's PC");
     const { messages, texts } = await era06(server, mac, win, pc);
-    const aliceKey = generateRecoveryKey();
+    const aliceKey = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(aliceKey);
     // Her Windows computer joins too, so her ring has both her keys.
     await win.signIn("alice");
     await win.account.unlock(aliceKey);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     const later = await pc.send(DM, "alice", "sent before the data was cleared");
 
@@ -199,8 +199,8 @@ describe("from 0.6 to key backups", () => {
     await pc.signIn("bob");
     expect(pc.account.mode).toBe("locked");
     expect(await pc.account.unlock("1234")).toEqual({ ok: false, reason: "format" });
-    expect(await pc.account.unlock(generateRecoveryKey())).toEqual({ ok: false, reason: "mismatch" });
-    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    expect(await pc.account.unlock(newVaultKey())).toEqual({ ok: false, reason: "mismatch" });
+    await pc.account.startOver(newVaultKey(), server.approve("bob"));
     await server.settle();
     expect(pc.account.mode).toBe("ready");
     for (const m of [...messages, later]) expect(await pc.read(m, "alice")).toBe(DECRYPTION_FAILED);

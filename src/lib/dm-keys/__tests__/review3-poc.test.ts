@@ -2,17 +2,15 @@
 // promises (docs/E2EE.md) and FAILS while the attack works; the failure message shows what leaked
 // or what was lost. Nothing here changes the implementation.
 import { describe, expect, it } from "vitest";
-import { IDBFactory } from "fake-indexeddb";
-import type { KeyBackup, KeyBackupWrite, PublicKeyHistory } from "@/lib/api/dmKeys.js";
+import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, deriveDMKey } from "@/lib/crypto.js";
-import { DMKeyAccount, type DMKeysApi } from "../account.js";
+import type { DMKeysApi } from "../account.js";
 import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
-import { LinkRequester, LinkResponder, type LinkMessage } from "../link.js";
 import {
   fromBase64, generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url,
   toWireKey,
 } from "../primitives.js";
-import { generateRecoveryKey } from "../recovery-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import {
   deviceStatement, newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
 } from "../ring.js";
@@ -75,96 +73,19 @@ async function writeAsMember(server: FakeServer, laptop: Computer, ring: Ring): 
 }
 
 describe("review 3 PoCs", () => {
-  it("R3-1. a new computer takes a backup key from whoever answers its link request first: a server in the middle gives it a ring of its own, with nothing typed anywhere, and reads what it sends", async () => {
-    const server = new FakeServer();
-    server.dm(DM, "alice", "bob");
-    const mac = new Computer(server, "Mac");
-    const pc = new Computer(server, "Bob's PC");
-    await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
-    await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
-    await mac.send(DM, "bob", "hi");
-    await server.settle();
-
-    // Alice's new laptop is signed in, can't open the backup, and asks to be linked. The server
-    // relays the request to nobody: it answers it itself, as "another computer of Alice's".
-    // To this one session only it serves a backup of its own making: an account key and a backup
-    // key only it knows. Everything else (Bob's keys, Alice's computers) is the real server's.
-    const backups = server.user("alice").backups;
-    const real = backups[backups.length - 1];
-    const evil = await newStoredKey();
-    const evilBackupKey = randomBytes(32);
-    const version = real.version + 1;
-    const ring: Ring = {
-      v: 1, userId: "alice", current: await keyId(evil.publicKey), keys: [evil], devices: [], removedDevices: [], contacts: {},
-      conversationKeys: {},
-    };
-    const served: KeyBackup[] = [...server.user("alice").backups];
-    const honest = server.apiFor("alice");
-    let lying = false;
-    const api: DMKeysApi = {
-      ...honest,
-      getKeyBackup: async (v) => {
-        if (!lying) return honest.getKeyBackup(v);
-        const found = v === undefined ? served[served.length - 1] : served.find((b) => b.version === v);
-        return { backup: found ?? null };
-      },
-      listKeyBackups: async () => ({ versions: [...served].reverse().map(({ version: n, sealedKey, createdAt }) => ({ version: n, sealedKey, createdAt })) }),
-      putKeyBackup: async (w: KeyBackupWrite) => {
-        if (!lying) return honest.putKeyBackup(w);
-        const n = w.expectedVersion + 1;
-        served.push({ version: n, publicKey: w.publicKey, sealedKey: w.sealedKey, deviceKeys: w.deviceKeys, data: w.data, createdAt: new Date().toISOString(), writer: w.writer, signature: w.signature });
-        return { version: n };
-      },
-    };
-    const laptop = new DMKeyAccount("alice", api, new IDBFactory(), async () => ({ name: "New laptop", platform: "macOS", fingerprint: null }));
-    await laptop.start();
-    await server.settle();
-    expect(laptop.mode).toBe("locked");
-
-    lying = true;
-    served.push({
-      version, publicKey: toWireKey(evil.publicKey), sealedKey: real.sealedKey, deviceKeys: {}, data: await sealRing(ring, evilBackupKey, version),
-      createdAt: new Date().toISOString(), writer: null, signature: null,
-    });
-    const inbox: { message: LinkMessage }[] = [];
-    const requester = new LinkRequester((message) => inbox.push({ message }), "alice");
-    await requester.start();
-    const request = inbox.shift()!.message as Extract<LinkMessage, { kind: "request" }>;
-    // The server, as connection 99, accepts it with a temporary key of its own.
-    const server99 = new LinkResponder((message) => inbox.push({ message }), "alice", 1, request);
-    await server99.accept();
-    const accept = inbox.shift()!.message as Extract<LinkMessage, { kind: "accept" }>;
-    const shown = await requester.accepted(99, accept.publicKey);
-    await server99.revealed(1, (inbox.shift()!.message as Extract<LinkMessage, { kind: "reveal" }>).publicKey);
-    // Nobody typed the code anywhere: the server works it out from the keys it chose.
-    await server99.confirm({ backupKey: evilBackupKey, version }, shown!);
-    const payload = inbox.shift()!.message as Extract<LinkMessage, { kind: "payload" }>;
-    const handed = await requester.received(99, payload.sealed);
-    const joined = await laptop.joinWithBackupKey(new Uint8Array(handed.backupKey), handed.version).then(() => "linked", (e: Error) => e.message);
-
-    // The Mac never saw a request; no code was typed on it. Yet the laptop says "This computer is
-    // linked" (LinkDialog) and sends from the server's account key, which the server opens.
-    const sealed = await laptop.encrypt(DM, "bob", "my new address is 12 Elm St").catch(() => null);
-    const serverRead = sealed ? await readOrNull(sealed, await conversationKey(evil, server.user("bob").current!)) : null;
-    expect({ joined, mode: laptop.mode, sendKeyIsTheServers: laptop.ring?.current === ring.current, serverRead })
-      .toEqual({ joined: expect.anything(), mode: "locked", sendKeyIsTheServers: false, serverRead: null });
-  });
-
   it("R3-2a. a computer about to be removed adds a computer of its own: the removal keeps it and seals it the new backup key", async () => {
     const server = new FakeServer();
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Stolen laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     // Alice saw her laptop join.
@@ -189,7 +110,7 @@ describe("review 3 PoCs", () => {
     expect(mac.account.alert).toBe("tampered");
 
     // Alice removes the stolen laptop, with a fresh approval and a new recovery key.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
@@ -216,13 +137,13 @@ describe("review 3 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Stolen laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
 
@@ -239,7 +160,7 @@ describe("review 3 PoCs", () => {
       },
     });
     // Alice removes the laptop before her Mac looks at Bob's key again.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
 
     // From now on the server hands out the planted key as Bob's, to Alice only.
@@ -261,9 +182,9 @@ describe("review 3 PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const sent = await mac.send(DM, "bob", "I'll lend you the $500, and you pay me back on Friday");
     await server.settle();
 
@@ -286,7 +207,7 @@ describe("review 3 PoCs", () => {
     const win = new Computer(server, "Windows");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [win, laptop]) {
@@ -294,7 +215,7 @@ describe("review 3 PoCs", () => {
       await c.account.unlock(recovery);
     }
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     return { server, mac, win, laptop, recovery };
@@ -333,7 +254,7 @@ describe("review 3 PoCs", () => {
     // computer its latest version doesn't seal sends: the Mac says so rather than send into nothing.
     const refused = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
     // Removing the laptop, as the alert says, needs no write key: its version seals the Mac again.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     const sent = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
     expect({ modes, unlock, refused: refused !== "sent", sent })

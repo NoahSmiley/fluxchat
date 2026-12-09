@@ -1,16 +1,17 @@
-import { LinkDialog } from "./LinkDialog.js";
-import { RecoveryKeyDialog } from "./RecoveryKeyDialog.js";
+import { KeyChangeDialog } from "./KeyChangeDialog.js";
+import { ChoosePasswordDialog } from "./PasswordDialogs.js";
 import { RestoreDialog } from "./RestoreDialog.js";
 
 /**
- * The DM key dialogs that can open from anywhere: a new recovery key, linking a computer, and
- * putting this computer's keys back on a server that has gone behind.
+ * The DM key dialogs that can open from anywhere: choosing a first password (joined with a code),
+ * removing a computer or starting over, and putting this computer's keys back on a server that has
+ * gone behind.
  */
 export function DMKeysDialogs() {
   return (
     <>
-      <RecoveryKeyDialog />
-      <LinkDialog />
+      <ChoosePasswordDialog />
+      <KeyChangeDialog />
       <RestoreDialog />
     </>
   );

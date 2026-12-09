@@ -91,7 +91,7 @@ function TriggerIcon({ look }: { look: Look }) {
 
 /**
  * A code people read to each other, in lines of `perLine` groups so each reads aloud in a breath:
- * the call code is two lines of three. DM safety codes, linking codes and recovery keys use it too.
+ * the call code is two lines of three. DM safety codes use it too.
  */
 export function CallCode({ code, label = "Call code", perLine = 3 }: { code: string; label?: string; perLine?: number }) {
   const groups = code.split(" ");

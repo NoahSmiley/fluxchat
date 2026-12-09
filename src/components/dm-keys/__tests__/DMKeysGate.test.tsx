@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DMChannel } from "@/types/shared.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { render, setupRender } from "@/test/render.js";
-import { DMKeysGate } from "../DMKeysGate.js";
-import { unlockError } from "../RecoveryKeyField.js";
+import { DMKeysGate, STUCK_TEXT } from "../DMKeysGate.js";
 
 setupRender();
 
@@ -105,22 +104,80 @@ describe("a conversation's keys around its composer", () => {
     expect(dismissAlert).toHaveBeenCalled();
   });
 
-  it("puts the unlock panel in the composer's place while locked, with a clear message for a wrong key", async () => {
-    const unlock = vi.fn(async () => ({ ok: false as const, reason: "mismatch" as const }));
-    useCryptoStore.setState({ mode: "locked", notices: {}, unlock });
+  it("puts the password in the composer's place while locked, with a clear message for a wrong one", async () => {
+    const enterPassword = vi.fn(async () => "That password isn't right.");
+    useCryptoStore.setState({ mode: "locked", notices: {}, enterPassword });
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     expect(document.querySelector(".composer-stand-in")).toBeNull();
-    expect(document.querySelector(".dm-keys-unlock")?.textContent).toContain("Enter your recovery key");
+    expect(document.querySelector(".dm-keys-unlock")?.textContent).toContain("Enter your password to unlock your messages");
 
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Recovery key"]')!;
-    act(() => type(input, "48309-17265-50391-88241-77012-63948-55102-97340"));
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Password"]')!;
+    expect(input.type).toBe("password");
+    act(() => type(input, "not it at all"));
     await act(async () => button("Unlock")!.click());
-    expect(unlock).toHaveBeenCalledWith("48309-17265-50391-88241-77012-63948-55102-97340");
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe("That recovery key doesn't match. Check each digit and try again.");
+    expect(enterPassword).toHaveBeenCalledWith("not it at all");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("That password isn't right.");
+    // No start over before the password was tried and didn't open the keys.
+    expect(button("Start over")).toBeUndefined();
 
     // Unlocked: the composer is back.
     act(() => useCryptoStore.setState({ mode: "ready" }));
     expect(document.querySelector(".composer-stand-in")).not.toBeNull();
+  });
+
+  it("when the password didn't open the keys here: says a computer that has them can, or start over", async () => {
+    const openChange = vi.fn();
+    useCryptoStore.setState({ mode: "locked", notices: {}, stuck: true, openChange });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".dm-keys-unlock")!.textContent).toContain(STUCK_TEXT);
+    expect(STUCK_TEXT).toContain("open Flux there and enter your password in Settings, Privacy");
+    expect(STUCK_TEXT).toContain("messages none of your computers has are lost");
+    // Still there, to try again once a computer that has the keys moved them.
+    expect(document.querySelector('input[aria-label="Password"]')).not.toBeNull();
+    await act(async () => button("Start over")!.click());
+    expect(openChange).toHaveBeenCalledWith({ kind: "start-over" });
+  });
+
+  it("right after signing in, says it's opening the messages instead of asking for the password again", () => {
+    useCryptoStore.setState({ mode: "locked", notices: {}, finishing: true });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".dm-keys-unlock")?.textContent).toContain("Opening your messages");
+    expect(document.querySelector('input[aria-label="Password"]')).toBeNull();
+  });
+
+  it("someone who joined with a code and has no password yet is asked to choose one first", async () => {
+    const openChoosePassword = vi.fn();
+    useCryptoStore.setState({ mode: "locked", notices: {}, needsPassword: true, openChoosePassword });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector('input[aria-label="Password"]')).toBeNull();
+    await act(async () => button("Choose a password")!.click());
+    expect(openChoosePassword).toHaveBeenCalled();
+  });
+
+  it("a computer signed in before passwords asks for it once to set up, and Later puts that off", async () => {
+    const enterPassword = vi.fn(async () => null);
+    useCryptoStore.setState({ mode: "unset", notices: {}, enterPassword });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    // Sending goes on meanwhile.
+    expect(document.querySelector(".composer-stand-in")).not.toBeNull();
+    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Your messages are only on this computer. Enter your password once");
+    await act(async () => button("Enter password")!.click());
+    expect(heading()).toBe("Enter your password");
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Password"]')!;
+    act(() => type(input, "correct horse battery staple"));
+    await act(async () => button("Continue")!.click());
+    expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
+    await act(async () => button("Later")!.click());
+    expect(document.querySelector(".dm-keys-notice")).toBeNull();
+  });
+
+  it("a computer still on a recovery key asks for the password once to finish moving", () => {
+    useCryptoStore.setState({ mode: "ready", notices: {}, onRecoveryKey: true });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.");
+    expect(button("Enter password")).toBeTruthy();
+    act(() => useCryptoStore.setState({ onRecoveryKey: false }));
+    expect(document.querySelector(".dm-keys-notice")).toBeNull();
   });
 
   it("says which computers joined the account, and that a version tried to change a computer's keys", async () => {
@@ -130,9 +187,9 @@ describe("a conversation's keys around its composer", () => {
     const text = [...document.querySelectorAll(".dm-keys-notice")].map((n) => n.textContent).join(" ");
     expect(text).toContain("A computer was added to your account: Laptop.");
     expect(text).toContain("it tried to add a computer, change one's keys, or leave this one out");
-    // The recovery key can't fix what the alert is about: it isn't offered here.
+    // The password can't fix what the alert is about: it isn't offered here.
     const tamperedAlert = [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("tried to add a computer"))!;
-    expect(tamperedAlert.textContent).not.toContain("Enter recovery key");
+    expect(tamperedAlert.textContent).not.toContain("Enter password");
     await act(async () => [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("Laptop"))!.querySelector("button")!.click());
     expect(dismissJoined).toHaveBeenCalled();
   });
@@ -152,12 +209,12 @@ describe("a conversation's keys around its composer", () => {
   });
 
   it("says when a computer this one removed is back in the backup, and offers to remove it again", async () => {
-    const openRecovery = vi.fn();
-    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "removal-lost", joined: [], lostRemoval: { id: "d-old", name: "Old laptop" }, openRecovery });
+    const openChange = vi.fn();
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "removal-lost", joined: [], lostRemoval: { id: "d-old", name: "Old laptop" }, openChange });
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     expect(document.querySelector(".dm-keys-notice")!.textContent).toContain("A computer you removed is back in your key backup");
     await act(async () => button("Remove Old laptop again")!.click());
-    expect(openRecovery).toHaveBeenCalledWith({ kind: "remove", deviceId: "d-old", deviceName: "Old laptop" });
+    expect(openChange).toHaveBeenCalledWith({ kind: "remove", deviceId: "d-old", deviceName: "Old laptop" });
   });
 
   it("says when the server has gone behind this computer, and offers to put its keys back", async () => {
@@ -166,17 +223,22 @@ describe("a conversation's keys around its composer", () => {
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     const alert = document.querySelector(".dm-keys-notice")!;
     expect(alert.textContent).toContain("Your Flux server has an older copy of your keys than this computer");
-    expect(alert.textContent).not.toContain("Enter recovery key");
+    expect(alert.textContent).not.toContain("Enter password");
     await act(async () => button("Put mine back")!.click());
     expect(openRestore).toHaveBeenCalled();
   });
 
-  it("says, when the backup changed in a way it couldn't check, to enter the new recovery key before reinstalling", () => {
-    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "untrusted-backup", joined: [] });
+  it("says, when the backup changed in a way it couldn't check, to enter the password before reinstalling, and takes it", async () => {
+    const enterPassword = vi.fn(async () => null);
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "untrusted-backup", joined: [], enterPassword });
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     const alert = document.querySelector(".dm-keys-notice")!.textContent!;
-    expect(alert).toContain("enter your new recovery key here before you reinstall Flux or clear its data");
-    expect(button("Enter recovery key")).toBeDefined();
+    expect(alert).toContain("enter your password here before you reinstall Flux or clear its data");
+    await act(async () => button("Enter password")!.click());
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Password"]')!;
+    act(() => type(input, "correct horse battery staple"));
+    await act(async () => button("Continue")!.click());
+    expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
   });
 
   it("keeps Put mine back offered after Got it while the server is still behind, and says not to reinstall first", async () => {
@@ -204,18 +266,4 @@ describe("a conversation's keys around its composer", () => {
     expect(acknowledge).toHaveBeenCalledWith("u-maya", "k1");
   });
 
-  it("says, where the person chooses to start over, that it signs them out everywhere else", async () => {
-    useCryptoStore.setState({ mode: "locked", notices: {} });
-    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
-    await act(async () => button("I don't have my recovery key")!.click());
-    expect(heading()).toBe("No recovery key?");
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Flux signs you out everywhere else.");
-    expect(button("Start over")).toBeTruthy();
-  });
-
-  it("says what was wrong with a recovery key", () => {
-    expect(unlockError({ ok: true })).toBeNull();
-    expect(unlockError({ ok: false, reason: "format" })).toBe("A recovery key is 40 digits.");
-    expect(unlockError({ ok: false, reason: "older", replacedAt: "2026-02-11T09:30:00Z" })).toMatch(/^That's an older recovery key\. It was replaced on .*2026\. Enter the newest one\.$/);
-  });
 });

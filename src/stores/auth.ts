@@ -1,46 +1,86 @@
 import { create } from "zustand";
-import { athionLoginUrl } from "@/lib/athion.js";
 import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { signInWithCode } from "@/lib/setup-code.js";
-import { openExternal } from "@/lib/tauri.js";
+import { needsUpgrade, passwordErrorText, passwordKeys, type PasswordKeys } from "./password.js";
 
-const SSO_POLL_INTERVAL_MS = 2_000;
-const SSO_TIMEOUT_MS = 10 * 60_000;
 /** How long the session check at launch may take before sign-in says the server is out of reach. */
 const SESSION_CHECK_TIMEOUT_MS = 10_000;
+/** How long a password sign-in's keys wait for the DM keys to start, at most (src/stores/crypto.ts). */
+const SIGN_IN_KEYS_MS = 5 * 60_000;
 
 interface AuthState {
   user: SessionUser | null;
   loading: boolean;
   error: string | null;
-  ssoPolling: boolean;
-  ssoCode: string | null;
+  /** The account needs its one-time upgrade on athion.me before it can sign in here. */
+  upgrade: boolean;
+  /** A password is being checked: deriving its keys takes a moment. */
+  signingIn: boolean;
   /** A setup code is being checked. */
   redeeming: boolean;
   initialize: () => Promise<void>;
+  /** Signs in with an email or username and the Athion password (which isn't sent); whether it did. */
+  passwordSignIn: (login: string, password: string) => Promise<boolean>;
   /** Signs in with the code someone was given (src/lib/setup-code.ts); whether it did. */
   redeemCode: (code: string) => Promise<boolean>;
-  startSSO: () => Promise<void>;
-  cancelSSO: () => void;
+  /** Clears what the last sign-in said went wrong. */
+  clearError: () => void;
   localSignIn: (username: string) => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (update: ProfileUpdate) => Promise<void>;
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * The password's keys and the account's vault from the last password sign-in, for the DM keys to
+ * finish with as soon as they start (takeSignInKeys), so the password isn't asked for twice. In
+ * memory only, and only for a few minutes.
+ */
+let signedInWith: { userId: string; keys: PasswordKeys; vault: api.DmVault } | null = null;
+let signedInTimer: ReturnType<typeof setTimeout> | undefined;
+
+function holdSignInKeys(held: typeof signedInWith) {
+  clearTimeout(signedInTimer);
+  signedInWith = held;
+  if (held) signedInTimer = setTimeout(() => holdSignInKeys(null), SIGN_IN_KEYS_MS);
+}
+
+/** The keys `userId` just signed in with, once: then they are forgotten here. */
+export function takeSignInKeys(userId: string): { keys: PasswordKeys; vault: api.DmVault } | null {
+  const held = signedInWith;
+  holdSignInKeys(null);
+  return held?.userId === userId ? { keys: held.keys, vault: held.vault } : null;
+}
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   loading: true,
   error: null,
-  ssoPolling: false,
-  ssoCode: null,
+  upgrade: false,
+  signingIn: false,
   redeeming: false,
 
+  passwordSignIn: async (login, password) => {
+    if (get().signingIn) return false;
+    set({ error: null, upgrade: false, signingIn: true });
+    try {
+      const keys = await passwordKeys(login, password);
+      const result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
+      holdSignInKeys({ userId: result.user.id, keys, vault: result.vault });
+      set({ user: (await api.getSession()) ?? result.user, signingIn: false });
+      return true;
+    } catch (err) {
+      dbg("auth", "password sign-in failed", err);
+      set(needsUpgrade(err)
+        ? { signingIn: false, upgrade: true }
+        : { signingIn: false, error: passwordErrorText(err, "Wrong email, username or password.") });
+      return false;
+    }
+  },
+
   redeemCode: async (code) => {
-    set({ error: null, redeeming: true });
+    set({ error: null, upgrade: false, redeeming: true });
     try {
       await signInWithCode(code);
       set({ user: await api.getSession(), redeeming: false });
@@ -51,6 +91,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false;
     }
   },
+
+  clearError: () => set({ error: null, upgrade: false }),
 
   // A server that takes the connection but never answers would keep the loading screen up for
   // good: after SESSION_CHECK_TIMEOUT_MS the app lands on sign-in and says why. A late answer is
@@ -74,50 +116,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  // Login happens in the system browser; we poll the server until it reports the
-  // code as redeemed (or expired), which also stores the session token.
-  startSSO: async () => {
-    set({ error: null, ssoPolling: true, ssoCode: null });
-    const finish = (result: Partial<AuthState>) => set({ ssoPolling: false, ssoCode: null, ...result });
-
-    let code: string;
-    try {
-      const sso = await api.ssoInitiate();
-      if (!get().ssoPolling) return;
-      code = sso.code;
-      set({ ssoCode: code });
-      await openExternal(athionLoginUrl(code));
-    } catch (err) {
-      finish({ error: err instanceof Error ? err.message : "Failed to start login" });
-      return;
-    }
-
-    const deadline = Date.now() + SSO_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      await sleep(SSO_POLL_INTERVAL_MS);
-      // Cancelled, or superseded by a newer login attempt.
-      if (get().ssoCode !== code) return;
-      try {
-        const result = await api.ssoPoll(code);
-        if (result.token && result.user) {
-          finish({ user: await api.getSession() });
-          return;
-        }
-        if (result.status === "expired") {
-          finish({ error: "Login expired. Please try again." });
-          return;
-        }
-      } catch (err) {
-        dbg("auth", "SSO poll failed, retrying", err);
-      }
-    }
-    finish({ error: "Login timed out. Please try again." });
-  },
-
-  cancelSSO: () => set({ ssoPolling: false, ssoCode: null, error: null }),
-
   localSignIn: async (username) => {
-    set({ error: null });
+    set({ error: null, upgrade: false });
     try {
       await api.localSignIn(username);
       set({ user: await api.getSession() });
@@ -127,6 +127,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    holdSignInKeys(null);
     try {
       await api.signOut();
     } catch (err) {

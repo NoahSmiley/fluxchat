@@ -45,8 +45,6 @@ export interface LocalAccount {
   contacts: Record<string, ContactKey>;
   /** Conversation keys others re-shared that no version holds yet, by DM channel id. */
   conversationKeys: Record<string, string[]>;
-  /** "Save your recovery key" was offered here. */
-  askedSetup: boolean;
   /**
    * Every computer of the account as this computer first saw it, by id: a version can't change
    * their keys here (account.ts checkDevices). Kept on this computer only, not in the ring.
@@ -190,7 +188,7 @@ export async function loadAccount(idb: IDBFactory, userId: string): Promise<Loca
   }
   const fresh: LocalAccount = {
     userId, ...(await newDevice()), installKey: null, legacyKey: null, ring: null, backupKey: null, sealedKey: null, version: 0,
-    contacts: {}, conversationKeys: {}, askedSetup: false,
+    contacts: {}, conversationKeys: {},
   };
   // Two windows starting at once keep whichever was written first.
   const kept = await transact(idb, ACCOUNTS, "readwrite", (s) => {

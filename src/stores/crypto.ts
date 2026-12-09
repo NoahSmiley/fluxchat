@@ -1,83 +1,47 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
 import type { DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { gateway } from "@/lib/ws.js";
 import {
   ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, SendHeld, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
-  type UnlockResult,
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
-import {
-  LINK_TIMEOUT_MS, LinkCodeMismatch, LinkCommitmentMismatch, LinkConfirmMismatch, LinkRequester, LinkResponder, parseLinkMessage,
-  type ConfirmedLink, type LinkMessage,
-} from "@/lib/dm-keys/link.js";
-import { generateRecoveryKey } from "@/lib/dm-keys/recovery-key.js";
-import { athionLoginUrl } from "@/lib/athion.js";
-import { choosePasswordFragment, setupCodeGrant } from "@/lib/setup-code.js";
-import { openExternal } from "@/lib/tauri.js";
-import { useAuthStore } from "@/stores/auth.js";
+import { derivePasswordKeys, ISSUED_KDF, newSalt } from "@/lib/password/derive.js";
+import { PASSWORD_PROBLEM_TEXT, passwordProblem } from "@/lib/password/rules.js";
+import { openVault, sealVault } from "@/lib/password/vault.js";
+import { forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
+import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
+import { passwordErrorText, passwordKeys, vaultKey, type PasswordKeys } from "./password.js";
 
-/** What a freshly made recovery key is for, once the person has saved it. */
-export type RecoveryPurpose =
-  | { kind: "setup" }
-  | { kind: "replace" }
-  | { kind: "start-over" }
-  | { kind: "remove"; deviceId: string; deviceName: string };
+/** A key change confirmed in the app with the password (docs/E2EE.md, "A fresh sign-in"). */
+type KeyChangeWhat = { kind: "remove"; deviceId: string; deviceName: string } | { kind: "start-over" };
 
-/**
- * The fresh Athion approval a key change needs (starting over, removing a computer; docs/E2EE.md,
- * "A fresh sign-in"): asking, waiting for the browser, or given, with the server's grant.
- */
-export type Approval =
-  | { step: "ask"; error: string | null }
-  | { step: "waiting" }
-  | { step: "approved"; grant: string };
-
-export interface RecoveryDialog {
-  purpose: RecoveryPurpose;
-  digits: string;
+export interface KeyChangeDialog {
+  what: KeyChangeWhat;
   busy: boolean;
   error: string | null;
-  /** For a key change, its approval, asked for first; null for the rest. */
-  approval: Approval | null;
-  /** The approval ran out by the end: finish as soon as it is given again. */
-  finishWhenApproved?: boolean;
-  /**
-   * Where the person chose to save the key file (the shell keeps the path behind `token`), and
-   * its text: written only once the change is done, so neither a key that never became valid nor
-   * the loss of the old key's file can come of it.
-   */
-  file?: { token: string; path: string; contents: string } | null;
-  /** The change is done but its file couldn't be written: the key stays on screen. */
-  done?: boolean;
 }
 
 /**
- * Linking (docs/E2EE.md, "Linking a computer"). The new computer waits for one of the account's
- * computers where Add a computer is open, then shows its code. The old one, once asked, waits
- * for a request, then for the person to type that code (`attempts` wrong ones so far), then
- * shows its own code (`confirmCode`), which the person types on the new one (`confirm`) before
- * the new one takes anything.
+ * Putting this computer's keys back on a server gone behind (docs/E2EE.md, "A server gone back"):
+ * working out whether the password must confirm it (when the account key differs), asking, then
+ * doing it.
  */
-export type LinkState =
-  | { role: "new"; step: "waiting" | "code" | "confirm" | "joining" | "done" | "failed"; code: string | null; attempts: number; error: string | null }
-  | {
-    role: "old";
-    step: "listening" | "connecting" | "code" | "sending" | "show" | "done" | "refused" | "failed";
-    attempts: number;
-    confirmCode: string | null;
-    error: string | null;
-  };
-
-/** Wrong codes typed on either computer before linking stops. */
-const LINK_CODE_ATTEMPTS = 3;
+interface RestoreState {
+  step: "checking" | "ask" | "working";
+  /** The account key differs: the password confirms the change first. */
+  password: boolean;
+  error: string | null;
+}
 
 /**
  * DM keys (docs/E2EE.md, "Direct messages"): the signed-in account's key ring on this computer,
- * reading and sending, the recovery key, linking, computers, and other people's key changes.
- * Calls have their own keys (src/lib/e2ee/).
+ * reading and sending, the Athion password that opens it on a new computer, the account's
+ * computers, and other people's key changes. Calls have their own keys (src/lib/e2ee/).
+ *
+ * The password's keys, and the vault key V they open, are held only while one flow runs (signing
+ * in, entering the password, confirming a change) and then dropped: nothing here keeps them.
  */
 interface CryptoState {
   mode: DMKeyMode;
@@ -91,14 +55,6 @@ interface CryptoState {
    */
   alert: DMKeyAccount["alert"];
   dismissAlert: () => void;
-  /** Putting this computer's key backup version back on a server that has gone behind. */
-  restore: { step: "ask" | "waiting"; error: string | null } | null;
-  openRestore: () => void;
-  closeRestore: () => void;
-  /** With a fresh approval if the account key differs: through Athion, or `locally` in dev builds. */
-  restoreServer: (locally?: boolean) => Promise<void>;
-  /** Asks where to save the key file (shown key's `contents`); it is written once the change is done. */
-  chooseRecoveryFile: (contents: string) => Promise<void>;
   /** Computers that joined the account since this one last looked. */
   joined: { id: string; name: string; platform: string }[];
   dismissJoined: () => void;
@@ -109,8 +65,36 @@ interface CryptoState {
   /** The server has an older copy of the keys than this computer (Put mine back), alert or not. */
   serverBehind: boolean;
   dismissJoinedWhile: () => void;
-  recovery: RecoveryDialog | null;
-  link: LinkState | null;
+  /** Ready, but the account's keys still open with a 0.7 recovery key: the password moves them, once. */
+  onRecoveryKey: boolean;
+  /**
+   * Locked, and the password didn't open the account's keys here: no vault, or one whose key
+   * doesn't open the latest backup (no computer has moved the keys to it yet). Another computer
+   * that has them can; or this one starts over.
+   */
+  stuck: boolean;
+  /** Finishing the DM keys with the keys of the password just signed in with. */
+  finishing: boolean;
+  /** Joined with a setup code and has no password yet: Flux asks for one before anything about DM keys. */
+  needsPassword: boolean;
+  /** Choosing that first password: the dialog is open. */
+  choosing: boolean;
+  /** "Later" on the notice asking for the password (to set up, or to move from a recovery key): until the app starts again. */
+  askLater: boolean;
+  later: () => void;
+  openChoosePassword: () => void;
+  closeChoosePassword: () => void;
+  /** Removing a computer or starting over, confirmed with the password. */
+  change: KeyChangeDialog | null;
+  openChange: (what: KeyChangeWhat) => void;
+  closeChange: () => void;
+  /** Confirms the open change with the password, and makes it. */
+  confirmChange: (password: string) => Promise<void>;
+  restore: RestoreState | null;
+  openRestore: () => void;
+  closeRestore: () => void;
+  /** Puts the keys back; with the password when the dialog asked for it. */
+  restoreServer: (password?: string) => Promise<void>;
 
   initialize: () => Promise<void>;
   /** Signing out: forget the account's keys in memory (they stay on this computer). */
@@ -119,18 +103,18 @@ interface CryptoState {
   retry: () => Promise<void>;
   decryptDM: (dmChannelId: string, otherUserId: string, message: Pick<DMMessage, "id" | "senderId" | "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">) => Promise<string>;
   encryptDM: (dmChannelId: string, otherUserId: string, text: string) => Promise<string>;
-  /** DMs were opened: the first time after the update, offer to save a recovery key. */
+  /** DMs were opened: someone who joined with a code and has no password yet is asked to choose one. */
   dmsOpened: () => void;
 
-  openRecovery: (purpose: RecoveryPurpose) => void;
-  closeRecovery: () => void;
-  /** Gets the key change's approval: through Athion in the browser, or `locally` in dev builds. */
-  approve: (locally?: boolean) => Promise<void>;
-  /** Stops waiting for the browser. */
-  cancelApproval: () => void;
-  confirmRecovery: () => Promise<void>;
-  unlock: (input: string) => Promise<UnlockResult>;
-  addOlderRecoveryKey: (input: string) => Promise<"ok" | "format" | "mismatch">;
+  /**
+   * The password, entered on this computer: unlocks it, sets the account up, or moves its keys to
+   * the password (from a 0.7 recovery key, or after a reset by email). What went wrong, or null.
+   */
+  enterPassword: (password: string) => Promise<string | null>;
+  /** A first password, for someone who joined with a code; then their DM keys with it. What went wrong, or null. */
+  choosePassword: (password: string) => Promise<string | null>;
+  /** A new password; the vault is sealed again with it. What went wrong, or null. */
+  changePassword: (current: string, next: string) => Promise<string | null>;
   devices: () => Promise<AccountDevice[]>;
 
   /**
@@ -144,16 +128,6 @@ interface CryptoState {
   /** Re-shares earlier messages, sealed to `keyId`, which must be the key accepted for them. */
   reshare: (dmChannelId: string, otherUserId: string, keyId: string) => Promise<void>;
   receiveShares: (dmChannelId: string, otherUserId: string) => Promise<void>;
-
-  /** The new computer: asks the account's computers where Add a computer is open. */
-  startLink: () => Promise<void>;
-  /** The old computer: Add a computer, answering one request for the next five minutes. */
-  listenForLink: () => void;
-  /** The old computer: the code typed from the new one. */
-  confirmLink: (code: string) => Promise<void>;
-  /** The new computer: the code typed from the old one, which it shows once it took the first. */
-  finishLink: (code: string) => Promise<void>;
-  cancelLink: () => void;
 }
 
 const realApi: DMKeysApi = {
@@ -171,65 +145,83 @@ const realApi: DMKeysApi = {
 };
 
 let account: DMKeyAccount | null = null;
-let askWhenStarted = false;
-let requester: LinkRequester | null = null;
-let responder: LinkResponder | null = null;
-let linkTimer: ReturnType<typeof setTimeout> | undefined;
-
-const sendLink = (message: LinkMessage, to?: number) => gateway.send({ type: "dm_link", payload: message, ...(to !== undefined && { to }) });
+/** Asked this session to choose a first password: not again until the app starts again. */
+let askedToChoose = false;
+let changeAttempt = 0;
+let restoreAttempt = 0;
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : "Something went wrong. Try again.";
 }
 
-const APPROVAL_POLL_MS = 2_000;
-const APPROVAL_TIMEOUT_MS = 10 * 60_000;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const statusOf = (e: unknown) => (typeof e === "object" && e !== null ? (e as { status?: unknown }).status : undefined);
+
+/** The signed-in person's email (what Athion knows the account by here) and username. */
+function signedIn(): { id: string; email: string; username: string } | null {
+  const user = useAuthStore.getState().user;
+  return user?.email ? user : null;
+}
+
+/** The password confirms `binding` (crates/server reauth): a grant for that one change, and the vault. */
+async function confirmed(keys: PasswordKeys, binding: api.KeyChange): Promise<{ vault: api.DmVault; grant: string }> {
+  const { vault, grant } = await api.passwordConfirm({ authKey: keys.authKey, binding });
+  if (!grant) throw new Error("Athion didn't confirm the change. Try again.");
+  return { vault, grant };
+}
 
 /**
- * Setting up, starting over and removing a computer set or change the account's key: they need a
- * fresh approval.
+ * Runs a key change with the grant the password gets for `binding`; once more, with a new grant
+ * from the same keys, if that one ran out first (a grant lasts a few minutes and works once).
  */
-const changesKey = (purpose: RecoveryPurpose) => purpose.kind !== "replace";
-
-/**
- * The approval through Athion, as signing in: its page opens in the browser, the person approves
- * Flux there, and the server hands over a grant. Null once `still()` is false (cancelled).
- */
-async function athionGrant(still: () => boolean, change: api.KeyChange): Promise<string | null> {
-  const viaCode = await setupCodeGrant(change, useAuthStore.getState().user?.id);
-  if (viaCode) return viaCode;
-  const { code } = await api.startReauth(change);
-  const loginUrl = athionLoginUrl(code) + choosePasswordFragment(useAuthStore.getState().user?.id);
-  if (!still()) return null;
-  await openExternal(loginUrl);
-  const deadline = Date.now() + APPROVAL_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await sleep(APPROVAL_POLL_MS);
-    if (!still()) return null;
-    let result: api.ApprovalStatus;
-    try {
-      result = await api.reauthenticate(code);
-    } catch (e) {
-      // Another Athion account approved it; anything else is worth asking again.
-      if ((e as { status?: number } | null)?.status === 403) throw e;
-      dbg("crypto", "Approval poll failed, retrying", e);
-      continue;
-    }
-    if (result.grant) return result.grant;
-    if (result.status === "expired") throw new Error("The approval page expired. Try again.");
+async function withGrant(keys: PasswordKeys, binding: api.KeyChange, run: (grant: string, vault: api.DmVault) => Promise<void>) {
+  const first = await confirmed(keys, binding);
+  try {
+    await run(first.grant, first.vault);
+  } catch (e) {
+    if (!(e instanceof ApprovalNeeded)) throw e;
+    const again = await confirmed(keys, binding);
+    await run(again.grant, again.vault);
   }
-  throw new Error("The approval timed out. Try again.");
 }
 
-/** Dev builds, against a server with a `test-` secret, as signing in locally. */
-async function localGrant(change: api.KeyChange): Promise<string> {
-  const { grant } = await api.localReauthenticate(change);
-  if (!grant) throw new Error("The server gave no approval");
-  return grant;
+/** A key change that seals the backup with V: the grant, then V from the account's vault (or a new vault). */
+async function changeKeys(keys: PasswordKeys, binding: api.KeyChange, run: (vaultKey: string, grant: string) => Promise<void>) {
+  let opened: string | null = null;
+  await withGrant(keys, binding, async (grant, vault) => run((opened ??= await vaultKey(keys, vault)), grant));
 }
 
-let approvalAttempt = 0;
+/**
+ * Finishes this computer's DM keys with the password's keys and the account's vault, by mode:
+ * - unset: sets the account up, its backup sealed with V (from the vault, or a new vault).
+ * - locked: opens the vault and unlocks with V. "stuck" with no vault, or one whose V doesn't
+ *   open the latest backup (a 0.7 recovery key no computer has moved yet; a reset by email).
+ * - ready: seals the backup with V where it isn't yet (moving from a recovery key, or after a
+ *   reset by email), silently. A newer version this computer couldn't trust (another computer
+ *   started over) is taken in first, if V opens it.
+ */
+async function finishKeys(a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVault, again = false): Promise<"done" | "stuck"> {
+  if (a.mode === "unset") {
+    try {
+      await changeKeys(keys, { action: "setup", keyId: await a.prepareSetup() }, (v, grant) => a.setUp(v, grant));
+    } catch (e) {
+      // Set up on another computer meanwhile: this one goes on as it finds the account now.
+      if (a.mode === "unset" || again) throw e;
+      return finishKeys(a, keys, (await api.passwordConfirm({ authKey: keys.authKey })).vault, true);
+    }
+    return "done";
+  }
+  if (a.mode === "locked") {
+    if (!vault.dmVault) return "stuck";
+    const result = await a.unlock(await openVault(vault.dmVault, keys.unlockKey));
+    return result.ok ? "done" : "stuck";
+  }
+  if (a.mode === "ready") {
+    const v = await vaultKey(keys, vault);
+    if (a.alert === "untrusted-backup" && (await a.unlock(v)).ok) return "done";
+    await a.anchor(v);
+  }
+  return "done";
+}
 
 export const useCryptoStore = create<CryptoState>((set, get) => {
   const sync = () => {
@@ -237,12 +229,9 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     set((s) => ({
       mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, joined: [...account!.joined],
       joinedWhile: account!.joinedWhile, lostRemoval: account!.lostRemoval, serverBehind: account!.serverBehind,
+      onRecoveryKey: account!.onRecoveryKey, stuck: s.stuck && account!.mode === "locked",
       keysVersion: s.keysVersion + 1,
     }));
-    if (askWhenStarted && account.mode !== "starting") {
-      askWhenStarted = false;
-      get().dmsOpened();
-    }
   };
 
   /** The account of whoever is signed in, made on first use. */
@@ -253,18 +242,29 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     return account;
   };
 
-  const endLink = (link: LinkState | null = null) => {
-    clearTimeout(linkTimer);
-    requester = null;
-    responder = null;
-    set({ link });
+  /** Flow D: the DM keys with the password's keys, saying when this computer is stuck. */
+  const finish = async (a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVault) => {
+    try {
+      const outcome = await finishKeys(a, keys, vault);
+      if (account === a) set({ stuck: outcome === "stuck" && a.mode === "locked" });
+    } finally {
+      sync();
+    }
   };
 
-  const run: Record<RecoveryPurpose["kind"], (a: DMKeyAccount, digits: string, p: RecoveryPurpose, grant?: string) => Promise<void>> = {
-    setup: (a, digits, _p, grant) => a.setUp(digits, grant),
-    replace: (a, digits) => a.replaceRecoveryKey(digits),
-    "start-over": (a, digits, _p, grant) => a.startOver(digits, grant),
-    remove: (a, digits, p, grant) => a.removeDevice(p.kind === "remove" ? p.deviceId : "", digits, grant),
+  /** Someone who joined with a code: whether Athion still takes their password token, so they choose a password first. */
+  const checkFirstPassword = async (a: DMKeyAccount) => {
+    if (!holdsPasswordToken(a.userId)) {
+      if (get().needsPassword) set({ needsPassword: false });
+      return;
+    }
+    const usable = await passwordTokenUsable(a.userId);
+    if (account !== a) return;
+    set({ needsPassword: usable });
+    if (usable && !askedToChoose) {
+      askedToChoose = true;
+      set({ choosing: true });
+    }
   };
 
   return {
@@ -276,8 +276,13 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     joinedWhile: null,
     lostRemoval: null,
     serverBehind: false,
-    recovery: null,
-    link: null,
+    onRecoveryKey: false,
+    stuck: false,
+    finishing: false,
+    needsPassword: false,
+    choosing: false,
+    askLater: false,
+    change: null,
     restore: null,
 
     initialize: async () => {
@@ -289,13 +294,31 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
         dbg("crypto", "DM keys failed to start:", e);
       }
       sync();
+      // Just signed in with the password: the DM keys finish with its keys, without asking again.
+      const held = a.mode === "starting" ? null : takeSignInKeys(a.userId);
+      if (held) {
+        set({ finishing: true });
+        try {
+          await finish(a, held.keys, held.vault);
+        } catch (e) {
+          dbg("crypto", "Finishing the DM keys after signing in failed:", e);
+        } finally {
+          if (account === a) set({ finishing: false });
+        }
+      }
+      await checkFirstPassword(a).catch((e) => dbg("crypto", "Checking the password token failed:", e));
     },
 
     reset: () => {
       account = null;
-      askWhenStarted = false;
-      endLink();
-      set({ mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, lostRemoval: null, serverBehind: false, recovery: null, keysVersion: get().keysVersion + 1 });
+      askedToChoose = false;
+      changeAttempt++;
+      restoreAttempt++;
+      set({
+        mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, lostRemoval: null, serverBehind: false, onRecoveryKey: false,
+        stuck: false, finishing: false, needsPassword: false, choosing: false, askLater: false, change: null, restore: null,
+        keysVersion: get().keysVersion + 1,
+      });
     },
 
     retry: async () => {
@@ -318,128 +341,178 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     },
 
     dmsOpened: () => {
+      if (get().needsPassword && !askedToChoose) {
+        askedToChoose = true;
+        set({ choosing: true });
+      }
+    },
+
+    later: () => set({ askLater: true }),
+    openChoosePassword: () => set({ choosing: true }),
+    closeChoosePassword: () => set({ choosing: false }),
+
+    enterPassword: async (password) => {
       const a = current();
-      if (!a) return;
-      if (a.mode === "starting") {
-        askWhenStarted = true;
-        return;
-      }
-      if (a.mode === "unset" && a.local && !a.local.askedSetup && !get().recovery) {
-        get().openRecovery({ kind: "setup" });
-        a.markAskedSetup().catch((e) => dbg("crypto", "Saving the setup prompt failed:", e));
-      }
-    },
-
-    openRecovery: (purpose) => set({
-      recovery: {
-        purpose, digits: generateRecoveryKey(), busy: false, error: null,
-        approval: changesKey(purpose) ? { step: "ask", error: null } : null,
-      },
-    }),
-
-    closeRecovery: () => {
-      approvalAttempt++;
-      set({ recovery: null });
-    },
-
-    approve: async (locally = false) => {
-      const dialog = get().recovery;
-      if (!dialog?.approval || dialog.approval.step === "waiting") return;
-      const attempt = ++approvalAttempt;
-      const still = () => attempt === approvalAttempt && get().recovery?.digits === dialog.digits;
-      const setApproval = (approval: Approval) => {
-        const now = get().recovery;
-        if (now && still()) set({ recovery: { ...now, approval } });
-      };
-      setApproval({ step: "waiting" });
+      const user = signedIn();
+      if (!a || !user) return "You're not signed in.";
       try {
-        // The approval names the change: which computer goes (if one does) and the new key's id.
-        const a = current();
-        if (!a) throw new Error("Not signed in");
-        const purpose = dialog.purpose;
-        const change: api.KeyChange = purpose.kind === "remove"
-          ? { action: "remove", deviceId: purpose.deviceId, keyId: await a.prepareKeyChange() }
-          : purpose.kind === "setup"
-            ? { action: "setup", keyId: await a.prepareSetup() }
-            : { action: "start-over", keyId: await a.prepareKeyChange() };
-        const grant = locally ? await localGrant(change) : await athionGrant(still, change);
-        if (!grant || !still()) return;
-        setApproval({ step: "approved", grant });
-        if (get().recovery?.finishWhenApproved) await get().confirmRecovery();
+        const keys = await passwordKeys(user.email, password);
+        const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
+        await finish(a, keys, vault);
+        return null;
       } catch (e) {
-        dbg("crypto", "Approval failed:", e);
-        setApproval({ step: "ask", error: errorText(e) });
+        dbg("crypto", "Entering the password failed:", e);
+        return passwordErrorText(e);
       }
     },
 
-    cancelApproval: () => {
-      approvalAttempt++;
-      const dialog = get().recovery;
-      if (dialog?.approval?.step === "waiting") set({ recovery: { ...dialog, approval: { step: "ask", error: null } } });
-    },
-
-    chooseRecoveryFile: async (contents) => {
-      const dialog = get().recovery;
-      if (!dialog) return;
-      const chosen = await invoke<{ token: string; path: string } | null>("choose_recovery_key_file");
-      const now = get().recovery;
-      if (chosen && now?.digits === dialog.digits) set({ recovery: { ...now, file: { ...chosen, contents } } });
-    },
-
-    confirmRecovery: async () => {
+    choosePassword: async (password) => {
       const a = current();
-      const dialog = get().recovery;
-      if (!a || !dialog || dialog.busy) return;
-      const grant = dialog.approval?.step === "approved" ? dialog.approval.grant : undefined;
-      set({ recovery: { ...dialog, busy: true, error: null, finishWhenApproved: false } });
+      const user = signedIn();
+      if (!user) return "You're not signed in.";
+      const problem = passwordProblem(password, user);
+      if (problem) return PASSWORD_PROBLEM_TEXT[problem];
+      const passwordToken = await passwordTokenHash(user.id);
+      if (!passwordToken) {
+        set({ needsPassword: false });
+        return "This computer can no longer choose your password. Enter the one you chose.";
+      }
+      let keys: PasswordKeys;
       try {
-        await run[dialog.purpose.kind](a, dialog.digits, dialog.purpose, grant);
-        // Now the key is the account's: its file is written, where the person chose.
-        if (dialog.file) {
-          try {
-            await invoke("write_recovery_key_file", { token: dialog.file.token, contents: dialog.file.contents });
-          } catch (e) {
-            dbg("crypto", "Saving the recovery key file failed:", e);
-            set({
-              recovery: {
-                ...dialog, busy: false, done: true, file: null,
-                error: "Your new recovery key is in place, but its file couldn't be saved. Copy the key now.",
-              },
-            });
-            sync();
-            return;
-          }
+        const salt = newSalt();
+        keys = await derivePasswordKeys(password, salt, ISSUED_KDF);
+        await api.passwordFirst({ passwordToken, salt, kdf: ISSUED_KDF, authKey: keys.authKey });
+      } catch (e) {
+        dbg("crypto", "Choosing a password failed:", e);
+        const status = statusOf(e);
+        if (status === 409 || status === 410) {
+          forgetPasswordToken(user.id);
+          set({ needsPassword: false });
+          return status === 409
+            ? "Your account already has a password. Close this and enter it to unlock your messages."
+            : "This computer can no longer choose your password. Ask whoever added you for a new code.";
         }
-        set({ recovery: null });
-      } catch (e) {
-        dbg("crypto", "Recovery key step failed:", e);
-        set({
-          recovery: e instanceof ApprovalNeeded
-            // Approvals last five minutes and work once: ask again, then finish straight away.
-            ? { ...dialog, busy: false, finishWhenApproved: true, approval: { step: "ask", error: "That approval ran out. Approve again to finish." } }
-            : { ...dialog, busy: false, error: errorText(e) },
-        });
+        return passwordErrorText(e);
       }
-      sync();
+      forgetPasswordToken(user.id);
+      set({ needsPassword: false });
+      // Then the DM keys, with the same keys: nothing more to type.
+      if (a) {
+        try {
+          const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
+          await finish(a, keys, vault);
+        } catch (e) {
+          dbg("crypto", "Finishing the DM keys with the new password failed:", e);
+        }
+      }
+      set({ choosing: false });
+      return null;
     },
 
-    unlock: async (input) => {
-      const a = current();
-      if (!a) return { ok: false, reason: "mismatch" };
-      const result = await a.unlock(input);
-      sync();
-      return result;
-    },
-
-    addOlderRecoveryKey: async (input) => {
-      const a = current();
-      if (!a) return "mismatch";
-      const result = await a.addOlderRecoveryKey(input);
-      sync();
-      return result;
+    changePassword: async (currentPassword, next) => {
+      const user = signedIn();
+      if (!user) return "You're not signed in.";
+      const problem = passwordProblem(next, user);
+      if (problem) return PASSWORD_PROBLEM_TEXT[problem];
+      if (next === currentPassword) return "That's your current password. Choose a new one.";
+      const wrong = "Your current password isn't right.";
+      try {
+        const old = await passwordKeys(user.email, currentPassword);
+        const { vault } = await api.passwordConfirm({ authKey: old.authKey });
+        // V moves to the new password; the key backup sealed with it doesn't change.
+        const opened = vault.dmVault ? await openVault(vault.dmVault, old.unlockKey) : null;
+        const salt = newSalt();
+        const fresh = await derivePasswordKeys(next, salt, ISSUED_KDF);
+        await api.passwordChange({
+          oldAuthKey: old.authKey, salt, kdf: ISSUED_KDF, authKey: fresh.authKey, dmVault: opened ? await sealVault(opened, fresh.unlockKey) : null,
+        });
+        return null;
+      } catch (e) {
+        dbg("crypto", "Changing the password failed:", e);
+        return passwordErrorText(e, wrong);
+      }
     },
 
     devices: async () => current()?.devices() ?? [],
+
+    openChange: (what) => {
+      changeAttempt++;
+      set({ change: { what, busy: false, error: null } });
+    },
+
+    closeChange: () => {
+      changeAttempt++;
+      set({ change: null });
+    },
+
+    confirmChange: async (password) => {
+      const a = current();
+      const user = signedIn();
+      const dialog = get().change;
+      if (!a || !user || !dialog || dialog.busy) return;
+      const attempt = ++changeAttempt;
+      const still = () => attempt === changeAttempt && get().change !== null;
+      set({ change: { ...dialog, busy: true, error: null } });
+      try {
+        const keys = await passwordKeys(user.email, password);
+        const what = dialog.what;
+        if (what.kind === "remove") {
+          const binding = { action: "remove" as const, deviceId: what.deviceId, keyId: await a.prepareKeyChange() };
+          await changeKeys(keys, binding, (v, grant) => a.removeDevice(what.deviceId, v, grant));
+        } else {
+          const binding = { action: "start-over" as const, keyId: await a.prepareKeyChange() };
+          await changeKeys(keys, binding, (v, grant) => a.startOver(v, grant));
+          set({ stuck: false });
+        }
+        if (still()) set({ change: null });
+      } catch (e) {
+        dbg("crypto", "Key change failed:", e);
+        if (still()) set({ change: { ...dialog, busy: false, error: passwordErrorText(e) } });
+      }
+      sync();
+    },
+
+    openRestore: () => {
+      const a = current();
+      if (!a) return;
+      const attempt = ++restoreAttempt;
+      set({ restore: { step: "checking", password: false, error: null } });
+      // A change of the account key needs the password; putting back the same key doesn't.
+      void a.restoreChange().then(
+        (change) => attempt === restoreAttempt && set({ restore: { step: "ask", password: !!change, error: null } }),
+        (e) => attempt === restoreAttempt && set({ restore: { step: "ask", password: false, error: errorText(e) } }),
+      );
+    },
+
+    closeRestore: () => {
+      restoreAttempt++;
+      set({ restore: null });
+    },
+
+    restoreServer: async (password) => {
+      const a = current();
+      const user = signedIn();
+      const dialog = get().restore;
+      if (!a || !user || !dialog || dialog.step !== "ask") return;
+      const attempt = ++restoreAttempt;
+      const still = () => attempt === restoreAttempt && !!get().restore;
+      set({ restore: { ...dialog, step: "working", error: null } });
+      try {
+        const change = await a.restoreChange();
+        if (change && !password) {
+          if (still()) set({ restore: { step: "ask", password: true, error: "Enter your password to confirm it's you." } });
+          return;
+        }
+        if (change) await withGrant(await passwordKeys(user.email, password!), change, (grant) => a.restoreServer(grant));
+        else await a.restoreServer();
+        if (still()) set({ restore: null });
+      } catch (e) {
+        dbg("crypto", "Putting the keys back failed:", e);
+        if (still()) set({ restore: { ...dialog, step: "ask", error: passwordErrorText(e) } });
+      } finally {
+        sync();
+      }
+    },
 
     acknowledge: async (userId, keyId, verified = false) => {
       const accepted = (await current()?.acknowledge(userId, keyId, verified)) ?? false;
@@ -448,33 +521,6 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     },
 
     safetyCode: async (otherUserId) => current()?.safetyCode(otherUserId) ?? null,
-
-    openRestore: () => set({ restore: { step: "ask", error: null } }),
-
-    closeRestore: () => {
-      approvalAttempt++;
-      set({ restore: null });
-    },
-
-    restoreServer: async (locally = false) => {
-      const a = current();
-      const dialog = get().restore;
-      if (!a || !dialog || dialog.step === "waiting") return;
-      const attempt = ++approvalAttempt;
-      const still = () => attempt === approvalAttempt && !!get().restore;
-      set({ restore: { step: "waiting", error: null } });
-      try {
-        const change = await a.restoreChange();
-        const grant = change ? (locally ? await localGrant(change) : await athionGrant(still, change)) : undefined;
-        if ((change && !grant) || !still()) return;
-        await a.restoreServer(grant ?? undefined);
-        set({ restore: null });
-      } catch (e) {
-        dbg("crypto", "Putting the keys back failed:", e);
-        if (still()) set({ restore: { step: "ask", error: errorText(e) } });
-      }
-      sync();
-    },
 
     dismissAlert: () => {
       current()?.dismissAlert();
@@ -501,167 +547,8 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       const a = current();
       if (a && (await a.receiveShares(dmChannelId, otherUserId))) sync();
     },
-
-    startLink: async () => {
-      const a = current();
-      if (!a) return;
-      endLink({ role: "new", step: "waiting", code: null, attempts: 0, error: null });
-      const r = new LinkRequester(sendLink, a.userId);
-      requester = r;
-      await r.start();
-      linkTimer = setTimeout(() => {
-        if (requester === r) {
-          sendLink({ kind: "cancel", requestId: r.requestId });
-          endLink({ role: "new", step: "failed", code: null, attempts: 0, error: "No other computer answered. On a computer where you're signed in, open Settings > Privacy and choose Add a computer, then try again." });
-        }
-      }, LINK_TIMEOUT_MS);
-    },
-
-    listenForLink: () => {
-      if (current()?.mode !== "ready") return;
-      endLink({ role: "old", step: "listening", attempts: 0, confirmCode: null, error: null });
-      linkTimer = setTimeout(() => {
-        const link = get().link;
-        if (link?.role === "old" && link.step === "listening") endLink({ ...link, step: "failed", error: "No new computer asked to link. Try again when it is ready." });
-      }, LINK_TIMEOUT_MS);
-    },
-
-    confirmLink: async (code) => {
-      const a = current();
-      const r = responder;
-      const link = get().link;
-      const payload = a?.backupKeyForLink();
-      if (!r || !payload || link?.role !== "old" || link.step !== "code") return;
-      set({ link: { ...link, step: "sending", error: null } });
-      try {
-        // The new computer takes it once the person types this one's code there; done once it says so.
-        const confirmCode = await r.confirm(payload, code);
-        if (responder === r) set({ link: { ...link, step: "show", confirmCode, error: null } });
-      } catch (e) {
-        if (!(e instanceof LinkCodeMismatch)) {
-          endLink({ ...link, step: "failed", error: errorText(e) });
-          return;
-        }
-        const attempts = link.attempts + 1;
-        if (attempts < LINK_CODE_ATTEMPTS) {
-          set({ link: { ...link, step: "code", attempts, error: e.message } });
-          return;
-        }
-        sendLink({ kind: "cancel", requestId: r.requestId }, r.requester);
-        endLink({ ...link, step: "refused", attempts, error: null });
-      }
-    },
-
-    finishLink: async (code) => {
-      const a = current();
-      const r = requester;
-      const link = get().link;
-      if (!a || !r || link?.role !== "new" || link.step !== "confirm") return;
-      set({ link: { ...link, step: "joining", error: null } });
-      let confirmed: ConfirmedLink;
-      try {
-        confirmed = await r.confirm(code);
-      } catch (e) {
-        if (!(e instanceof LinkConfirmMismatch)) {
-          endLink({ ...link, step: "failed", error: errorText(e) });
-          return;
-        }
-        const attempts = link.attempts + 1;
-        if (attempts < LINK_CODE_ATTEMPTS) {
-          set({ link: { ...link, step: "confirm", attempts, error: e.message } });
-          return;
-        }
-        sendLink({ kind: "cancel", requestId: r.requestId }, r.peer ?? undefined);
-        endLink({ ...link, step: "failed", attempts, error: "That code didn't match, so this computer isn't linked. Start again on both computers." });
-        return;
-      }
-      try {
-        await a.joinWithBackupKey(confirmed.backupKey, confirmed.version, confirmed);
-      } catch (e) {
-        sendLink({ kind: "cancel", requestId: r.requestId }, r.peer ?? undefined);
-        endLink({ ...link, step: "failed", error: errorText(e) });
-        return;
-      }
-      sendLink({ kind: "done", requestId: r.requestId });
-      endLink({ role: "new", step: "done", code: null, attempts: 0, error: null });
-      set({ mode: a.mode });
-    },
-
-    cancelLink: () => {
-      const id = requester?.requestId ?? responder?.requestId;
-      if (id) sendLink({ kind: "cancel", requestId: id }, responder?.requester ?? requester?.peer ?? undefined);
-      endLink();
-    },
   };
 });
-
-/**
- * Linking messages from the account's other connections (docs/E2EE.md, "Linking a computer"),
- * checked for shape first: they come through the server. A request is answered only while Add a
- * computer is open here.
- */
-async function onLink(from: number, raw: unknown) {
-  const store = useCryptoStore;
-  const a = account;
-  const message = parseLinkMessage(raw);
-  if (!a || !message) return;
-  const link = store.getState().link;
-  try {
-    if (message.kind === "request") {
-      if (a.mode !== "ready" || link?.role !== "old" || link.step !== "listening") return;
-      const r = new LinkResponder(sendLink, a.userId, from, message);
-      responder = r;
-      store.setState({ link: { ...link, step: "connecting" } });
-      await r.accept();
-      clearTimeout(linkTimer);
-      linkTimer = setTimeout(() => responder === r && store.getState().cancelLink(), LINK_TIMEOUT_MS);
-    } else if (message.kind === "accept" && requester?.requestId === message.requestId) {
-      const code = await requester.accepted(from, message.publicKey);
-      if (code) store.setState({ link: { role: "new", step: "code", code, attempts: 0, error: null } });
-    } else if (message.kind === "reveal" && responder?.requestId === message.requestId && link?.role === "old") {
-      try {
-        await responder.revealed(from, message.publicKey);
-        store.setState({ link: { ...link, step: "code" } });
-      } catch (e) {
-        if (!(e instanceof LinkCommitmentMismatch)) throw e;
-        sendLink({ kind: "cancel", requestId: message.requestId }, from);
-        clearTimeout(linkTimer);
-        responder = null;
-        store.setState({ link: { ...link, step: "refused", error: null } });
-      }
-    } else if (message.kind === "payload" && requester?.requestId === message.requestId && link?.role === "new" && link.step === "code") {
-      // Held until the person types, here, the code the other computer now shows (finishLink).
-      await requester.received(from, message.sealed);
-      store.setState({ link: { ...link, step: "confirm", attempts: 0, error: null } });
-    } else if (message.kind === "done" && responder?.requestId === message.requestId && link?.role === "old") {
-      clearTimeout(linkTimer);
-      responder = null;
-      store.setState({ link: link.step === "show" || link.step === "sending" ? { ...link, step: "done" } : null });
-    } else if (message.kind === "cancel" && requester?.requestId === message.requestId && requester.peer === from) {
-      // The other computer's person chose Not mine, or the codes didn't check out there.
-      clearTimeout(linkTimer);
-      requester = null;
-      store.setState({ link: { role: "new", step: "failed", code: null, attempts: 0, error: "Your other computer didn't link this one. Try again, and check the codes match." } });
-    } else if (message.kind === "cancel" && responder?.requestId === message.requestId && responder.requester === from && link?.role === "old" && link.step === "show") {
-      // The code shown here didn't check out on the new computer, or it gave up.
-      clearTimeout(linkTimer);
-      responder = null;
-      store.setState({ link: { ...link, step: "failed", error: "Your new computer wasn't linked. If you still want to link it, start again on both computers." } });
-    } else if ((message.kind === "done" || message.kind === "cancel") && responder?.requestId === message.requestId) {
-      // Another computer answered first, or the new one gave up.
-      clearTimeout(linkTimer);
-      responder = null;
-      store.setState({ link: null });
-    }
-  } catch (e) {
-    dbg("crypto", "Linking failed:", e);
-    clearTimeout(linkTimer);
-    requester = null;
-    responder = null;
-    const failed = "Linking didn't finish. Try again.";
-    store.setState({ link: link?.role === "old" ? { ...link, step: "failed", error: failed } : { role: "new", step: "failed", code: null, attempts: 0, error: failed } });
-  }
-}
 
 gateway.on((event) => {
   const a = account;
@@ -672,9 +559,6 @@ gateway.on((event) => {
       return;
     case "dm_key_backup_changed":
       void a.backupChanged(event.version).catch((e) => dbg("crypto", "Reading the new key backup failed:", e));
-      return;
-    case "dm_link":
-      void onLink(event.from, event.payload);
       return;
   }
 });

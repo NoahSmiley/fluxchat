@@ -3,18 +3,22 @@ import type { SessionUser } from "@/types/shared.js";
 
 vi.mock("../../lib/api/index.js", () => ({
   getSession: vi.fn(() => Promise.resolve(null)),
-  ssoInitiate: vi.fn(),
-  ssoPoll: vi.fn(),
+  passwordPrelogin: vi.fn(),
+  passwordLogin: vi.fn(),
   signOut: vi.fn(),
   updateUserProfile: vi.fn(),
   getStoredToken: vi.fn(() => null),
 }));
 
-vi.mock("../../lib/tauri.js", () => ({ openExternal: vi.fn() }));
+vi.mock("@/lib/password/derive.js", async (original) => {
+  const { fakeKeys } = await import("./password-fakes.js");
+  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fakeKeys) };
+});
 
-import { useAuthStore } from "@/stores/auth.js";
+import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
-import { openExternal } from "@/lib/tauri.js";
+import { ApiError } from "@/lib/api/base.js";
+import { fakeKeys, KDF, SALT } from "./password-fakes.js";
 
 const mockedApi = vi.mocked(api);
 
@@ -24,10 +28,65 @@ const alice: SessionUser = {
   username: "alice",
 };
 
+describe("signing in with the password", () => {
+  const PASSWORD = "correct horse battery staple";
+  const vault = { dmVault: null, epoch: 0 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthStore.setState({ user: null, loading: false, error: null, upgrade: false, signingIn: false });
+    mockedApi.passwordPrelogin.mockResolvedValue({ salt: SALT, kdf: KDF });
+  });
+
+  it("asks for the salt by the login typed, sends only the authKey, and holds the keys for the DM keys once", async () => {
+    mockedApi.passwordLogin.mockResolvedValue({ user: alice, token: "t", vault });
+    mockedApi.getSession.mockResolvedValue(alice);
+
+    expect(await useAuthStore.getState().passwordSignIn("  Alice  ", PASSWORD)).toBe(true);
+
+    expect(mockedApi.passwordPrelogin).toHaveBeenCalledWith("Alice");
+    const keys = await fakeKeys(PASSWORD, SALT);
+    expect(mockedApi.passwordLogin).toHaveBeenCalledWith({ login: "Alice", authKey: keys.authKey });
+    expect(useAuthStore.getState()).toMatchObject({ user: alice, signingIn: false, error: null });
+    // Another account's ring gets nothing, and they are dropped all the same.
+    expect(takeSignInKeys("someone-else")).toBeNull();
+    expect(takeSignInKeys("u1")).toBeNull();
+    // Taken once by the account that signed in.
+    await useAuthStore.getState().passwordSignIn("alice", PASSWORD);
+    expect(takeSignInKeys("u1")).toEqual({ keys, vault });
+    expect(takeSignInKeys("u1")).toBeNull();
+  });
+
+  it("a wrong login or password says so plainly", async () => {
+    mockedApi.passwordLogin.mockRejectedValue(new ApiError(401, { error: "Invalid", reason: "invalid" }));
+
+    expect(await useAuthStore.getState().passwordSignIn("alice", "not it at all")).toBe(false);
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, signingIn: false, upgrade: false, error: "Wrong email, username or password." });
+    expect(takeSignInKeys("u1")).toBeNull();
+  });
+
+  it("an account not upgraded on athion.me yet is told to sign in there once", async () => {
+    mockedApi.passwordLogin.mockRejectedValue(new ApiError(409, { error: "Upgrade", reason: "upgrade" }));
+
+    expect(await useAuthStore.getState().passwordSignIn("alice", PASSWORD)).toBe(false);
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, upgrade: true, error: null });
+  });
+
+  it("signing out drops keys still held", async () => {
+    mockedApi.passwordLogin.mockResolvedValue({ user: alice, token: "t", vault });
+    mockedApi.getSession.mockResolvedValue(alice);
+    await useAuthStore.getState().passwordSignIn("alice", PASSWORD);
+    await useAuthStore.getState().logout();
+    expect(takeSignInKeys("u1")).toBeNull();
+  });
+});
+
 describe("useAuthStore", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useAuthStore.setState({ user: null, loading: true, error: null, ssoPolling: false, ssoCode: null });
+    useAuthStore.setState({ user: null, loading: true, error: null, upgrade: false, signingIn: false });
   });
 
   afterEach(() => {
@@ -88,15 +147,6 @@ describe("useAuthStore", () => {
     expect(useAuthStore.getState()).toMatchObject({ user: null, loading: false, error: "Can't reach the server" });
   });
 
-  it("cancelSSO stops polling", () => {
-    useAuthStore.setState({ ssoPolling: true, ssoCode: "abc" });
-
-    useAuthStore.getState().cancelSSO();
-
-    expect(useAuthStore.getState().ssoPolling).toBe(false);
-    expect(useAuthStore.getState().ssoCode).toBeNull();
-  });
-
   it("logout clears user", async () => {
     useAuthStore.setState({ user: alice });
     mockedApi.signOut.mockResolvedValue(undefined);
@@ -113,64 +163,5 @@ describe("useAuthStore", () => {
     await useAuthStore.getState().logout();
 
     expect(useAuthStore.getState().user).toBeNull();
-  });
-
-  describe("startSSO", () => {
-    beforeEach(() => {
-      vi.useFakeTimers();
-      mockedApi.ssoInitiate.mockResolvedValue({ code: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", expiresAt: "", loginUrl: "https://login" });
-    });
-
-    it("opens Athion's own page for the code, whatever address the server answers with", async () => {
-      vi.mocked(openExternal).mockClear();
-      mockedApi.ssoPoll.mockResolvedValue({ status: "pending" });
-      void useAuthStore.getState().startSSO();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(vi.mocked(openExternal).mock.calls).toEqual([["https://www.athion.me/auth/ide-login?code=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&app=flux"]]);
-      useAuthStore.getState().cancelSSO();
-      // A code that isn't Athion's opens nothing.
-      vi.mocked(openExternal).mockClear();
-      mockedApi.ssoInitiate.mockResolvedValue({ code: "c0de", expiresAt: "", loginUrl: "https://www.athion.me/auth/ide-login?code=c0de" });
-      await useAuthStore.getState().startSSO();
-      expect(openExternal).not.toHaveBeenCalled();
-      expect(useAuthStore.getState().error).toMatch(/isn't Athion's/);
-    });
-
-    it("signs in once the code is redeemed", async () => {
-      mockedApi.ssoPoll
-        .mockResolvedValueOnce({ status: "pending" })
-        .mockResolvedValueOnce({ token: "t", user: alice });
-      mockedApi.getSession.mockResolvedValue(alice);
-
-      const login = useAuthStore.getState().startSSO();
-      await vi.advanceTimersByTimeAsync(4_000);
-      await login;
-
-      expect(mockedApi.ssoPoll).toHaveBeenCalledTimes(2);
-      expect(useAuthStore.getState()).toMatchObject({ user: alice, ssoPolling: false, ssoCode: null, error: null });
-    });
-
-    it("reports an expired code", async () => {
-      mockedApi.ssoPoll.mockResolvedValue({ status: "expired" });
-
-      const login = useAuthStore.getState().startSSO();
-      await vi.advanceTimersByTimeAsync(2_000);
-      await login;
-
-      expect(useAuthStore.getState()).toMatchObject({ error: "Login expired. Please try again.", ssoPolling: false });
-    });
-
-    it("stops polling after cancel", async () => {
-      mockedApi.ssoPoll.mockResolvedValue({ status: "pending" });
-
-      const login = useAuthStore.getState().startSSO();
-      await vi.advanceTimersByTimeAsync(2_000);
-      useAuthStore.getState().cancelSSO();
-      await vi.advanceTimersByTimeAsync(10_000);
-      await login;
-
-      expect(mockedApi.ssoPoll).toHaveBeenCalledTimes(1);
-      expect(useAuthStore.getState().ssoPolling).toBe(false);
-    });
   });
 });

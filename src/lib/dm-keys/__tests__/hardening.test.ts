@@ -10,9 +10,9 @@ import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
   parseWireKey, randomBytes, seal, sign, toBase64, toBase64Url, toWireKey, utf8,
 } from "../primitives.js";
-import { LinkNotConfirmed } from "../link.js";
 import { MAX_SHARE_LEN } from "../shares.js";
-import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
+import { openBackupKey } from "../vault-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import {
   deviceStatement, newStoredKey, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
 } from "../ring.js";
@@ -20,7 +20,7 @@ import {
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { signVersion, verifyVersion, writeFields } from "../versions.js";
-import { App06, Computer, confirmedLink, link } from "./computers.js";
+import { App06, Computer, joinWithBackupKey } from "./computers.js";
 import { ordinaryWrite } from "./hostile.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -71,7 +71,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const [version] = server.user("alice").backups;
     expect(version.writer).toBe(mac.account.local!.deviceId);
     const signingKey = mac.account.ring!.devices.find((d) => d.id === version.writer)!.signingKey!;
@@ -83,7 +83,7 @@ describe("DM keys, hardened", () => {
   it("after a version it can't trust: stays ready, says so, and writes the account's own over it", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     // Junk from something holding the backup key (a stolen computer): a session alone can't write.
@@ -108,7 +108,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
     await server.settle();
@@ -136,7 +136,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const win = new Computer(server, "Windows");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await win.signIn("alice");
@@ -144,7 +144,7 @@ describe("DM keys, hardened", () => {
     win.goOffline();
     // While Windows is away, Mac replaces the recovery key (a new backup key, signed by Mac)
     // and nine more versions follow: the server keeps the newest eight.
-    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    await mac.account.anchor(newVaultKey());
     // Written by something holding the backup key (a session alone can't write).
     const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
     for (let i = 0; i < 9; i++) {
@@ -183,28 +183,9 @@ describe("DM keys, hardened", () => {
       };
     };
     await mac.signIn("alice");
-    await expect(mac.account.setUp(generateRecoveryKey())).resolves.toBeUndefined();
+    await expect(mac.account.setUp(newVaultKey())).resolves.toBeUndefined();
     expect(server.user("alice").backups.length).toBe(1);
     expect(mac.account.mode).toBe("ready");
-  });
-
-  it("won't join from a link when the server's backup is older than the linking computer's", async () => {
-    const server = setting();
-    const mac = new Computer(server, "Mac");
-    const fresh = new Computer(server, "New PC");
-    await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
-    await fresh.signIn("alice");
-    const { backupKey, version } = mac.account.backupKeyForLink()!;
-    const ahead = (await confirmedLink("alice", { backupKey, version: version + 3 })).link;
-    await expect(fresh.account.joinWithBackupKey(ahead.backupKey, ahead.version, ahead)).rejects.toThrow(/older than your other computer/);
-    expect(fresh.account.mode).toBe("locked");
-    // Nor from a backup key the person didn't confirm here with the other computer's code.
-    await expect(fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version)).rejects.toBeInstanceOf(LinkNotConfirmed);
-    expect(fresh.account.mode).toBe("locked");
-    const right = (await confirmedLink("alice", { backupKey, version })).link;
-    await fresh.account.joinWithBackupKey(right.backupKey, right.version, right);
-    expect(fresh.account.mode).toBe("ready");
   });
 
   it("reads a contact's keys one by one: a malformed one is skipped, the rest still work", async () => {
@@ -222,7 +203,7 @@ describe("DM keys, hardened", () => {
   it("announces a computer that joins on the account's other computers, not on itself", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     const win = new Computer(server, "Windows");
@@ -239,11 +220,11 @@ describe("DM keys, hardened", () => {
     server.requireSetupApproval = true;
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await expect(mac.account.setUp(generateRecoveryKey())).rejects.toBeInstanceOf(ApprovalNeeded);
+    await expect(mac.account.setUp(newVaultKey())).rejects.toBeInstanceOf(ApprovalNeeded);
     const keyId = await mac.account.prepareSetup();
-    await expect(mac.account.setUp(generateRecoveryKey(), server.approve("alice", { action: "setup", keyId: "k".repeat(43) })))
+    await expect(mac.account.setUp(newVaultKey(), server.approve("alice", { action: "setup", keyId: "k".repeat(43) })))
       .rejects.toBeInstanceOf(ApprovalNeeded);
-    await mac.account.setUp(generateRecoveryKey(), server.approve("alice", { action: "setup", keyId }));
+    await mac.account.setUp(newVaultKey(), server.approve("alice", { action: "setup", keyId }));
     expect(mac.account.mode).toBe("ready");
     expect(await keyId_(server.user("alice").current!)).toBe(keyId);
   });
@@ -252,12 +233,12 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
     await mac.send(DM, "bob", "hi");
     // Bob sets up keeping the key Alice knew: nothing to say.
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     expect(mac.account.notices.size).toBe(0);
     // Carol, not set up, is set up under a key Alice never saw for her.
@@ -279,7 +260,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
     const hello = await pc.send(DM, "alice", "hello");
@@ -300,7 +281,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
     await mac.send(DM, "bob", "hi");
@@ -315,7 +296,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
     await mac.send(DM, "bob", "hi");
@@ -338,7 +319,7 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
     await server.settle();
     expect(mac.account.ring?.contacts.bob ?? mac.account.local!.contacts.bob).toMatchObject({ setUp: false });
@@ -349,7 +330,7 @@ describe("DM keys, hardened", () => {
     gate.userId = "alice";
     const restart = mac.account.start();
     await new Promise((r) => setTimeout(r, 50));
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     // (Not settle(): the Mac's own backup event waits behind the held start.)
     await new Promise((r) => setTimeout(r, 200));
     release();
@@ -374,20 +355,20 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     // While the Mac is asleep, Bob starts over and Alice accepts his new key on her laptop.
     mac.goOffline();
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await pc.account.startOver(newVaultKey(), server.approve("bob"));
     await server.settle();
     expect(await laptop.account.acknowledge("bob")).toBe(true);
     await server.settle();
@@ -407,13 +388,13 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const carol = new App06(server, new IDBFactory(), "carol");
     await carol.start();
     const toBob = await mac.send(DM, "bob", "to Bob");
@@ -439,7 +420,7 @@ describe("DM keys, hardened", () => {
     const win = new Computer(server, "Windows");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [win, laptop]) {
@@ -447,7 +428,7 @@ describe("DM keys, hardened", () => {
       await c.account.unlock(recovery);
     }
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const before = await pc.send(DM, "alice", "before the removal");
     await server.settle();
     // What a removed laptop keeps: the account key of the time.
@@ -455,7 +436,7 @@ describe("DM keys, hardened", () => {
     let old: StoredKey | undefined;
     for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
     if (!old) throw new Error("the laptop holds the account key");
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // A message to the old key, dated after the removal: made with the laptop's copy of it.
     const bob = server.user("bob").current!;
@@ -476,20 +457,20 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await pc.send(DM, "alice", "hi back");
     await server.settle();
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
     await server.settle();
     expect(await pc.account.acknowledge("alice")).toBe(true);
     const newKey = mac.account.ring!.current;
@@ -499,7 +480,7 @@ describe("DM keys, hardened", () => {
     await mac.signIn("alice");
     await pc.signIn("bob");
     expect(mac.account.alert).toBe("server-behind");
-    await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).rejects.toBeInstanceOf(ServerBehind);
+    await expect(mac.account.anchor(newVaultKey())).rejects.toBeInstanceOf(ServerBehind);
     // Bob isn't asked to take Alice's older key back, and seals to the one he accepted.
     const toAlice = await pc.send(DM, "alice", "to your new key");
     expect(pc.account.notices.has("alice")).toBe(false);
@@ -512,7 +493,7 @@ describe("DM keys, hardened", () => {
     await mac.account.restoreServer(server.approve("alice"));
     await server.settle();
     expect({ alert: mac.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: newKey });
-    await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).resolves.toBeUndefined();
+    await expect(mac.account.anchor(newVaultKey())).resolves.toBe(true);
   });
 
   it("takes a removal only from an approved key change: a member's ordinary write that lists a computer as removed changes nothing, on a walk or a first look", async () => {
@@ -520,7 +501,7 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "PC");
     const laptop = new Computer(server, "Stolen laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [pc, laptop]) {
@@ -542,7 +523,7 @@ describe("DM keys, hardened", () => {
     expect({ removed: fresh.account.local!.removedDevices ?? [], pc: fresh.account.ring!.devices.some((d) => d.id === pcId) }).toEqual({ removed: [], pc: true });
     // Removing the laptop, with its approval, is the removal: the PC stays in and keeps reading.
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
     await server.settle();
     await pc.signIn("alice");
     expect({ pc: pc.account.mode, removed: pc.account.local!.removedDevices }).toEqual({ pc: "ready", removed: [laptopId] });
@@ -554,7 +535,7 @@ describe("DM keys, hardened", () => {
     const pc = new Computer(server, "PC");
     const laptop = new Computer(server, "Laptop");
     const bobPc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [pc, laptop]) {
@@ -562,7 +543,7 @@ describe("DM keys, hardened", () => {
       await c.account.unlock(recovery);
     }
     await bobPc.signIn("bob");
-    await bobPc.account.setUp(generateRecoveryKey());
+    await bobPc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     const alice = server.user("alice");
@@ -573,7 +554,7 @@ describe("DM keys, hardened", () => {
     await pc.account.safetyCodeFor("carol");
     await server.settle();
     pc.goOffline();
-    const newRecovery = generateRecoveryKey();
+    const newRecovery = newVaultKey();
     await mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"));
     await server.settle();
     // The server goes back; the Mac puts its version back (under a lower number than the PC's).
@@ -585,7 +566,7 @@ describe("DM keys, hardened", () => {
     await pc.signIn("alice");
     expect({ alert: pc.account.alert, offer: await pc.account.restoreChange() }).toEqual({ alert: "untrusted-backup", offer: null });
     await expect(pc.send(DM, "bob", "from the PC")).rejects.toThrow(/newer encryption key/);
-    await expect(pc.account.replaceRecoveryKey(generateRecoveryKey())).rejects.toThrow(/can't check/);
+    await expect(pc.account.anchor(newVaultKey())).rejects.toThrow(/can't check/);
     await expect(pc.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(CantPutBack);
     // Its recovery key (the removal's) brings it in.
     expect(await pc.account.unlock(newRecovery)).toEqual({ ok: true });
@@ -597,19 +578,19 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     const ring = laptop.account.ring!;
     let old = ring.keys[0];
     for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // With the old key, and a server that stores what it likes: v1 messages as Bob's and as Alice's.
     const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(server.user("bob").current!)!), DM);
@@ -623,7 +604,7 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Stolen laptop");
     const thief = new Computer(server, "Thief's machine");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -631,7 +612,7 @@ describe("DM keys, hardened", () => {
     await mac.signIn("alice");
     mac.account.dismissJoined();
     await thief.signIn("alice");
-    await link(thief, laptop);
+    await joinWithBackupKey(thief, laptop);
     await server.settle();
     // A restart keeps the notice, until the person dismisses it.
     await mac.signIn("alice");
@@ -640,7 +621,7 @@ describe("DM keys, hardened", () => {
     await mac.signIn("alice");
     expect(mac.account.joined).toEqual([]);
     // Removing the laptop names the computer that joined while it was in, across a restart too.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     await mac.signIn("alice");
     expect(mac.account.joinedWhile).toEqual({ removed: "Stolen laptop", devices: [expect.objectContaining({ name: "Thief's machine" })] });
@@ -668,11 +649,11 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
     expect(await mac.read(await pc.send(DM, "alice", "hi"), "bob")).toBe("hi");
     const bobKey = await keyId_(server.user("bob").current!);
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     swapped = toWireKey((await newStoredKey()).publicKey);
     await mac.account.theirKeyChanged("bob");
     // Bob's message says he set up, sealed with his own key: that one is pinned, and the server's waits.
@@ -687,9 +668,9 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const bob = new Computer(server, "Bob");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await bob.signIn("bob");
-    await bob.account.setUp(generateRecoveryKey());
+    await bob.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     const alice = server.user("alice");
     const before = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
@@ -697,7 +678,7 @@ describe("DM keys, hardened", () => {
     // The Mac is lost with its recovery key; Alice starts over on a new PC.
     const pc = new Computer(server, "PC");
     await pc.signIn("alice");
-    await pc.account.startOver(generateRecoveryKey(), server.approve("alice"));
+    await pc.account.startOver(newVaultKey(), server.approve("alice"));
     const started = pc.account.ring!.current;
     // The server's database goes back to before that; Alice signs in again.
     Object.assign(alice, { ...before, backups: [...before.backups], history: new Map(before.history), verifiers: new Map(before.verifiers) });
@@ -722,7 +703,7 @@ describe("DM keys, hardened", () => {
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
     const bobLaptop = new Computer(server, "Bob's laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -732,14 +713,14 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(await pc.send(DM, "alice", "hi"), "bob")).toBe("hi");
     const met = await keyId_(server.user("alice").current!);
     pc.goOffline();
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // Bob's laptop, before his account sets up, meets her new key and writes to her.
     await bobLaptop.signIn("bob");
     const early = await bobLaptop.send(DM, "alice", "from the laptop, early");
     expect(await bobLaptop.read(early, "alice")).toBe("from the laptop, early");
     // Bob's PC sets his account up, with Alice's key as it met her.
-    const bobRecovery = generateRecoveryKey();
+    const bobRecovery = newVaultKey();
     await pc.account.setUp(bobRecovery);
     await server.settle();
     // The laptop joins: it takes the account's entry for Alice, and its own message still reads.
@@ -767,13 +748,13 @@ describe("DM keys, hardened", () => {
     };
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const bobKey = await keyId_(server.user("bob").current!);
     // Alice first sees Bob through the lie: his key is taken on trust (todo.md).
     swapped = toWireKey((await newStoredKey()).publicKey);
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const fooled = await mac.send(DM, "bob", "first");
     expect(messageHeader(fooled.ciphertext)?.to).toBe(await keyId_(swapped));
     // The server is honest again. Bob's own key looks like an older one of his here, so no change
@@ -807,9 +788,9 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     // Bob, told Alice isn't set up, writes v1; Alice, knowing Bob is, writes v2.
     const fromBob = await pc.send(DM, "alice", "hi");
     expect(messageHeader(fromBob.ciphertext)).toBeNull();
@@ -831,7 +812,7 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const bob = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -846,7 +827,7 @@ describe("DM keys, hardened", () => {
       alice.removedDevices.clear();
     };
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
     await server.settle();
     // A restore loses the removal; a new PC joins that copy and removes the Mac: the PC's new key
     // is sealed for the laptop too, as the copy has it.
@@ -855,7 +836,7 @@ describe("DM keys, hardened", () => {
     const pc = new Computer(server, "PC");
     await pc.signIn("alice");
     expect(await pc.account.unlock(recovery)).toEqual({ ok: true });
-    const latest = generateRecoveryKey();
+    const latest = newVaultKey();
     await pc.account.removeDevice(mac.account.local!.deviceId, latest, server.approve("alice"));
     await server.settle();
     const exposed = await keyId_(alice.current!);
@@ -876,7 +857,7 @@ describe("DM keys, hardened", () => {
     // Removing the laptop again puts the Mac's version back without it, under new keys. (No tamper
     // alert: the copy that dropped the laptop's removal seals the laptop again, which only a version
     // from before the removal does: a restore, which removal-lost is about.)
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
     await server.settle();
     const now = alice.backups[alice.backups.length - 1];
     expect({ current: await keyId_(alice.current!), alert: mac.account.alert, lost: mac.account.lostRemoval, laptopSealed: !!now.deviceKeys[laptopId], removed: alice.removedDevices.has(laptopId) })
@@ -893,7 +874,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -901,7 +882,7 @@ describe("DM keys, hardened", () => {
     await server.settle();
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
-    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
     await server.settle();
     const newKey = mac.account.ring!.current;
     Object.assign(alice, snapshot);
@@ -917,7 +898,7 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
     // Bob hasn't set up: his message says so, and nothing is pinned.
     const before = await pc.send(DM, "alice", "not set up yet");
@@ -925,7 +906,7 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(before, "bob")).toBe("not set up yet");
     // Once he has, his message says that, and Alice's Mac keeps it: a server that later says he
     // isn't set up and hands out another key gets a warning, not a silent swap.
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     expect(await mac.read(await pc.send(DM, "alice", "set up now"), "bob")).toBe("set up now");
     const honest = server.apiFor.bind(server);
@@ -947,7 +928,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -986,13 +967,13 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     // Before it is removed, the laptop keeps two keys of the thief's as Bob's, with the key accepted
@@ -1035,7 +1016,7 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(real, "bob")).toBe("the real Bob");
     // Removing the laptop writes Bob's keys as the Mac counts them: a computer that joins after
     // doesn't take the thief's either.
-    const fresh = generateRecoveryKey();
+    const fresh = newVaultKey();
     await mac.account.removeDevice(laptop.account.local!.deviceId, fresh, server.approve("alice"));
     await server.settle();
     const backups = server.user("alice").backups;
@@ -1055,7 +1036,7 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const old = new Computer(server, "Old laptop");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [old, laptop]) {
@@ -1064,7 +1045,7 @@ describe("DM keys, hardened", () => {
     }
     await server.settle();
     const oldEntry = mac.account.ring!.devices.find((d) => d.name === "Old laptop")!;
-    await mac.account.removeDevice(oldEntry.id, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(oldEntry.id, newVaultKey(), server.approve("alice"));
     await server.settle();
     mac.account.dismissAlert();
     // A version, with the backup key the laptop holds, lists the old laptop again and no removals.
@@ -1083,7 +1064,7 @@ describe("DM keys, hardened", () => {
     expect(mac.account.ring!.removedDevices).toContain(oldEntry.id);
     expect(mac.account.ring!.devices.map((d) => d.id)).not.toContain(oldEntry.id);
     // The Mac's next version carries the removal again, and the old laptop gets nothing.
-    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    await mac.account.anchor(newVaultKey());
     const backups = server.user("alice").backups;
     const newest = backups[backups.length - 1];
     const written = await openRing(newest.data, fromBase64(mac.account.local!.backupKey!), "alice", newest.version, await keyId_(newest.publicKey));
@@ -1096,7 +1077,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -1107,7 +1088,7 @@ describe("DM keys, hardened", () => {
     // never took in signed it): it keeps its keys and says so.
     laptop.clearData();
     await laptop.signIn("alice");
-    const fresh = generateRecoveryKey();
+    const fresh = newVaultKey();
     await laptop.account.startOver(fresh, server.approve("alice"));
     const pc = new Computer(server, "New PC");
     await pc.signIn("alice");
@@ -1131,18 +1112,18 @@ describe("DM keys, hardened", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await pc.account.startOver(newVaultKey(), server.approve("bob"));
     await server.settle();
     // Alice accepts Bob's new key on her laptop; her Mac still waits for her.
     expect(await laptop.account.acknowledge("bob")).toBe(true);
@@ -1165,7 +1146,7 @@ describe("DM keys, hardened", () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");

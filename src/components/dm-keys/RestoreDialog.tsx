@@ -1,46 +1,75 @@
+import { useId, useState, type FormEvent } from "react";
 import { useCryptoStore } from "@/stores/crypto.js";
-import { Button, Dialog, Spinner } from "@/components/ui/index.js";
-import { DialogError } from "@/components/modals/DialogField.js";
+import { Button, Dialog, Input, Spinner } from "@/components/ui/index.js";
+import { DialogError, DialogField } from "@/components/modals/DialogField.js";
 import "./dm-keys.css";
 
 /**
  * Puts this computer's key backup version back on a server that has gone behind it (docs/E2EE.md,
- * "A server gone back"). Athion asks for the password when the account key differs, as for any
- * change of the key.
+ * "A server gone back"). When that changes the account's key back, the password confirms it, as
+ * for any change of the key.
  */
 export function RestoreDialog() {
   const restore = useCryptoStore((s) => s.restore);
   const { closeRestore, restoreServer } = useCryptoStore.getState();
-  const waiting = restore?.step === "waiting";
+  const formId = useId();
+  const [password, setPassword] = useState("");
+  const [wasOpen, setWasOpen] = useState(false);
+  const working = restore?.step === "working";
+  const checking = restore?.step === "checking";
+
+  // Each time it opens, the field starts empty.
+  if (!!restore !== wasOpen) {
+    setWasOpen(!!restore);
+    if (restore) setPassword("");
+  }
+  const close = closeRestore;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!restore || restore.step !== "ask" || (restore.password && !password)) return;
+    void restoreServer(restore.password ? password : undefined);
+  };
+
   return (
     <Dialog
       open={!!restore}
-      onClose={closeRestore}
+      onClose={close}
       size="md"
       title="Put your keys back on the server"
       footer={(
         <>
-          {import.meta.env.DEV && !waiting && <Button variant="ghost" onClick={() => void restoreServer(true)}>Approve locally (dev)</Button>}
-          <Button variant="ghost" onClick={closeRestore}>Cancel</Button>
-          <Button variant="primary" loading={waiting} onClick={() => void restoreServer()}>Continue in browser</Button>
+          <Button variant="ghost" onClick={close}>Cancel</Button>
+          <Button type="submit" form={formId} variant="primary" loading={working} disabled={checking}>Put mine back</Button>
         </>
       )}
     >
-      <div className="dm-keys-steps" aria-live="polite">
+      <form id={formId} className="dm-keys-steps" aria-live="polite" onSubmit={submit}>
         <p className="dialog-text">
           Your Flux server has an older copy of your encryption keys than this computer, as when it's restored from a backup.
           Until this computer's are back on it, your computers can't save changes to your keys, and the people you talk to may
-          be shown an old key of yours. If that copy is from before a change of your account key, or from before you set up,
-          Athion asks for your password to confirm it's you.
+          be shown an old key of yours.
         </p>
-        {waiting && (
+        {checking && (
           <p className="dm-keys-waiting">
-            <Spinner size={14} label="Putting your keys back" />
-            Waiting for you to approve Flux in your browser, if it asks.
+            <Spinner size={14} label="Checking your keys" />
+            Checking your keys
           </p>
         )}
+        {restore?.password && (
+          <DialogField label="Your password" hint="That copy is from before a change of your account's key, so confirm it's you.">
+            <Input
+              type="password"
+              aria-label="Your password"
+              autoComplete="current-password"
+              autoFocus
+              invalid={!!restore.error}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </DialogField>
+        )}
         {restore?.error && <DialogError>{restore.error}</DialogError>}
-      </div>
+      </form>
     </Dialog>
   );
 }

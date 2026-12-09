@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { useAuthStore } from "@/stores/auth.js";
+import { UPGRADE_TEXT } from "@/stores/password.js";
+import { athionSignInUrl } from "@/lib/athion.js";
 import { codeDigits, groupCode } from "@/lib/setup-code.js";
-import { Button, Input, Spinner } from "@/components/ui/index.js";
+import { openExternal } from "@/lib/tauri.js";
+import { Button, Input } from "@/components/ui/index.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 
 /** Dev builds only: sign in without Athion against a server started with a `test-` secret. */
@@ -30,6 +33,51 @@ function LocalSignIn() {
         />
         <Button type="submit" variant="ghost" disabled={!name}>Sign in locally (dev)</Button>
       </div>
+    </form>
+  );
+}
+
+/**
+ * The Athion password, with an email or a username. The password stays on this computer: its
+ * keys are worked out here (a moment's work, on purpose), and only what proves it goes to Athion.
+ * The same keys then open the DM keys (src/stores/crypto.ts), so it isn't asked for twice.
+ */
+function PasswordSignIn() {
+  const signingIn = useAuthStore((s) => s.signingIn);
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const ready = !!login.trim() && !!password;
+  return (
+    <form
+      className="auth-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) void useAuthStore.getState().passwordSignIn(login, password);
+      }}
+    >
+      <Input
+        className="auth-field"
+        aria-label="Email or username"
+        placeholder="Email or username"
+        autoComplete="username"
+        spellCheck={false}
+        autoFocus
+        value={login}
+        disabled={signingIn}
+        onChange={(e) => setLogin(e.target.value)}
+      />
+      <Input
+        className="auth-field"
+        type="password"
+        aria-label="Password"
+        placeholder="Password"
+        autoComplete="current-password"
+        value={password}
+        disabled={signingIn}
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      <Button type="submit" variant="primary" size="lg" fullWidth loading={signingIn} disabled={!ready}>Sign in</Button>
+      <p className="auth-progress" aria-live="polite">{signingIn ? "Checking your password. This takes a moment." : ""}</p>
     </form>
   );
 }
@@ -79,7 +127,10 @@ function CodeSignIn() {
 }
 
 export function LoginPage() {
-  const { error, ssoPolling, startSSO, cancelSSO } = useAuthStore();
+  const error = useAuthStore((s) => s.error);
+  const upgrade = useAuthStore((s) => s.upgrade);
+  const busy = useAuthStore((s) => s.signingIn || s.redeeming);
+  const [withCode, setWithCode] = useState(false);
 
   return (
     <div className="auth-page">
@@ -87,29 +138,36 @@ export function LoginPage() {
         <FluxLogo size={44} className="auth-mark" />
         <h1 id="auth-title" className="auth-title type-3xl">Sign in to Flux</h1>
 
-        {error && (
+        {upgrade ? (
+          <div className="auth-alert" role="alert">
+            <CircleAlert aria-hidden="true" />
+            <div className="auth-alert-body">
+              <span>{UPGRADE_TEXT}</span>
+              <Button size="sm" variant="secondary" onClick={() => void openExternal(athionSignInUrl())}>Open athion.me</Button>
+            </div>
+          </div>
+        ) : error && (
           <p className="auth-alert" role="alert">
             <CircleAlert aria-hidden="true" />
             <span>{error}</span>
           </p>
         )}
 
-        {ssoPolling ? (
-          <div className="auth-waiting" aria-live="polite">
-            <div className="auth-waiting-line">
-              <Spinner size={16} label="Waiting for sign-in" />
-              <span>Continue in your browser, then come back here.</span>
-            </div>
-            <Button variant="secondary" size="lg" fullWidth onClick={cancelSSO}>Cancel</Button>
-          </div>
-        ) : (
-          <>
-            <CodeSignIn />
-            <Button variant="secondary" size="lg" fullWidth onClick={startSSO}>Sign in with Athion</Button>
-          </>
-        )}
+        {withCode ? <CodeSignIn /> : <PasswordSignIn />}
+        <Button
+          className="auth-switch"
+          variant="ghost"
+          fullWidth
+          disabled={busy}
+          onClick={() => {
+            useAuthStore.getState().clearError();
+            setWithCode(!withCode);
+          }}
+        >
+          {withCode ? "Sign in with your password" : "Sign in with a code"}
+        </Button>
 
-        {import.meta.env.DEV && !ssoPolling && <LocalSignIn />}
+        {import.meta.env.DEV && <LocalSignIn />}
       </main>
     </div>
   );

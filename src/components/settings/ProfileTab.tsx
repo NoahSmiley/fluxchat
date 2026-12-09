@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ProfileUpdate } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
+import { useCryptoStore } from "@/stores/crypto.js";
 import { bannerUrl } from "@/lib/banner.js";
-import { choosePasswordUrl, passwordTokenUsable } from "@/lib/setup-code.js";
-import { openExternal } from "@/lib/tauri.js";
 import { Avatar, Button, Input } from "@/components/ui/index.js";
+import { ChangePasswordDialog } from "@/components/dm-keys/PasswordDialogs.js";
 import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
 import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
 
@@ -39,24 +39,26 @@ function useImagePicker(onPicked: (dataUrl: string, file: File) => void, onError
 type ErrorPlace = "avatar" | "header" | "username";
 
 /**
- * Someone who joined with a code has no Athion password until they choose one: this opens
- * Athion's page for it, while Athion still takes this computer's token (src/lib/setup-code.ts).
+ * The Athion password, chosen and changed here in Flux, which never sends it anywhere. Someone
+ * who joined with a code has none until they choose one (src/lib/setup-code.ts).
  */
-function AthionPasswordRow({ userId }: { userId: string | undefined }) {
-  const [usable, setUsable] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void passwordTokenUsable(userId).then((u) => live && setUsable(u));
-    return () => {
-      live = false;
-    };
-  }, [userId]);
-  const url = usable ? choosePasswordUrl(userId) : null;
-  if (!url) return null;
+function PasswordRow() {
+  const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const [changing, setChanging] = useState(false);
+  if (needsPassword) {
+    return (
+      <SettingsRow label="Password" description="Choose one to sign in to Flux, athion.me, Volumes and Prime.">
+        <Button onClick={useCryptoStore.getState().openChoosePassword}>Choose a password</Button>
+      </SettingsRow>
+    );
+  }
   return (
-    <SettingsRow label="Athion password" description="Choose one to sign in to athion.me, Volumes and Prime.">
-      <Button onClick={() => void openExternal(url)}>Choose a password</Button>
-    </SettingsRow>
+    <>
+      <SettingsRow label="Password" description="Your Athion password, for Flux, athion.me, Volumes and Prime. It also opens your messages on a new computer.">
+        <Button onClick={() => setChanging(true)}>Change password</Button>
+      </SettingsRow>
+      <ChangePasswordDialog open={changing} onClose={() => setChanging(false)} />
+    </>
   );
 }
 
@@ -198,7 +200,7 @@ export function ProfileTab() {
       <SettingsSection label="Account">
         <UsernameRow username={username} saving={savingProfile} error={errorAt("username")} onSave={saveUsername} />
         <SettingsRow label="Email" description={user?.email} />
-        <AthionPasswordRow userId={user?.id} />
+        <PasswordRow />
         <SettingsRow label="Sign out" description="Sign out of Flux on this device.">
           <Button onClick={logout}>Sign out</Button>
         </SettingsRow>

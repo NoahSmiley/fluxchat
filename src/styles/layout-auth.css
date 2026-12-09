@@ -1,6 +1,6 @@
 /* ── Sign in ──
    The panel hangs from a fixed top, so the logo and title stay put while a line comes and goes
-   under them (the wait for the browser, an error). The top is where the panel sat when it was
+   under them (an error, the upgrade note). The top is where the panel sat when it was
    centered a little high: 46vh less 174px puts the logo 218px down a 1280x800 window. */
 .auth-page {
   display: flex;
@@ -36,8 +36,7 @@
   color: var(--text-secondary);
 }
 
-.auth-panel > .ui-btn,
-.auth-waiting {
+.auth-panel > .ui-btn {
   margin-top: var(--space-8);
 }
 
@@ -60,20 +59,54 @@
   margin-top: 1px;
   color: var(--danger);
 }
+.auth-alert-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
 .auth-alert + .ui-btn,
+.auth-alert + .auth-form,
 .auth-alert + .auth-code-form {
   margin-top: var(--space-4);
 }
 
+/* The Athion password with an email or a username: two fields as tall as the buttons, then Sign
+   in, and a line under it while the password's keys are worked out (a moment, on purpose). */
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+}
+.auth-field.ui-input {
+  --input-h: 40px;
+  width: 100%;
+}
+.auth-progress {
+  min-height: var(--leading-sm);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  text-align: center;
+}
+.auth-progress:empty {
+  min-height: 0;
+  margin-top: calc(var(--space-3) * -1);
+}
+
 /* The code someone was given: one field as tall as the buttons, its digits in groups of four,
-   then Continue; Sign in with Athion right under, for everyone else. */
+   then Continue. */
 .auth-code-form {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   margin-top: var(--space-8);
 }
-.auth-code-form + .ui-btn {
+
+/* Between the password and the code, under whichever is shown. */
+.auth-form + .auth-switch,
+.auth-code-form + .auth-switch {
   margin-top: var(--space-3);
 }
 .auth-code.ui-input {
@@ -93,23 +126,6 @@
   font-size: var(--font-md);
   letter-spacing: 0;
   color: var(--text-muted);
-}
-
-.auth-waiting {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.auth-waiting-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-secondary);
-}
-.auth-waiting-line .ui-spinner {
-  color: var(--accent);
 }
 
 /* Dev builds: a quiet second way in, set apart below a hairline. */

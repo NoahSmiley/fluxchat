@@ -1,0 +1,118 @@
+// The account's vault key from the password (docs/E2EE.md, "The password"): an account on a 0.7
+// recovery key moves to it on a computer that holds its keys, and so does one whose vault a reset
+// by email replaced; a new computer opens the backup with the vault key alone.
+import { describe, expect, it } from "vitest";
+import { newVaultKey } from "@/lib/password/vault.js";
+import { DECRYPTION_FAILED } from "../account.js";
+import { aad, hkdfAesKey, open, randomBytes, seal, utf8 } from "../primitives.js";
+import { Computer } from "./computers.js";
+import { FakeServer } from "./fake-server.js";
+
+const DM = "dm-ab";
+
+/** 0.7's recovery-key seal of a backup key (src/lib/dm-keys/recovery-key.ts as released). */
+const LEGACY = "flux-dm-recovery-v1";
+const legacyKey = (digits: string, userId: string) => hkdfAesKey(utf8(digits), LEGACY, utf8(userId));
+const legacySeal = async (backupKey: Uint8Array, digits: string, userId: string) => seal(await legacyKey(digits, userId), backupKey, aad(LEGACY, userId));
+const legacyOpens = async (sealedKey: string, digits: string, userId: string) =>
+  open(await legacyKey(digits, userId), sealedKey, aad(LEGACY, userId)).then(() => true, () => false);
+
+type Write = (build: (base: { ring: unknown }) => Promise<{ ring: unknown; backupKey: Uint8Array; sealedKey: string }>) => Promise<void>;
+
+/** The account as 0.7 left it: its newest version's backup key sealed with a recovery key. */
+async function onRecoveryKey(c: Computer, digits: string): Promise<void> {
+  const inside = c.account as unknown as { serial<T>(run: () => Promise<T>): Promise<T>; write: Write };
+  const backupKey = randomBytes(32);
+  const sealedKey = await legacySeal(backupKey, digits, c.account.userId);
+  await inside.serial(() => inside.write(async (base) => ({ ring: base.ring, backupKey, sealedKey })));
+}
+
+function setting() {
+  const server = new FakeServer();
+  server.dm(DM, "alice", "bob");
+  return server;
+}
+
+describe("the vault key", () => {
+  it("moves an account on a 0.7 recovery key to the vault on a computer that holds its keys", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(newVaultKey());
+    const digits = "0123456789".repeat(4);
+    await onRecoveryKey(mac, digits);
+    await pc.signIn("bob");
+    const before = await pc.send(DM, "alice", "while on the recovery key");
+    await mac.signIn("alice");
+    expect(mac.account.onRecoveryKey).toBe(true);
+
+    // She enters her password on the Mac: its vault key now seals the backup, under a new backup key.
+    const vault = newVaultKey();
+    expect(await mac.account.anchor(vault)).toBe(true);
+    await server.settle();
+    expect(mac.account.onRecoveryKey).toBe(false);
+    const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    expect(await legacyOpens(latest.sealedKey, digits, "alice")).toBe(false);
+    // Again with the same vault key, nothing more is written.
+    const versions = server.user("alice").backups.length;
+    expect(await mac.account.anchor(vault)).toBe(false);
+    expect(server.user("alice").backups.length).toBe(versions);
+
+    // A new computer opens it with the password alone, and reads what came before.
+    const laptop = new Computer(server, "Laptop");
+    await laptop.signIn("alice");
+    expect(await laptop.account.unlock(vault)).toEqual({ ok: true });
+    await server.settle();
+    expect(await laptop.read(before, "bob")).toBe("while on the recovery key");
+    expect(laptop.account.onRecoveryKey).toBe(false);
+  });
+
+  it("after a reset by email, a computer that holds the keys moves them to the new vault: nothing is lost", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    const first = newVaultKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(first);
+    await pc.signIn("bob");
+    const early = await pc.send(DM, "alice", "before the reset");
+
+    // The reset drops the vault at Athion; she enters her new password on the Mac.
+    const second = newVaultKey();
+    expect(await mac.account.anchor(second)).toBe(true);
+    await server.settle();
+    const laptop = new Computer(server, "Laptop");
+    await laptop.signIn("alice");
+    expect(await laptop.account.unlock(first)).toMatchObject({ ok: false });
+    expect(await laptop.account.unlock(second)).toEqual({ ok: true });
+    await server.settle();
+    expect(await laptop.read(early, "bob")).toBe("before the reset");
+    expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac"]);
+  });
+
+  it("with no computer holding the keys, a new computer can only start over: what came before is lost there", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(newVaultKey());
+    await pc.signIn("bob");
+    const early = await pc.send(DM, "alice", "before the reset");
+
+    // The Mac is gone; the reset gave her a new vault, which opens nothing the account wrote.
+    const second = newVaultKey();
+    const laptop = new Computer(server, "Laptop");
+    await laptop.signIn("alice");
+    expect(await laptop.account.anchor(second)).toBe(false);
+    expect(await laptop.account.unlock(second)).toEqual({ ok: false, reason: "mismatch" });
+    await laptop.account.startOver(second, server.approve("alice"));
+    await server.settle();
+    expect(laptop.account.mode).toBe("ready");
+    expect(await laptop.read(early, "bob")).toBe(DECRYPTION_FAILED);
+    // A computer that comes in after reads from the new start, with the new vault.
+    const desk = new Computer(server, "Desk");
+    await desk.signIn("alice");
+    expect(await desk.account.unlock(second)).toEqual({ ok: true });
+  });
+});

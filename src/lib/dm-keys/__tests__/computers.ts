@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { decrypt, deriveDMKey, encrypt, messageHeader } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
 import { DMKeyAccount, type DMKeysApi } from "../account.js";
-import { LinkRequester, LinkResponder, type ConfirmedLink, type LinkMessage, type LinkPayload } from "../link.js";
+import { fromBase64 } from "../primitives.js";
 import type { FakeServer } from "./fake-server.js";
 
 /** A computer running this version of the app. */
@@ -65,33 +65,28 @@ export class Computer {
 }
 
 /**
- * A link between two computers of `userId` through a relay that passes messages along
- * unchanged: the person types the new computer's code on the old one, which then sends
- * `payload` and shows its own code, and the person types that on the new one.
+ * `fresh` joins the account with the backup key `holder` holds, as a modified app handed that key
+ * could: a stolen computer adding one of the thief's, which then writes itself in. (The app hands
+ * no one the backup key: a new computer comes in with the password, DMKeyAccount.unlock.)
  */
-export async function confirmedLink(userId: string, payload: LinkPayload): Promise<{ link: ConfirmedLink; newCode: string; oldCode: string }> {
-  const inbox: { from: number; message: LinkMessage; to?: number }[] = [];
-  const requester = new LinkRequester((message, to) => inbox.push({ from: 1, message, to }), userId);
-  await requester.start();
-  const request = inbox.shift()!.message as Extract<LinkMessage, { kind: "request" }>;
-  const responder = new LinkResponder((message, to) => inbox.push({ from: 2, message, to }), userId, 1, request);
-  await responder.accept();
-  const accept = inbox.shift()!.message as Extract<LinkMessage, { kind: "accept" }>;
-  const newCode = (await requester.accepted(2, accept.publicKey))!;
-  const reveal = inbox.shift()!.message as Extract<LinkMessage, { kind: "reveal" }>;
-  await responder.revealed(1, reveal.publicKey);
-  const oldCode = await responder.confirm(payload, newCode);
-  const sent = inbox.shift()!.message as Extract<LinkMessage, { kind: "payload" }>;
-  await requester.received(2, sent.sealed);
-  return { link: await requester.confirm(oldCode), newCode, oldCode };
-}
-
-/** Links `fresh` from `linked`, the person typing each computer's code on the other. */
-export async function link(fresh: Computer, linked: Computer): Promise<{ newCode: string | null }> {
-  const { link: confirmed, newCode } = await confirmedLink(fresh.account.userId, linked.account.backupKeyForLink()!);
-  await fresh.account.joinWithBackupKey(confirmed.backupKey, confirmed.version, confirmed);
+export async function joinWithBackupKey(fresh: Computer, holder: Computer): Promise<void> {
+  const backupKey = fromBase64(holder.account.local!.backupKey!);
+  type Inside = {
+    serial<T>(run: () => Promise<T>): Promise<T>;
+    openWith(backup: unknown, key: Uint8Array): Promise<unknown>;
+    catchUp(latest: unknown, from: unknown, member: boolean, opened: unknown): Promise<{ state: string }>;
+    joinFrom(caught: unknown): Promise<void>;
+  };
+  const inside = fresh.account as unknown as Inside;
+  await inside.serial(async () => {
+    const latest = (await fresh.api.getKeyBackup()).backup!;
+    const ring = await inside.openWith(latest, backupKey);
+    if (!ring) throw new Error("That key doesn't open the account's backup");
+    const caught = await inside.catchUp(latest, { ring, backupKey, sealedKey: latest.sealedKey, version: latest.version, data: latest.data }, false, latest);
+    if (caught.state === "excluded" || caught.state === "gap") throw new Error("The account's keys changed meanwhile");
+    await inside.joinFrom(caught);
+  });
   await fresh.server.settle();
-  return { newCode };
 }
 
 // ---- The 0.6.1 app (its src/lib/crypto.ts and src/stores/crypto.ts, as released) ----

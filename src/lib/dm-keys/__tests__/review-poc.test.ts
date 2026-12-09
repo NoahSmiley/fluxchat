@@ -8,7 +8,8 @@ import { decrypt, deriveDMKey, encrypt } from "@/lib/crypto.js";
 import { DECRYPTION_FAILED, type DMKeysApi } from "../account.js";
 import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
 import { aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
-import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
+import { openBackupKey } from "../vault-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import { newStoredKey, openRing, sealForDevice, sealRing, storedKeyId, type Ring, type StoredKey } from "../ring.js";
 import { App06, Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
@@ -66,7 +67,7 @@ describe("review PoCs", () => {
     const win = new Computer(server, "Windows");
     const laptop = new Computer(server, "Stolen laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [win, laptop]) {
@@ -74,7 +75,7 @@ describe("review PoCs", () => {
       await c.account.unlock(recovery);
     }
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await pc.send(DM, "alice", "hello");
     await server.settle();
 
@@ -84,7 +85,7 @@ describe("review PoCs", () => {
     const laptopId = laptop.account.local!.deviceId;
     const thief = server.apiFor("alice");
 
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const keyAfterRemoval = server.user("alice").current!;
@@ -136,9 +137,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "first sighting");
     await server.settle();
     expect(mac.account.ring!.contacts.bob).toMatchObject({ setUp: true });
@@ -167,9 +168,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "first sighting");
     await server.settle();
     expect(mac.account.mode).toBe("ready");
@@ -197,15 +198,15 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const history = await mac.send(DM, "bob", "an old private message");
     await server.settle();
     // Bob really loses everything and starts over; Alice is warned, and they compare codes.
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await pc.account.startOver(newVaultKey(), server.approve("bob"));
     await server.settle();
     expect([...mac.account.notices.keys()]).toEqual(["bob"]);
     expect(await mac.account.safetyCode("bob")).toBe(await pc.account.safetyCode("alice"));
@@ -248,7 +249,7 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const win = new Computer(server, "Windows");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [win, laptop]) {
@@ -258,14 +259,14 @@ describe("review PoCs", () => {
     // Dave set up before he and Alice had a DM, so none of her computers has met him yet.
     const dave = new Computer(server, "Dave's");
     await dave.signIn("dave");
-    await dave.account.setUp(generateRecoveryKey());
+    await dave.account.setUp(newVaultKey());
     server.dm("dm-ad", "alice", "dave");
     await server.settle();
     const laptopBackupKey = fromBase64(laptop.account.local!.backupKey!);
 
     // The removal (Mac) and an ordinary write (Windows meets Dave, so it writes his key down)
     // both read the same version; the removal lands first.
-    const newRecovery = generateRecoveryKey();
+    const newRecovery = newVaultKey();
     server.holdWrites("alice");
     const removal = mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"));
     await server.writesWaiting(1);
@@ -290,7 +291,7 @@ describe("review PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
     const win = new Computer(server, "Windows");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await win.signIn("alice");
@@ -319,9 +320,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "first sighting");
     await server.settle();
 
@@ -363,7 +364,7 @@ describe("review PoCs", () => {
     server.dm(DM, "alice", "mallory");
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     // What the server holds after Mallory uploads 2,000 keys with PUT /users/me/public-key (no limit;
     // each upload also sends Alice a dm_key_changed, and each one refetches the whole list).
     const history = server.user("mallory").history;
@@ -385,9 +386,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "first sighting");
     await server.settle();
     const serverKey = await newStoredKey();
@@ -416,9 +417,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "first sighting");
     await server.settle();
     const serverKey = await newStoredKey();
@@ -446,9 +447,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const history = await mac.send(DM, "bob", "a message Alice wants to keep reading");
     await quiesce(server);
     // Malicious Bob shares {keys: ["AAAA"]} under their current conversation key, as reshare() would.
@@ -472,13 +473,13 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Stolen laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
     await laptop.account.unlock(recovery);
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await mac.send(DM, "bob", "hi");
     await server.settle();
     const bobKey = pc.account.ring!.keys[0];
@@ -492,7 +493,7 @@ describe("review PoCs", () => {
     }
     await mac.account.receiveShares(DM, "bob");
     await server.settle();
-    const removed = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice")).then(() => "removed", (e: Error) => e.message);
+    const removed = await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice")).then(() => "removed", (e: Error) => e.message);
     expect(removed).toBe("removed");
   }, 60_000);
 
@@ -502,9 +503,9 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     const message = await pc.send(DM, "alice", "hello alice");
     // Bob's stolen session (or the server) records a JWK whose point is not on the curve.
     const bad = btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: toBase64(new Uint8Array(32)).replace(/=+$/, ""), y: toBase64(new Uint8Array(32)).replace(/=+$/, "") }));
@@ -518,7 +519,7 @@ describe("review PoCs", () => {
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac (installed on 0.7)");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     const bob = new App06(server, new IDBFactory(), "bob");
     await bob.start();
     // The owner rolls the server back to a build without key backups for a while.
@@ -539,14 +540,14 @@ describe("review PoCs", () => {
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await server.settle();
     // Bob starts unset: Alice's Mac pins his key (setUp: false) and starts writing that down.
     server.holdWrites("alice");
     await pc.signIn("bob");
     await server.writesWaiting(1);
     // Bob sets up meanwhile: the Mac updates the pin in memory (setUp: true) and queues a write.
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     expect(mac.account.ring!.contacts.bob.setUp).toBe(true);
     // The first write lands and adopts the ring it built before: the update is gone.

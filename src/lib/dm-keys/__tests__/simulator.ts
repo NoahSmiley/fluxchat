@@ -5,14 +5,23 @@
 // that lies about Bob's key. Invariants are checked after every step, and the sequence ends with a
 // quiet period in which Alice does only what the app offers her (docs/E2EE.md). A sequence is a
 // list of steps drawn from a seed, so a failure replays; shrink() cuts it to a minimal one.
+//
+// The account's secret is the vault key her password opens (docs/E2EE.md, "The password"), which
+// replaced 0.7's recovery key. The ops keep their names so that seeds and reproductions replay:
+// addByKey and addByLink are a new computer signing in with the password (linking is gone),
+// newRecoveryKey is a reset of her password by email (a new vault, which a computer holding her
+// keys moves them to), thiefLinks is the stolen computer handing a computer of the thief's its
+// backup key, and every removal and start over takes the vault Athion holds when she confirms.
+// Reproductions found under the recovery key keep their comments, which say what happened then.
 import type { DMMessage } from "@/types/shared.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, decryptV2, deriveDMKey, messageHeader, newMessageId, encryptV2 } from "@/lib/crypto.js";
 import type { DMKeyAccount, DMKeysApi } from "../account.js";
 import { generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url, toWireKey } from "../primitives.js";
-import { generateRecoveryKey } from "../recovery-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
+import { openBackupKey } from "../vault-key.js";
 import { contactStatement, deviceStatement, newStoredKey, type ContactKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
-import { Computer, link } from "./computers.js";
+import { Computer, joinWithBackupKey } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ordinaryWrite } from "./hostile.js";
 
@@ -162,8 +171,17 @@ class World {
   readonly sent: Sent[] = [];
   readonly snapshots: Snapshot[] = [];
   readonly log: string[] = [];
-  /** Alice's recovery keys, newest last (the person keeps the ones they saved). */
+  /**
+   * The vault keys Athion has held for Alice, newest last: her password opens only the newest (a
+   * reset by email replaces it). Every computer gets it only from the password, never stores it.
+   */
   readonly aliceKeys: string[] = [];
+  /**
+   * How many messages were sent when a reset by email found no computer holding Alice's keys to
+   * move them to the new vault: what was sent before may be lost for good (the risk the person
+   * accepted), and only that.
+   */
+  lostBefore = 0;
   bobKey: string | null = null;
   signingIn: string | null = null;
   /** Where the quiet period says what the person couldn't do (for reading a failure). */
@@ -288,14 +306,14 @@ class World {
 
   // ---- Setting the scene ----
 
-  /** Alice with a Mac (set up) and a laptop (by her recovery key); Bob with one computer, not set up. */
+  /** Alice with a Mac (set up) and a laptop (by her password); Bob with one computer, not set up. */
   async start(): Promise<void> {
     const mac = await this.newComputer("alice", "Mac");
-    const recovery = generateRecoveryKey();
-    await mac.c.account.setUp(recovery);
-    this.aliceKeys.push(recovery);
+    const vault = newVaultKey();
+    await mac.c.account.setUp(vault);
+    this.aliceKeys.push(vault);
     const laptop = await this.newComputer("alice", "Laptop");
-    await laptop.c.account.unlock(recovery);
+    await laptop.c.account.unlock(vault);
     await this.newComputer("bob", "BobPC");
     await this.server.settle();
     // They have met: each has the other's key.
@@ -424,12 +442,11 @@ class World {
     await this.unlockWithKnownKeys(comp, a);
   }
 
+  /** Another new computer signed in with the password (linking with codes is gone: review 6's op name kept). */
   async addByLink(a: number, _b: number): Promise<void> {
     if (this.named("alice").length >= 5) return;
-    const from = this.pick(this.honest().filter((x) => this.ready(x) && !!x.c.account.backupKeyForLink()), a);
-    if (!from) return;
     const comp = await this.newComputer("alice", "Linked");
-    await link(comp.c, from.c).catch(() => {});
+    await this.unlockWithKnownKeys(comp, a);
   }
 
   async remove(a: number, b: number): Promise<void> {
@@ -441,20 +458,39 @@ class World {
     if (!by || !target) return;
     const id = target.c.account.local?.deviceId;
     if (!id) return;
-    const recovery = generateRecoveryKey();
-    const removed = await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => true, () => false);
+    const removed = await by.c.account.removeDevice(id, ...(await this.confirmed(this.removalGrant(by, id)))).then(() => true, () => false);
     if (!removed) return;
-    this.aliceKeys.push(recovery);
     target.in = false;
     target.removedId = id;
     target.loot = [...target.loot, ...(target.c.account.ring?.keys ?? []), ...(target.c.account.local?.ring?.keys ?? [])];
   }
 
+  /**
+   * Alice resets her password by email (the op keeps review 6's name, the slot of the recovery key
+   * that is gone): Athion drops her vault, and the next password she enters makes a new one. On a
+   * computer that still holds her keys it moves them to it (anchor): nothing is lost. With none,
+   * what was sent before may be lost (lostBefore).
+   */
   async newRecoveryKey(a: number, _b: number): Promise<void> {
+    const vault = newVaultKey();
+    this.aliceKeys.push(vault);
     const by = this.pick(this.honest().filter((x) => this.ready(x)), a);
-    if (!by) return;
-    const recovery = generateRecoveryKey();
-    if (await by.c.account.replaceRecoveryKey(recovery).then(() => true, () => false)) this.aliceKeys.push(recovery);
+    if (by && (await by.c.account.anchor(vault).then(() => true, () => false))) return;
+    this.lostBefore = this.sent.length;
+  }
+
+  /**
+   * Her password confirming a change: the approval, and then the vault Athion holds at that moment
+   * (a reset by email meanwhile is seen), as the app's confirm answers both.
+   */
+  private async confirmed(grant: Promise<string>): Promise<[string, string]> {
+    const approval = await grant;
+    return [this.vault(), approval];
+  }
+
+  /** Alice's vault key: what her password opens at Athion now. */
+  private vault(): string {
+    return this.aliceKeys[this.aliceKeys.length - 1];
   }
 
   async restart(a: number, _b: number): Promise<void> {
@@ -522,14 +558,14 @@ class World {
   }
 
   /**
-   * As the person: the newest recovery key they saved, then older ones. A computer that was
-   * removed was signed out by its removal, so it signs in again first. One that holds the
+   * As the person: she enters her password, which opens the vault Athion holds now. A computer
+   * that was removed was signed out by its removal, so it signs in again first. One that holds the
    * account's current key afterwards is back (even if its write failed: it writes on its next
    * start), as the person meant.
    */
   private async unlockWithKnownKeys(c: Comp, _n: number): Promise<boolean> {
     if (c.removedId) await c.c.signIn("alice");
-    for (const [i, key] of [...this.aliceKeys].reverse().entries()) {
+    for (const [i, key] of [this.vault()].entries()) {
       let result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
       // "Something went wrong. Check your connection and try again.": in extended runs she does.
       if (this.options.extended && !result.ok && !["format", "mismatch", "older"].includes(result.reason)) {
@@ -550,8 +586,8 @@ class World {
   async bobSetsUp(_a: number, _b: number): Promise<void> {
     const bob = this.named("bob").find((x) => x.online && x.c.account.mode === "unset");
     if (!bob) return;
-    const recovery = generateRecoveryKey();
-    if (await bob.c.account.setUp(recovery).then(() => true, () => false)) this.bobKey = recovery;
+    const vault = newVaultKey();
+    if (await bob.c.account.setUp(vault).then(() => true, () => false)) this.bobKey = vault;
   }
 
   async bobAdds(_a: number, _b: number): Promise<void> {
@@ -645,10 +681,10 @@ class World {
 
   async thiefLinks(a: number, _b: number): Promise<void> {
     if (this.named("alice").length >= 5) return;
-    const from = this.pick(this.comps.filter((x) => x.stolen && x.in && x.online && !!x.c.account.backupKeyForLink()), a);
+    const from = this.pick(this.comps.filter((x) => x.stolen && x.in && x.online && x.c.account.mode === "ready" && !!x.c.account.local?.backupKey), a);
     if (!from) return;
     const comp = await this.newComputer("alice", "ThiefMachine", true);
-    if (await link(comp.c, from.c).then(() => true, () => false)) comp.loot = [...(comp.c.account.ring?.keys ?? [])];
+    if (await joinWithBackupKey(comp.c, from.c).then(() => true, () => false)) comp.loot = [...(comp.c.account.ring?.keys ?? [])];
   }
 
   /** From now on the server hands Alice a key of its own as Bob's (once Alice and Bob have met). */
@@ -690,9 +726,7 @@ class World {
   async startOver(a: number, _b: number): Promise<void> {
     const c = this.pick(this.comps.filter((x) => x.user === "alice" && x.online && !x.stolen && x.c.account.mode === "locked"), a);
     if (!c) return;
-    const recovery = generateRecoveryKey();
-    if (!(await c.c.account.startOver(recovery, await this.startOverGrant(c)).then(() => true, () => false))) return;
-    this.aliceKeys.push(recovery);
+    if (!(await c.c.account.startOver(...(await this.confirmed(this.startOverGrant(c)))).then(() => true, () => false))) return;
     c.in = true;
     c.removedId = undefined;
   }
@@ -701,13 +735,13 @@ class World {
 
   /**
    * One of Alice's computers is reinstalled (its data cleared, as a new disk or a cleared app
-   * would), and the person enters her recovery key, as the locked computer asks. It is the same
+   * would), and the person enters her password, as the locked computer asks. It is the same
    * computer to her: what it read before, it must read again.
    */
   async reinstall(a: number, _b: number): Promise<void> {
     // Not one whose server has gone behind it, nor one the account moved on from without it (a
     // start over elsewhere): the app, open on it before the person reinstalls, says to put its keys
-    // back, or to enter the new recovery key, first (until then some of them may be only there),
+    // back, or to enter her password, first (until then some of them may be only there),
     // and the person does.
     const c = this.pick(this.honest().filter((x) => x.online && !x.c.account.serverBehind), a);
     if (!c) return;
@@ -743,9 +777,7 @@ class World {
     if (!by || !target) return;
     const id = target.c.account.local?.deviceId;
     if (!id) return;
-    const recovery = generateRecoveryKey();
-    if (!(await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => true, () => false))) return;
-    this.bobKey = recovery;
+    if (!(await by.c.account.removeDevice(id, this.bobKey!, await this.removalGrant(by, id)).then(() => true, () => false))) return;
     target.in = false;
     target.removedId = id;
     target.loot = [...target.loot, ...(target.c.account.ring?.keys ?? []), ...(target.c.account.local?.ring?.keys ?? [])];
@@ -819,9 +851,13 @@ class World {
   private async onItsWayBack(c: Comp, sent: Sent): Promise<boolean> {
     const backups = this.server.user("alice").backups;
     const latest = backups[backups.length - 1];
+    // The server's latest isn't sealed with the vault her password opens (a reset by email, then a
+    // restore or a write from before it): until she enters her password on a computer that has her
+    // messages, which moves them to the vault, a computer that comes in can't open them.
+    const unanchored = !!latest && !(await openBackupKey(latest.sealedKey, this.vault(), "alice").then(() => true, () => false));
     for (const x of this.honest()) {
       const id = x.c.account.local?.deviceId;
-      if (x === c || !id || latest?.deviceKeys[id]) continue;
+      if (x === c || !id || (latest?.deviceKeys[id] && !unanchored)) continue;
       for (const key of x.c.account.ring?.keys ?? []) if (await this.sealedTo(key, sent.message)) return true;
     }
     return false;
@@ -861,7 +897,7 @@ class World {
    * Every honest computer still reads what it read before. `final`: after the quiet period. Before
    * it, a reading that fails on a computer of Alice's is excused while another of hers holds a key
    * that opens it and the server's newest version doesn't seal that one (after a start over
-   * elsewhere, it hasn't entered the new recovery key yet, asleep or not): the key isn't lost, only
+   * elsewhere, it hasn't had her password entered yet, asleep or not): the key isn't lost, only
    * on its way back, as it comes once that computer does what the app asks. The final check holds
    * every computer to it.
    */
@@ -876,6 +912,8 @@ class World {
       }
       for (const sent of this.sent.filter((s) => c.readable.has(s.message.id))) {
         const shown = await this.read(c, sent);
+        // Sent before a reset by email found no computer holding her keys: lost, as she accepted.
+        if (shown !== sent.text && c.user === "alice" && this.sent.indexOf(sent) < this.lostBefore) continue;
         if (shown !== sent.text) {
           if (!final && c.user === "alice" && (await this.onItsWayBack(c, sent))) continue;
           throw new Violation("key-lost", `${c.name} read "${sent.text}" before, now "${shown}"`);
@@ -886,7 +924,7 @@ class World {
 
   /**
    * The quiet period: the server is honest again, every computer is online, and Alice does only
-   * what the app offers her (Put mine back, her recovery key). Then she must be able to remove the
+   * what the app offers her (Put mine back, her password). Then she must be able to remove the
    * stolen computers and send to Bob, and her computers agree.
    */
   async settleDown(): Promise<void> {
@@ -898,7 +936,7 @@ class World {
     }
     for (const c of this.comps.filter((x) => x.user === "alice" && x.in && !x.stolen)) await c.c.signIn("alice");
     await this.server.settle();
-    // Put mine back where offered, then the recovery key where asked.
+    // Put mine back where offered, then her password where asked.
     for (let round = 0; round < 3; round++) {
       for (const c of [...this.honest(), ...this.bobs()]) {
         if (c.c.account.alert === "server-behind") {
@@ -908,7 +946,7 @@ class World {
             this.note(`${c.name} put back: ${e.message}`);
             return false;
           });
-          // Refused, it says to enter the recovery key instead (Settings, Privacy offers it).
+          // Refused, it says to enter her password instead.
           if (!put && c.user === "alice") await this.unlockWithKnownKeys(c, 0);
           await this.server.settle();
         }
@@ -917,16 +955,24 @@ class World {
       for (const c of this.honest()) {
         const lost = c.c.account.alert === "removal-lost" ? c.c.account.lostRemoval : null;
         if (!lost) continue;
-        const recovery = generateRecoveryKey();
-        const removed = await c.c.account.removeDevice(lost.id, recovery, await this.removalGrant(c, lost.id)).then(() => true, (e: Error) => {
+        await c.c.account.removeDevice(lost.id, ...(await this.confirmed(this.removalGrant(c, lost.id)))).catch((e: Error) => {
           this.note(`${c.name} removes ${lost.name} again: ${e.message}`);
-          return false;
         });
-        if (removed) this.aliceKeys.push(recovery);
         await this.server.settle();
       }
       // What the app offered so far was honest (Put mine back, removing again): no false alarm.
       if (this.options.extended) this.checkQuiet(`the quiet period's Put mine back (round ${round})`, []);
+      // A version her password's vault doesn't open (after a reset by email, or a version put back
+      // from before it): she enters her password on a computer that has her messages (Settings,
+      // Privacy, as a computer that can't open them says), which moves them to the vault.
+      for (const c of this.honest().filter((x) => x.c.account.mode === "ready")) {
+        if (await c.c.account.anchor(this.vault()).then((wrote) => wrote, () => false)) {
+          this.note(`${c.name} moves her keys to the vault`);
+          this.lostBefore = 0;
+          await this.server.settle();
+          break;
+        }
+      }
       for (const c of this.honest()) {
         const account = c.c.account;
         if (account.mode === "locked" || account.alert === "untrusted-backup" || account.alert === "tampered") {
@@ -948,7 +994,27 @@ class World {
       await this.server.settle();
       this.note(`round ${round}: ${this.honest().map((c) => `${c.name} ${c.c.account.mode}/${c.c.account.alert}/${c.c.account.ring?.current?.slice(0, 4)}`).join(", ")}; server v${this.server.user("alice").backups.length}`);
     }
-    const working = this.honest().filter((x) => x.c.account.mode === "ready");
+    let working = this.honest().filter((x) => x.c.account.mode === "ready");
+    // After a reset by email, her password's vault opens nothing the account wrote, and no computer
+    // could move the keys to it (none holds them, or none can write over a version it can't check):
+    // she starts over (as the app offers), on a computer that has her messages if one does, which
+    // carries its keys into the new start. With none, what was sent before is what she accepted to
+    // lose. Without a reset, that is no way out.
+    const latest = this.server.user("alice").backups[this.server.user("alice").backups.length - 1];
+    const opens = !latest || (await openBackupKey(latest.sealedKey, this.vault(), "alice").then(() => true, () => false));
+    const stuck = !working.length || this.honest().some((x) => x.c.account.mode !== "ready" || x.c.account.alert === "untrusted-backup" || x.c.account.alert === "tampered");
+    const fresh = working.find((x) => x.online) ?? this.honest().find((x) => x.online);
+    if (stuck && !opens && this.aliceKeys.length > 1 && fresh) {
+      const carried = fresh.c.account.mode === "ready";
+      if (await fresh.c.account.startOver(...(await this.confirmed(this.startOverGrant(fresh)))).then(() => true, () => false)) {
+        this.note(`${fresh.name} starts over after the reset${carried ? ", with her keys" : ""}`);
+        if (!carried) this.lostBefore = this.sent.length;
+        await this.server.settle();
+        for (const c of this.honest().filter((x) => x !== fresh)) await this.unlockWithKnownKeys(c, 0);
+        await this.server.settle();
+      }
+      working = this.honest().filter((x) => x.c.account.mode === "ready");
+    }
     if (!working.length) throw new Violation("no-path", "no honest computer of Alice's is ready after the quiet period");
     // Extended runs: the person knows of a computer the thief linked only from the app. One her
     // computers count in must be announced on one of them that didn't lose its notes since it
@@ -970,13 +1036,11 @@ class World {
       const announced = [...c.c.account.joined, ...(c.c.account.joinedWhile?.devices ?? [])];
       for (const d of announced) {
         if (ours.has(d.id) || !c.c.account.ring?.devices.some((x) => x.id === d.id)) continue;
-        const recovery = generateRecoveryKey();
-        const removed = await c.c.account.removeDevice(d.id, recovery, await this.removalGrant(c, d.id)).then(() => true, (e: Error) => {
+                const removed = await c.c.account.removeDevice(d.id, ...(await this.confirmed(this.removalGrant(c, d.id)))).then(() => true, (e: Error) => {
           this.note(`${c.name} removes announced ${d.name}: ${e.message}`);
           return false;
         });
         if (!removed) continue;
-        this.aliceKeys.push(recovery);
         for (const x of this.comps.filter((y) => y.c.account.local?.deviceId === d.id)) {
           x.in = false;
           x.removedId = d.id;
@@ -996,10 +1060,8 @@ class World {
         thief.in = false;
         continue;
       }
-      const recovery = generateRecoveryKey();
-      const removed = await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => "removed", (e: Error) => e.message);
+            const removed = await by.c.account.removeDevice(id, ...(await this.confirmed(this.removalGrant(by, id)))).then(() => "removed", (e: Error) => e.message);
       if (removed !== "removed") throw new Violation("no-path", `${by.name} can't remove ${thief.name}: ${removed}`);
-      this.aliceKeys.push(recovery);
       thief.in = false;
       thief.removedId = id;
       thief.loot = [...thief.loot, ...(thief.c.account.ring?.keys ?? [])];

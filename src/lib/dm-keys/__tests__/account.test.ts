@@ -4,9 +4,9 @@ import { IDBFactory } from "fake-indexeddb";
 import { ApprovalNeeded, DECRYPTION_FAILED } from "../account.js";
 import { readLegacyIdentity, saveAccount, loadAccount } from "../local.js";
 import { fromBase64, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
-import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import { openRing } from "../ring.js";
-import { App06, Computer, link } from "./computers.js";
+import { App06, Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ALICE_PUBLIC, BOB_PRIVATE, BOB_PUBLIC, KAT } from "./vectors.js";
 
@@ -57,7 +57,7 @@ describe("DM keys on one computer", () => {
         const message = await apps.alice.send(DM, "bob", "the one message");
         for (const user of order as ("alice" | "bob")[]) {
           await computers[user].signIn(user);
-          if (setUp.includes(user)) await computers[user].account.setUp(generateRecoveryKey());
+          if (setUp.includes(user)) await computers[user].account.setUp(newVaultKey());
           await server.settle();
         }
         expect(await computers.alice.read(message, "bob")).toBe("the one message");
@@ -75,7 +75,7 @@ describe("DM keys on one computer", () => {
     const win = new Computer(server, "Windows");
     const old = new Computer(server, "Old laptop");
     const pc = new Computer(server, "Bob's PC");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     for (const c of [win, old]) {
@@ -83,7 +83,7 @@ describe("DM keys on one computer", () => {
       await c.account.unlock(recovery);
     }
     await pc.signIn("bob");
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     const before = await pc.send(DM, "alice", "before the removal");
     const devices = await mac.account.devices();
@@ -94,7 +94,7 @@ describe("DM keys on one computer", () => {
     const keyBefore = server.user("alice").current;
     const laptopBackupKey = old.account.local!.backupKey!;
 
-    const newRecovery = generateRecoveryKey();
+    const newRecovery = newVaultKey();
     // It changes the account's key, so the server wants a fresh Athion approval: refused
     // without one, and nothing changes.
     await expect(mac.account.removeDevice(oldId, newRecovery)).rejects.toBeInstanceOf(ApprovalNeeded);
@@ -104,7 +104,7 @@ describe("DM keys on one computer", () => {
     await server.settle();
     // An approval works once.
     const winId = devices.find((d) => d.name === "Windows")!.id;
-    await expect(mac.account.removeDevice(winId, generateRecoveryKey(), grant)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await expect(mac.account.removeDevice(winId, newVaultKey(), grant)).rejects.toBeInstanceOf(ApprovalNeeded);
     expect(server.user("alice").current).not.toBe(keyBefore);
     // Whatever the removed laptop runs, its backup key opens nothing written since, and no
     // copy of the new one is sealed for it.
@@ -149,16 +149,18 @@ describe("DM keys on one computer", () => {
     const mac = new Computer(server, "Mac");
     const fresh = new Computer(server, "New PC");
     const pc = new Computer(server, "Bob's PC");
+    const vault = newVaultKey();
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(vault);
     await pc.signIn("bob");
     const message = await pc.send(DM, "alice", "before the new computer");
     await fresh.signIn("alice");
     expect(fresh.account.mode).toBe("locked");
     expect(await fresh.read(message, "bob")).toBe("[encrypted message - key unavailable]");
 
-    const { newCode } = await link(fresh, mac);
-    expect(newCode).toMatch(/^\d{5} \d{5}$/);
+    // Signing in with the password there opens the vault: its key unlocks the computer.
+    expect(await fresh.account.unlock(vault)).toEqual({ ok: true });
+    await server.settle();
     expect(fresh.account.mode).toBe("ready");
     expect(await fresh.read(message, "bob")).toBe("before the new computer");
     expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Mac", "New PC"]);
@@ -166,33 +168,30 @@ describe("DM keys on one computer", () => {
     expect([...pc.account.notices.keys()]).toEqual([]);
   });
 
-  it("tells an older recovery key from a wrong one, and adds an older one's keys back", async () => {
+  it("tells an older vault key from a wrong one, and a computer with the older keys merges them back", async () => {
     const server = setting("alice", "bob");
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
     await pc.signIn("bob");
-    const first = generateRecoveryKey();
+    const first = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(first);
     const early = await mac.send(DM, "bob", "under her first key");
     // She loses everything and starts over on a new computer.
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
-    const second = generateRecoveryKey();
+    const second = newVaultKey();
     await laptop.account.startOver(second, server.approve("alice"));
     await server.settle();
     expect(await laptop.read(early, "bob")).toBe(DECRYPTION_FAILED);
     // Elsewhere, the first key is recognised as replaced, not as a typo.
     const other = new Computer(server, "Other");
     await other.signIn("alice");
-    const result = await other.account.unlock(formatRecoveryKey(first));
+    const result = await other.account.unlock(first);
     expect(result).toMatchObject({ ok: false, reason: "older" });
     expect(result.ok === false && result.replacedAt).toBeTruthy();
-    expect(await other.account.unlock(generateRecoveryKey())).toEqual({ ok: false, reason: "mismatch" });
+    expect(await other.account.unlock(newVaultKey())).toEqual({ ok: false, reason: "mismatch" });
     expect(await other.account.unlock("12345 67890")).toEqual({ ok: false, reason: "format" });
-    // She finds the first key: its keys join her ring and she reads her early message again.
-    expect(await laptop.account.addOlderRecoveryKey(first)).toBe("ok");
-    expect(await laptop.read(early, "bob")).toBe("under her first key");
     // The old Mac was signed out by the start over; signed in again and unlocked with the
     // current key, it merges back too.
     await mac.signIn("alice");
@@ -206,13 +205,13 @@ describe("DM keys on one computer", () => {
     const pc = new Computer(server, "Bob's PC");
     const old = new Computer(server, "Old PC");
     await mac.signIn("alice");
-    await mac.account.setUp(generateRecoveryKey());
+    await mac.account.setUp(newVaultKey());
     await pc.signIn("bob");
     await old.signIn("alice");
     const oldApp = server.apiFor("alice"); // a 0.6 install: never joined the account's keys
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
-    const key = generateRecoveryKey();
+    const key = newVaultKey();
     await laptop.account.startOver(key, server.approve("alice"));
     await server.settle();
     const refused = (p: Promise<unknown>) => p.then(() => null, (e: { status?: number }) => e.status ?? "error");
@@ -229,7 +228,7 @@ describe("DM keys on one computer", () => {
       await computer.signIn("alice");
       expect(await computer.account.unlock(key)).toEqual({ ok: true });
     }
-    await laptop.account.removeDevice(signedInAgain[1].account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await laptop.account.removeDevice(signedInAgain[1].account.local!.deviceId, newVaultKey(), server.approve("alice"));
     expect({ mac: await refused(signedInAgain[0].api.listDevices()), laptop: await refused(laptop.api.listDevices()) })
       .toEqual({ mac: null, laptop: null });
   });
@@ -238,7 +237,7 @@ describe("DM keys on one computer", () => {
     const server = setting("alice", "bob");
     const mac = new Computer(server, "Mac");
     const laptop = new Computer(server, "Laptop");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await laptop.signIn("alice");
@@ -249,10 +248,10 @@ describe("DM keys on one computer", () => {
     const keyId = await mac.account.prepareKeyChange();
     expect(await mac.account.prepareKeyChange()).toBe(keyId);
     const forAnother = server.approve("alice", { action: "remove", deviceId: "another-computer", keyId });
-    await expect(mac.account.removeDevice(laptopId, generateRecoveryKey(), forAnother)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await expect(mac.account.removeDevice(laptopId, newVaultKey(), forAnother)).rejects.toBeInstanceOf(ApprovalNeeded);
     const forAnotherKey = server.approve("alice", { action: "remove", deviceId: laptopId, keyId: "k".repeat(43) });
-    await expect(mac.account.removeDevice(laptopId, generateRecoveryKey(), forAnotherKey)).rejects.toBeInstanceOf(ApprovalNeeded);
-    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice", { action: "remove", deviceId: laptopId, keyId }));
+    await expect(mac.account.removeDevice(laptopId, newVaultKey(), forAnotherKey)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice", { action: "remove", deviceId: laptopId, keyId }));
     expect(await keyId_(server.user("alice").current!)).toBe(keyId);
     // Used up: the next change makes a new key.
     expect(await mac.account.prepareKeyChange()).not.toBe(keyId);
@@ -338,19 +337,19 @@ describe("DM keys on one computer", () => {
     await pc.signIn("bob");
     await server.settle();
     expect(mac.account.notices.size).toBe(0);
-    await pc.account.setUp(generateRecoveryKey());
+    await pc.account.setUp(newVaultKey());
     await server.settle();
     expect(mac.account.notices.size).toBe(0);
     // Once set up, a change is: he lost everything and started over.
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await pc.account.startOver(newVaultKey(), server.approve("bob"));
     await server.settle();
     expect([...mac.account.notices.keys()]).toEqual(["bob"]);
     await mac.account.acknowledge("bob");
     expect(mac.account.notices.size).toBe(0);
     // Accepted on the Mac, it is accepted for her: her next computer doesn't warn again.
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.account.setUp(recovery);
     const win = new Computer(server, "Windows");
     await win.signIn("alice");
@@ -364,7 +363,7 @@ describe("DM keys on one computer", () => {
     server.dm("dm-ac", "alice", "carol");
     const mac = new Computer(server, "Mac");
     const win = new Computer(server, "Windows");
-    const recovery = generateRecoveryKey();
+    const recovery = newVaultKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
     await win.signIn("alice");
@@ -379,7 +378,7 @@ describe("DM keys on one computer", () => {
     for (const user of ["bob", "carol"]) {
       const c = new Computer(server, user);
       await c.signIn(user);
-      await c.account.setUp(generateRecoveryKey());
+      await c.account.setUp(newVaultKey());
     }
     server.holdWrites("alice");
     await Promise.all([mac.send(DM, "bob", "hi bob"), win.send("dm-ac", "carol", "hi carol")]);

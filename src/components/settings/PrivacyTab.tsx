@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { AccountDevice } from "@/lib/dm-keys/account.js";
 import { useCryptoStore } from "@/stores/crypto.js";
-import { Badge, Button, Dialog } from "@/components/ui/index.js";
-import { NoRecoveryKeyDialog, RemoveAgain } from "@/components/dm-keys/DMKeysGate.js";
-import { RecoveryKeyField, unlockError } from "@/components/dm-keys/RecoveryKeyField.js";
+import { Badge, Button } from "@/components/ui/index.js";
+import { RemoveAgain, STUCK_TEXT } from "@/components/dm-keys/DMKeysGate.js";
+import { PasswordDialog, PasswordField } from "@/components/dm-keys/PasswordField.js";
 import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 function lastSeen(device: AccountDevice): string {
@@ -19,10 +19,10 @@ function lastSeen(device: AccountDevice): string {
 /** "a1b2c3d4..." in groups of four, as "Who can hear this call" shows it. */
 const fingerprint = (f: string) => f.match(/.{1,4}/g)?.join(" ") ?? f;
 
+/** The account's computers; removing one is confirmed with the password. */
 function Computers() {
   const keysVersion = useCryptoStore((s) => s.keysVersion);
   const [devices, setDevices] = useState<AccountDevice[]>([]);
-  const [removing, setRemoving] = useState<AccountDevice | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -32,10 +32,8 @@ function Computers() {
     };
   }, [keysVersion]);
 
-  const remove = (device: AccountDevice) => {
-    setRemoving(null);
-    useCryptoStore.getState().openRecovery({ kind: "remove", deviceId: device.id, deviceName: device.name });
-  };
+  const remove = (device: AccountDevice) =>
+    useCryptoStore.getState().openChange({ kind: "remove", deviceId: device.id, deviceName: device.name });
 
   return (
     <SettingsSection label="Computers">
@@ -50,123 +48,32 @@ function Computers() {
             </>
           )}
         >
-          {!device.current && <Button variant="ghost" onClick={() => setRemoving(device)}>Remove</Button>}
+          {!device.current && <Button variant="ghost" onClick={() => remove(device)}>Remove</Button>}
         </SettingsRow>
       ))}
-      <SettingsRow
-        label="Add a computer"
-        description="On the new computer, sign in to Flux and choose Link from another computer. Then type here the code it shows."
-      >
-        <Button onClick={() => useCryptoStore.getState().listenForLink()}>Add a computer</Button>
-      </SettingsRow>
-      <Dialog
-        open={!!removing}
-        onClose={() => setRemoving(null)}
-        size="sm"
-        title={`Remove ${removing?.name ?? "computer"}?`}
-        footer={(
-          <>
-            <Button variant="ghost" onClick={() => setRemoving(null)}>Cancel</Button>
-            <Button variant="danger" onClick={() => removing && remove(removing)}>Continue</Button>
-          </>
-        )}
-      >
-        <p className="dialog-text">
-          It keeps the messages it already has, but can't read anything new. Your account gets a new encryption key and a
-          new recovery key, which you'll save next. The people you talk to are told your key changed.
-        </p>
-        <p className="dialog-text">
-          Removing it signs it out of Flux. If its browser is still signed in to Athion, whoever has it can sign in to Flux
-          again (though not read or send your messages): sign out of Athion there if you can, or change your Athion password.
-        </p>
-      </Dialog>
     </SettingsSection>
   );
 }
 
-function OlderKey() {
-  const [open, setOpen] = useState(false);
-  const [done, setDone] = useState(false);
-  return (
-    <>
-      <SettingsRow
-        label="Older recovery key"
-        description={done ? "Added. Messages it opens are readable again." : "If you started over and then found an older recovery key, add it to read the messages from before."}
-      >
-        <Button onClick={() => setOpen(true)}>Add older key</Button>
-      </SettingsRow>
-      <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Add an older recovery key">
-        <div className="dm-keys-steps">
-          <p className="dialog-text">Its keys join your account, so this computer and your others read what it opened.</p>
-          <RecoveryKeyField
-            action="Add"
-            autoFocus
-            onSubmit={async (input) => {
-              const result = await useCryptoStore.getState().addOlderRecoveryKey(input);
-              if (result === "ok") {
-                setOpen(false);
-                setDone(true);
-                return null;
-              }
-              return result === "format" ? "A recovery key is 40 digits." : "That recovery key doesn't match any of your account's keys.";
-            }}
-          />
-        </div>
-      </Dialog>
-    </>
-  );
-}
-
-/**
- * Started over on another computer: this one kept its keys, and its alert said so until dismissed.
- * The new recovery key brings it in from here as from the alert, any time; it takes in only what
- * the account's own computers wrote (docs/E2EE.md, "Trusting a version").
- */
-function NewRecoveryKey() {
-  const [open, setOpen] = useState(false);
-  const { unlock } = useCryptoStore.getState();
-  return (
-    <>
-      <SettingsRow
-        label="Started over on another computer?"
-        description="Enter the new recovery key, and this computer takes your account's new key."
-      >
-        <Button onClick={() => setOpen(true)}>Enter recovery key</Button>
-      </SettingsRow>
-      <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
-        <div className="dm-keys-steps">
-          <RecoveryKeyField
-            action="Unlock"
-            autoFocus
-            onSubmit={async (input) => {
-              const error = unlockError(await unlock(input));
-              if (!error) setOpen(false);
-              return error;
-            }}
-          />
-        </div>
-      </Dialog>
-    </>
-  );
-}
-
+/** A computer that can't open the account's keys: the password, or, when it didn't open them, starting over. */
 function Locked() {
-  const [noKey, setNoKey] = useState(false);
-  const { unlock, startLink } = useCryptoStore.getState();
+  const stuck = useCryptoStore((s) => s.stuck);
+  const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const { enterPassword, openChoosePassword, openChange } = useCryptoStore.getState();
   return (
     <SettingsSection label="Direct messages">
       <SettingsRow
         label="This computer can't read your messages yet"
-        description="Enter your recovery key, or link this computer from another one where you use Flux."
-        below={<RecoveryKeyField action="Unlock" onSubmit={async (input) => unlockError(await unlock(input))} />}
-      />
-      <SettingsRow label="Link from another computer" description="Everything comes across from a computer you already use.">
-        <Button onClick={() => void startLink()}>Link</Button>
+        description={stuck ? STUCK_TEXT : needsPassword ? "Choose your Athion password to unlock them." : "Enter your Athion password to unlock them."}
+        below={needsPassword ? undefined : <PasswordField action="Unlock" onSubmit={enterPassword} />}
+      >
+        {needsPassword && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
       </SettingsRow>
-      <SettingsRow label="Start over" description="If you have no recovery key and no other computer: a new encryption key for your account.">
-        <Button variant="danger" onClick={() => setNoKey(true)}>Start over</Button>
-      </SettingsRow>
-      <NoRecoveryKeyDialog open={noKey} onClose={() => setNoKey(false)} />
+      {stuck && (
+        <SettingsRow label="Start over" description="A new encryption key for your account. Messages none of your computers has are lost.">
+          <Button variant="danger" onClick={() => openChange({ kind: "start-over" })}>Start over</Button>
+        </SettingsRow>
+      )}
     </SettingsSection>
   );
 }
@@ -193,10 +100,53 @@ function KeysOnServer() {
   );
 }
 
-/** Settings > Privacy: the recovery key, the account's computers, and starting over. */
+/**
+ * On a computer that has the messages: the password moves the account's keys to it. Once, from a
+ * 0.7 recovery key; and after a reset by email, which leaves new computers nothing to open until
+ * a computer that has them gets the new password (a computer can't tell that happened by itself).
+ */
+function OpenOnNewComputers() {
+  const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  const { enterPassword } = useCryptoStore.getState();
+  if (onRecoveryKey) {
+    return (
+      <SettingsRow
+        label="Move to your password"
+        description="Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving."
+        below={<PasswordField action="Continue" onSubmit={enterPassword} />}
+      />
+    );
+  }
+  return (
+    <>
+      <SettingsRow
+        label="Let a new computer open your messages"
+        description={done
+          ? "Done. A new computer opens your messages when you sign in on it with your password."
+          : "After a password reset by email, a new computer can't open your messages until you enter your new password on a computer that has them."}
+      >
+        <Button onClick={() => setOpen(true)}>Enter password</Button>
+      </SettingsRow>
+      <PasswordDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        onDone={() => setDone(true)}
+        title="Enter your password"
+        action="Continue"
+      >
+        Your current Athion password. Your computers that can't open your messages yet can then open them with it.
+      </PasswordDialog>
+    </>
+  );
+}
+
+/** Settings > Privacy: opening the messages with the password, the account's computers, and starting over. */
 export function PrivacyTab() {
   const mode = useCryptoStore((s) => s.mode);
-  const { openRecovery } = useCryptoStore.getState();
+  const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const { enterPassword, openChoosePassword } = useCryptoStore.getState();
 
   if (mode === "locked") return <Locked />;
   if (mode === "legacy" || mode === "starting") {
@@ -205,37 +155,34 @@ export function PrivacyTab() {
         <SettingsRow
           label="End-to-end encrypted"
           description={mode === "legacy"
-            ? "Your messages are readable on this computer only. Recovery keys need a newer Flux server."
+            ? "Your messages are readable on this computer only. Opening them on other computers needs a newer Flux server."
             : "Loading your keys."}
         />
+      </SettingsSection>
+    );
+  }
+  if (mode === "unset") {
+    return (
+      <SettingsSection label="Direct messages">
+        <SettingsRow
+          label="Read your messages on other computers"
+          description={needsPassword
+            ? "Your messages are only on this computer. Choose your Athion password, and any computer you sign in on can read them."
+            : "Your messages are only on this computer. Enter your Athion password once, and any computer you sign in on can read them."}
+          below={needsPassword ? undefined : <PasswordField action="Continue" onSubmit={enterPassword} />}
+        >
+          {needsPassword && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
+        </SettingsRow>
       </SettingsSection>
     );
   }
   return (
     <>
       <SettingsSection label="Direct messages">
-        {mode === "unset" ? (
-          <SettingsRow
-            label="Recovery key"
-            description="Save a recovery key to read your messages on a new computer, or after Flux's data is cleared."
-          >
-            <Button variant="primary" onClick={() => openRecovery({ kind: "setup" })}>Save recovery key</Button>
-          </SettingsRow>
-        ) : (
-          <>
-            <SettingsRow
-              label="Recovery key"
-              description="Saved. It unlocks your messages on a new computer. Lost it? Make a new one; the old one stops working."
-            >
-              <Button onClick={() => openRecovery({ kind: "replace" })}>Make a new one</Button>
-            </SettingsRow>
-            <KeysOnServer />
-            <OlderKey />
-            <NewRecoveryKey />
-          </>
-        )}
+        <OpenOnNewComputers />
+        <KeysOnServer />
       </SettingsSection>
-      {mode === "ready" && <Computers />}
+      <Computers />
     </>
   );
 }

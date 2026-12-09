@@ -15,7 +15,7 @@ export interface KeyBackup {
   version: number;
   /** The ring's current key (base64 JWK). */
   publicKey: string;
-  /** The backup key sealed by the recovery key. */
+  /** The backup key sealed with the account's vault key (dm-keys/vault-key.ts), or a 0.7 recovery key. */
   sealedKey: string;
   /** The backup key sealed for each computer, by device id. */
   deviceKeys: Record<string, string>;
@@ -72,39 +72,19 @@ export const getKeyBackup = (version?: number) =>
 export const listKeyBackups = () =>
   get<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>("/users/me/dm-key-backups");
 
-/** `grant` is a fresh Athion approval (reauthenticate), which a version changing the key needs. */
+/** `grant`: the password confirmation's for this change (passwordConfirm), which a version changing the key needs. */
 export const putKeyBackup = (write: KeyBackupWrite, grant?: string) =>
   put<{ version: number; createdAt?: string }>("/users/me/dm-key-backup", write, grant ? { "x-flux-reauth": grant } : undefined);
 
-/** Athion's status for an approval code from ssoInitiate until the person approves Flux; then a grant. */
-export interface ApprovalStatus {
-  status: string;
-  grant?: string;
-}
-
 /**
- * Approving Flux again in Athion before a DM key change (docs/E2EE.md, "A fresh sign-in"): the
- * code comes from ssoInitiate, as when signing in; once the person approves, a grant for one key
- * change by this session, for five minutes. 403 when another Athion account approved.
+ * A key change, named before it is confirmed with the password (passwordConfirm): setting up,
+ * starting over or removing which computer, and the new key's id. Its grant allows that change only.
  */
-export const reauthenticate = (code: string) => post<ApprovalStatus>("/auth/sso/reauth", { code });
-
-/** Development only, as localSignIn: a grant without Athion, from a server with a `test-` secret. */
-export const localReauthenticate = (change: KeyChange) => post<ApprovalStatus>("/auth/test-reauth", change);
-
-/** A key change, named before its approval: starting over or removing which computer, and the new key's id. */
 export interface KeyChange {
   action: "setup" | "start-over" | "remove";
   deviceId?: string;
   keyId: string;
 }
-
-/**
- * Starts Athion's approval for exactly `change` (crates/server/src/reauth.rs), on which Athion
- * asks the person for their password; then reauthenticate() with the code.
- */
-export const startReauth = (change: KeyChange) =>
-  post<{ code: string; expiresAt: string; loginUrl: string }>("/auth/sso/reauth/start", change);
 
 /** A computer saying which one a session is: its signing key, and its signature over the session. */
 export interface DeviceClaim {
