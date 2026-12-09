@@ -4,6 +4,7 @@
 import { ApiError } from "@/lib/api/base.js";
 import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyChange, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMMessage } from "@/types/shared.js";
+import { messageHeader } from "@/lib/crypto.js";
 import type { DMKeysApi } from "../account.js";
 import { fromBase64, importPublic, keyId, parseWireKey, toBase64, utf8, verify } from "../primitives.js";
 
@@ -246,6 +247,39 @@ export class FakeServer {
 
   /** DMs dropped because the sending session wasn't one of its set-up account's computers. */
   dropped = 0;
+
+  /**
+   * As the gateway stores a note to yourself (ws/handler/dm.rs send_note): only v2, under the id it
+   * names, saying the account set up, sealed from and to the key the account's latest version names;
+   * nothing before the account set up. Anything else is refused: this throws, as the app hears the
+   * refusal. Checked against the latest version as it is when the note is stored.
+   */
+  async sendNote(senderId: string, dmChannelId: string, ciphertext: string, id?: string): Promise<DMMessage> {
+    const pair = this.dms.get(dmChannelId);
+    if (!pair || pair[0] !== senderId || pair[1] !== senderId) throw new Error("not this person's notes");
+    for (;;) {
+      const latest = this.user(senderId).backups[this.user(senderId).backups.length - 1];
+      const current = latest ? await wireKeyId(latest.publicKey) : null;
+      // A version written while the key's id was worked out: check against that one.
+      if (this.user(senderId).backups[this.user(senderId).backups.length - 1] !== latest) continue;
+      const header = messageHeader(ciphertext);
+      if (!current || !header || !id || header.id !== id || !header.setUp || header.from !== current || header.to !== current) {
+        this.refusedNotes++;
+        throw new Error("Not sent: your account's key changed just now. Send it again.");
+      }
+      return this.sendDm(senderId, dmChannelId, ciphertext, 1, false, id);
+    }
+  }
+
+  /** Notes to yourself refused (sendNote). */
+  refusedNotes = 0;
+
+  /** A message stored as given, past every rule: a compromised server's (or one it lets anyone write). */
+  forgeDm(senderId: string, dmChannelId: string, ciphertext: string, id: string): DMMessage {
+    const message = { id, dmChannelId, senderId, ciphertext, mlsEpoch: 1, createdAt: tick() };
+    this.messages.push(message);
+    return message;
+  }
 
   /**
    * A version put straight on the server, as a compromised server could (or a computer it lets

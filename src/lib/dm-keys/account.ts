@@ -239,6 +239,17 @@ export class RemovalLost extends Error {
   }
 }
 
+/**
+ * Notes to yourself are sealed with the account's key (docs/E2EE.md, "Notes to yourself"): a
+ * computer without the account's keys (not set up yet) writes none, since no other computer of the
+ * account could read it.
+ */
+export class NotesNeedKeys extends Error {
+  constructor() {
+    super("Notes to yourself are sealed with your account's key, which isn't set up yet. Enter your password first.");
+  }
+}
+
 /** Newer backup versions this computer can't check: it won't write over them. */
 class BackupUntrusted extends Error {
   constructor() {
@@ -1260,6 +1271,8 @@ export class DMKeyAccount {
 
   /** Their account key changed (dm_key_changed): fetch their keys again. */
   async theirKeyChanged(userId: string): Promise<void> {
+    // The account's own keys come from its ring, never the server's list (notes to yourself).
+    if (userId === this.userId) return;
     await this.their(userId, true).catch(() => {});
     this.changed();
   }
@@ -1325,6 +1338,7 @@ export class DMKeyAccount {
     const header = messageHeader(message.ciphertext);
     if (header && header.id !== message.id) return COPIED;
     if (this.mine.length === 0) return KEY_UNAVAILABLE;
+    if (otherUserId === this.userId) return this.readNote(dmChannelId, message);
     const reading = { messageId: message.id, senderId: message.senderId, me: this.userId };
     let mine: string | null = null;
     const read = async () => {
@@ -1379,6 +1393,7 @@ export class DMKeyAccount {
    */
   async encrypt(dmChannelId: string, otherUserId: string, text: string): Promise<string> {
     if (this.mode === "locked") throw new DMKeysLocked();
+    if (otherUserId === this.userId) return this.writeNote(dmChannelId, text);
     const mine = this.sendKey;
     if (!mine) throw new Error("No DM key yet");
     // A key a computer this one removed holds (its removal lost by a restore): removed again first.
@@ -1405,6 +1420,74 @@ export class DMKeyAccount {
       : await sealMessage(this.mode === "ready" ? (await setUpMark(this.userId)) + text : text, key);
     await this.keep(otherUserId, target.wire);
     return sealed;
+  }
+
+  // ---- Notes to yourself ----
+
+  /**
+   * The conversation of a note to yourself (docs/E2EE.md, "Notes to yourself"): the account's own
+   * keys on both sides, and nothing else: no key the server lists for the account, nor a re-shared
+   * one, nor another account's 0.6 key that this one reads its own old messages with here
+   * (local.legacyKey: that account holds it too). A note opens only with a key whose private half
+   * the account's ring, or this computer's install key, holds. Rebuilt when the keys change
+   * (useKeys clears it).
+   */
+  private noteConversation(dmChannelId: string): Promise<Conversation> {
+    let entry = this.conversations.get(dmChannelId);
+    if (!entry || entry.userId !== this.userId) {
+      const conv = this.buildNotes(dmChannelId);
+      entry = { userId: this.userId, conv };
+      this.conversations.set(dmChannelId, entry);
+      conv.catch(() => this.conversations.delete(dmChannelId));
+    }
+    return entry.conv;
+  }
+
+  private async buildNotes(dmChannelId: string): Promise<Conversation> {
+    const local = this.local;
+    const keys = [...(this.ring?.keys ?? []), ...(local?.ring?.keys ?? []), ...(local?.installKey ? [local.installKey] : [])];
+    const own = new Set(await Promise.all(keys.map(storedKeyId)));
+    const mine = this.mine.filter((m) => own.has(m.id));
+    return new Conversation(dmChannelId, mine, mine.map(({ id, publicKey }): TheirKey => ({ id, publicKey })));
+  }
+
+  /**
+   * A note to yourself, as only this account writes one: v2, from this account, sealed with one of
+   * its keys to that same key. A v1 message names no key and can be shown again under another id,
+   * so a note never is one. Like any message, one sealed with a key after a version replaced it
+   * isn't shown: whoever had that key then (a removed computer, an old password) could have made it.
+   */
+  private async readNote(dmChannelId: string, message: Pick<DMMessage, "id" | "senderId" | "ciphertext" | "createdAt" | "fromOldApp">): Promise<string> {
+    const header = messageHeader(message.ciphertext);
+    if (!header || message.senderId !== this.userId || header.from !== header.to) return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
+    const conv = await this.noteConversation(dmChannelId).catch(() => null);
+    if (!conv?.holds(header.from)) return KEY_UNAVAILABLE;
+    const text = await conv.open(message.ciphertext, { messageId: message.id, senderId: this.userId, me: this.userId }).catch(() => null);
+    if (text === null || message.fromOldApp) return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
+    const replaced = this.local?.replacedKeys?.[header.from];
+    if (replaced && message.createdAt > replaced) return AFTER_REPLACED;
+    return text;
+  }
+
+  /**
+   * Seals a note to yourself with the account's current key to itself, so every computer that
+   * holds the account's keys reads it and nothing else does. Only from a computer that holds the
+   * ring (the server takes notes only under the key its latest version names, ws/handler/dm.rs):
+   * not one locked, not set up, or behind a server from before key backups.
+   */
+  private async writeNote(dmChannelId: string, text: string): Promise<string> {
+    if (this.mode === "legacy") throw new ServerTooOld();
+    if (this.mode !== "ready") throw new NotesNeedKeys();
+    const mine = this.sendKey;
+    if (!mine) throw new NotesNeedKeys();
+    if (this.exposure(mine.id)) throw new RemovalLost();
+    if (!this.sealedHere) throw new NotSealed(this.serverBehind);
+    // The server's latest version names another key: it would refuse the note.
+    if (this.serverCurrent && mine.id !== this.serverCurrent) throw this.serverBehind ? new ServerBehind() : new KeyOutOfDate();
+    const conv = await this.noteConversation(dmChannelId);
+    const key = await conv.pairKey(mine, mine);
+    const header = { id: newMessageId(), from: mine.id, to: mine.id, setUp: true };
+    return encryptV2(text, key, { dmChannelId, senderId: this.userId }, header);
   }
 
   /**
@@ -2527,6 +2610,8 @@ export class DMKeyAccount {
    * unknown-key notice. Whether anything was accepted.
    */
   async acknowledge(userId: string, keyId?: string, verified = false): Promise<boolean> {
+    // Nobody accepts their own key: it is the ring's (notes to yourself have no contact key).
+    if (userId === this.userId) return false;
     const notice = this.notices.get(userId);
     if (notice?.kind === "unknown-key") {
       this.notices.delete(userId);
@@ -2565,6 +2650,8 @@ export class DMKeyAccount {
 
   /** The conversation's safety code from both people's current keys, with the key it is for. */
   async safetyCodeFor(otherUserId: string): Promise<{ code: string; keyId: string; verified: boolean } | null> {
+    // Notes to yourself: nobody to compare a code with.
+    if (otherUserId === this.userId) return null;
     const info = await this.their(otherUserId);
     if (!this.sendKey || !info.current) return null;
     const code = await safetyCode(
@@ -2587,6 +2674,7 @@ export class DMKeyAccount {
    * Only on the person here's word, once they compared safety codes.
    */
   async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
+    if (otherUserId === this.userId) throw new Error("There are no keys to share with yourself");
     const known = this.contacts()[otherUserId];
     if (this.changeWaits(otherUserId, null)) throw new SendHeld();
     if (this.exposure(this.sendKey?.id)) throw new RemovalLost();
@@ -2610,6 +2698,8 @@ export class DMKeyAccount {
    * of theirs seen here, so many per share and per conversation. True when any were new.
    */
   receiveShares(dmChannelId: string, otherUserId: string): Promise<boolean> {
+    // Notes to yourself open with the account's own keys only: nothing shared is taken.
+    if (otherUserId === this.userId) return Promise.resolve(false);
     // One pass per conversation at a time; calls meanwhile share the one pass that follows it.
     const next = this.sharesNext.get(dmChannelId);
     if (next) return next;

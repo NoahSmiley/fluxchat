@@ -66,6 +66,11 @@ export class Conversation {
     return all;
   }
 
+  /** Whether `id` is one of my keys here. */
+  holds(id: string): boolean {
+    return this.mine.some((m) => m.id === id);
+  }
+
   /** The id of their key that opened the last message, if a key of theirs did. */
   openedWith(): string | null {
     const [mine, theirs] = this.lastWorking?.split("|") ?? [];

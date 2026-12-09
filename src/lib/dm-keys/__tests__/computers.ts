@@ -61,8 +61,10 @@ export class Computer {
     return this.account.decrypt(message.dmChannelId, otherUserId, message);
   }
 
+  /** Sends to `otherUserId` in `dmChannelId`: a note, to yourself (the server may refuse it: this throws). */
   async send(dmChannelId: string, otherUserId: string, text: string): Promise<DMMessage> {
     const sealed = await this.account.encrypt(dmChannelId, otherUserId, text);
+    if (otherUserId === this.account.userId) return this.server.sendNote(this.account.userId, dmChannelId, sealed, messageHeader(sealed)?.id);
     return this.server.sendDm(this.account.userId, dmChannelId, sealed, 1, false, messageHeader(sealed)?.id);
   }
 }
