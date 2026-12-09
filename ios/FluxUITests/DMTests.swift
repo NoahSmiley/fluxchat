@@ -148,7 +148,7 @@ final class DMTests: XCTestCase {
         let phoneCode = app.descendants(matching: .any)["safety-code"]
         try require(phoneCode, "the phone's safety code", timeout: 10)
         XCTAssertEqual(phoneCode.value as? String, mayas.code, "after tim's rotation, the phone's code is maya's desktop's")
-        app.buttons["Close"].tap()
+        app.buttons["codes-close"].tap()
         try await harness.accept("maya-desktop", of: "tim")
         try await until("maya reads it, once she accepted tim's new key") {
             try await self.harness.messages("maya-desktop", with: "tim").contains { $0.text == "after my own password change" }

@@ -128,6 +128,20 @@ xcrun simctl boot "$simulator" 2>/dev/null || true
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds keyboard -bool NO
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock-sound -bool NO
 
+echo "== The phone's DM keys through this stack's server (FluxKit's LiveDMTests)"
+# Here, not on selftest's dev stack: their key backups and sign-ups would crowd the other live
+# suites' writes there (SQLite takes one writer at a time).
+dm_unit=0
+FLUX_DM_TEST_SERVER=http://127.0.0.1:$flux_port swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" \
+  --filter LiveDMTests >"$build/dm-swift.log" 2>&1
+if grep -q "Test run with .* passed" "$build/dm-swift.log"; then
+  grep "Test run with" "$build/dm-swift.log"
+else
+  grep -E "✘|error:" "$build/dm-swift.log" | head -10
+  dm_unit=$(grep -c "✘ Test .* failed" "$build/dm-swift.log")
+  [ "$dm_unit" -eq 0 ] && dm_unit=1
+fi
+
 echo "== Direct messages with the desktop's encryption"
 rm -rf "$build/dm.xcresult"
 TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:$flux_port TEST_RUNNER_FLUX_DM_HARNESS=http://127.0.0.1:$harness_port \
@@ -144,5 +158,6 @@ else
   failures=$failed
   grep -E "error: -\[|error:" "$build/dm.log" | head -10
 fi
+failures=$((failures + dm_unit))
 echo "failures=$failures"
 [ "$failures" -eq 0 ]

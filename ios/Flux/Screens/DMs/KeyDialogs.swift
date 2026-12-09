@@ -233,7 +233,7 @@ struct SafetyCodeSheet: View {
         } buttons: {
             switch step {
             case .compare:
-                Button("Close") { dismiss() }.buttonStyle(FluxButtonStyle(variant: .ghost, height: 40, fullWidth: false))
+                Button("Close") { dismiss() }.buttonStyle(FluxButtonStyle(variant: .ghost, height: 40, fullWidth: false)).accessibilityIdentifier("codes-close")
                 Button("The codes match", action: match)
                     .buttonStyle(FluxButtonStyle(variant: .primary, height: 40, fullWidth: false))
                     .disabled(shown == nil)

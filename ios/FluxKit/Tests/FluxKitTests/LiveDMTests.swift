@@ -5,14 +5,18 @@ import Testing
 @testable import FluxDM
 @testable import FluxProtocol
 
-/// The phone's DM keys through a real Flux server (FLUX_TEST_SERVER, a `test-` auth secret): set
+/// The DM suite's server: dmtest.sh's own stack, so its key backups don't crowd the dev stack's
+/// other live suites (SQLite takes one writer at a time).
+let liveDMServer = ProcessInfo.processInfo.environment["FLUX_DM_TEST_SERVER"].flatMap(URL.init(string:))
+
+/// The phone's DM keys through a real Flux server (FLUX_DM_TEST_SERVER, a `test-` auth secret): set
 /// up, messages both ways, notes to yourself across two phones of one account, a contact's key
 /// changing and the safety code, a removed phone, and messages no key should open. Key changes are
 /// approved with the server's test approval (`POST /api/auth/test-reauth`), and the vault key is
 /// made here: the password's part runs in the app's interop test against the desktop
 /// (ios/scripts/dmtest.sh).
 @MainActor
-@Suite(.serialized, .enabled(if: liveServer != nil, "set FLUX_TEST_SERVER to run against a development server"))
+@Suite(.serialized, .enabled(if: liveDMServer != nil, "set FLUX_DM_TEST_SERVER to run against a development server (ios/scripts/dmtest.sh does)"))
 struct LiveDMTests {
     final class Memory: PasswordMemory, @unchecked Sendable {
         func vaultEpochSeen(_ userId: String) -> Int { 0 }
@@ -35,7 +39,7 @@ struct LiveDMTests {
     }
 
     func phone(_ name: String, store: DMKeyStore = MemoryDMKeyStore()) async throws -> Phone {
-        let anonymous = APIClient(baseURL: liveServer!)
+        let anonymous = APIClient(baseURL: liveDMServer!)
         // The previous test's last writes may still hold SQLite's write lock for a moment.
         var made: SignedIn?
         for attempt in 0..<5 where made == nil {
