@@ -1,0 +1,202 @@
+#if DEBUG
+import AVFoundation
+import FluxCall
+import Foundation
+import LiveKit
+
+/// The voice interop test's view into a call (ios/scripts/voicetest.sh), in debug builds started
+/// with `-FluxCallProbe <address>`: the call runs with no audio device at all (LiveKit's manual
+/// rendering), so nothing plays and no microphone opens. What it sends is a steady tone
+/// (`-FluxCallTone <hertz>`, 660 by default); what it hears is each remote microphone as LiveKit
+/// decoded it, measured for the tones the test's other members send. Twice a second it posts what
+/// it sees to the address: the call's encryption, its members and fingerprints, the call code and
+/// what each sender sounds like.
+@MainActor
+final class CallProbe {
+    private let report: URL
+    private let tone: Double
+    private weak var controller: CallController?
+    private weak var voice: VoiceRoom?
+    private var meters: [String: ToneMeter] = [:]
+    private var generator: ToneGenerator?
+    private var timer: Timer?
+
+    static func fromLaunchArguments() -> CallProbe? {
+        let defaults = UserDefaults.standard
+        guard let address = defaults.string(forKey: "FluxCallProbe"), let url = URL(string: address) else { return nil }
+        let tone = defaults.double(forKey: "FluxCallTone")
+        return CallProbe(report: url, tone: tone > 0 ? tone : 660)
+    }
+
+    private init(report: URL, tone: Double) {
+        self.report = report
+        self.tone = tone
+    }
+
+    func attach(_ voice: VoiceRoom, controller: CallController) {
+        self.voice = voice
+        self.controller = controller
+        meters = [:]
+        voice.onRemoteAudio = { [weak self] identity, track in
+            guard let self else { return }
+            let meter = self.meters[identity] ?? ToneMeter(frequencies: [440, 660, 880])
+            self.meters[identity] = meter
+            track.add(audioRenderer: meter)
+        }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.send() }
+        }
+    }
+
+    /// The microphone is published: the tone goes in where a voice would.
+    func microphoneOn() {
+        guard generator == nil else { return }
+        generator = ToneGenerator(frequency: tone)
+    }
+
+    func detach() {
+        generator?.stop()
+        generator = nil
+        send()
+        timer?.invalidate()
+        timer = nil
+        meters = [:]
+    }
+
+    private func send() {
+        guard let controller else { return }
+        let status = controller.encryption
+        var heard: [String: Any] = [:]
+        for (identity, meter) in meters { heard[identity] = meter.reading() }
+        let body: [String: Any] = [
+            "phase": "\(controller.phase)",
+            "roomId": controller.roomId ?? NSNull(),
+            "muted": controller.isMuted,
+            "deafened": controller.isDeafened,
+            "e2ee": status?.state.rawValue ?? NSNull(),
+            "epoch": status?.epoch.map { Int($0) } ?? NSNull(),
+            "callCode": status?.callCode ?? NSNull(),
+            "roster": status?.roster.map { ["userId": $0.userId, "fingerprint": $0.fingerprint] } ?? [],
+            "heard": heard,
+            "unheard": Array(controller.unheard),
+            "faces": controller.faces.map { ["id": $0.id, "talking": $0.talking, "muted": $0.muted, "deafened": $0.deafened] },
+            "localEncrypted": voice?.localEncrypted ?? NSNull(),
+            "problem": controller.problem ?? NSNull(),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var request = URLRequest(url: report, timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        URLSession.shared.dataTask(with: request).resume()
+    }
+}
+
+/// A steady sine into LiveKit's capture path, 100 ms at a time.
+private final class ToneGenerator: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "me.athion.flux.call-probe-tone")
+    private let timer: DispatchSourceTimer
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    private let step: Double
+    private var phase = 0.0
+
+    init(frequency: Double) {
+        step = 2 * .pi * frequency / 48_000
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
+    }
+
+    private func tick() {
+        let frames: AVAudioFrameCount = 4_800
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), let samples = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) {
+            samples[i] = Float(0.3 * sin(phase))
+            phase += step
+        }
+        phase = phase.truncatingRemainder(dividingBy: 2 * .pi)
+        AudioManager.shared.mixer.capture(appAudio: buffer)
+    }
+
+    func stop() {
+        timer.cancel()
+    }
+}
+
+/// What one remote microphone sounds like after LiveKit decoded (and decrypted) it: its level, and
+/// for each test tone, how much of that level is the tone (1 for a pure tone at that frequency, 0
+/// for none of it). Measured over the last 100 ms with a Hann window, on the audio thread.
+final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
+    private let frequencies: [Double]
+    private let lock = NSLock()
+    private var window: [Float] = []
+    private var latest: (rms: Double, tones: [Double], at: Date) = (0, [], .distantPast)
+    private var peakRms = 0.0
+    private var frames = 0
+
+    init(frequencies: [Double]) {
+        self.frequencies = frequencies
+    }
+
+    func render(pcmBuffer: AVAudioPCMBuffer) {
+        let count = Int(pcmBuffer.frameLength)
+        let rate = pcmBuffer.format.sampleRate
+        var samples = [Float](repeating: 0, count: count)
+        if let float = pcmBuffer.floatChannelData?[0] {
+            for i in 0..<count { samples[i] = float[i] }
+        } else if let int16 = pcmBuffer.int16ChannelData?[0] {
+            for i in 0..<count { samples[i] = Float(int16[i]) / 32_768 }
+        } else {
+            return
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        frames += count
+        window.append(contentsOf: samples)
+        let size = Int(rate / 10)
+        guard window.count >= size else { return }
+        let block = Array(window.suffix(size))
+        window.removeAll(keepingCapacity: true)
+        latest = Self.measure(block, rate: rate, frequencies: frequencies)
+        peakRms = max(peakRms, latest.rms)
+    }
+
+    /// The latest 100 ms, and how much has been decoded at all.
+    func reading() -> [String: Any] {
+        lock.lock()
+        defer { lock.unlock() }
+        let fresh = Date().timeIntervalSince(latest.at) < 1
+        var tones: [String: Double] = [:]
+        for (frequency, share) in zip(frequencies, latest.tones) { tones[String(Int(frequency))] = fresh ? share : 0 }
+        return ["rms": fresh ? latest.rms : 0, "tones": tones, "frames": frames, "peakRms": peakRms]
+    }
+
+    private static func measure(_ block: [Float], rate: Double, frequencies: [Double]) -> (Double, [Double], Date) {
+        let n = block.count
+        var energy = 0.0
+        for sample in block { energy += Double(sample) * Double(sample) }
+        let rms = (energy / Double(n)).squareRoot()
+        let tones = frequencies.map { frequency -> Double in
+            // Goertzel at `frequency` over the Hann-windowed block: the tone's amplitude.
+            let omega = 2 * Double.pi * frequency / rate
+            let coefficient = 2 * cos(omega)
+            var s1 = 0.0
+            var s2 = 0.0
+            for i in 0..<n {
+                let hann = 0.5 - 0.5 * cos(2 * Double.pi * Double(i) / Double(n - 1))
+                let s = Double(block[i]) * hann + coefficient * s1 - s2
+                s2 = s1
+                s1 = s
+            }
+            let power = s1 * s1 + s2 * s2 - coefficient * s1 * s2
+            let amplitude = 4 * max(power, 0).squareRoot() / Double(n)
+            // A pure tone's RMS is its amplitude over root 2.
+            return rms > 1e-4 ? min(amplitude / (rms * 2.0.squareRoot()), 1.5) : 0
+        }
+        return (rms, tones, Date())
+    }
+}
+#endif

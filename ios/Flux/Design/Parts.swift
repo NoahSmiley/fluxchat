@@ -48,6 +48,12 @@ enum Icon: String {
     /// Threads' own mark (lucide's Workflow), wherever a thread shows, as on the desktop.
     case thread = "workflow"
     case voice = "volume-2"
+    // The call bar, as the desktop's voice controls.
+    case mic
+    case micOff = "mic-off"
+    case headphones
+    case headphonesOff = "headphone-off"
+    case leaveCall = "phone-off"
 }
 
 struct IconView: View {

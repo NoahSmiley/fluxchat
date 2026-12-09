@@ -1,0 +1,451 @@
+import AVFoundation
+import Combine
+import FluxCall
+import FluxChat
+import FluxProtocol
+import Foundation
+import LiveKit
+
+/// Someone in the call, as the call bar shows them.
+struct CallFace: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let image: String?
+    var talking: Bool
+    var muted: Bool
+    var deafened: Bool
+}
+
+/// The phone's one call: joining a room (or knocking on a locked one), talking and listening with
+/// the desktop's end-to-end encryption (docs/E2EE.md), mute, deafen and leaving. One per signed-in
+/// session; `join(_:)` is the way in from anywhere in the app.
+///
+/// How a join goes, as the desktop's (src/stores/voice/session.ts):
+/// 1. LiveKit access for the room (`POST /api/voice/token`): a locked room that won't let this
+///    person in answers 403, and they knock instead.
+/// 2. The voice room connects with frame encryption on, the microphone published but silent:
+///    LiveKit has no key to send with yet, so it drops every frame.
+/// 3. The gateway hears the join (`e2ee: 1`), and the call's MLS member (CallE2EE) sends its
+///    KeyPackage. Once the group has it in, its keys go to LiveKit and the call is heard both ways.
+///
+/// After a gateway reconnect the join is said again and the encryption starts over as a newcomer,
+/// as the desktop does: the server may have lost this phone's place in the group, and within the
+/// 15 seconds it holds a dropped seat, that rejoin is announced to nobody.
+@MainActor
+final class CallController: ObservableObject {
+    enum Phase: Equatable {
+        case idle
+        /// Knocked on a locked room; joins once someone inside lets this person in.
+        case knocking
+        case connecting
+        case connected
+    }
+
+    @Published private(set) var phase: Phase = .idle
+    /// The room of the call (or of the knock).
+    @Published private(set) var roomId: String?
+    @Published private(set) var joinedAt: Date?
+    @Published private(set) var isMuted = false
+    @Published private(set) var isDeafened = false
+    /// A moderator's mute and deafen of this person, as the gateway says.
+    @Published private(set) var serverMuted = false
+    @Published private(set) var serverDeafened = false
+    /// The microphone permission. Without it the call is listen-only.
+    @Published private(set) var micAllowed = true
+    @Published private(set) var encryption: CallE2EE.Status?
+    @Published private(set) var faces: [CallFace] = []
+    /// People whose device key this phone hasn't seen for them before.
+    @Published private(set) var newDeviceKeys: [KnownKeys.NewKey] = []
+    /// People this phone can't hear: their microphone isn't encrypted, or doesn't decrypt.
+    @Published private(set) var unheard: Set<String> = []
+    /// What went wrong, in a sentence, until the next join or dismissal.
+    @Published var problem: String?
+
+    /// True from the join until the call ends: the gateway then stays open in the background.
+    var inCall: Bool { phase == .connecting || phase == .connected }
+
+    /// The room's name, for the bar.
+    var roomName: String {
+        guard let roomId else { return "" }
+        return chat.channel(roomId)?.name ?? "Room"
+    }
+
+    /// The call ended (left, moved out, dropped), for the session.
+    var onEnded: (() -> Void)?
+
+    private let me: User
+    private let api: APIClient
+    private let chat: ChatStore
+    private let gateway: Gateway
+    private let knownKeys: KnownKeys
+    private var voice: VoiceRoom?
+    private var e2ee: CallE2EE?
+    /// Counts joins and leaves, so the end of an older one changes nothing.
+    private var generation = 0
+    /// The gateway has the join for the current room.
+    private var announced = false
+    /// This person showed up in the room's occupants since the join was said.
+    private var seenInRoom = false
+    private var mutedBeforeDeafen = false
+    private var interruption: AnyCancellable?
+    private var chatWatch: AnyCancellable?
+    #if DEBUG
+    let probe = CallProbe.fromLaunchArguments()
+    #endif
+
+    init(me: User, api: APIClient, chat: ChatStore, gateway: Gateway, knownKeysFile: URL) {
+        self.me = me
+        self.api = api
+        self.chat = chat
+        self.gateway = gateway
+        knownKeys = KnownKeys(file: knownKeysFile)
+        interruption = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .sink { [weak self] note in
+                let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
+                Task { @MainActor in if ended { self?.interruptionEnded() } }
+            }
+    }
+
+    // MARK: What the app asks for
+
+    /// Joins the call in a voice channel or room, or knocks on it if it's locked to this person.
+    /// Joining another room leaves the one the phone is in.
+    func join(_ roomId: String) {
+        if self.roomId == roomId, phase != .idle { return }
+        if phase != .idle { end(announce: true) }
+        problem = nil
+        guard let room = chat.channel(roomId) else {
+            problem = "That room is gone."
+            return
+        }
+        if mustKnock(room) { return knock(room) }
+        generation += 1
+        let attempt = generation
+        self.roomId = roomId
+        phase = .connecting
+        isMuted = false
+        isDeafened = false
+        mutedBeforeDeafen = false
+        serverMuted = false
+        serverDeafened = false
+        announced = false
+        seenInRoom = false
+        refreshFaces()
+        Task { await connect(roomId, attempt: attempt) }
+    }
+
+    func leave() {
+        guard phase != .idle else { return }
+        end(announce: true)
+    }
+
+    /// The user's own mute: one layer of what holds the microphone back (as the desktop's gate),
+    /// so unmuting never undoes a deafen or a moderator's mute.
+    func toggleMute() {
+        guard inCall else { return }
+        if isMuted, !micAllowed {
+            problem = "Flux can't use the microphone. Allow it in Settings to talk."
+            return
+        }
+        isMuted.toggle()
+        applyMicrophone()
+        refreshFaces()
+    }
+
+    /// Silences everyone and holds the microphone back. Undeafening restores the mute from before,
+    /// unless the user unmuted in between.
+    func toggleDeafen() {
+        guard inCall else { return }
+        let deafened = !isDeafened
+        if deafened {
+            mutedBeforeDeafen = isMuted
+            isMuted = true
+        } else if isMuted {
+            isMuted = mutedBeforeDeafen
+        }
+        isDeafened = deafened
+        applyMicrophone()
+        applyDeafen(announce: true)
+        refreshFaces()
+    }
+
+    func cancelKnock() {
+        guard phase == .knocking else { return }
+        phase = .idle
+        roomId = nil
+    }
+
+    // MARK: What the session passes on
+
+    func handle(_ event: ServerEvent) {
+        switch event {
+        case .voice(let voice):
+            handle(voice)
+        case let .voiceState(channelId, participants):
+            guard channelId == roomId, inCall else { return }
+            let mine = participants.first { $0.userId == me.id }
+            if let mine {
+                seenInRoom = true
+                setModeration(muted: mine.serverMuted, deafened: mine.serverDeafened)
+            } else if seenInRoom, phase == .connected {
+                // Taken out of the call (another device of theirs, an admin): the server's word.
+                end(announce: false)
+                return
+            }
+            refreshFaces()
+        case let .channelDeleted(channelId, _):
+            if channelId == roomId { end(announce: false) }
+        default:
+            break
+        }
+    }
+
+    /// Every new gateway socket: the server hears where this phone is again, and its place in the
+    /// call's group is asked for again from scratch.
+    func gatewayConnected() {
+        guard phase == .connected, let roomId else { return }
+        announce(roomId)
+    }
+
+    /// The session is ending (sign-out): the call ends with it.
+    func shutDown() {
+        if phase != .idle { end(announce: true) }
+        interruption = nil
+    }
+
+    // MARK: Joining
+
+    private func connect(_ roomId: String, attempt: Int) async {
+        micAllowed = await CallAudio.requestMicrophone()
+        guard attempt == generation else { return }
+        let token: VoiceToken
+        do {
+            token = try await api.voiceToken(channelId: roomId)
+        } catch let error as APIError where error.kind == .forbidden {
+            guard attempt == generation, let room = chat.channel(roomId) else { return }
+            // Locked since the list was drawn: knock, as the desktop would have.
+            phase = .idle
+            return knock(room)
+        } catch {
+            return fail(attempt, "Couldn't join the call: \(error.localizedDescription)")
+        }
+        guard attempt == generation else { return }
+        let voice = VoiceRoom(selfId: me.id)
+        voice.onChange = { [weak self, weak voice] in
+            guard let self, let voice, self.voice === voice else { return }
+            self.refreshFaces()
+        }
+        voice.onDisconnected = { [weak self, weak voice] _ in
+            guard let self, let voice, self.voice === voice, self.phase != .idle else { return }
+            self.end(announce: true)
+            self.problem = "The call dropped."
+        }
+        #if DEBUG
+        probe?.attach(voice, controller: self)
+        #endif
+        self.voice = voice
+        do {
+            try CallAudio.start(silent: silentCall)
+            try await voice.connect(url: token.url, token: token.token)
+        } catch {
+            return fail(attempt, "Couldn't connect to the call: \(error.localizedDescription)")
+        }
+        guard attempt == generation else { return }
+        phase = .connected
+        joinedAt = Date()
+        announce(roomId)
+        applyMicrophone()
+        refreshFaces()
+    }
+
+    /// Tells the gateway this phone is in the call and (re)starts its encryption. Without a socket
+    /// it waits for the next one (`gatewayConnected`): the KeyPackage must follow the join on the
+    /// same socket.
+    private func announce(_ roomId: String) {
+        e2ee?.dispose()
+        e2ee = nil
+        encryption = CallE2EE.Status(state: .securing, epoch: nil, callCode: nil, roster: [])
+        announced = gateway.send(.voiceJoin(channelId: roomId))
+        guard announced, let voice else { return }
+        let identity: Data
+        do {
+            identity = try CallIdentity.load(for: me.id)
+        } catch {
+            encryption = CallE2EE.Status(state: .failed, epoch: nil, callCode: nil, roster: [])
+            problem = "This phone has no call key, so the call can't be encrypted."
+            return
+        }
+        let gateway = gateway
+        let call = CallE2EE(channelId: roomId, selfUserId: me.id, identity: identity, keys: voice.keys) { event in
+            gateway.send(event)
+        }
+        #if DEBUG
+        call.log = { print("[call e2ee] \($0)") }
+        #endif
+        call.onStatus = { [weak self] status in self?.encryptionChanged(status) }
+        e2ee = call
+    }
+
+    private func encryptionChanged(_ status: CallE2EE.Status) {
+        encryption = status
+        let fresh = knownKeys.observe(status.roster.filter { $0.userId != me.id })
+        if !fresh.isEmpty {
+            newDeviceKeys = newDeviceKeys.filter { old in !fresh.contains { $0.userId == old.userId } } + fresh
+        }
+    }
+
+    private func knock(_ room: Channel) {
+        generation += 1
+        roomId = room.id
+        phase = .knocking
+        if !gateway.send(.roomKnock(channelId: room.id)) {
+            problem = "Couldn't knock: you're offline."
+            phase = .idle
+            roomId = nil
+        }
+    }
+
+    /// The desktop's rule (JoinVoiceSection.tsx): a locked room lets in its runner, admins and the
+    /// people already in it; everyone else knocks.
+    private func mustKnock(_ room: Channel) -> Bool {
+        guard room.isLocked, room.creatorId != me.id else { return false }
+        let role = chat.members[me.id]?.role
+        if role == "owner" || role == "admin" { return false }
+        return !(chat.voiceStates[room.id] ?? []).contains { $0.userId == me.id }
+    }
+
+    private func handle(_ event: VoiceEvent) {
+        switch event {
+        case .knockAccepted(let channelId):
+            if phase == .knocking, roomId == channelId {
+                phase = .idle
+                join(channelId)
+            }
+        case .forceMove(let target, _):
+            // An admin moved this person: the server has already taken them out of this call.
+            if inCall { join(target) }
+        default:
+            if event.isEncryption { e2ee?.handle(event) }
+        }
+    }
+
+    // MARK: The microphone and the speaker
+
+    /// Sent = allowed, not muted, not deafened, not muted or deafened by a moderator.
+    private var sending: Bool { micAllowed && !isMuted && !isDeafened && !serverMuted && !serverDeafened }
+
+    private func applyMicrophone() {
+        guard phase == .connected, let voice else { return }
+        let sending = sending
+        let bitrate = Self.bitrate(for: roomId.flatMap { chat.channel($0) })
+        let attempt = generation
+        Task {
+            do {
+                try await voice.setMicrophone(enabled: sending, bitrate: bitrate)
+                #if DEBUG
+                if sending { probe?.microphoneOn() }
+                #endif
+            } catch {
+                guard attempt == generation else { return }
+                problem = (error as? LocalizedError)?.errorDescription ?? "Couldn't use the microphone: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func applyDeafen(announce: Bool) {
+        guard let voice else { return }
+        let silent = isDeafened || serverDeafened
+        Task { await voice.setDeafened(silent, announce: announce) }
+    }
+
+    private func setModeration(muted: Bool, deafened: Bool) {
+        guard muted != serverMuted || deafened != serverDeafened else { return }
+        let deafenChanged = deafened != serverDeafened
+        serverMuted = muted
+        serverDeafened = deafened
+        applyMicrophone()
+        if deafenChanged { applyDeafen(announce: false) }
+    }
+
+    /// The channel's Opus bitrate as the desktop sends it, held to what a phone's voice needs
+    /// (and its data plan affords): 64 kbps when the channel names none.
+    static func bitrate(for channel: Channel?) -> Int {
+        min(channel?.bitrate ?? 64_000, 96_000)
+    }
+
+    private func interruptionEnded() {
+        guard phase == .connected, !silentCall else { return }
+        CallAudio.resume()
+    }
+
+    // MARK: Ending
+
+    private func fail(_ attempt: Int, _ message: String) {
+        guard attempt == generation else { return }
+        end(announce: true)
+        problem = message
+    }
+
+    private func end(announce: Bool) {
+        generation += 1
+        if announce, announced, let roomId { gateway.send(.voiceLeave(channelId: roomId)) }
+        e2ee?.dispose()
+        e2ee = nil
+        let room = voice
+        voice = nil
+        #if DEBUG
+        probe?.detach()
+        #endif
+        Task { await room?.disconnect() }
+        let wasInCall = inCall
+        phase = .idle
+        roomId = nil
+        joinedAt = nil
+        announced = false
+        encryption = nil
+        faces = []
+        unheard = []
+        newDeviceKeys = []
+        if wasInCall, !silentCall { CallAudio.stop() }
+        if wasInCall { onEnded?() }
+    }
+
+    // MARK: Faces
+
+    private func refreshFaces() {
+        guard let roomId, inCall else {
+            faces = []
+            return
+        }
+        // The gateway's occupants, in the order they joined (what everyone's list shows), with
+        // this phone in them from the start.
+        var occupants = chat.voiceStates[roomId] ?? []
+        if !occupants.contains(where: { $0.userId == me.id }) {
+            occupants.append(VoiceParticipant(userId: me.id, username: me.username, serverMuted: serverMuted, serverDeafened: serverDeafened))
+        }
+        let speaking = voice?.speaking ?? []
+        let remote = voice?.remote ?? [:]
+        faces = occupants.map { person in
+            let isMe = person.userId == me.id
+            let live = remote[person.userId]
+            return CallFace(
+                id: person.userId,
+                name: chat.name(of: person.userId),
+                image: chat.image(of: person.userId),
+                talking: speaking.contains(person.userId),
+                muted: isMe ? !sending : (person.serverMuted || person.serverDeafened || !(live?.micLive ?? false)),
+                deafened: isMe ? (isDeafened || serverDeafened) : (person.serverDeafened || (live?.deafened ?? false))
+            )
+        }
+        unheard = Set(remote.filter { $0.value.unencrypted || $0.value.unreadable }.keys)
+    }
+
+    /// The tests' calls make no sound and open no microphone (CallProbe).
+    private var silentCall: Bool {
+        #if DEBUG
+        return probe != nil
+        #else
+        return false
+        #endif
+    }
+}

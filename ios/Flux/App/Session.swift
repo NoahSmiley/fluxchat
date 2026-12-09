@@ -15,11 +15,14 @@ final class Session {
     let chat: ChatStore
     /// Embeds asked for links the server hasn't unfurled.
     let previews: LinkPreviews
+    /// The call this phone is in, if any (Call/CallController.swift).
+    @ObservationIgnored let call: CallController
     @ObservationIgnored let gateway: Gateway
     @ObservationIgnored private let onExpired: () -> Void
     @ObservationIgnored private var network: NWPathMonitor?
     @ObservationIgnored private var lastPath: NWPath.Status?
     @ObservationIgnored private var uploadQueues: [String: UploadQueue] = [:]
+    @ObservationIgnored private var inBackground = false
     /// What was being written in each channel and thread, kept while you look elsewhere.
     @ObservationIgnored var drafts: [String: String] = [:]
 
@@ -37,11 +40,20 @@ final class Session {
         previews = LinkPreviews(api: api)
         let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
         let chat = ChatStore(me: signedIn.user, service: api, gateway: gateway)
+        let call = CallController(me: signedIn.user, api: api, chat: chat, gateway: gateway,
+                                  knownKeysFile: Self.knownKeysFile(signedIn.user.id))
         self.gateway = gateway
         self.chat = chat
+        self.call = call
         self.onExpired = onExpired
-        gateway.onEvent = { [weak chat] in chat?.handle($0) }
-        gateway.onConnected = { [weak chat] in chat?.gatewayConnected() }
+        gateway.onEvent = { [weak chat, weak call] event in
+            chat?.handle(event)
+            call?.handle(event)
+        }
+        gateway.onConnected = { [weak chat, weak call] in
+            chat?.gatewayConnected()
+            call?.gatewayConnected()
+        }
         gateway.onStateChange = { [weak chat] state in
             if state != .connected { chat?.gatewayDisconnected() }
         }
@@ -52,6 +64,17 @@ final class Session {
         chat.onRead = { channelId, upTo in
             Task { await PushCenter.shared.takeBack(channelId, upTo: upTo) }
         }
+        // A call that ends off screen closes the socket it kept open.
+        call.onEnded = { [weak self] in
+            guard let self, self.inBackground else { return }
+            self.gateway.stop()
+            self.chat.gatewayDisconnected()
+        }
+    }
+
+    /// The device keys seen in calls, the account's own (deleted with it at sign-out).
+    private static func knownKeysFile(_ userId: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: "call-known-keys-\(userId).json")
     }
 
     func start() {
@@ -61,7 +84,14 @@ final class Session {
             chat.restore(snapshot)
         }
         gateway.start()
-        Task { await chat.load() }
+        Task {
+            await chat.load()
+            #if DEBUG
+            // The voice interop test (ios/scripts/voicetest.sh): into a call as soon as the
+            // channels are known (`-FluxJoinRoom <channel id>`).
+            if let room = UserDefaults.standard.string(forKey: "FluxJoinRoom") { call.join(room) }
+            #endif
+        }
         watchNetwork()
     }
 
@@ -81,9 +111,12 @@ final class Session {
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
         SharedDirectory.clear()
+        CallIdentity.forget(me.id)
+        try? FileManager.default.removeItem(at: Self.knownKeysFile(me.id))
     }
 
     func end() {
+        call.shutDown()
         gateway.stop()
         network?.cancel()
         network = nil
@@ -91,6 +124,7 @@ final class Session {
 
     /// Back on screen: a socket that may have died meanwhile is replaced at once.
     func enteredForeground() {
+        inBackground = false
         if gateway.state == .stopped {
             gateway.start()
         } else if !gateway.isConnected {
@@ -100,11 +134,16 @@ final class Session {
     }
 
     /// Off screen the socket is closed cleanly, so the server knows at once (and pushes from
-    /// then on); catching up happens on the way back. The badge becomes the server's count.
+    /// then on); catching up happens on the way back. The badge becomes the server's count. In a
+    /// call it stays open: the call's encryption and its seat travel on it, and the app keeps
+    /// running for the call's audio; it closes once the call ends.
     func enteredBackground() {
+        inBackground = true
         saveSnapshot()
-        gateway.stop()
-        chat.gatewayDisconnected()
+        if !call.inCall {
+            gateway.stop()
+            chat.gatewayDisconnected()
+        }
         PushCenter.shared.leftScreen(self)
     }
 

@@ -37,6 +37,7 @@ else
   set -- "$@" -allowProvisioningUpdates
 fi
 
+"$here/build-e2ee.sh" || exit 1
 (cd "$ios" && xcodegen generate --quiet)
 xcodebuild "$@" build >"$build/install.log" 2>&1 || {
   grep -E "error:" "$build/install.log" | head -20

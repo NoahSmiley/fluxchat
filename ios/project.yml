@@ -9,6 +9,11 @@ options:
 packages:
   FluxKit:
     path: FluxKit
+  # Calls: LiveKit's client with its frame encryption (Call/VoiceRoom.swift). An exact release, at
+  # least two weeks old when it was taken; a new one is checked with ios/scripts/voicetest.sh.
+  LiveKit:
+    url: https://github.com/livekit/client-sdk-swift
+    exactVersion: "2.20.1"
 settings:
   base:
     DEVELOPMENT_TEAM: "8656625Z2P"
@@ -37,6 +42,10 @@ targets:
         product: FluxProtocol
       - package: FluxKit
         product: FluxChat
+      - package: FluxKit
+        product: FluxCall
+      - package: LiveKit
+        product: LiveKit
       - target: FluxNotifications
     info:
       path: Flux/Resources/Info.plist
@@ -60,9 +69,12 @@ targets:
         # so does "Save Image" in the share sheet.
         NSCameraUsageDescription: Flux uses the camera when you take a photo to send.
         NSPhotoLibraryAddUsageDescription: Flux saves the pictures you choose to your photo library.
-        # A read on another device wakes the app to take back the notifications it covers.
+        NSMicrophoneUsageDescription: Flux uses the microphone when you talk in a call.
+        # A read on another device wakes the app to take back the notifications it covers; a call
+        # keeps going with the phone locked.
         UIBackgroundModes:
           - remote-notification
+          - audio
         # Notifications as messages from people, with their pictures (the extension donates them).
         NSUserActivityTypes:
           - INSendMessageIntent

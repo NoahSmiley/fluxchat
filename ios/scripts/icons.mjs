@@ -17,6 +17,8 @@ const names = [
   "lock", "log-out", "menu", "message-square-text", "messages-square", "paperclip", "pencil", "pin", "play", "plus",
   "reply", "search", "send-horizontal", "settings", "share", "smile", "smile-plus", "trash-2", "users", "volume-2",
   "workflow", "x",
+  // The call bar (Call/CallBar.swift), as the desktop's voice controls.
+  "mic", "mic-off", "headphones", "headphone-off", "phone-off",
 ];
 
 mkdirSync(out, { recursive: true });

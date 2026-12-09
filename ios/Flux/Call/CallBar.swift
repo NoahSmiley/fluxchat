@@ -1,0 +1,249 @@
+import FluxCall
+import SwiftUI
+
+/// The call you're in, as a card: the room, how long you've been in it and who is (the one
+/// talking ringed green), then Mute, Deafen and Leave. Above the tab bar on Home, under the
+/// header in a conversation. While a knock waits it says so, with Cancel. Nothing shows outside
+/// a call, except what stopped the last join until it's dismissed.
+struct CallBar: View {
+    @ObservedObject var call: CallController
+
+    var body: some View {
+        Group {
+            switch call.phase {
+            case .connecting, .connected:
+                inCall
+            case .knocking:
+                knocking
+            case .idle:
+                if let problem = call.problem { notice(problem) }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    // MARK: In a call
+
+    private var inCall: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Circle().fill(statusColor).frame(width: 8, height: 8)
+                    .accessibilityLabel(statusLabel)
+                    .accessibilityIdentifier("call-status")
+                Text(call.roomName)
+                    .font(Inter.font(14, .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("call-room")
+                elapsed
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                faces
+            }
+            if let line = noticeLine {
+                Text(line)
+                    .font(Inter.font(12))
+                    .foregroundStyle(call.encryption?.state == .failed ? Theme.danger : Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("call-notice")
+            }
+            HStack(spacing: 8) {
+                control(call.isMuted || call.serverMuted ? .micOff : .mic,
+                        call.isMuted ? "Unmute" : "Mute", id: "call-mute", disabled: call.serverMuted || call.serverDeafened) {
+                    call.toggleMute()
+                }
+                control(call.isDeafened || call.serverDeafened ? .headphonesOff : .headphones,
+                        call.isDeafened ? "Undeafen" : "Deafen", id: "call-deafen", disabled: call.serverDeafened) {
+                    call.toggleDeafen()
+                }
+                control(.leaveCall, "Leave", id: "call-leave", leave: true) {
+                    call.leave()
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLarge).fill(CallColors.card))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLarge).strokeBorder(CallColors.cardLine, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("call-bar")
+    }
+
+    /// How long since the join; "Securing" until the call's keys are in.
+    @ViewBuilder private var elapsed: some View {
+        if call.phase == .connecting || call.encryption?.state == .securing {
+            Text("Securing").font(Inter.font(12)).foregroundStyle(Theme.textMuted)
+        } else if call.encryption?.state == .failed {
+            Text("Not encrypted").font(Inter.font(12)).foregroundStyle(Theme.danger)
+        } else if let since = call.joinedAt {
+            TimelineView(.periodic(from: since, by: 1)) { context in
+                Text(Self.clock(context.date.timeIntervalSince(since)))
+                    .font(Inter.font(12))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textMuted)
+            }
+        }
+    }
+
+    private var faces: some View {
+        HStack(spacing: 8) {
+            // Four faces fit beside a room's name; the rest are a count.
+            ForEach(call.faces.prefix(4)) { face in
+                CallFaceView(face: face, unheard: call.unheard.contains(face.id))
+            }
+            if call.faces.count > 4 {
+                Text("+\(call.faces.count - 4)")
+                    .font(Inter.font(12, .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    /// One line when something needs saying: a moderator's mute, a missing microphone, a
+    /// failed group, a new device, someone who can't be heard.
+    private var noticeLine: String? {
+        if call.encryption?.state == .failed { return "Not encrypted, so you can't hear or be heard." }
+        if call.serverDeafened { return "A moderator deafened you." }
+        if call.serverMuted { return "A moderator muted you." }
+        if !call.micAllowed { return "Listening only: allow the microphone in Settings to talk." }
+        if let problem = call.problem { return problem }
+        if let unheard = call.faces.first(where: { call.unheard.contains($0.id) }) {
+            return "\(unheard.name)'s audio isn't encrypted for this call, so it isn't played."
+        }
+        if let fresh = call.newDeviceKeys.last, let face = call.faces.first(where: { $0.id == fresh.userId }) {
+            return "\(face.name) is on a device you haven't seen them use before."
+        }
+        return nil
+    }
+
+    private func control(_ icon: Icon, _ label: String, id: String, disabled: Bool = false, leave: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                IconView(icon: icon, size: 18)
+                Text(label).font(Inter.font(12.5, .semibold))
+            }
+            .foregroundStyle(leave ? CallColors.onLeave : Theme.textPrimary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: 12).fill(leave ? Theme.danger : CallColors.control))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private var statusColor: Color {
+        switch call.encryption?.state {
+        case .encrypted: Theme.statusOnline
+        case .failed: Theme.danger
+        default: Theme.statusIdle
+        }
+    }
+
+    private var statusLabel: String {
+        switch call.encryption?.state {
+        case .encrypted: "End-to-end encrypted"
+        case .failed: "Not encrypted"
+        default: "Securing the call"
+        }
+    }
+
+    static func clock(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        let (hours, minutes, secs) = (total / 3600, total / 60 % 60, total % 60)
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
+    }
+
+    // MARK: Knocking and problems
+
+    private var knocking: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Knocked on \(call.roomName)")
+                    .font(Inter.font(14, .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("You'll join once someone inside lets you in.")
+                    .font(Inter.font(12))
+                    .foregroundStyle(Theme.textMuted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Cancel") { call.cancelKnock() }
+                .font(Inter.font(13, .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .accessibilityIdentifier("call-cancel-knock")
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLarge).fill(Theme.bgTertiary))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusLarge).strokeBorder(Theme.border, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("call-knocking")
+    }
+
+    private func notice(_ problem: String) -> some View {
+        HStack(spacing: 8) {
+            Text(problem)
+                .font(Inter.font(13))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                call.problem = nil
+            } label: {
+                IconView(icon: .close, size: 14).foregroundStyle(Theme.textMuted).frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLarge).fill(Theme.bgTertiary))
+        .accessibilityIdentifier("call-problem")
+    }
+}
+
+/// One face in the call: their picture or initials, ringed green while they talk, with a red
+/// slashed microphone (or headphones) at the corner when they're muted (or deafened).
+private struct CallFaceView: View {
+    let face: CallFace
+    let unheard: Bool
+
+    var body: some View {
+        Avatar(name: face.name, url: face.image, size: 34, surface: CallColors.card)
+            .opacity(unheard ? 0.5 : 1)
+            .overlay {
+                if face.talking {
+                    Circle().strokeBorder(Theme.statusOnline, lineWidth: 2).padding(-4)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if face.deafened || face.muted {
+                    IconView(icon: face.deafened ? .headphonesOff : .micOff, size: 10)
+                        .foregroundStyle(Theme.danger)
+                        .padding(2)
+                        .background(Circle().fill(CallColors.card))
+                        .offset(x: 4, y: 4)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("call-face-\(face.id)")
+    }
+
+    private var label: String {
+        var parts = [face.name]
+        if face.talking { parts.append("talking") }
+        if face.deafened { parts.append("deafened") } else if face.muted { parts.append("muted") }
+        if unheard { parts.append("can't be heard") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The call card's own greens (the reference's K2 card), from the presence green over the page.
+enum CallColors {
+    static let card = Color(hex: 0x0C1713)
+    static let cardLine = Color(hex: 0x16352A)
+    static let control = Color(hex: 0x151E1A)
+    /// Text on the red Leave button.
+    static let onLeave = Color(hex: 0x1D0A0B)
+}

@@ -41,6 +41,7 @@ mkdir -p "$build"
 archive="$build/Flux.xcarchive"
 export_dir="$build/export"
 rm -rf "$archive" "$export_dir"
+"$here/build-e2ee.sh" || exit 1
 (cd "$ios" && xcodegen generate --quiet)
 
 set -- -project "$ios/Flux.xcodeproj" -scheme Flux -configuration Release -destination generic/platform=iOS \
@@ -74,16 +75,18 @@ if [ "$mode" = check ]; then
   [ -n "$(read_key "$app" UILaunchScreen)" ] && say "Launch screen" "LaunchBackground" || fail "Launch screen" "missing"
   read_key "$app" UIBackgroundModes | grep -q remote-notification \
     && say "Background modes" "remote-notification" || fail "Background modes" "no remote-notification"
+  read_key "$app" UIBackgroundModes | grep -q audio \
+    && say "Background audio (calls)" "audio" || fail "Background audio (calls)" "no audio"
   read_key "$app" NSUserActivityTypes | grep -q INSendMessageIntent \
     && say "Communication notifications" "INSendMessageIntent" || fail "Communication notifications" "no NSUserActivityTypes"
-  for key in NSCameraUsageDescription NSPhotoLibraryAddUsageDescription; do
+  for key in NSCameraUsageDescription NSPhotoLibraryAddUsageDescription NSMicrophoneUsageDescription; do
     [ -n "$(read_key "$app" $key)" ] && say "$key" "set" || fail "$key" "missing"
   done
   for bundle in "$app" "$extension"; do
     [ -f "$bundle/PrivacyInfo.xcprivacy" ] && plutil -lint -s "$bundle/PrivacyInfo.xcprivacy" \
       && say "Privacy manifest" "$(basename "$bundle")" || fail "Privacy manifest" "$(basename "$bundle")"
   done
-  if strings "$app/Flux" | grep -q "FluxDevToken"; then fail "Debug-only code" "in the release binary"; else say "Debug-only code" "left out"; fi
+  if strings "$app/Flux" | grep -qE "FluxDevToken|FluxCallProbe"; then fail "Debug-only code" "in the release binary"; else say "Debug-only code" "left out"; fi
   compliance=$(read_key "$app" ITSAppUsesNonExemptEncryption)
   say "Export compliance" "${compliance:-not set: App Store Connect asks on each upload}"
   for target in Flux FluxNotifications; do
