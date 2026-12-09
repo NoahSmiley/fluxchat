@@ -100,6 +100,31 @@ public struct LocalAccount: Codable, Equatable, Sendable {
     public var alert: BackupAlert?
     public var untrustedSince: Int?
     public var joinedWhile: JoinedWhile?
+    /// A copy for reading (`forReading`) of a record whose ring the app trusts.
+    public var reading: Bool?
+
+    /// What the notification extension keeps to open messages: the keys that open them (the
+    /// ring's, the install's and the 0.6 key, the conversation keys shared), the people's and what
+    /// counts as theirs, and which keys were replaced. Not this phone's device and signing keys
+    /// (their public halves only), the backup key, the versions' seals or earlier backup keys:
+    /// nothing that proves this phone or writes the account's backup.
+    public func forReading() -> LocalAccount {
+        var copy = self
+        copy.deviceKey = DeviceKeyPair(publicKey: deviceKey.publicKey, privateKey: "")
+        copy.signingKey = DeviceKeyPair(publicKey: signingKey.publicKey, privateKey: "")
+        copy.backupKey = nil
+        copy.sealedKey = nil
+        copy.versionData = nil
+        copy.previousBackupKeys = nil
+        copy.retiredSeals = nil
+        copy.knownDevices = nil
+        copy.announced = nil
+        copy.alert = nil
+        copy.untrustedSince = nil
+        copy.joinedWhile = nil
+        copy.reading = ring != nil && backupKey != nil ? true : nil
+        return copy
+    }
 
     /// A new computer: a fresh id and device keys (local.ts newDevice).
     static func fresh(_ userId: String) -> LocalAccount {

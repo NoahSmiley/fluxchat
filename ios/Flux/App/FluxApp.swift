@@ -10,6 +10,8 @@ struct FluxApp: App {
     @State private var auth = AuthModel()
 
     init() {
+        // Before anything reads the Keychain: what an earlier install left there goes.
+        InstallCheck.run()
         // Profile pictures and uploads come with long cache lifetimes: keep them across launches.
         URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 200 << 20)
         // GIFs play muted in the list and must never stop someone's music: ambient mixes in.

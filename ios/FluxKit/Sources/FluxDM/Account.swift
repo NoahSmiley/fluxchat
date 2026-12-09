@@ -311,7 +311,8 @@ public actor DMKeyAccount {
     func carryOn() async throws {
         try requireStarted()
         guard let local else { return }
-        if let ring = local.ring, local.backupKey != nil { return try await useRing(withPending(ring), .ready) }
+        // The extension's copy for reading has no backup key: the app trusted its ring when it wrote it.
+        if let ring = local.ring, local.backupKey != nil || (readOnly && local.reading == true) { return try await useRing(withPending(ring), .ready) }
         if local.ring != nil { return try await lock() }
         if let install = local.installKey { try useKeys([install], send: install, .unset) }
     }

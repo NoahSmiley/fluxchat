@@ -21,9 +21,8 @@ struct LiveDMTests {
     final class Memory: PasswordMemory, @unchecked Sendable {
         func vaultEpochSeen(_ userId: String) -> Int { 0 }
         func sawVaultEpoch(_ userId: String, _ epoch: Int) {}
-        func pinnedKdf(_ login: String) -> Password.Kdf? { nil }
-        func pinKdf(_ login: String, _ kdf: Password.Kdf) {}
-        func forgetKdfPins() {}
+        func pinnedKdf(_ owner: Password.PinOwner) -> Password.Kdf? { nil }
+        func pinKdf(_ owner: Password.PinOwner, _ kdf: Password.Kdf) {}
     }
 
     /// One phone of one account: its session, gateway, keys and DMs.

@@ -2,8 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The app's capabilities, which me.athion.flux must have registered: push (Xcode signs
      production into App Store builds), sender pictures on notifications, the App Group the
-     notification extension shares, the Keychain group both read the sign-in from, and one of the
-     app's own for its call identity (Call/CallIdentity.swift). A build
+     notification extension shares, the Keychain group both read the sign-in (and the DM keys' copy
+     for reading) from, and two of the app's own: its call identity's (Call/CallIdentity.swift)
+     and its DM keys' (Shared/DMKeychain.swift). A build
      signed with the team's wildcard profile uses Flux-wildcard.entitlements instead. -->
 <plist version="1.0">
 <dict>
@@ -19,6 +20,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)me.athion.flux</string>
 		<string>$(AppIdentifierPrefix)me.athion.flux.calls</string>
+		<string>$(AppIdentifierPrefix)me.athion.flux.keys</string>
 	</array>
 </dict>
 </plist>

@@ -20,13 +20,14 @@ public protocol PasswordAPI: Sendable {
 }
 
 /// What the phone keeps besides the keys: the vault epoch the password was last entered at (with
-/// the keys, so a reinstall that drops them drops it), and the Argon2 cost each login last took.
+/// the keys, so a reinstall that drops them drops it), and the Argon2 cost each account and login
+/// last took (`Password.PinOwner`), kept by the app where a server can't reach.
 public protocol PasswordMemory: Sendable {
     func vaultEpochSeen(_ userId: String) -> Int
     func sawVaultEpoch(_ userId: String, _ epoch: Int)
-    func pinnedKdf(_ login: String) -> Password.Kdf?
-    func pinKdf(_ login: String, _ kdf: Password.Kdf)
-    func forgetKdfPins()
+    func pinnedKdf(_ owner: Password.PinOwner) -> Password.Kdf?
+    /// Raises the pin (`Password.raisedPin`); never lowers it.
+    func pinKdf(_ owner: Password.PinOwner, _ kdf: Password.Kdf)
 }
 
 /// The words Flux uses when a step with the password failed (src/stores/password.ts).
@@ -220,7 +221,6 @@ public final class DMKeysModel {
             return
         }
         guard mode == .ready else { return }
-        if epoch > memory.vaultEpochSeen(userId), epoch > athionEpoch { memory.forgetKdfPins() }
         athionEpoch = max(athionEpoch, epoch)
         reckonReset()
     }
@@ -231,13 +231,20 @@ public final class DMKeysModel {
     func passwordKeys(_ password: String) async throws -> (keys: Password.Keys, kdf: Password.Kdf) {
         guard let login else { throw DMKeyError.message("You're not signed in.") }
         let prelogin = try await api.passwordPrelogin(JS.trim(login))
-        let pinned = memory.pinnedKdf(login)
-        guard let kdf = prelogin.kdf, kdf.acceptable else { throw Password.WeakKdf() }
-        if let pinned, kdf.m < pinned.m || kdf.t < pinned.t || kdf.p < pinned.p { throw Password.WeakKdf() }
+        // The account's pin, by its id: the email the server reports can't move it.
+        let pinned = Password.stronger(memory.pinnedKdf(.user(userId)), memory.pinnedKdf(.login(login)))
+        guard let kdf = prelogin.kdf, kdf.acceptable, !Password.below(kdf, pinned) else { throw Password.WeakKdf() }
         let salt = prelogin.salt
         // Argon2id at 128 MiB: off the main actor.
         let keys = try await Task.detached(priority: .userInitiated) { try Password.derive(password: password, salt: salt, kdf: kdf) }.value
         return (keys, kdf)
+    }
+
+    /// Athion took keys derived with `kdf`: a lower cost is refused from now on, for this account and
+    /// for its login.
+    func pin(_ kdf: Password.Kdf) {
+        memory.pinKdf(.user(userId), kdf)
+        if let login { memory.pinKdf(.login(login), kdf) }
     }
 
     /// V from the account's vault, or a new vault where it has none (src/stores/password.ts vaultKey).
@@ -414,7 +421,7 @@ public final class DMKeysModel {
         do {
             let (keys, kdf) = try await passwordKeys(password)
             let vault = try await api.passwordConfirm(authKey: keys.authKey, binding: nil).vault
-            memory.pinKdf(login!, kdf)
+            pin(kdf)
             try await finish(keys, vault)
             return nil
         } catch {
@@ -459,7 +466,7 @@ public final class DMKeysModel {
                 entered(epoch)
                 stuck = false
             }
-            memory.pinKdf(login, kdf)
+            pin(kdf)
             if still() { change = nil }
         } catch {
             if still() { change = KeyChangeDialog(what: dialog.what, busy: false, error: PasswordText.error(error)) }

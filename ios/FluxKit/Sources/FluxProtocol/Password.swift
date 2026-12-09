@@ -39,6 +39,56 @@ public enum Password {
         }
     }
 
+    /// Whose Argon2 cost a pin holds: an account's, by its id (what the phone knows it by once
+    /// signed in, which a server can't move by naming another email), or a login's, for signing
+    /// in, before the account is known. Neither is forgotten when the password changes: the cost
+    /// Athion issues doesn't.
+    public enum PinOwner: Sendable, Hashable {
+        case user(String)
+        case login(String)
+
+        public var key: String {
+            switch self {
+            case .user(let id): "user:" + id
+            case .login(let login): "login:" + Password.loginKey(login)
+            }
+        }
+    }
+
+    /// A login as Athion and the server match it: the ends trimmed as JavaScript trims, lowercased
+    /// (src/stores/password.ts loginKey).
+    public static func loginKey(_ login: String) -> String {
+        // JavaScript's white space and line terminators (FluxDM's JS.trim): U+FEFF is one, U+0085 isn't.
+        let space: Set<UInt32> = [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+                                  0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]
+        var scalars = Substring(login).unicodeScalars[...]
+        while let first = scalars.first, space.contains(first.value) { scalars = scalars.dropFirst() }
+        while let last = scalars.last, space.contains(last.value) { scalars = scalars.dropLast() }
+        return String(String.UnicodeScalarView(scalars)).lowercased()
+    }
+
+    /// The pin a cost Athion took moves `pinned` to (src/stores/password.ts pinKdf): no higher than
+    /// what this app issues, so a server's made-up success can't pin a cost that locks the phone
+    /// out, and only ever up. Nil leaves the pin as it is.
+    public static func raisedPin(_ pinned: Kdf?, _ kdf: Kdf) -> Kdf? {
+        let capped = Kdf(alg: kdf.alg, m: min(kdf.m, issued.m), t: min(kdf.t, issued.t), p: min(kdf.p, issued.p))
+        if let pinned, !(capped.m >= pinned.m && capped.t >= pinned.t && capped.p >= pinned.p) { return nil }
+        return capped
+    }
+
+    /// The higher of two pins in each of its parts.
+    public static func stronger(_ a: Kdf?, _ b: Kdf?) -> Kdf? {
+        guard let a else { return b }
+        guard let b else { return a }
+        return Kdf(alg: a.alg, m: max(a.m, b.m), t: max(a.t, b.t), p: max(a.p, b.p))
+    }
+
+    /// A cost below the pin in any part, which this app refuses to derive with.
+    public static func below(_ kdf: Kdf, _ pinned: Kdf?) -> Bool {
+        guard let pinned else { return false }
+        return kdf.m < pinned.m || kdf.t < pinned.t || kdf.p < pinned.p
+    }
+
     public struct Keys: Sendable {
         /// Flux's key, base64url, no padding: what Athion checks for Flux. It signs in to nothing on athion.me.
         public let authKey: String

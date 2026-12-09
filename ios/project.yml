@@ -91,6 +91,8 @@ targets:
         FluxKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux"
         # The call identity's group: the app's alone, not the extension's.
         FluxCallKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux.calls"
+        # The DM keys' whole record: the app's alone too (Shared/DMKeychain.swift).
+        FluxDMKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux.keys"
         # Export compliance: the owner's answer (docs/ARCHITECTURE.md, "TestFlight") goes here once
         # given, so uploads stop asking. For build 1, which uses only Apple's HTTPS, it would be:
         # ITSAppUsesNonExemptEncryption: false

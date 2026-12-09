@@ -70,6 +70,11 @@ struct SharedDirectory: Codable, Equatable {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appending(path: "directory.json")
     }
 
+    /// The app has written it in this install (the App Group's container goes with the app).
+    static var exists: Bool {
+        file.map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
+    }
+
     static func load() -> SharedDirectory {
         guard let file, let data = try? Data(contentsOf: file) else { return SharedDirectory() }
         return (try? JSONDecoder().decode(SharedDirectory.self, from: data)) ?? SharedDirectory()
