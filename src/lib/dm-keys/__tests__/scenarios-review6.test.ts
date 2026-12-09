@@ -265,6 +265,17 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "forge", a: 794, b: 465 }, { op: "aliceAccepts", a: 85, b: 752 }, { op: "aliceSends", a: 526, b: 895 },
       ],
     ],
+    [
+      // Found at scale under the password (extended seed 200387, 45 steps). Her password is reset by
+      // email while the Mac, the only computer with her keys, sleeps; the Mac wakes and sends, and
+      // is reinstalled before her new password was entered anywhere, which nothing asked of it (a
+      // reset ends no session): what only it had is gone, the risk she accepted of a reset.
+      "a reinstall after a reset by email no computer has recovered from: the loss she accepted, and only that",
+      [
+        { op: "remove", a: 38, b: 515 }, { op: "sleep", a: 666, b: 647 }, { op: "newRecoveryKey", a: 824, b: 113 }, { op: "wake", a: 46, b: 842 },
+        { op: "aliceSends", a: 432, b: 928 }, { op: "reinstall", a: 352, b: 877 }, { op: "race", a: 189, b: 630 }, { op: "bobRemoves", a: 75, b: 393 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

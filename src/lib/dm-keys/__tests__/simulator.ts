@@ -748,6 +748,14 @@ class World {
     await c.c.signIn("alice");
     const alert = c.c.account.alert;
     if (c.c.account.serverBehind || alert === "server-behind" || alert === "untrusted-backup") return;
+    // After a reset by email no computer has moved her keys to the new vault yet (nothing tells this
+    // one: a reset doesn't end its session): reinstalled, what only it had may be gone, as she
+    // accepted of a reset.
+    const backups = this.server.user("alice").backups;
+    const latest = backups[backups.length - 1];
+    if (this.aliceKeys.length > 1 && latest && !(await openBackupKey(latest.sealedKey, this.vault(), "alice").then(() => true, () => false))) {
+      this.lostBefore = this.sent.length;
+    }
     c.c.clearData();
     c.firstBobKey = undefined;
     c.knewBobBeforeLie = false;
@@ -968,7 +976,6 @@ class World {
       for (const c of this.honest().filter((x) => x.c.account.mode === "ready")) {
         if (await c.c.account.anchor(this.vault()).then((wrote) => wrote, () => false)) {
           this.note(`${c.name} moves her keys to the vault`);
-          this.lostBefore = 0;
           await this.server.settle();
           break;
         }
