@@ -179,6 +179,8 @@ export interface NativeStreamRequest {
   /** Capture the target's audio (never Flux's own). */
   audio: boolean;
   cursor?: boolean;
+  /** The upload each copy of the stream may use from the start, in kbps (absent or 0: no limit). */
+  uploadCapKbps?: number;
 }
 
 export type NativeStreamState = "starting" | "live" | "reconnecting" | "stopped";
@@ -265,6 +267,11 @@ export const nativeStream = {
    * new codec is a keyframe. Resolves to the codec now streamed.
    */
   setCodec: (codec: NativeStreamCodec) => invoke<NativeStreamCodec>("stream_set_codec", { codec }),
+  /**
+   * The upload each copy of the running stream may use, in kbps (0: no limit; docs/STREAMING.md,
+   * "Upload"). The encoder holds under it within a frame.
+   */
+  setUploadCap: (kbps: number) => invoke<void>("stream_set_upload_cap", { kbps }),
   /** Opens System Settings at Screen Recording (macOS), where Flux is allowed to capture. */
   openPermissionSettings: () => invoke<void>("stream_open_permission_settings"),
   /** Subscribes to the stream's notifications alone; resolves to the unsubscribe function. */

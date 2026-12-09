@@ -17,7 +17,7 @@ mod ladder;
 mod pipeline;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -166,6 +166,10 @@ pub struct StreamRequest {
     pub audio: bool,
     #[serde(default = "yes")]
     pub cursor: bool,
+    /// The home upload each copy of the stream may use, in kbps (absent or 0: no limit), until
+    /// [`StreamClient::set_upload_cap`] says otherwise (docs/STREAMING.md, "Upload").
+    #[serde(default)]
+    pub upload_cap_kbps: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -266,6 +270,8 @@ struct Session {
     pipeline: Mutex<Option<Pipeline>>,
     counters: Arc<Counters>,
     secure: Arc<AtomicBool>,
+    /// The home upload each copy may use, bits a second (0: no limit); the encode loop reads it.
+    upload_cap: Arc<AtomicU64>,
     state: Mutex<StreamState>,
     closing: AtomicBool,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -417,6 +423,19 @@ impl StreamClient {
             })
         })
         .await
+    }
+
+    /// The home upload each copy of the running stream may use, in kbps (0: no limit): the
+    /// server's stream upload budget over the copies it sends, which the app works out as
+    /// viewers come and go (docs/STREAMING.md, "Upload"). The encoder holds under it within a
+    /// frame; far under the current size's floor it steps down a size, as for a low estimate.
+    pub fn set_upload_cap(&self, kbps: u32) -> Result<(), VoiceError> {
+        let Some(s) = self.inner.session() else {
+            return Err(VoiceError::Stream("not streaming".into()));
+        };
+        s.upload_cap
+            .store(u64::from(kbps) * 1000, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -768,6 +787,9 @@ impl Inner {
             pipeline: Mutex::new(None),
             counters: Arc::new(Counters::default()),
             secure: Arc::new(AtomicBool::new(false)),
+            upload_cap: Arc::new(AtomicU64::new(
+                u64::from(req.upload_cap_kbps.unwrap_or(0)) * 1000,
+            )),
             state: Mutex::new(StreamState::Starting),
             closing: AtomicBool::new(false),
             tasks: Mutex::new(Vec::new()),
@@ -880,6 +902,7 @@ impl Inner {
             capturer,
             &slot,
             s.secure.clone(),
+            s.upload_cap.clone(),
             s.counters.clone(),
         )
         .map_err(VoiceError::Stream)?;
@@ -1330,5 +1353,11 @@ mod tests {
         assert_eq!(r.mode, StreamMode::Detail);
         assert_eq!(r.codec, StreamCodec::H264);
         assert!(!r.audio && r.cursor);
+        assert_eq!(r.upload_cap_kbps, None);
+        let r: StreamRequest = serde_json::from_str(
+            r#"{"url":"ws://x","token":"t","targetId":"display:1","uploadCapKbps":12000}"#,
+        )
+        .unwrap();
+        assert_eq!(r.upload_cap_kbps, Some(12_000));
     }
 }

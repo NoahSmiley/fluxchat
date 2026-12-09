@@ -116,6 +116,8 @@ pixels), read from CoreGraphics or GDI, which need no permission (`crates/flux-s
 | 1080p | 1920 x 1080 | 60 / 120 | 12 / 18 Mbps |
 | 720p | 1280 x 720 | 60 | 6 Mbps |
 
+The starting bitrate is a ceiling too, and the home's upload may hold a stream under it ("Upload").
+
 A named preset is a number of pixels and of lines, not a box: at most the pixels of its 16:9 size
 (what its bitrate is for) and at most its lines on the short side, at the target's own aspect
 ratio, never scaled up (`capture_size` in `crates/flux-voice/src/stream.rs`, `streamSize` in
@@ -216,6 +218,40 @@ between frames reaching the renderer varied less (4.0 against 4.7 ms standard de
 jittery path; 4.0 against 6.3 ms with the publisher's sends 0 to 12 ms late, as Windows timer
 waits made them: "Windows", Capture). WebKit (the macOS viewer) holds 16 to 32 ms on the LAN
 where it held none.
+
+## Upload
+
+The server runs at home, and the stream leaves it once for every member of the call's screen room:
+every member's webview subscribes to every stream (it shows them as thumbnails too), and so does
+each pop-out; only native stream publishers subscribe to nothing. Remote members' copies all go
+out through the home's upload, which the publisher's own estimate never sees: its path to the
+server is the LAN. One stream at 1440p60 (20 Mbps) to two remote members is 40 Mbps, more than a
+37 to 40 Mbps upload has.
+
+So the server has a budget for streams, `STREAM_UPLOAD_KBPS` (24,000 by default, 0 for none; it
+comes with the stream token as `streamUploadKbps`), and the streamer's app holds each copy to it
+over the copies: `uploadCapKbps` in `src/stores/voice/native-stream.ts`, sent with `stream_start`
+and again through `stream_set_upload_cap` as members come and go (after 800 ms, with the codec
+check), never under 2 Mbps. The encoder takes it as the network's estimate within a frame, and the
+ladder gives way as for a low estimate (`Ladder::set_upload_cap`). With 24 Mbps:
+
+| Copies | Each | 1440p60 on a 32:9 display (3620 x 1018) |
+| --- | --- | --- |
+| 1 | 24 Mbps, so the preset's 20 | 20 Mbps |
+| 2 | 12 Mbps | 12 Mbps |
+| 3 | 8 Mbps | 8 Mbps, still above its floor (7.7) |
+| 4 | 6 Mbps | a rung down, 2560 x 720 |
+
+Three remote copies then take 24 Mbps plus about 5% for packet headers and retransmissions, room
+music's lossless listeners about 1.1 Mbps each and voice 0.5 Mbps per remote listener: about 30
+Mbps of a 37 Mbps upload, leaving room for keyframes and the rest of the house. Members on the
+LAN count too (the app can't tell them apart), which only costs them quality.
+
+Measured with LiveKit 1.13.11 and three Chrome viewers of a 2560x720 H.264 stream at 60 fps behind
+one shared 37 Mbps link (20 ms away, a 200 ms queue), two runs of 30 s each: at 20 Mbps a copy,
+with or without the playout delay, each viewer lost about 21,000 packets, asked for about 50
+keyframes and decoded 7 to 15 frames a second; held to 8 Mbps a copy, nothing was lost, nothing
+froze and each decoded 54 frames a second.
 
 ## Loss
 

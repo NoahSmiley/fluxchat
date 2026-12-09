@@ -67,6 +67,7 @@ pub fn run() -> tauri::Result<()> {
             voice::stream_list_targets,
             voice::stream_open_permission_settings,
             voice::stream_set_codec,
+            voice::stream_set_upload_cap,
             voice::stream_set_key,
             voice::stream_set_send_key_index,
             voice::stream_start,

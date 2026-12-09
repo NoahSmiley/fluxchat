@@ -116,7 +116,11 @@ pub struct Ladder {
     rung: usize,
     max_fps: u32,
     fps: u32,
+    /// The preset's bitrate: the most the stream ever spends.
     cap_bps: u64,
+    /// The home upload each copy of the stream may use (0: no limit; [`Ladder::set_upload_cap`]).
+    upload_cap_bps: u64,
+    /// The network's latest estimate.
     target_bps: u64,
     below_since: Option<Instant>,
     above_since: Option<Instant>,
@@ -152,6 +156,7 @@ impl Ladder {
             max_fps: fps.max(1),
             fps: fps.max(1),
             cap_bps,
+            upload_cap_bps: 0,
             target_bps: cap_bps,
             below_since: None,
             above_since: None,
@@ -201,9 +206,31 @@ impl Ladder {
         self.fps
     }
 
-    /// What the encoder runs at: the network's target within the preset's ceiling.
+    /// What the encoder runs at: the network's target within the preset's ceiling and the
+    /// upload cap.
     pub fn bps(&self) -> u64 {
-        self.target_bps.min(self.cap_bps)
+        self.target_bps.min(self.cap())
+    }
+
+    /// The most the encoder may spend: the preset's bitrate, or the upload cap below it.
+    fn cap(&self) -> u64 {
+        match self.upload_cap_bps {
+            0 => self.cap_bps,
+            upload => upload.min(self.cap_bps),
+        }
+    }
+
+    /// The home upload each copy of the stream may use, in bits a second (0: no limit): the
+    /// server's stream upload budget over the copies the server sends (docs/STREAMING.md,
+    /// "Upload"). The publisher's own estimate can't see it: its path to the server is the LAN,
+    /// while every remote viewer's copy goes out through the home's upload. It counts as the
+    /// network's estimate does, so below a rung's floor the stream gives way as the mode says.
+    pub fn set_upload_cap(&mut self, bps: u64, now: Instant) -> Change {
+        if bps == self.upload_cap_bps {
+            return Change::None;
+        }
+        self.upload_cap_bps = bps;
+        self.on_target(self.target_bps, now)
     }
 
     fn floor(&self, rung: usize, fps: u32) -> u64 {
@@ -253,6 +280,12 @@ impl Ladder {
     /// The network's estimate changed (or was repeated).
     pub fn on_target(&mut self, bps: u64, now: Instant) -> Change {
         self.target_bps = bps;
+        // The upload cap counts as a lower estimate (the preset's ceiling, always above rung 0's
+        // floor, never decides a rung).
+        let bps = match self.upload_cap_bps {
+            0 => bps,
+            upload => bps.min(upload),
+        };
         let last = self.rungs.len() - 1;
         match self.mode {
             ContentMode::Motion => {
@@ -473,6 +506,57 @@ mod tests {
         while l.give_up_size() {}
         assert_eq!(l.size(), (1280, 360));
         assert!(!l.give_up_size());
+    }
+
+    /// Every remote viewer's copy goes out through the home upload, which the publisher's own
+    /// estimate (its path to the server is the LAN) never sees. The upload cap holds the encoder
+    /// under it whatever the estimate, and a cap far under a rung's floor costs a rung, as a low
+    /// estimate would.
+    #[test]
+    fn the_upload_cap_holds_the_encoder_under_it() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (3620, 1018),
+            60,
+            20_000_000,
+            0,
+        );
+        let rate = |bps| Change::Rate { bps, fps: 60 };
+        // The LAN carries anything: the preset's 20 Mbps.
+        assert_eq!(l.on_target(150_000_000, t(base, 0)), rate(20_000_000));
+        // A 24 Mbps budget over two copies: 12 each, and the estimate doesn't lift it.
+        assert_eq!(l.set_upload_cap(12_000_000, t(base, 100)), rate(12_000_000));
+        assert_eq!(l.on_target(150_000_000, t(base, 200)), rate(12_000_000));
+        assert_eq!(l.set_upload_cap(12_000_000, t(base, 300)), Change::None);
+        // Three copies: 8 Mbps, above this size's floor (7.7 Mbps), so the same size.
+        assert_eq!(l.set_upload_cap(8_000_000, t(base, 400)), rate(8_000_000));
+        assert_eq!(l.on_target(150_000_000, t(base, 4_000)), rate(8_000_000));
+        assert_eq!(l.size(), (3620, 1018));
+        // Ten: 2.4 Mbps, far under the floor, while the encoder uses all of it: a rung down after
+        // a second.
+        l.set_output(2_400_000);
+        assert_eq!(l.set_upload_cap(2_400_000, t(base, 4_100)), rate(2_400_000));
+        assert_eq!(
+            l.on_target(150_000_000, t(base, 5_200)),
+            Change::Resize {
+                width: 2560,
+                height: 720,
+                bps: 2_400_000,
+                fps: 60
+            }
+        );
+        // The viewers gone, no cap: back up once the room has held for two seconds.
+        assert_eq!(l.set_upload_cap(0, t(base, 5_300)), rate(20_000_000));
+        assert!(matches!(
+            l.on_target(150_000_000, t(base, 7_400)),
+            Change::Resize {
+                width: 3620,
+                height: 1018,
+                ..
+            }
+        ));
     }
 
     #[test]

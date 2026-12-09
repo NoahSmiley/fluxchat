@@ -80,6 +80,23 @@ export interface GoLiveState {
 
 /** How long viewer changes settle before the codec is checked (a joiner's decoders arrive just after them). */
 const CODEC_SETTLE_MS = 800;
+/**
+ * The least a copy of the stream is held to, whatever the upload budget and the number of copies:
+ * below about this even its smallest size at 60 fps looks worse than a pause would.
+ */
+const MIN_UPLOAD_CAP_KBPS = 2_000;
+
+/**
+ * The upload each copy of our stream may use (docs/STREAMING.md, "Upload"): the server's budget for
+ * streams over the copies the server sends, one to everyone in the screen room who subscribes
+ * (every member's webview and pop-out; native stream publishers subscribe to nothing). The
+ * publisher's own estimate can't see this: its path to the server is the LAN, while each remote
+ * copy goes out through the home's upload. 0: no limit.
+ */
+export function uploadCapKbps(budgetKbps: number | undefined, copies: number): number {
+  if (!budgetKbps || budgetKbps <= 0) return 0;
+  return Math.max(MIN_UPLOAD_CAP_KBPS, Math.floor(budgetKbps / Math.max(1, copies)));
+}
 /** Picker thumbnails fit in this many pixels square. */
 const THUMBNAIL_SIZE = 480;
 
@@ -114,9 +131,18 @@ class StreamRun {
   private switching = false;
   /** The codec last asked for, so a codec the engine won't take isn't asked for again and again. */
   private asked: NativeStreamCodec | null = null;
+  /** The server's upload budget for streams (kbps), and the cap per copy the engine has. */
+  uploadKbps: number | undefined;
+  uploadCap = 0;
   disposed = false;
 
   constructor(readonly ctx: StreamContext) {}
+
+  /** The upload each copy may use, for the screen room as it is now. */
+  wantedUploadCap(): number {
+    const room = this.ctx.screenRoom;
+    return uploadCapKbps(this.uploadKbps, room ? viewerDecoders(room.remoteParticipants.values()).length : 0);
+  }
 
   /** The codec the current viewers call for. */
   wanted(): NativeStreamCodec {
@@ -141,8 +167,22 @@ class StreamRun {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
+      void this.recheckUpload();
       void this.recheck();
     }, CODEC_SETTLE_MS);
+  }
+
+  /** Shares the upload out again as copies come and go. */
+  async recheckUpload() {
+    const cap = this.wantedUploadCap();
+    if (this.disposed || cap === this.uploadCap) return;
+    this.uploadCap = cap;
+    try {
+      await nativeStream.setUploadCap(cap);
+      dbg("voice", `Stream held to ${cap} kbps a copy`);
+    } catch (e) {
+      dbg("voice", "Capping the stream's upload failed", e);
+    }
   }
 
   /** Moves the stream to the codec the viewers call for (docs/STREAMING.md, "Codec choice"). */
@@ -248,6 +288,8 @@ async function goLive(): Promise<void> {
     const caps = useGoLiveStore.getState().caps ?? await nativeStream.caps();
     set({ caps });
     run.encodable = caps.map((c) => c.codec);
+    run.uploadKbps = tokens.streamUploadKbps;
+    run.uploadCap = run.wantedUploadCap();
     // Our key first: frames the stream sends before it has one are dropped, never sent in the clear.
     await ctx.syncKey();
     if (current !== run) return;
@@ -260,6 +302,7 @@ async function goLive(): Promise<void> {
       codec: run.wanted(),
       audio: choice.audio,
       cursor: true,
+      ...(run.uploadCap > 0 && { uploadCapKbps: run.uploadCap }),
     });
     if (current !== run || !ctx.isCurrent()) {
       // Stopped, or the call ended, while it started.
