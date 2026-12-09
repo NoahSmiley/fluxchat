@@ -178,7 +178,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFFQjBBNTg3OTFDNjA2NEQKUldSTkJzYVJoNld3SGdjdW43R3hrU0VkVExDUURrQ3Vaam4xWmpkaEp1VUc1eWx0b3RvRkxlbjAK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY0MkREMEU0RDU5MTdEQzQKUldURWZaSFY1TkF0WkE2a0dDbWJnRlkrY1JobWxwM01oZWV1aUFvR1BVQkpGcmswZGFxR3UwU2EK",
       "endpoints": [
         "https://github.com/NoahSmiley/fluxchat/releases/latest/download/latest.json"
       ]
