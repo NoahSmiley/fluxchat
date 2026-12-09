@@ -7,6 +7,7 @@ public protocol ManagementService: Sendable {
     func updateServer(serverId: String, name: String?, threadCleanup: Bool?) async throws -> Server
     func leaveServer(serverId: String) async throws
     func createChannel(serverId: String, name: String, type: ChannelKind, parentId: String?) async throws -> Channel
+    func createRoom(serverId: String, name: String) async throws -> Channel
     func updateChannel(serverId: String, channelId: String, name: String?, bitrate: Int?, isLocked: Bool?) async throws -> Channel
     func deleteChannel(serverId: String, channelId: String) async throws
     func reorderChannels(serverId: String, items: [ReorderItem]) async throws
@@ -232,6 +233,18 @@ public struct Management {
                              undo: { setChannel(channelId) { $0.name = before } }) {
             _ = try await service.updateChannel(serverId: server, channelId: channelId, name: name, bitrate: nil, isLocked: nil)
         }
+    }
+
+    /// Opens a room named "Room n" (the first free n), as the desktop's createRoom does, if the
+    /// room rules allow one; listed at once, without waiting for the server's word that it opened.
+    /// Joining its call is the app's. `connectedRoom`: the room your call is in.
+    public func openRoom(connectedRoom: String?) async throws -> Channel {
+        if let block = chat.openRoomBlock(connectedRoom: connectedRoom) { throw ManagementError(block.sentence) }
+        let server = try serverId
+        let name = chat.nextRoomName(connectedRoom: connectedRoom)
+        let room = try await plain("Couldn't open a room.") { try await service.createRoom(serverId: server, name: name) }
+        chat.handle(.channelCreated(room))
+        return room
     }
 
     /// A room locked (only those let in may join) or open again.

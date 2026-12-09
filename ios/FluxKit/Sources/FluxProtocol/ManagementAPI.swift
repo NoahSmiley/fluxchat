@@ -171,6 +171,17 @@ extension APIClient {
                                  body: Body(name: name, type: type.rawValue, parentId: parentId))
     }
 
+    /// A room of your own: a voice channel any member may open, which closes once it has been
+    /// empty a while. The server refuses (409) while the room rules say no.
+    public func createRoom(serverId: String, name: String) async throws -> Channel {
+        struct Body: Encodable, Sendable {
+            let name: String
+            let type = "voice"
+            let isRoom = true
+        }
+        return try await request("POST", "/api/servers/\(serverId.pathSafe)/channels", body: Body(name: name))
+    }
+
     /// Renames a channel, sets a room's bitrate, or locks or unlocks a room.
     public func updateChannel(serverId: String, channelId: String, name: String? = nil, bitrate: Int? = nil,
                               isLocked: Bool? = nil) async throws -> Channel {

@@ -24,6 +24,9 @@ struct HomeScreen: View {
                         ForEach(live) { room in
                             LiveRow(room: room, people: chat.voiceStates[room.id] ?? [])
                         }
+                    } else {
+                        // No room is live: a quiet way to open one (Shell/CreateRoom.swift).
+                        CreateRoomRow(look: .home)
                     }
                     HomeLabel(title: "Recent").padding(.top, 6)
                     if recent.isEmpty {

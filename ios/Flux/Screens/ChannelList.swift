@@ -73,9 +73,11 @@ struct ChannelList: View {
         let sections = self.sections
         let rooms = chat.rooms.filter { matches($0.name) }
         VStack(alignment: .leading, spacing: 0) {
-            if style == .menu, !rooms.isEmpty {
+            // Rooms, and Create room at their foot (not while finding a channel by name).
+            if style == .menu, !rooms.isEmpty || !searching {
                 label("Rooms")
                 ForEach(rooms) { room in roomRow(room) }
+                if !searching { CreateRoomRow(look: .menu, leaving: leaving) }
             }
             ForEach(sections, id: \.id) { section in
                 if let category = section.category {
@@ -95,9 +97,10 @@ struct ChannelList: View {
                     }
                 }
             }
-            if style == .screen, !rooms.isEmpty {
+            if style == .screen, !rooms.isEmpty || !searching {
                 label("Rooms")
                 ForEach(rooms) { room in roomRow(room) }
+                if !searching { CreateRoomRow(look: .list) }
             }
             if sections.isEmpty, rooms.isEmpty {
                 Text("No channel is called that.")

@@ -62,6 +62,11 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         return Channel(id: "new-\(name)", serverId: serverId, name: name, type: type, parentId: parentId, position: 9)
     }
 
+    func createRoom(serverId: String, name: String) async throws -> Channel {
+        try await call("room \(name)")
+        return Channel(id: "room-\(name)", serverId: serverId, name: name, type: .voice, isRoom: true)
+    }
+
     func updateChannel(serverId: String, channelId: String, name: String?, bitrate: Int?, isLocked: Bool?) async throws -> Channel {
         try await call("update \(channelId)")
         return Channel(id: channelId, serverId: serverId, name: name ?? "x", type: .text)
