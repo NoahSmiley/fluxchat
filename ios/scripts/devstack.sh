@@ -16,6 +16,14 @@ dir=${2:-${FLUX_IOS_STACK:-${TMPDIR:-/tmp}/flux-ios-stack}}
 case "${1:-start}" in
 start)
   : "${FLUX_SERVER_BIN:?set FLUX_SERVER_BIN to a built flux-server}"
+  # Another run's stack (a second checkout's selftest) would answer in this one's place and then
+  # vanish under it: refuse to start beside one.
+  for port in 5250 5251 5252; do
+    if lsof -nP -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then
+      echo "127.0.0.1:$port is in use: another dev stack (another selftest?) is running" >&2
+      exit 1
+    fi
+  done
   mkdir -p "$dir/uploads"
   PORT=5251 node "$here/fake-athion.mjs" >"$dir/athion.log" 2>&1 &
   echo $! >"$dir/athion.pid"

@@ -108,6 +108,7 @@ final class CallController: ObservableObject {
     private var mutedBeforeDeafen = false
     /// When each key holder not shown in the call was first seen so.
     private var hiddenSince: [String: Date] = [:]
+    private var hiddenRecheck: Task<Void, Never>?
     private static let hiddenGrace: TimeInterval = 4
     private var interruption: AnyCancellable?
     private var chatWatch: AnyCancellable?
@@ -490,9 +491,10 @@ final class CallController: ObservableObject {
         hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0, hiddenSince[$0] ?? now) })
         let lasting = hidden.filter { now.timeIntervalSince(hiddenSince[$0]!) >= Self.hiddenGrace }.sorted()
         if lasting != hiddenHolders { hiddenHolders = lasting }
-        if lasting.count < hidden.count {
-            Task { [weak self] in
+        if lasting.count < hidden.count, hiddenRecheck == nil {
+            hiddenRecheck = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(Self.hiddenGrace))
+                self?.hiddenRecheck = nil
                 self?.refreshSecurity()
             }
         }
