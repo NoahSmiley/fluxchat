@@ -17,6 +17,9 @@ import { render, setupRender } from "@/test/render.js";
 import { KeyChangeDialog } from "../KeyChangeDialog.js";
 import { ChangePasswordDialog, ChoosePasswordDialog, ResetPasswordDialog } from "../PasswordDialogs.js";
 import { RestoreDialog } from "../RestoreDialog.js";
+import { DMKeysGate } from "../DMKeysGate.js";
+import { sha256Hex } from "@/lib/setup-code.js";
+import type { DMChannel } from "@/types/shared.js";
 
 vi.mock("@/lib/password/derive.js", async (original) => {
   const { fakeKeys: fake } = await import("@/stores/__tests__/password-fakes.js");
@@ -33,6 +36,7 @@ vi.mock("@/lib/api/index.js", async (original) => ({
   passwordFirst: vi.fn(),
   passwordVaultStatus: vi.fn(),
   setupCodePasswordUsable: vi.fn(),
+  claimSetupCode: vi.fn(),
 }));
 
 setupRender();
@@ -84,7 +88,7 @@ beforeEach(async () => {
   useCryptoStore.setState(initial, true);
   for (const fn of [
     api.passwordPrelogin, api.passwordConfirm, api.passwordVault, api.passwordVaultReplace, api.passwordChange, api.passwordFirst, api.passwordVaultStatus,
-    api.setupCodePasswordUsable,
+    api.setupCodePasswordUsable, api.claimSetupCode,
   ]) {
     vi.mocked(fn).mockReset();
   }
@@ -204,6 +208,72 @@ describe("choosing a first password, after joining with a code", () => {
     expect(first.authKey).toBe((await fakeKeys(PASSWORD, first.salt)).authKey);
     expect(setUp).toHaveBeenCalledWith(await openFor(vi.mocked(api.passwordVault).mock.calls[0][0].dmVault, PASSWORD, first.salt), "grant-setup");
     expect(useCryptoStore.getState()).toMatchObject({ choosing: false, needsPassword: false });
+  });
+});
+
+describe("choosing a first password with a new setup code, after joining in 0.7 (no token here)", () => {
+  const dm: DMChannel = { id: "dm-1", otherUser: { id: "u-maya", username: "maya", image: null }, createdAt: "" };
+  const kept = () => JSON.parse(localStorage.getItem("flux-setup-code") ?? "null") as { userId: string; passwordToken: string } | null;
+  /** Types into the code field, wherever it is (the panel's, or the dialog's). */
+  async function typeCode(value: string) {
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Your code"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 0, vault: false, noPassword: true });
+  });
+
+  it("locked: the gate takes the code, Athion keeps a new token's commitment, and the dialog chooses the password with it", async () => {
+    mode = "locked";
+    await useCryptoStore.getState().initialize();
+    useCryptoStore.setState({ receiveShares: async () => {} });
+    render(<><DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate><ChoosePasswordDialog /></>);
+    expect(document.querySelector(".dm-keys-unlock")?.textContent).toContain("Choose a password to read your messages");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    vi.mocked(api.claimSetupCode).mockRejectedValueOnce(new ApiError(404, { error: "That code isn't right. Check it and try again." }));
+    await typeCode("5555 6666 7777");
+    await until(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe("That code isn't right. Check it and try again."));
+    expect(kept()).toBeNull();
+
+    vi.mocked(api.claimSetupCode).mockResolvedValue({ passwordToken: true });
+    await typeCode("");
+    await typeCode("4829 1305 7612");
+    await until(() => expect(heading()).toBe("Choose your password"));
+    const token = kept()!.passwordToken;
+    expect(api.claimSetupCode).toHaveBeenLastCalledWith({ code: "482913057612", passwordToken: await sha256Hex(await sha256Hex(token)) });
+
+    vi.mocked(api.passwordFirst).mockResolvedValue({});
+    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: null, epoch: 0 } });
+    await type("New password", PASSWORD);
+    await type("Repeat it", PASSWORD);
+    await click("Choose password");
+    await until(() => expect(useCryptoStore.getState().choosing).toBe(false));
+    const first = vi.mocked(api.passwordFirst).mock.calls[0][0];
+    expect(first.passwordToken).toBe(await sha256Hex(token));
+    expect(first.authKey).toBe((await fakeKeys(PASSWORD, first.salt)).authKey);
+    // Then the DM keys, with the same keys: what a locked computer does with a password.
+    expect(api.passwordConfirm).toHaveBeenCalledWith({ authKey: first.authKey });
+    expect(kept()).toBeNull();
+    expect(useCryptoStore.getState()).toMatchObject({ needsCode: false, needsPassword: false });
+  });
+
+  it("from Choose a password elsewhere (a notice, Settings): the dialog asks for the code first, then the password", async () => {
+    mode = "unset";
+    await useCryptoStore.getState().initialize();
+    render(<ChoosePasswordDialog />);
+    act(() => useCryptoStore.getState().openChoosePassword());
+    expect(heading()).toBe("Choose your password");
+    expect(dialogText()).toContain("Enter the setup code you were sent to choose one.");
+    expect(document.querySelector('[role="dialog"] input[aria-label="New password"]')).toBeNull();
+    vi.mocked(api.claimSetupCode).mockResolvedValue({ passwordToken: true });
+    await typeCode("4829 1305 7612");
+    await until(() => expect(input("New password")).toBeTruthy());
+    for (const risk of PASSWORD_RISKS) expect(dialogText()).toContain(risk);
   });
 });
 

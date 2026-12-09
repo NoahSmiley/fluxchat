@@ -92,6 +92,13 @@ password in Flux (`POST /api/auth/password/first`, below), before setting up DM 
 from before sent a `pass` too, which approved setting up: it is ignored, and the `setup_passes`
 table is left unused.)
 
+Members who joined with a code in 0.7 have no password and no password token. The vault status
+says `noPassword: true` for such an account, and the app asks them for a new code from the owner
+(Admin > Accounts, New code), typed while signed in: `POST /api/auth/setup-code/claim {code,
+passwordToken}` (same limits) asks Athion to spend it for the session's own account only (by its
+email; another account's code is a wrong code, left as it was), keeps the new token's hash, and
+signs nobody in. Then the member chooses their password as above.
+
 `POST /api/auth/test-signup` creates a user and session without Athion. It only answers when
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.

@@ -12,7 +12,7 @@ import { sawVaultEpoch, vaultEpochSeen } from "@/lib/password/epoch.js";
 import { PASSWORD_PROBLEM_TEXT, passwordProblem } from "@/lib/password/rules.js";
 import { openVault, sealVault } from "@/lib/password/vault.js";
 import { ApiError } from "@/lib/api/base.js";
-import { forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
+import { claimCode, forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
 import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
 import { forgetKdfPins, passwordErrorText, passwordKeys, pinKdf, vaultKey, type PasswordKeys } from "./password.js";
 
@@ -89,6 +89,14 @@ interface CryptoState {
   finishing: boolean;
   /** Joined with a setup code and has no password yet: Flux asks for one before anything about DM keys. */
   needsPassword: boolean;
+  /**
+   * The account has no password (Athion says so through the vault status) and this computer holds
+   * no token to choose one with: it joined with a code in Flux 0.7, before tokens, or its token
+   * stopped working. A new setup code from whoever added them gets one (enterCode).
+   */
+  needsCode: boolean;
+  /** A setup code for the signed-in account; then choosing the password. What went wrong, or null. */
+  enterCode: (code: string) => Promise<string | null>;
   /** Choosing that first password: the dialog is open. */
   choosing: boolean;
   /** "Later" on the notice asking for the password (to set up, or to move from a recovery key): until the app starts again. */
@@ -382,6 +390,15 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
   };
 
   /**
+   * An account with no password whose computer holds no token to choose one with asks for a setup
+   * code. Holding one (just claimed, or from signing in with a code), choosing the password takes over.
+   */
+  const reckonCode = (a: DMKeyAccount, noPassword: boolean) => {
+    const needsCode = noPassword && !holdsPasswordToken(a.userId);
+    if (get().needsCode !== needsCode) set({ needsCode });
+  };
+
+  /**
    * Asks the server for the vault's epoch (on every start and reconnect, and every ten minutes):
    * a password changed or reset moves it on. A 401 means the session ended (the password changed,
    * here or on athion.me): this computer is signed out, its keys kept, and asked to sign in again.
@@ -390,13 +407,15 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
   const checkVault = async (a: DMKeyAccount) => {
     if (a.mode === "starting" || !signedIn()) return;
     let epoch: number;
+    let noPassword: boolean | undefined;
     try {
-      ({ epoch } = await api.passwordVaultStatus());
+      ({ epoch, noPassword } = await api.passwordVaultStatus());
     } catch (e) {
       dbg("crypto", "Checking the vault's epoch failed:", e);
       if (account === a && e instanceof ApiError && e.status === 401) useAuthStore.getState().sessionEnded();
       return;
     }
+    if (account === a) reckonCode(a, noPassword === true);
     if (a.mode !== "ready") return;
     if (account !== a || !Number.isSafeInteger(epoch)) return;
     // A password changed or reset: the Argon2 cost kept for this login starts over with it.
@@ -448,6 +467,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     stuck: false,
     finishing: false,
     needsPassword: false,
+    needsCode: false,
     choosing: false,
     askLater: false,
     change: null,
@@ -493,8 +513,8 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       restoreAttempt++;
       set({
         mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, lostRemoval: null, serverBehind: false, onRecoveryKey: false,
-        resetByEmail: false, resetAsk: false, stuck: false, finishing: false, needsPassword: false, choosing: false, askLater: false, change: null, restore: null,
-        keysVersion: get().keysVersion + 1,
+        resetByEmail: false, resetAsk: false, stuck: false, finishing: false, needsPassword: false, needsCode: false, choosing: false, askLater: false,
+        change: null, restore: null, keysVersion: get().keysVersion + 1,
       });
     },
 
@@ -545,6 +565,28 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       }
     },
 
+    enterCode: async (code) => {
+      const a = current();
+      const user = signedIn();
+      if (!a || !user) return "You're not signed in.";
+      let kept: boolean;
+      try {
+        kept = await claimCode(user.id, code);
+      } catch (e) {
+        dbg("crypto", "The setup code didn't work:", e);
+        return e instanceof TypeError ? "Can't reach the server. Check your connection and try again." : errorText(e);
+      }
+      if (account !== a) return null;
+      if (!kept) {
+        set({ needsCode: false });
+        return "Your account already has a password. Enter it to unlock your messages.";
+      }
+      // The code proved it's them: on to choosing the password, then the DM keys with it.
+      askedToChoose = true;
+      set({ needsCode: false, needsPassword: true, choosing: true });
+      return null;
+    },
+
     choosePassword: async (password) => {
       const a = current();
       const user = signedIn();
@@ -568,6 +610,8 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
         if (status === 409 || status === 410) {
           forgetPasswordToken(user.id);
           set({ needsPassword: false });
+          // Still no password: a new code from whoever added them chooses it (needsCode).
+          if (status === 410 && a) void checkVault(a);
           return status === 409
             ? "Your account already has a password. Close this and enter it to unlock your messages."
             : "This computer can no longer choose your password. Ask whoever added you for a new code.";

@@ -1385,6 +1385,15 @@ code). Athion takes it once, while the account has no password. A Flux server al
 when the code is typed could keep that hash and choose the member's first password itself; once they
 have one, it can't. The code's pass, which approved setting up in 0.7, is gone with the recovery key.
 
+Someone who joined with a code in 0.7 holds no password token, and has no password either: the vault
+status says so (`noPassword: true`), and in place of asking for a password they don't have, the app
+says "Choose a password to read your messages" and asks for the setup code they were sent (a new one
+from the owner). `POST /api/auth/setup-code/claim {code, passwordToken}` spends it for the session's
+own account only, with a new token's commitment, and signs nobody in; then the password is chosen as
+above, and the DM keys follow with it. The code is the proof, as at sign-in: the session alone can't
+choose the password. (The phone signs in only through Athion's page, which takes a password, so it
+never has such an account.)
+
 ## Key changes and the safety code
 
 For each person, the account keeps the key last accepted for them, whether they are set up, the keys
@@ -1503,9 +1512,10 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/password/confirm {authKey, binding?}` | `{vault, grant?}`: with `binding` (`setup`, `start-over`, `remove` naming the computer, or `rotate`, and the new key's id), a grant for exactly that change by this session, within the approval budgets; 401 `invalid`. Athion is told the session, and whether its computer is sealed in the latest version: wrong passwords from any other session share one budget per account. |
 | `POST /api/auth/password/vault {authKey, dmVault, epoch}` | Keeps the account's first vault at Athion; 409 `exists` (another computer kept one) or `epoch` (a reset by email since). |
 | `POST /api/auth/password/vault-replace {authKey, dmVault, current}` | Replaces the vault (`current`, as this computer read it) with a key change's new one; 409 `changed` if it isn't `current` any more. The epoch stays. |
-| `GET /api/auth/password/vault-status` | `{epoch, vault}` for the session's own account, from Athion, kept 30 seconds (dropped when the vault is kept or changed through this server); 30 a minute per session, then 429 `busy`; not a password check, so the approval budgets don't count it. An epoch above the one this server knew ends every session of the account, this one too: 401 `password_changed` ("A password changed or reset"). |
+| `GET /api/auth/password/vault-status` | `{epoch, vault}` for the session's own account, and `noPassword: true` when it has no password at all, from Athion, kept 30 seconds (dropped when the vault is kept or changed through this server); 30 a minute per session, then 429 `busy`; not a password check, so the approval budgets don't count it. An epoch above the one this server knew ends every session of the account, this one too: 401 `password_changed` ("A password changed or reset"). |
 | `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey}` | Changes the password: Athion drops the vault, moves its epoch on (`{epoch}`) and clears athion.me's own sign-in key, and every other session of the account ends. |
 | `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` | A setup-code member's first password (`passwordToken` the credential, checked against the commitment), for the session's own account; athion.me's own sign-in key stays unset; 410 `invalid`, 409 `has_password`. |
+| `POST /api/auth/setup-code/claim {code, passwordToken}` | A setup code typed while signed in (an account with no password, from 0.7): spent for the session's own account only, with the new token's commitment; `{passwordToken}` (whether Athion kept it); signs nobody in; another account's code is 404, as a wrong one. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without the password; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. At most 10 new computer ids a day that aren't sealed in the latest version, shared by the sessions that never proved the password (429 `busy`), so sessions minted from a stolen athion.me sign-in can't each claim a computer and its budgets; a session that proved it (signed in with it, chose the first one, or Athion took a key from it since) claims on its own allowance, which those can't use up. The app, refused, claims again before it next writes the keys: by then a session that entered the password to unlock is proven (review 9, R9-2). |
 | `GET /api/users/me/dm-devices` | When each computer last started. |

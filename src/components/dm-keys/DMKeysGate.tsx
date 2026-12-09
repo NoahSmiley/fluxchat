@@ -4,7 +4,7 @@ import type { DMChannel } from "@/types/shared.js";
 import type { KeyNotice } from "@/lib/dm-keys/account.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Spinner } from "@/components/ui/index.js";
-import { PasswordDialog, PasswordField } from "./PasswordField.js";
+import { CODE_TEXT, CodeField, PasswordDialog, PasswordField } from "./PasswordField.js";
 import { RESET_TEXT } from "./PasswordDialogs.js";
 import { SafetyCodeDialog } from "./SafetyCodeDialog.js";
 import "./dm-keys.css";
@@ -23,6 +23,7 @@ const startOver = () => useCryptoStore.getState().openChange({ kind: "start-over
 function LockedPanel() {
   const finishing = useCryptoStore((s) => s.finishing);
   const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const needsCode = useCryptoStore((s) => s.needsCode);
   const stuck = useCryptoStore((s) => s.stuck);
   const { enterPassword, openChoosePassword } = useCryptoStore.getState();
   let body: ReactNode;
@@ -41,6 +42,18 @@ function LockedPanel() {
           <p className="dm-keys-unlock-text">Your Athion password opens your messages on any computer you sign in on. Until then, you can't send messages from this one.</p>
         </div>
         <div><Button variant="primary" onClick={openChoosePassword}>Choose a password</Button></div>
+      </>
+    );
+  } else if (needsCode) {
+    // No password, and nothing on this computer to choose one with (joined with a code in 0.7):
+    // the setup code they were sent, then the password.
+    body = (
+      <>
+        <div>
+          <p className="dm-keys-unlock-title">Choose a password to read your messages</p>
+          <p className="dm-keys-unlock-text">{CODE_TEXT}</p>
+        </div>
+        <CodeField />
       </>
     );
   } else {
@@ -85,6 +98,7 @@ function PasswordNotice() {
   const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
   const resetByEmail = useCryptoStore((s) => s.resetByEmail);
   const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const needsCode = useCryptoStore((s) => s.needsCode);
   const later = useCryptoStore((s) => s.askLater);
   // Just signed in with the password: it is setting up or moving with it already.
   const finishing = useCryptoStore((s) => s.finishing);
@@ -93,19 +107,23 @@ function PasswordNotice() {
   const reset = mode === "ready" && resetByEmail;
   if (later || finishing || !(setUp || reset || (mode === "ready" && onRecoveryKey))) return null;
   const { openChoosePassword, later: putOff } = useCryptoStore.getState();
+  // No password yet: one is chosen (with the setup code first, when this computer has nothing to choose it with).
+  const choose = !reset && (needsPassword || needsCode);
   const text = setUp
-    ? needsPassword
+    ? choose
       ? "Your messages are only on this computer. Choose a password, and any computer you sign in on can read them."
       : "Your messages are only on this computer. Enter your password once, and any computer you sign in on can read them."
     : reset
       ? "Your password changed. Enter the new one on this computer so your other computers can open your messages."
-      : "Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.";
+      : choose
+        ? "Flux now opens your messages with your Athion password. Choose one on this computer to finish moving."
+        : "Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.";
   return (
     <div className="dm-keys-notice" role="status">
       <KeyRound aria-hidden="true" />
       <span className="dm-keys-notice-text">{text}</span>
       <Button size="sm" variant="ghost" onClick={putOff}>Later</Button>
-      {setUp && needsPassword
+      {choose
         ? <Button size="sm" variant="secondary" onClick={openChoosePassword}>Choose a password</Button>
         : <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter password</Button>}
       <PasswordDialog open={open} onClose={() => setOpen(false)} title="Enter your password" action="Continue">

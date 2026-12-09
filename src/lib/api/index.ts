@@ -25,6 +25,14 @@ export async function redeemSetupCode(body: { code: string; passwordToken: strin
   return result;
 }
 
+/**
+ * A setup code typed while signed in (src/lib/setup-code.ts, claimCode), with the commitment to a
+ * new password token: Athion spends it only if it is the signed-in account's, and signs nobody in.
+ * `passwordToken` says whether Athion kept the commitment (the account has no password).
+ */
+export const claimSetupCode = (body: { code: string; passwordToken: string }) =>
+  post<{ passwordToken: boolean }>("/auth/setup-code/claim", body);
+
 /** Whether Athion still takes the app's password token (its SHA-256): only until a password is chosen. */
 export const setupCodePasswordUsable = (passwordToken: string) =>
   post<{ usable: boolean }>("/auth/setup-code/password", { passwordToken });

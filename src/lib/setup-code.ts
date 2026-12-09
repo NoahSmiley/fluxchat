@@ -64,6 +64,19 @@ export async function signInWithCode(code: string): Promise<void> {
   write(result.passwordToken ? { userId: result.user.id, passwordToken } : null);
 }
 
+/**
+ * A code typed while signed in as `userId`, whose account has no password and who holds no token
+ * (they joined in Flux 0.7, before tokens): spent for that account only, with a new token's
+ * commitment, which this computer then keeps. Whether Athion kept it (not when the account has a
+ * password after all). Throws what to tell the person when the code doesn't work.
+ */
+export async function claimCode(userId: string, code: string): Promise<boolean> {
+  const passwordToken = newSecret();
+  const result = await api.claimSetupCode({ code, passwordToken: await commitment(passwordToken) });
+  if (result.passwordToken) write({ userId, passwordToken });
+  return result.passwordToken;
+}
+
 /** Whether `userId` joined here with a code and may not have chosen a password yet. */
 export const holdsPasswordToken = (userId: string | undefined) => !!keptFor(userId)?.passwordToken;
 

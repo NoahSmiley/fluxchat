@@ -4,7 +4,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Dialog, Input } from "@/components/ui/index.js";
 import { DialogError, DialogField } from "@/components/modals/DialogField.js";
-import { PasswordDialog } from "./PasswordField.js";
+import { CODE_TEXT, CodeField, PasswordDialog } from "./PasswordField.js";
 import "./dm-keys.css";
 
 /** Why a computer that has the messages asks for the password after it changed or was reset. */
@@ -79,10 +79,12 @@ function newPasswordError(value: string, repeat: string): string | null {
 
 /**
  * Someone who joined with a setup code chooses their Athion password, here in Flux, before
- * anything about their DM keys: those are set up with it straight after.
+ * anything about their DM keys: those are set up with it straight after. When this computer has
+ * nothing to choose it with (joined in 0.7, needsCode), the setup code they were sent comes first.
  */
 export function ChoosePasswordDialog() {
   const open = useCryptoStore((s) => s.choosing);
+  const needsCode = useCryptoStore((s) => s.needsCode);
   const formId = useId();
   const [value, setValue] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -113,6 +115,16 @@ export function ChoosePasswordDialog() {
     }
   };
 
+  if (needsCode) {
+    return (
+      <Dialog open={open} onClose={close} size="md" title="Choose your password" footer={<Button variant="ghost" onClick={close}>Later</Button>}>
+        <div className="dm-keys-steps">
+          <p className="dialog-text">{CODE_TEXT}</p>
+          <CodeField autoFocus />
+        </div>
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open={open}

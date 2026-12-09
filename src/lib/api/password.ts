@@ -17,9 +17,10 @@ export interface DmVault {
 /**
  * The account's vault as Athion has it now: its epoch and whether it holds one (not the vault).
  * An epoch above the one this computer last had the password entered at means a reset by email
- * replaced the vault (src/lib/password/epoch.ts).
+ * replaced the vault (src/lib/password/epoch.ts). `noPassword`: the account has no password at all
+ * (it joined with a setup code and hasn't chosen one); absent otherwise.
  */
-export const passwordVaultStatus = () => get<{ epoch: number; vault: boolean }>("/auth/password/vault-status");
+export const passwordVaultStatus = () => get<{ epoch: number; vault: boolean; noPassword?: boolean }>("/auth/password/vault-status");
 
 /** The salt and Argon2 cost to derive with for `login` (an email or a username). */
 export const passwordPrelogin = (login: string) => post<{ salt: string; kdf: unknown }>("/auth/password/prelogin", { login });

@@ -60,15 +60,17 @@ function Computers() {
 function Locked() {
   const stuck = useCryptoStore((s) => s.stuck);
   const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const needsCode = useCryptoStore((s) => s.needsCode);
+  const choose = needsPassword || needsCode;
   const { enterPassword, openChoosePassword, openChange } = useCryptoStore.getState();
   return (
     <SettingsSection label="Direct messages">
       <SettingsRow
         label="This computer can't read your messages yet"
-        description={stuck ? STUCK_TEXT : needsPassword ? "Choose your Athion password to unlock them." : "Enter your Athion password to unlock them."}
-        below={needsPassword ? undefined : <PasswordField action="Unlock" onSubmit={enterPassword} />}
+        description={stuck ? STUCK_TEXT : choose ? "Choose your Athion password to unlock them." : "Enter your Athion password to unlock them."}
+        below={choose ? undefined : <PasswordField action="Unlock" onSubmit={enterPassword} />}
       >
-        {needsPassword && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
+        {choose && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
       </SettingsRow>
       {stuck && (
         <SettingsRow label="Start over" description="A new encryption key for your account. Messages none of your computers has are lost.">
@@ -110,12 +112,23 @@ function KeysOnServer() {
 function OpenOnNewComputers() {
   const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
   const resetByEmail = useCryptoStore((s) => s.resetByEmail);
+  const choose = useCryptoStore((s) => s.needsPassword || s.needsCode);
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
-  const { enterPassword } = useCryptoStore.getState();
+  const { enterPassword, openChoosePassword } = useCryptoStore.getState();
   if (resetByEmail) {
     return (
       <SettingsRow label="Enter your new password" description={RESET_TEXT} below={<PasswordField action="Continue" onSubmit={enterPassword} />} />
+    );
+  }
+  if (onRecoveryKey && choose) {
+    return (
+      <SettingsRow
+        label="Move to your password"
+        description="Flux now opens your messages with your Athion password. Choose one on this computer to finish moving."
+      >
+        <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>
+      </SettingsRow>
     );
   }
   if (onRecoveryKey) {
@@ -153,7 +166,7 @@ function OpenOnNewComputers() {
 /** Settings > Privacy: opening the messages with the password, the account's computers, and starting over. */
 export function PrivacyTab() {
   const mode = useCryptoStore((s) => s.mode);
-  const needsPassword = useCryptoStore((s) => s.needsPassword);
+  const choose = useCryptoStore((s) => s.needsPassword || s.needsCode);
   const { enterPassword, openChoosePassword } = useCryptoStore.getState();
 
   if (mode === "locked") return <Locked />;
@@ -174,12 +187,12 @@ export function PrivacyTab() {
       <SettingsSection label="Direct messages">
         <SettingsRow
           label="Read your messages on other computers"
-          description={needsPassword
+          description={choose
             ? "Your messages are only on this computer. Choose your Athion password, and any computer you sign in on can read them."
             : "Your messages are only on this computer. Enter your Athion password once, and any computer you sign in on can read them."}
-          below={needsPassword ? undefined : <PasswordField action="Continue" onSubmit={enterPassword} />}
+          below={choose ? undefined : <PasswordField action="Continue" onSubmit={enterPassword} />}
         >
-          {needsPassword && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
+          {choose && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
         </SettingsRow>
       </SettingsSection>
     );

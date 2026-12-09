@@ -1,8 +1,71 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { codeDigits, groupCode } from "@/lib/setup-code.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Dialog, Input } from "@/components/ui/index.js";
 import { DialogError } from "@/components/modals/DialogField.js";
 import "./dm-keys.css";
+
+/** What someone with no password and nothing to choose one with is asked for (useCryptoStore's needsCode). */
+export const CODE_TEXT = "Enter the setup code you were sent to choose one.";
+
+/**
+ * The setup code someone signed in to an account with no password was sent, and its button: 12
+ * digits, grouped as typed and sent by themselves once the twelfth is in, as on the sign-in page.
+ * It is checked for the signed-in account only, and then the password is chosen (enterCode).
+ */
+export function CodeField({ autoFocus }: { autoFocus?: boolean }) {
+  const [digits, setDigits] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const send = async (code: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    let failed: string | null;
+    try {
+      failed = await useCryptoStore.getState().enterCode(code);
+    } catch {
+      failed = "Something went wrong. Check your connection and try again.";
+    }
+    setBusy(false);
+    setError(failed);
+    if (!failed) setDigits("");
+  };
+
+  return (
+    <>
+      <form
+        className="dm-keys-unlock-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (digits.length === 12) void send(digits);
+        }}
+      >
+        <Input
+          className="dm-keys-unlock-field"
+          aria-label="Your code"
+          placeholder="Enter your code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          spellCheck={false}
+          autoFocus={autoFocus}
+          invalid={!!error}
+          disabled={busy}
+          value={groupCode(digits)}
+          onChange={(e) => {
+            const next = codeDigits(e.target.value);
+            setDigits(next);
+            setError(null);
+            if (next.length === 12 && digits.length < 12) void send(next);
+          }}
+        />
+        <Button type="submit" variant="primary" loading={busy} disabled={digits.length < 12}>Continue</Button>
+      </form>
+      {error && <DialogError>{error}</DialogError>}
+    </>
+  );
+}
 
 /**
  * The Athion password and its button, where the person enters it to open their messages here.

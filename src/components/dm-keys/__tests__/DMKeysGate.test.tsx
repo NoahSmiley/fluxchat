@@ -154,6 +154,54 @@ describe("a conversation's keys around its composer", () => {
     expect(openChoosePassword).toHaveBeenCalled();
   });
 
+  it("no password and no token here (joined in 0.7): asks for the setup code they were sent, says what's wrong with one, and goes on to choose the password", async () => {
+    const enterCode = vi.fn(async (code: string) => {
+      if (code !== "482913057612") return "That code isn't right. Check it and try again.";
+      useCryptoStore.setState({ needsCode: false, needsPassword: true, choosing: true });
+      return null;
+    });
+    const enterPassword = vi.fn(async () => null);
+    useCryptoStore.setState({ mode: "locked", notices: {}, needsCode: true, enterCode, enterPassword });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    const panel = document.querySelector(".dm-keys-unlock")!;
+    expect(document.querySelector(".composer-stand-in")).toBeNull();
+    expect(panel.querySelector(".dm-keys-unlock-title")?.textContent).toBe("Choose a password to read your messages");
+    expect(panel.querySelector(".dm-keys-unlock-text")?.textContent).toBe("Enter the setup code you were sent to choose one.");
+    // Not the password they don't have.
+    expect(panel.textContent).not.toContain("Enter your password");
+    expect(document.querySelector('input[aria-label="Password"]')).toBeNull();
+
+    const code = document.querySelector<HTMLInputElement>('input[aria-label="Your code"]')!;
+    expect(code.placeholder).toBe("Enter your code");
+    expect(button("Continue")!.disabled).toBe(true);
+    // The twelfth digit sends it, grouped as it is read.
+    act(() => type(code, "5555 6666 7777"));
+    await flush();
+    expect(enterCode).toHaveBeenLastCalledWith("555566667777");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("That code isn't right. Check it and try again.");
+    // Corrected in place (still twelve digits), it goes with Continue.
+    act(() => type(code, "4829-1305-7612"));
+    expect(code.value).toBe("4829 1305 7612");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => button("Continue")!.click());
+    expect(enterCode).toHaveBeenLastCalledWith("482913057612");
+    // Then choosing the password, and nothing typed went anywhere as a password.
+    expect(document.querySelector(".dm-keys-unlock")?.textContent).toContain("Choose a password to read your messages on this computer");
+    expect(useCryptoStore.getState().choosing).toBe(true);
+    expect(enterPassword).not.toHaveBeenCalled();
+  });
+
+  it("no password and no token here, on a computer not set up: the notice offers to choose one, not to enter it", async () => {
+    const openChoosePassword = vi.fn();
+    useCryptoStore.setState({ mode: "unset", notices: {}, needsCode: true, openChoosePassword });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".composer-stand-in")).not.toBeNull();
+    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Your messages are only on this computer. Choose a password");
+    expect(button("Enter password")).toBeUndefined();
+    await act(async () => button("Choose a password")!.click());
+    expect(openChoosePassword).toHaveBeenCalled();
+  });
+
   it("a computer signed in before passwords asks for it once to set up, and Later puts that off", async () => {
     const enterPassword = vi.fn(async () => null);
     useCryptoStore.setState({ mode: "unset", notices: {}, enterPassword });
