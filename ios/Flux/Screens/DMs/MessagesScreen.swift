@@ -236,7 +236,7 @@ struct NewMessageSheet: View {
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.top, 12)
-            TextField("", text: $query, prompt: Text("Find someone").foregroundStyle(Theme.textMuted))
+            TextField("", text: $query, prompt: Text("Search").foregroundStyle(Theme.textMuted))
                 .type(.md)
                 .foregroundStyle(Theme.textPrimary)
                 .tint(Theme.accent)
@@ -268,7 +268,7 @@ struct NewMessageSheet: View {
                         .accessibilityIdentifier("pick-\(member.username)")
                     }
                     if people.isEmpty {
-                        Text("Nobody is called that.")
+                        Text("Nobody matches")
                             .type(.sm)
                             .foregroundStyle(Theme.textMuted)
                             .padding(16)
