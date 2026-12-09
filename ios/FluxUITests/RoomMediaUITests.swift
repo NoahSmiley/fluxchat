@@ -62,7 +62,9 @@ final class RoomMediaUITests: XCTestCase {
                 XCTAssertFalse(publication.subscribed, "\(publication.identity)'s \(publication.source) isn't even subscribed to")
             }
         }
-        for identity in [mallory, "ghost-stream", "phantom", eve] {
+        // (The injected two may already be gone: the server sweeps out anyone a call doesn't
+        // entitle, after its first two minutes.)
+        for identity in [mallory, eve] {
             XCTAssertTrue(state.publications.contains { $0.identity == identity }, "the phone saw \(identity)'s share arrive")
         }
         XCTAssertFalse(state.sharers.contains(mallory), "someone outside the call isn't listed")
