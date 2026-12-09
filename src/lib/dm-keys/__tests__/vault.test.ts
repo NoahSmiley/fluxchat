@@ -1,10 +1,14 @@
 // The account's vault key from the password (docs/E2EE.md, "The password"): an account on a 0.7
-// recovery key moves to it on a computer that holds its keys, and so does one whose vault a reset
-// by email replaced; a new computer opens the backup with the vault key alone.
+// recovery key moves to it on a computer that holds its keys; one whose vault a reset by email
+// dropped gets a new account key and vault key there; a new computer opens the backup with the
+// vault key alone.
 import { describe, expect, it } from "vitest";
 import { newVaultKey } from "@/lib/password/vault.js";
-import { ApprovalNeeded, DECRYPTION_FAILED } from "../account.js";
-import { aad, hkdfAesKey, open, randomBytes, seal, utf8 } from "../primitives.js";
+import { ApprovalNeeded, DECRYPTION_FAILED, type DMKeysApi } from "../account.js";
+import { aad, fromBase64, hkdfAesKey, open, randomBytes, seal, utf8 } from "../primitives.js";
+import { sealForDevice, sealRing } from "../ring.js";
+import { sealBackupKey } from "../vault-key.js";
+import { writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -68,7 +72,7 @@ describe("the vault key", () => {
     expect(laptop.account.onRecoveryKey).toBe(false);
   });
 
-  it("after a reset by email, a computer that holds the keys moves them to the new vault: nothing is lost", async () => {
+  it("after a reset by email, a computer that holds the keys makes a new account key and vault key: nothing is lost", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "Bob's PC");
@@ -78,9 +82,14 @@ describe("the vault key", () => {
     await pc.signIn("bob");
     const early = await pc.send(DM, "alice", "before the reset");
 
-    // The reset drops the vault at Athion; she enters her new password on the Mac.
-    const second = newVaultKey();
-    expect(await mac.account.anchor(second)).toBe(true);
+    // The reset drops the vault at Athion; she enters her new password on the Mac, which doesn't
+    // seal with a vault key that doesn't open the latest version: it rotates (stores/crypto.ts
+    // finishKeys), and puts the new vault key in the vault.
+    const versions = server.user("alice").backups.length;
+    expect(await mac.account.anchor(newVaultKey())).toBe(false);
+    expect(server.user("alice").backups.length).toBe(versions);
+    await mac.account.prepareKeyChange();
+    const second = await mac.account.rotateKey(server.approve("alice"));
     await server.settle();
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
@@ -206,5 +215,47 @@ describe("the vault key", () => {
     const desk = new Computer(server, "Desk");
     await desk.signIn("alice");
     expect(await desk.account.unlock(third)).toEqual({ ok: true });
+  });
+
+  it("moves off a recovery key only while the version its write builds on is still on one: a vault-sealed version there seals nothing (review 9, R9-1)", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(newVaultKey());
+    await onRecoveryKey(mac, "0123456789".repeat(4));
+    await server.settle();
+    const backups = server.user("alice").backups;
+    const onRecovery = backups[backups.length - 1];
+    // While the Mac is away, a holder of the backup key writes a version sealed with a vault key
+    // of its own (V1), on the same backup key, so the Mac can walk to it.
+    mac.goOffline();
+    const backupKey = fromBase64(mac.account.local!.backupKey!);
+    const version = onRecovery.version + 1;
+    const ring = mac.account.ring!;
+    const deviceKeys: Record<string, string> = {};
+    for (const d of ring.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: onRecovery.publicKey, sealedKey: await sealBackupKey(backupKey, newVaultKey(), "alice"), deviceKeys,
+      data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    // The server answers anchor's look with the version on the recovery key, and the write's with
+    // the latest: the move is decided again on what the write builds on.
+    const inside = mac.account as unknown as { api: DMKeysApi };
+    const real = inside.api;
+    let first = true;
+    inside.api = {
+      ...real,
+      getKeyBackup: async (v?: number) => {
+        if (v === undefined && first) {
+          first = false;
+          return { backup: onRecovery };
+        }
+        return real.getKeyBackup(v);
+      },
+    };
+    const before = server.user("alice").backups.length;
+    expect(await mac.account.anchor(newVaultKey())).toBe(false);
+    inside.api = real;
+    expect(server.user("alice").backups.length).toBe(before);
   });
 });

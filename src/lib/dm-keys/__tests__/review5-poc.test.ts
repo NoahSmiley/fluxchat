@@ -11,7 +11,7 @@ import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, toWireKey
 import { newVaultKey } from "@/lib/password/vault.js";
 import { newStoredKey, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
-import { App06, Computer, joinWithBackupKey } from "./computers.js";
+import { App06, Computer, joinWithBackupKey, rewrite } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -101,7 +101,7 @@ describe("review 5 PoCs", () => {
       alert: mac.account.alert,
       computers: (await mac.account.devices()).map((d) => d.name).sort(),
       // An ordinary write of the Mac's (Settings > Privacy > Make a new one).
-      newRecoveryKey: await mac.account.anchor(newVaultKey()).then(() => "made", (e: Error) => e.message),
+      newRecoveryKey: await rewrite(mac).then(() => "made", (e: Error) => e.message),
     };
     // Alice removes the stolen laptop, as she should: a fresh approval, a new recovery key.
     await mac.account.prepareKeyChange();
@@ -217,7 +217,7 @@ describe("review 5 PoCs", () => {
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
     // Alice makes a new recovery key (Settings, Privacy): a new backup key, the same account key.
-    await mac.account.anchor(newVaultKey());
+    await rewrite(mac);
     await server.settle();
 
     // The disk dies and last night's flux.db is restored.

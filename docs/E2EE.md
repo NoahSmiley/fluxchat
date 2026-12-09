@@ -731,6 +731,13 @@ every later backup with it. So:
   unchanged password, and sealing with it would hand everything after to whoever had it (the
   removed computer). The app rotates instead, and the account refuses to anchor with a V that opens
   a seal it moved on from (kept as `retiredSeals`) or a version the server still lists.
+- Each of those decisions is made on the version it acts on (review 9, R9-1). A server can answer
+  two fetches of the latest version differently: an old version sealed with an old V to the check,
+  the real one to the write. So the check refuses a "latest" older than the version the computer
+  trusts, and anchoring decides again on its own fetch: it takes in a newer version only if V opens
+  that very version (and joins only a version V opens), and seals with a new backup key only to
+  move off a recovery key, and only while the version the write builds on (the write's own fetch)
+  is sealed with a recovery key, not with a vault. Anything else seals nothing with V.
 
 **Signing in.** In Flux: email or username and password. The app asks Flux's server for the salt
 (prelogin), derives, and sends the authKey; Flux's server asks Athion (with its app secret, as for
@@ -740,8 +747,9 @@ keys, before they are dropped:
   Athion; the setup approval is the password itself (a grant for exactly that change);
 - a computer that can't open the backup (new, cleared, removed) unlocks with V, from the newest
   version V opens;
-- a computer that holds the keys checks that V seals the server's latest version. If it does but the
-  latest is newer than any version this computer took in (another computer started over or rotated,
+- a computer that holds the keys checks that V seals the server's latest version (one older than
+  the version it trusts, answered as the latest, isn't). If it does but the latest is newer than
+  any version this computer took in (another computer started over or rotated,
   which a tampering alert here may have kept from showing), the computer takes it in as unlocking
   does, bringing its own keys into it; if it can't, it says so and goes on asking. If V doesn't
   seal the latest: an account still on a 0.7 recovery key seals the backup with V under a new backup

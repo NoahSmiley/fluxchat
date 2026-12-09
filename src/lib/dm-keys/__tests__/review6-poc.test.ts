@@ -10,7 +10,7 @@ import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, randomByt
 import { writeFields } from "../versions.js";
 import { newStoredKey } from "../ring.js";
 import { IDBFactory } from "fake-indexeddb";
-import { App06, Computer } from "./computers.js";
+import { App06, Computer, rewrite } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ordinaryWrite } from "./hostile.js";
 
@@ -134,7 +134,7 @@ describe("review 6 PoCs", () => {
     const first = await pc.account.unlock(recovery).then((r) => r, (e: Error) => e.message);
     expect(first).toBe("Failed to fetch");
     // Before she tries again, she makes a new recovery key on the Mac (Settings, Privacy).
-    await mac.account.anchor(newVaultKey());
+    await rewrite(mac);
     await server.settle();
     await pc.signIn("alice");
     const backups = server.user("alice").backups;

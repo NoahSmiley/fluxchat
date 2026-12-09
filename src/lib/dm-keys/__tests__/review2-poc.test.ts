@@ -14,7 +14,7 @@ import { openBackupKey } from "../vault-key.js";
 import { newVaultKey } from "@/lib/password/vault.js";
 import { newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { writeFields } from "../versions.js";
-import { App06, Computer } from "./computers.js";
+import { App06, Computer, rewrite } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -107,7 +107,7 @@ describe("review 2 PoCs", () => {
     const another = new Computer(server, "Another laptop");
     await another.signIn("alice");
     const linked = await another.account.unlock(recovery).then((r) => (r.ok ? "linked" : r.reason), (e: Error) => e.message);
-    const newRecoveryKey = await mac.account.anchor(newVaultKey()).then(() => "replaced", (e: Error) => e.message);
+    const newRecoveryKey = await rewrite(mac).then(() => "replaced", (e: Error) => e.message);
     expect({
       modes: [mac.account.mode, win.account.mode],
       recoveryKeyOpensABackup: await recoveryOpensAnything(server, "alice", recovery),

@@ -20,7 +20,7 @@ import {
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { signVersion, verifyVersion, writeFields } from "../versions.js";
-import { App06, Computer, joinWithBackupKey } from "./computers.js";
+import { App06, Computer, joinWithBackupKey, rewrite } from "./computers.js";
 import { ordinaryWrite } from "./hostile.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -144,7 +144,7 @@ describe("DM keys, hardened", () => {
     win.goOffline();
     // While Windows is away, Mac replaces the recovery key (a new backup key, signed by Mac)
     // and nine more versions follow: the server keeps the newest eight.
-    await mac.account.anchor(newVaultKey());
+    await rewrite(mac);
     // Written by something holding the backup key (a session alone can't write).
     const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
     for (let i = 0; i < 9; i++) {
@@ -480,7 +480,7 @@ describe("DM keys, hardened", () => {
     await mac.signIn("alice");
     await pc.signIn("bob");
     expect(mac.account.alert).toBe("server-behind");
-    await expect(mac.account.anchor(newVaultKey())).rejects.toBeInstanceOf(ServerBehind);
+    await expect(rewrite(mac)).rejects.toBeInstanceOf(ServerBehind);
     // Bob isn't asked to take Alice's older key back, and seals to the one he accepted.
     const toAlice = await pc.send(DM, "alice", "to your new key");
     expect(pc.account.notices.has("alice")).toBe(false);
@@ -493,7 +493,7 @@ describe("DM keys, hardened", () => {
     await mac.account.restoreServer(server.approve("alice"));
     await server.settle();
     expect({ alert: mac.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: newKey });
-    await expect(mac.account.anchor(newVaultKey())).resolves.toBe(true);
+    await expect(rewrite(mac)).resolves.toBe(true);
   });
 
   it("takes a removal only from an approved key change: a member's ordinary write that lists a computer as removed changes nothing, on a walk or a first look", async () => {
@@ -567,7 +567,7 @@ describe("DM keys, hardened", () => {
     await pc.signIn("alice");
     expect({ alert: pc.account.alert, offer: await pc.account.restoreChange() }).toEqual({ alert: "untrusted-backup", offer: null });
     await expect(pc.send(DM, "bob", "from the PC")).rejects.toThrow(/newer encryption key/);
-    await expect(pc.account.anchor(newVaultKey())).rejects.toThrow(/can't check/);
+    await expect(rewrite(pc)).rejects.toThrow(/can't check/);
     await expect(pc.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(CantPutBack);
     // Its recovery key (the removal's) brings it in.
     expect(await pc.account.unlock(newRecovery)).toEqual({ ok: true });
@@ -1067,7 +1067,7 @@ describe("DM keys, hardened", () => {
     expect(mac.account.ring!.removedDevices).toContain(oldEntry.id);
     expect(mac.account.ring!.devices.map((d) => d.id)).not.toContain(oldEntry.id);
     // The Mac's next version carries the removal again, and the old laptop gets nothing.
-    await mac.account.anchor(newVaultKey());
+    await rewrite(mac);
     const backups = server.user("alice").backups;
     const newest = backups[backups.length - 1];
     const written = await openRing(newest.data, fromBase64(mac.account.local!.backupKey!), "alice", newest.version, await keyId_(newest.publicKey));

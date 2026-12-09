@@ -239,6 +239,9 @@ class BackupUntrusted extends Error {
   }
 }
 
+/** The version a move off a recovery key would build on is sealed with a vault already: nothing is written. */
+class NotMoving extends Error {}
+
 interface Mine extends MyKey {
   stored: StoredKey;
   publicKey: CryptoKey;
@@ -1755,13 +1758,14 @@ export class DMKeyAccount {
   }
 
   /**
-   * Writes the next backup version on the newest one this computer trusts. `build` gets that and
-   * returns the ring to store with its backup key and sealed key: the same backup key for an
-   * ordinary write (the one that opened that version), a new one for a rotation. It writes over
-   * newer versions it can't trust, unless some between are gone. A 409 runs it again.
+   * Writes the next backup version on the newest one this computer trusts. `build` gets that (and
+   * the latest version as this attempt fetched it) and returns the ring to store with its backup
+   * key and sealed key: the same backup key for an ordinary write (the one that opened that
+   * version), a new one for a rotation. It writes over newer versions it can't trust, unless some
+   * between are gone. A 409 runs it again.
    */
   private async write(
-    build: (base: Trusted) => Promise<Written>,
+    build: (base: Trusted, latest: KeyBackup) => Promise<Written>,
     options: { grant?: string; removeDevices?: string[]; skipIfSame?: boolean } = {},
   ): Promise<void> {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
@@ -1793,7 +1797,7 @@ export class DMKeyAccount {
         throw new RemovalLost();
       }
       const base = await this.checkRing(adopted.ring);
-      const next = await build({ ...caught.trusted, ring: base });
+      const next = await build({ ...caught.trusted, ring: base }, latest);
       // How this computer keeps people's keys differently from the version (a change not accepted
       // here, keys it doesn't count) isn't news by itself: written alone, it would undo what another
       // computer wrote, which would write it back. What it learned that no version holds yet is.
@@ -2054,17 +2058,22 @@ export class DMKeyAccount {
     return this.pendingVault;
   }
 
-  /** Whether the server's latest version is sealed with `vaultKey`. */
+  /**
+   * Whether the server's latest version is sealed with `vaultKey`. A version older than the one
+   * this computer trusts, answered as the latest, isn't the latest: no. (Only a check: anchor
+   * decides again, on its own fetch, before it seals anything.)
+   */
   async sealedWith(vaultKey: string): Promise<boolean> {
     const latest = (await this.api.getKeyBackup()).backup;
-    return !!latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false));
+    if (!latest || latest.version < (this.local?.version ?? 0)) return false;
+    return openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false);
   }
 
   /**
    * Whether `vaultKey` opens a seal this computer had or moved on from, or a version the server
    * still lists: an old vault, unless it seals the latest. (A computer that never saw the old one
-   * and whose server hides it can't tell; the app never seals with a vault that doesn't open the
-   * latest version anyway, but for moving from a recovery key: src/stores/crypto.ts finishKeys.)
+   * and whose server hides it can't tell; anchor seals with a vault key that doesn't open the
+   * latest version only to move an account off its recovery key, which no vault sealed before.)
    */
   private async oldVault(vaultKey: string): Promise<boolean> {
     const local = this.local;
@@ -2307,15 +2316,22 @@ export class DMKeyAccount {
   }
 
   /**
-   * Seals the account's key backup with the vault key `vaultKey` (opened with the password) where
-   * the server's latest version isn't: an account moving from its 0.7 recovery key, or one whose
-   * vault a reset by email replaced. A new backup key with it, so a recovery key or vault from
-   * before opens no later version. Only a computer that holds the keys can. Whether it wrote.
+   * Brings this computer's keys under the vault key `vaultKey` (opened with the password), on a
+   * computer that holds them. Whether it wrote. Each case is decided on the very version it acts
+   * on, never on an earlier fetch a server could answer differently (review 9, R9-1):
    *
-   * Where the latest is sealed with it already but is newer than any version this computer took
-   * in (another computer started over, which a tampering alert here may have kept from showing as
-   * a version it couldn't trust), it is taken in with the key, as unlocking does: this computer's
-   * keys go into it. Throws when that can't be done, so the person isn't told her keys moved.
+   * - The latest version opens with it, and is newer than any this computer took in (another
+   *   computer started over or rotated, which a tampering alert here may have kept from showing as
+   *   a version it couldn't trust): taken in with the key, as unlocking does, and this computer's
+   *   keys go into it (unlockWith fetches it again and joins only a version `vaultKey` opens).
+   *   Throws when that can't be done, so the person isn't told her keys moved.
+   * - The account is still on its 0.7 recovery key: the keys move to `vaultKey`, under a new backup
+   *   key, so the recovery key opens no later version. Only while the version the write builds on
+   *   (its own fetch) is sealed with a recovery key, not with a vault.
+   * - Otherwise nothing is sealed with it: a vault key that doesn't open the latest is an old vault
+   *   served again, or one a change cut short left behind. Sealing the account's keys with it would
+   *   hand them to whoever had it (a removed computer, an old password); the app makes a new
+   *   account key and vault key instead (src/stores/crypto.ts finishKeys).
    */
   anchor(vaultKey: string): Promise<boolean> {
     return this.serial(async () => {
@@ -2327,13 +2343,20 @@ export class DMKeyAccount {
         if (!joined.ok) throw new Error("This computer couldn't bring its keys into your account's newest backup.");
         return true;
       }
-      // A vault key that opens a version this computer moved on from, but not the latest, is an
-      // old vault served again (by a server that kept it, or wrote it back): sealing the account's
-      // keys with it would hand them to whoever had it (a removed computer, an old password).
+      if (!this.onRecoveryKey || !latest || isVaultSeal(latest.sealedKey)) return false;
+      // A vault key that opens a version this computer had, but not the latest, is an old vault.
       if (await this.oldVault(vaultKey)) return false;
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
-      await this.write(async (base) => ({ ring: await this.mergeLocal(base.ring), backupKey, sealedKey }));
+      try {
+        await this.write(async (base, served) => {
+          if (isVaultSeal(served.sealedKey)) throw new NotMoving();
+          return { ring: await this.mergeLocal(base.ring), backupKey, sealedKey };
+        });
+      } catch (e) {
+        if (e instanceof NotMoving) return false;
+        throw e;
+      }
       return true;
     });
   }

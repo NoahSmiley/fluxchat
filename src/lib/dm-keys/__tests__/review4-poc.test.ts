@@ -16,7 +16,7 @@ import {
   deviceStatement, newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
 } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
-import { Computer } from "./computers.js";
+import { Computer, rewrite } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -280,7 +280,7 @@ describe("review 4 PoCs", () => {
     const alertBefore = mac.account.alert;
     await mac.account.restoreServer(server.approve("alice"));
     await server.settle();
-    const write = await mac.account.anchor(newVaultKey()).then(() => "written", (e: Error) => e.message);
+    const write = await rewrite(mac).then(() => "written", (e: Error) => e.message);
     expect({ send, alertBefore, write, alert: mac.account.alert, mode: mac.account.mode, bobAskedToTakeOldKey: pc.account.notices.get("alice")?.kind === "changed" })
       .toEqual({ send: "sent", alertBefore: "server-behind", write: "written", alert: null, mode: "ready", bobAskedToTakeOldKey: false });
   });
@@ -328,7 +328,7 @@ describe("review 4 PoCs", () => {
     // Nothing tells Alice (no alert; the old laptop is just listed again). A new recovery key, and
     // then removing the stolen laptop:
     const alert = mac.account.alert;
-    const newRecoveryKey = await mac.account.anchor(newVaultKey()).then(() => "made", (e: Error) => e.message);
+    const newRecoveryKey = await rewrite(mac).then(() => "made", (e: Error) => e.message);
     const removal = await mac.account.removeDevice(writer, server.approve("alice")).then(() => "removed", (e: Error) => e.message);
     await server.settle();
     const backups = server.user("alice").backups;

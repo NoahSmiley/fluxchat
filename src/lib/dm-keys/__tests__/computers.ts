@@ -5,7 +5,10 @@ import { IDBFactory } from "fake-indexeddb";
 import { decrypt, deriveDMKey, encrypt, messageHeader } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
 import { DMKeyAccount, type DMKeysApi } from "../account.js";
-import { fromBase64 } from "../primitives.js";
+import { newVaultKey } from "@/lib/password/vault.js";
+import { fromBase64, randomBytes } from "../primitives.js";
+import type { Ring } from "../ring.js";
+import { sealBackupKey } from "../vault-key.js";
 import type { FakeServer } from "./fake-server.js";
 
 /** A computer running this version of the app. */
@@ -87,6 +90,27 @@ export async function joinWithBackupKey(fresh: Computer, holder: Computer): Prom
     await inside.joinFrom(caught);
   });
   await fresh.server.settle();
+}
+
+/**
+ * An honest write of `c`'s keys under a new backup key, sealed with a new vault key, the account
+ * key kept, through the account's own write path and every check it makes first (a server gone
+ * back, versions it can't check, a removal lost). Until review 9, anchor() wrote this for any vault
+ * key that didn't open the latest version; now it writes it only to move an account off a 0.7
+ * recovery key (the app makes a new account key instead: rotateKey). Tests of the write path's
+ * own checks use it as the ordinary write it is. True once written.
+ */
+export async function rewrite(c: Computer): Promise<true> {
+  type Inside = {
+    serial<T>(run: () => Promise<T>): Promise<T>;
+    write(build: (base: { ring: Ring }) => Promise<{ ring: Ring; backupKey: Uint8Array; sealedKey: string }>): Promise<void>;
+    mergeLocal(base: Ring): Promise<Ring>;
+  };
+  const inside = c.account as unknown as Inside;
+  const backupKey = randomBytes(32);
+  const sealedKey = await sealBackupKey(backupKey, newVaultKey(), c.account.userId);
+  await inside.serial(() => inside.write(async (base) => ({ ring: await inside.mergeLocal(base.ring), backupKey, sealedKey })));
+  return true;
 }
 
 // ---- The 0.6.1 app (its src/lib/crypto.ts and src/stores/crypto.ts, as released) ----
