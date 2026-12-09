@@ -540,10 +540,11 @@ struct ChatScreen: View {
     private func arrived(_ history: ChannelHistory?) {
         guard let last = history?.messages.last, (Timestamp.parse(last.createdAt) ?? .distantPast) > openedAt else { return }
         if last.senderId == chat.me.id {
-            // Yours (a poll, a forward here, one from another device): the list shows it.
+            // Yours (a poll, a forward here, one from another device): the list shows it. At the
+            // bottom it already does, and a scroll there would only move what is under a finger.
             cleared = true
             liveUnreadId = nil
-            proxy.scrollToBottom(animated: true)
+            if !position.atBottom { proxy.scrollToBottom(animated: true) }
         } else if liveUnreadId == nil, !position.atBottom {
             liveUnreadId = last.id
             cleared = false

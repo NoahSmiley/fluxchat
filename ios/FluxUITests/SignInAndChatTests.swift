@@ -119,7 +119,9 @@ final class SignInAndChatTests: XCTestCase {
         XCTAssertTrue(app.buttons["back"].exists, "the thread has its way back to general")
         keep(app, "7 thread")
 
-        // Edit: the field takes the message's own text.
+        // Edit: the field takes the message's own text. The thread's page has just taken over
+        // from the new thread's, and its keyboard is still coming.
+        app.staticTexts["I do"].settle()
         app.staticTexts["I do"].press(forDuration: 0.6)
         app.buttons["action-Edit message"].tap()
         XCTAssertEqual(composer.value as? String, "I do")

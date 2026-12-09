@@ -51,6 +51,8 @@ final class ChatFeatureTests: XCTestCase {
         try await maya.react("🔥", to: pinned)
         let chip = app.buttons["reaction-\(pinned.id)-🔥"]
         try require(chip, "maya's reaction arrives", timeout: 10)
+        // Once the row has grown for it: a press as it lands is taken for a tap, which adds yours.
+        chip.settle()
         chip.press(forDuration: 0.6)
         // The sheet's tab for the emoji, with who chose it under it.
         let tab = app.buttons["🔥, 1"]
@@ -445,5 +447,22 @@ struct Owner {
         XCTAssertTrue((200..<300).contains(status), String(decoding: data, as: UTF8.self))
         let made = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         return try XCTUnwrap(made["id"] as? String)
+    }
+}
+
+@MainActor
+extension XCUIElement {
+    /// Waits (at most three seconds) until this stops moving. A press is aimed where the element
+    /// was when it was found; one made while a row grows, a list settles or a keyboard comes lands
+    /// on whatever is there by the time the finger is down.
+    func settle(timeout: TimeInterval = 3) {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = frame
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            let now = frame
+            if now == last { return }
+            last = now
+        }
     }
 }
