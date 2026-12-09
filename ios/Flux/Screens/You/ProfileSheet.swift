@@ -199,6 +199,7 @@ struct StatusSheet: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var problem: String?
 
     static let statuses: [(value: String, label: String, detail: String?)] = [
@@ -226,7 +227,8 @@ struct StatusSheet: View {
             }
             FormError(message: problem)
         }
-        .presentationDetents([.medium, .large])
+        // As tall as its four rows; at the larger text sizes, the whole screen.
+        .presentationDetents(dynamicType > .xLarge ? [.large] : [.height(370), .large])
     }
 }
 

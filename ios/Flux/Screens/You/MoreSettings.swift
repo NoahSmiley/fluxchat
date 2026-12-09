@@ -28,9 +28,6 @@ struct AppearanceScreen: View {
                 FormToggle(label: "Highlight your messages", detail: "A faint background on messages you sent.",
                            isOn: $highlight, id: "highlight-own")
             }
-            FormSection("Text", footer: "Flux follows the text size you choose for the phone in Settings, Display and Text Size.") {
-                FormRow(icon: nil, "Text size") { RowValue("As the phone's") }
-            }
         }
     }
 
@@ -51,7 +48,6 @@ struct AppearanceScreen: View {
 /// re-seals the keys) happens on a computer.
 struct PrivacyScreen: View {
     @Environment(Session.self) private var session
-    @Environment(ChatStore.self) private var chat
     @State private var devices: [DeviceSeen]?
     @State private var failed = false
 
@@ -79,9 +75,6 @@ struct PrivacyScreen: View {
                 } else {
                     FormRow(icon: nil, "Loading") { DelayedSpinner() }
                 }
-            }
-            FormSection("Your status", footer: "Invisible shows you as offline to everyone else, while you use Flux as usual.") {
-                FormRow(icon: nil, "Now") { RowValue(Avatar.statusLabel(chat.myStatus)) }
             }
         }
         .task { await load() }

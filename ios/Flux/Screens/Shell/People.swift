@@ -272,6 +272,7 @@ struct RoomSheet: View {
                             PersonCell(entry: entry, participant: participant, surface: Theme.bgSecondary)
                         }
                         .buttonStyle(.plain)
+                        .personActions(entry.id)
                     }
                 }
             }
@@ -283,8 +284,9 @@ struct RoomSheet: View {
         .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
         .sheet(item: Binding(get: { person.map(PersonID.init) }, set: { person = $0?.id })) { person in
-            PersonCard(userId: person.id)
+            ProfileSheet(userId: person.id)
         }
+        .youActions()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("room-sheet")
     }

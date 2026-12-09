@@ -196,15 +196,16 @@ struct ChannelsAdminScreen: View {
                         let items = ChannelReorder.move(chat.channels, from: source, to: to)
                         actions.run { try await Management(chat: chat, service: session.api).reorder(items) }
                     }
-                } header: {
-                    header(editMode.isEditing ? "Drag to reorder" : "Channels")
-                } footer: {
                     if editMode.isEditing {
                         Text("A channel goes under the category above where you drop it. To put a category in another, open its settings.")
                             .type(.sm)
                             .foregroundStyle(Theme.textMuted)
+                            .padding(.vertical, 10)
                             .listRowBackground(Theme.bgPrimary)
+                            .listRowSeparator(.hidden)
                     }
+                } header: {
+                    header(editMode.isEditing ? "Drag to reorder" : "Channels")
                 }
                 if !rooms.isEmpty, !editMode.isEditing {
                     Section {
@@ -233,6 +234,10 @@ struct ChannelsAdminScreen: View {
         }
         .background(Theme.bgPrimary)
         .toolbar(.hidden, for: .navigationBar)
+        #if DEBUG
+        // For looking at screens: `-FluxEditOrder YES` shows the handles.
+        .task { if UserDefaults.standard.bool(forKey: "FluxEditOrder") { editMode = .active } }
+        #endif
     }
 
     private func channelRow(_ row: ChannelRow) -> some View {

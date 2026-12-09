@@ -29,12 +29,14 @@ struct MembersScreen: View {
                         .type(.label)
                         .foregroundStyle(Theme.textMuted)
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 6, trailing: 16))
-                } footer: {
-                    Text("The owner can demote any admin and remove anyone. Admins can promote and remove members, and can demote an admin within 72 hours of that admin's promotion. Everyone sets their own nickname; admins can set those of the people they can remove.")
-                        .type(.sm)
-                        .foregroundStyle(Theme.textMuted)
-                        .padding(.top, 8)
                 }
+                Text("The owner can demote any admin and remove anyone. Admins can promote and remove members, and can demote an admin within 72 hours of that admin's promotion. Everyone sets their own nickname; admins can set those of the people they can remove.")
+                    .type(.sm)
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.vertical, 10)
+                    .listRowBackground(Theme.bgPrimary)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
