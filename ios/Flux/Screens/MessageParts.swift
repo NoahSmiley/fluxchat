@@ -24,7 +24,7 @@ struct StickerView: View {
                 .padding(.top, 4)
         } else {
             Text("Sticker")
-                .type(.md)
+                .type(.sm)
                 .foregroundStyle(Theme.textMuted)
         }
     }

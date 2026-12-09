@@ -131,7 +131,7 @@ struct MessageBlocks: View {
                       edited: edited && last, spoiler: spoiler)
                 .padding(.top, 4)
         case .subtext(let inline):
-            paragraph(inline, step: .xs, weight: .regular, color: Theme.textMuted, edited: edited && last, spoiler: spoiler)
+            paragraph(inline, step: .sm, weight: .regular, color: Theme.textMuted, edited: edited && last, spoiler: spoiler)
         case .quote(let inner):
             HStack(alignment: .top, spacing: 0) {
                 RoundedRectangle(cornerRadius: 1)

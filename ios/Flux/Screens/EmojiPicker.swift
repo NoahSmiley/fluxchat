@@ -48,7 +48,7 @@ struct EmojiPicker: View {
             .padding(.bottom, 6)
             EmojiGrid(sections: sections, query: query, images: images, pick: choose)
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .modifier(PickerSheet(active: !embedded))
         // The desktop's picker asks for the favorites each time it opens.
         .task { await chat.loadEmojiFavorites() }
@@ -67,7 +67,7 @@ struct EmojiPicker: View {
 
         func body(content: Self.Content) -> some View {
             if active {
-                content.presentationDetents([.medium, .large]).presentationBackground(Theme.bgSecondary)
+                content.presentationDetents([.medium, .large]).presentationBackground(Theme.bgTertiary)
             } else {
                 content
             }
@@ -170,7 +170,7 @@ private struct EmojiGrid: View {
     private func mark(_ section: EmojiPickerSection, current: Bool) -> some View {
         if let uploader = section.uploader {
             // Quieter until it is the one in view, then ringed in the accent 1.5 points out.
-            Avatar(name: uploader.name, url: uploader.image, size: 16, surface: Theme.bgSecondary)
+            Avatar(name: uploader.name, url: uploader.image, size: 16, surface: Theme.bgTertiary)
                 .opacity(current ? 1 : 0.7)
                 .overlay(Circle().strokeBorder(current ? Theme.accent : .clear, lineWidth: 1.5).padding(-3))
         } else {
@@ -203,7 +203,7 @@ private struct EmojiGrid: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
             .padding(.bottom, 4)
-            .background(Theme.bgSecondary)
+            .background(Theme.bgTertiary)
     }
 
     /// The section's emoji in rows, or what it says while it has none (.ep-empty).

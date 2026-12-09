@@ -389,7 +389,7 @@ private struct DMMessageActions: View {
         }
         .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.height(CGFloat(rows) * 50 + 50)])
         .presentationDragIndicator(.visible)
     }

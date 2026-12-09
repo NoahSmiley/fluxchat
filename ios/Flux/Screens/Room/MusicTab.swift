@@ -18,7 +18,7 @@ struct MusicTab: View {
                         IconView(icon: .music, size: 22)
                             .foregroundStyle(Theme.textMuted)
                             .frame(width: 56, height: 56)
-                            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
+                            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.modifierHover))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Nothing playing").type(.md, .semibold).foregroundStyle(Theme.textPrimary)
                             Text("Search to play something for the room.").type(.sm).foregroundStyle(Theme.textSecondary)
@@ -238,7 +238,7 @@ struct MusicArt: View {
     var body: some View {
         let pixels = Int(size * UIScreen.main.scale)
         ZStack {
-            RoundedRectangle(cornerRadius: size > 60 ? Theme.radius : Theme.radiusSmall).fill(Theme.bgTertiary)
+            RoundedRectangle(cornerRadius: size > 60 ? Theme.radius : Theme.radiusSmall).fill(Theme.modifierHover)
             if let url = session.api.musicArt(art, pixels: pixels) {
                 RemoteImage(url: url, maxPixel: CGFloat(pixels)) { Color.clear }
                     // A new track's cover, not the last one's kept in the view's state.

@@ -82,7 +82,7 @@ private struct SoundButton: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 72)
-            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
+            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.modifierHover))
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
             .overlay(alignment: .topTrailing) {
                 if sound.favorited {

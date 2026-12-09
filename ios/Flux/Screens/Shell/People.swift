@@ -154,7 +154,7 @@ struct PeopleSheet: View {
             .padding(.bottom, 16)
         }
         .presentationDetents([.fraction(0.72), .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
         .sheet(item: Binding(get: { person.map(PersonID.init) }, set: { person = $0?.id })) { person in
@@ -185,7 +185,7 @@ struct PeopleSheet: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 4), spacing: 4) {
             ForEach(entries) { entry in
                 Button { person = entry.id } label: {
-                    PersonCell(entry: entry, participant: room.first { $0.userId == entry.id }, surface: Theme.bgSecondary)
+                    PersonCell(entry: entry, participant: room.first { $0.userId == entry.id }, surface: Theme.bgTertiary)
                 }
                 .buttonStyle(.plain)
                 .personActions(entry.id)
@@ -280,7 +280,7 @@ struct RoomSheet: View {
                 ForEach(people, id: \.userId) { participant in
                     if let entry = MemberEntry.of(participant.userId, in: chat) {
                         Button { person = entry.id } label: {
-                            PersonCell(entry: entry, participant: participant, surface: Theme.bgSecondary)
+                            PersonCell(entry: entry, participant: participant, surface: Theme.bgTertiary)
                         }
                         .buttonStyle(.plain)
                         .personActions(entry.id)
@@ -305,7 +305,7 @@ struct RoomSheet: View {
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            FacePile(people: chat.voiceStates[other.id] ?? [], size: 22, surface: Theme.bgSecondary)
+                            FacePile(people: chat.voiceStates[other.id] ?? [], size: 22, surface: Theme.bgTertiary)
                         }
                         .padding(.horizontal, 16)
                         .frame(height: 44)
@@ -321,7 +321,7 @@ struct RoomSheet: View {
         // Taller by the other live rooms' list, and by the room's streams and music.
         .modifier(RoomSheetDetents(base: (people.count > 4 ? 330 : 230) + (others.isEmpty ? 0 : 36 + CGFloat(others.count) * 44),
                                    roomId: roomId, media: session.call.media, music: session.call.media.music))
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
         .sheet(item: Binding(get: { person.map(PersonID.init) }, set: { person = $0?.id })) { person in

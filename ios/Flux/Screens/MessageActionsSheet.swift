@@ -235,9 +235,9 @@ struct ReactorsSheet: View {
                 .padding(.vertical, 8)
             }
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .onAppear { if selected.isEmpty { selected = initial } }
         .accessibilityIdentifier("reactors")
     }

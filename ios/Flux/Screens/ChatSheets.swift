@@ -105,9 +105,9 @@ struct ForwardSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
     }
 
     /// Where it can go (`.fwd-destinations`): "Nothing matches." when the filter finds none,
@@ -378,9 +378,9 @@ struct CreatePollSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
     }
 
     private func post(_ check: PollText.Check) {
@@ -437,10 +437,10 @@ struct PinsSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .confirmingLinks()
         .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .task { await chat.loadPins(channelId) }
     }
 

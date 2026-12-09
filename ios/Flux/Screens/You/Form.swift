@@ -380,8 +380,8 @@ struct SheetPage<Content: View>: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Theme.bgSecondary.ignoresSafeArea())
-        .presentationBackground(Theme.bgSecondary)
+        .background(Theme.bgTertiary.ignoresSafeArea())
+        .presentationBackground(Theme.bgTertiary)
         .presentationCornerRadius(Theme.radiusLarge)
         .presentationDragIndicator(.visible)
     }

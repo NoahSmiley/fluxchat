@@ -58,7 +58,7 @@ struct FittedSheet: ViewModifier {
         content
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Theme.bgSecondary)
+            .background(Theme.bgTertiary)
             .presentationDetents([.height(height)])
             .presentationDragIndicator(.visible)
     }

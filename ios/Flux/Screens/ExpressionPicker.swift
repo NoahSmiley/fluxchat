@@ -63,9 +63,9 @@ struct ExpressionPicker: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .task { gifStatus = try? await session.api.gifStatus() }
         .task { await loadEmojiImages() }
     }

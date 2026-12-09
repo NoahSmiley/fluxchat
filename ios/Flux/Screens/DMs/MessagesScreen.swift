@@ -332,7 +332,7 @@ struct NewMessageSheet: View {
                     ForEach(people, id: \.userId) { member in
                         Button { pick(member.userId) } label: {
                             HStack(spacing: 12) {
-                                Avatar(name: member.username, url: member.image, size: 32, status: chat.presence[member.userId], surface: Theme.bgSecondary)
+                                Avatar(name: member.username, url: member.image, size: 32, status: chat.presence[member.userId], surface: Theme.bgTertiary)
                                 Text(member.username)
                                     .type(.md, .medium)
                                     .foregroundStyle(Theme.textPrimary)
@@ -354,7 +354,7 @@ struct NewMessageSheet: View {
                 }
             }
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }

@@ -115,9 +115,9 @@ struct ThreadsSheet: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
     }
 
     private var active: some View {
@@ -204,7 +204,7 @@ struct ThreadsSheet: View {
                     HStack(spacing: -5) {
                         ForEach(Array(thread.recentSenderIds.prefix(3).enumerated()), id: \.offset) { index, id in
                             Avatar(name: chat.displayName(of: id), url: chat.image(of: id), size: 16)
-                                .overlay(Circle().strokeBorder(Theme.bgSecondary, lineWidth: 1.5).padding(-1.5))
+                                .overlay(Circle().strokeBorder(Theme.bgTertiary, lineWidth: 1.5).padding(-1.5))
                                 .zIndex(Double(3 - index))
                         }
                     }

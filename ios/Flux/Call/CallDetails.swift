@@ -87,9 +87,9 @@ struct CallDetails: View {
             }
             .padding(20)
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier("call-details")
     }

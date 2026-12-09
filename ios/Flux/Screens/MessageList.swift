@@ -846,7 +846,7 @@ struct ThreadCard: View {
                 IconView(icon: .thread, size: 14).foregroundStyle(Theme.textMuted)
                 if let name = thread.name {
                     Text(name)
-                        .type(.compact, thread.unread ? .semibold : .medium)
+                        .type(.sm, thread.unread ? .semibold : .medium)
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                         .layoutPriority(-1)
@@ -861,15 +861,15 @@ struct ThreadCard: View {
                     }
                 }
                 Text(thread.countLabel)
-                    .type(.compact, thread.unread ? .medium : .regular)
+                    .type(.sm, thread.unread ? .medium : .regular)
                     .monospacedDigit()
                     .foregroundStyle(thread.unread ? Theme.accent : Theme.textSecondary)
                     .fixedSize()
                 if time, let when = thread.when {
-                    Text(when).type(.compact).monospacedDigit().foregroundStyle(Theme.textMuted).fixedSize()
+                    Text(when).type(.sm).monospacedDigit().foregroundStyle(Theme.textMuted).fixedSize()
                 }
                 if thread.archived {
-                    Text("Archived").type(.compact).foregroundStyle(Theme.textMuted).fixedSize()
+                    Text("Archived").type(.sm).foregroundStyle(Theme.textMuted).fixedSize()
                 }
             }
     }

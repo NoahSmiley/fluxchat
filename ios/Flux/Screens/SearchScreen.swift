@@ -466,9 +466,9 @@ private struct FilterPicker: View {
                 }
             }
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents(key.isDate ? [.large] : [.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
     }
 
     @ViewBuilder

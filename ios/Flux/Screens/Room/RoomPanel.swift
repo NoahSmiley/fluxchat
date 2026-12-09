@@ -52,9 +52,9 @@ struct RoomPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgTertiary)
         .presentationDetents([.large])
-        .presentationBackground(Theme.bgSecondary)
+        .presentationBackground(Theme.bgTertiary)
         .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
         .accessibilityElement(children: .contain)
@@ -87,7 +87,7 @@ private struct RoomTabs: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
     }
 }
@@ -168,7 +168,7 @@ struct StreamRow: View {
     var body: some View {
         Button(action: watch) {
             HStack(spacing: 12) {
-                Avatar(name: chat.displayName(of: sharer.id), url: chat.image(of: sharer.id), size: 36, surface: Theme.bgSecondary)
+                Avatar(name: chat.displayName(of: sharer.id), url: chat.image(of: sharer.id), size: 36, surface: Theme.bgTertiary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(chat.displayName(of: sharer.id))'s screen")
                         .type(.md, .semibold)
