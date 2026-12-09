@@ -1113,10 +1113,10 @@ async fn only_a_computer_adds_itself_and_only_an_approval_leaves_one_out() {
     assert_eq!(latest, 3);
 }
 
-/// The newest eight versions are kept, and the newest version of an older sealed key (an older
-/// recovery key still opens it); the rest go.
+/// The newest eight versions are kept, whatever key seals them: an older sealed key (the 0.7
+/// recovery key's) keeps no version of its own any more; the rest go.
 #[tokio::test]
-async fn old_versions_go_but_an_older_recovery_key_keeps_one() {
+async fn old_versions_go_whatever_key_seals_them() {
     let (server, pool) = common::setup().await;
     let (_, alice) = common::create_test_user(&pool, "alice").await;
     for v in 0..12 {
@@ -1135,7 +1135,7 @@ async fn old_versions_go_but_an_older_recovery_key_keeps_one() {
         .iter()
         .map(|v| v["version"].as_i64().unwrap())
         .collect();
-    assert_eq!(numbers, [12, 11, 10, 9, 8, 7, 6, 5, 3]);
+    assert_eq!(numbers, [12, 11, 10, 9, 8, 7, 6, 5]);
 }
 
 /// 0.6 apps upload their key on every start: partners hear a run of changes once at once and

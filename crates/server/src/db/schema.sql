@@ -147,11 +147,11 @@ CREATE TABLE IF NOT EXISTS "dm_public_keys" (
 );
 
 -- Each account's DM key ring, sealed by its apps with a backup key the server never sees.
--- public_key is the ring's current key, sealed_key the backup key sealed by the recovery
--- key, device_keys the backup key sealed for each of the account's computers (JSON object),
--- writer the computer that wrote the version and signature its signature over it (the apps
--- check both). Versions count up from 1. The newest eight are kept, and the newest version of
--- up to eight earlier sealed keys, so an older recovery key still opens a version it sealed.
+-- public_key is the ring's current key, sealed_key the backup key sealed with a key from the
+-- account's vault (in 0.7, by the recovery key), device_keys the backup key sealed for each of
+-- the account's computers (JSON object), writer the computer that wrote the version and
+-- signature its signature over it (the apps check both). Versions count up from 1. The newest
+-- eight are kept, and each computer's newest (routes::keys, prune_versions).
 CREATE TABLE IF NOT EXISTS "dm_key_backups" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     version INTEGER NOT NULL,

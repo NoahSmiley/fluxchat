@@ -1,10 +1,10 @@
 //! DM keys (docs/E2EE.md, "Direct messages"). The server keeps the DM public keys each user has
 //! had, each account's key ring sealed with a backup key it never sees, when each of the
 //! account's computers last started and which session is which computer, and conversation keys
-//! people re-share. Private keys, backup keys and recovery keys never reach it.
+//! people re-share. Private keys, backup keys and the keys that seal them never reach it.
 //!
 //! What one account can store is capped: 256 keys in its history, eight backup versions (plus
-//! the newest of up to eight earlier sealed keys), sixteen key shares per DM and sender.
+//! each computer's newest), sixteen key shares per DM and sender.
 
 use axum::{
     extract::{Path, Query, State},
@@ -44,10 +44,13 @@ const MAX_SIGNATURE_LEN: usize = 256;
 /// Keys kept in a user's history (the most recently seen; the current one always). Every
 /// partner's app tries them on a message no other key opens.
 const MAX_HISTORY_KEYS: i64 = 256;
-/// Backup versions kept: the newest ones, and the newest version of each of a few earlier
-/// sealed keys, which an older recovery key opens.
+/// Backup versions kept: the newest ones (and each computer's newest, prune_versions).
 const KEPT_VERSIONS: i64 = 8;
-const KEPT_EARLIER_SEALS: i64 = 8;
+/// Earlier sealed keys whose newest version is kept besides: none. In 0.7 a recovery key sealed
+/// the backup key, and an older recovery key still opened an older sealed key's versions, so the
+/// newest of each of eight was kept. Now a key from the account's vault (which the Athion
+/// password opens) seals it, and the 0.7 recovery key's versions go with the rest.
+const KEPT_EARLIER_SEALS: i64 = 0;
 /// Key shares kept per DM and sender, the newest.
 const KEPT_SHARES: i64 = 16;
 
@@ -837,7 +840,7 @@ async fn sign_out_others(
 }
 
 /// Keeps the newest KEPT_VERSIONS versions, and the newest version of each of up to
-/// KEPT_EARLIER_SEALS sealed keys none of those has (what older recovery keys open).
+/// KEPT_EARLIER_SEALS sealed keys none of those has (none now: see there).
 async fn prune_versions(
     conn: &mut sqlx::SqliteConnection,
     user_id: &str,
