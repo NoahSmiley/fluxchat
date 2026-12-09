@@ -48,9 +48,9 @@ each listener ("Room music", below).
 
 ## Authentication
 
-Sign-in goes through Athion (`ATHION_URL`), and Flux keeps no passwords. The desktop app signs in
-with the Athion password, which never leaves the computer ("The Athion password", below); the iPhone
-app, until it has that too, signs in on Athion's page:
+Sign-in goes through Athion (`ATHION_URL`), and Flux keeps no passwords. The desktop app and the
+iPhone app sign in with the Athion password, which never leaves the computer or phone ("The Athion
+password", below); the iPhone app also offers Athion's page:
 
 1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
    it (with a login URL, for 0.6 apps). The client opens Athion's page for the code in the system
@@ -1039,10 +1039,14 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
   ids, tokens and times replaced by fixed ones. With `UPDATE_FIXTURES=1` it writes them; otherwise
   it fails when the server sends anything else, so a change of shape on the server can't reach the
   phone unnoticed.
-- **Sign-in** is the desktop's Athion flow (`/api/auth/sso/initiate`, then `/poll` every two seconds).
-  - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies. Athion's page
-    ends on "You can close this tab", so the app closes the sheet itself when the poll returns the
-    session.
+- **Sign-in** is the desktop's: the Athion password with an email or a username (`SignInView`,
+  `AuthModel.signInWithPassword`): prelogin, Argon2id on the phone, `/api/auth/password/login` with
+  the authKey only, and the same keys handed to the DM keys, which finish with them without asking
+  again (as the desktop's `takeSignInKeys`, in memory for five minutes, taken once). The desktop's
+  other way in, a setup code, isn't on the phone; Athion's page is, as the second button:
+  - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies
+    (`/api/auth/sso/initiate`, then `/poll` every two seconds). Athion's page ends on "You can close
+    this tab", so the app closes the sheet itself when the poll returns the session.
   - The token is kept in the Keychain with the server it is for, on this device only, readable after
     the first unlock, in a group the notification extension shares (`ios/Shared`).
   - Debug builds also offer Sign in locally.
@@ -1151,15 +1155,19 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     written as `JSON.stringify` writes it (`JSText`), and strings compare as JavaScript compares
     them. Argon2id is the reference C (`CArgon2`, P-H-C/phc-winner-argon2 20190702, checked by
     `ios/scripts/vendor-argon2.sh`).
-  - The phone signs in through Athion's page, so it starts locked: the Messages list and a
-    conversation ask for the Athion password, which unlocks the phone as a new computer of the
-    account (the vault, then the newest version V opens). The password is never kept or sent: the
-    keys from it live for one flow.
+  - Signed in with the password, the phone unlocks with the same keys as it signs in. Signed in on
+    Athion's page, it starts locked: the Messages list and a conversation ask for the Athion
+    password, which unlocks the phone as a new computer of the account (the vault, then the newest
+    version V opens). The password is never kept or sent: the keys from it live for one flow.
   - The keys are the desktop's record (`LocalAccount`), kept in the Keychain on this device only,
-    readable after the first unlock, in the group the notification extension reads
-    (`ios/Shared/DMKeychain.swift`). Signing out wipes them; a session the server ended (the
-    password changed elsewhere, the phone removed) keeps them, as the desktop does, so the phone
-    can move them to the new password.
+    readable after the first unlock, in an access group of the app's own (`me.athion.flux.keys`,
+    `ios/Shared/DMKeychain.swift`) with the vault epoch and the Argon2 cost pins (by account id and
+    by login, only ever raised). The notification extension gets a copy for reading in the shared
+    group (`LocalAccount.forReading`: no device or signing key, backup key or seals), and the
+    selftest checks it is entitled to nothing more. Signing out wipes them; a session the server
+    ended (the password changed elsewhere, the phone removed) keeps them, as the desktop does, so
+    the phone can move them to the new password. The first launch of an install clears what an
+    earlier one left in the Keychain (`InstallCheck`).
   - The Messages list (`MessagesScreen`) has notes to yourself first, then each conversation by
     its newest message, decrypted here, with its time and unread count (the server's read state).
     New message picks someone from the community. It reads nothing of the shell's but the
@@ -1206,9 +1214,13 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     message can't be had in time it says where, from the channel names the app keeps in the App Group
     (`SharedDirectory`): "New message in general".
   - DMs: the extension finds the conversation and the sealed message and opens it on the phone
-    with the DM keys the app keeps in the shared Keychain (`KeychainDMKeys`: FluxDM's account, read
-    only, by the rules the app reads with). What no key there opens, or what shows in place of its
-    text (a copy, one sealed after its key was replaced), says who wrote and "New direct message".
+    with the copy of the DM keys the app keeps for it in the shared Keychain (`KeychainDMKeys`:
+    FluxDM's account, read only, by the rules the app reads with). What no key there opens, or what
+    shows in place of its text (a copy, one sealed after its key was replaced), says who wrote and
+    "New direct message"; a message the account sent itself isn't told as the other person's at all.
+    The system is told who and where, never the text (`Fill.intent`), and signing out deletes what
+    was donated. Pictures come only from the Flux server's profile images, capped and decoded small
+    (`Avatars`).
     A DM's notification offers only Mark as read: a DM goes over the gateway, which an app woken
     for a notification's action doesn't open. A tap opens the conversation.
   - On a notification: a tap opens its channel; Reply sends over REST (`POST

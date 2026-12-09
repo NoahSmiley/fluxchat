@@ -514,18 +514,35 @@ vectors the desktop's own code writes (`ios/scripts/dm-vectors.mjs`, both ways) 
 code in `ios/scripts/dmtest.sh`. Where it differs:
 
 - **Where the keys live.** The record of "On each computer" below is kept in the Keychain, on the
-  phone only (never in a backup or on another phone), readable after the first unlock, in the group
-  the notification extension shares. The device keys' private halves are raw P-256 keys in that
+  phone only (never in a backup or on another phone), readable after the first unlock, in an access
+  group of the app's own (`<team>.me.athion.flux.keys`, `ios/Shared/DMKeychain.swift`), with the
+  vault epoch and the Argon2 cost pins. The device keys' private halves are raw P-256 keys in that
   record, not keys the system won't export; like the desktop's ring, the record is readable by the
   app's own code. Signing out wipes it (a desktop keeps it); a session the server ended keeps it, as
   a desktop does, so the phone can still move its keys to a new password. A phone signed in again
   after a wipe is a new computer, and its old entry stays in the ring until removed on a computer.
-- **The notification extension** opens a DM's notification with that record, read only: it never
-  saves, claims its session, syncs or writes a version, and starts from what the app trusts without
-  asking the server (`startOffline`). What it can't open says who wrote, not what.
-- **Unlocking.** The phone signs in through Athion's page, so it is locked until the password is
-  entered in Messages ("A new computer, or cleared data"). It doesn't choose or change passwords, or
-  take setup codes: that is the desktop's and athion.me's.
+  The Keychain outlives deleting the app: the first launch of an install clears what an earlier one
+  left (its session, its keys, the extension's copy, its pins); an update moves the record of a
+  build before this from the shared group to the app's, its copy left in place first.
+- **The notification extension** is entitled to the shared group only, where the app keeps the
+  session and a copy of the record for reading (`LocalAccount.forReading`): the keys that open
+  messages and the people's, without the phone's device and signing keys, the backup key or the
+  versions' seals. It never saves, claims its session, syncs or writes a version, and starts from
+  what the app trusts without asking the server (`startOffline`); it reads nothing of the Keychain
+  until the app has run in this install. What it can't open says who wrote, not what, and a message
+  the account sent itself is never shown as the other person's (as the desktop never notifies of
+  one). What it hands the system for a communication notification is who and where, never the text,
+  and signing out deletes those donations. It fetches pictures only from the Flux server's own
+  profile images (its address, `/api/profile-images/`, no redirect), at most 2 MB, decoded as a
+  256-pixel thumbnail of the types the server takes.
+- **Signing in and unlocking.** The phone signs in as the desktop does, with the Athion password in
+  the app ("A new computer, or cleared data"): its keys are worked out on the phone, Athion gets only
+  the authKey (through Flux), and the same keys unlock the DM keys at once. Athion's page in a
+  sign-in sheet is still offered; signed in that way, the phone is locked until the password is
+  entered in Messages. The Argon2 cost it derives with is pinned in the Keychain by account id and by
+  login (the higher of the two holds), only ever raised and no higher than what the app issues, and
+  never forgotten when the vault's epoch moves on. It doesn't choose or change passwords, or take
+  setup codes: that is the desktop's and athion.me's.
 - **What it shows.** As the desktop's DM view, without its local video players for links (a link in a
   DM has no preview on the phone) or forwards; its words say "this phone" for itself.
 
