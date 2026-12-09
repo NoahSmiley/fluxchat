@@ -9,10 +9,11 @@
 // The account's secret is the vault key her password opens (docs/E2EE.md, "The password"), which
 // replaced 0.7's recovery key. The ops keep their names so that seeds and reproductions replay:
 // addByKey and addByLink are a new computer signing in with the password (linking is gone),
-// newRecoveryKey is a reset of her password by email (a new vault; every computer holding her keys
-// learns of it from the vault's epoch and asks for the new password, which moves them to the new
-// vault), thiefLinks is the stolen computer handing a computer of the thief's its backup key, and
-// every removal and start over takes the vault Athion holds when she confirms.
+// newRecoveryKey is her password reset by email, or changed (the vault dropped, its epoch moved on;
+// every computer holding her keys learns of it and asks for the new password, which moves them to
+// a new vault), thiefLinks is the stolen computer handing a computer of the thief's its backup key,
+// and every removal and start over makes a new vault key, which replaces the vault Athion holds
+// when she confirms (a compare and swap) before the change seals the new backup key with it.
 // Reproductions found under the recovery key keep their comments, which say what happened then.
 import type { DMMessage } from "@/types/shared.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
@@ -128,11 +129,11 @@ interface Comp {
   madeAt?: number;
   reinstalledAt?: number;
   /**
-   * The vault (its place in aliceKeys: Athion's epoch) her password was last entered at here, as
-   * the app keeps it (src/lib/password/epoch.ts): behind Athion's, a computer holding her keys
-   * asks for the new password. A reinstall forgets it.
+   * The vault epoch her password was last entered at here, as the app keeps it
+   * (src/lib/password/epoch.ts): behind Athion's, a computer holding her keys asks for the new
+   * password. A reinstall forgets it.
    */
-  seenVault?: number;
+  seenEpoch?: number;
   /**
    * The step it last came into the account at (unlocked, or started over): one made before another
    * computer joined but locked until after (a reset by email no computer had moved yet) wasn't
@@ -189,6 +190,10 @@ class World {
    * reset by email replaces it). Every computer gets it only from the password, never stores it.
    */
   readonly aliceKeys: string[] = [];
+  /** How many times her vault was dropped (a password reset or changed): Athion's epoch. */
+  aliceEpoch = 0;
+  /** The epoch each of her vault keys was made at (a key change's keeps the epoch). */
+  private readonly vaultEpochs = new Map<string, number>();
   /**
    * How many messages were sent when a reset by email found no honest computer holding Alice's
    * keys (none to ask for the new password and move them to the new vault): what was sent before
@@ -324,7 +329,7 @@ class World {
     const mac = await this.newComputer("alice", "Mac");
     const vault = newVaultKey();
     await mac.c.account.setUp(vault);
-    this.aliceKeys.push(vault);
+    this.putVault(vault);
     const laptop = await this.newComputer("alice", "Laptop");
     await laptop.c.account.unlock(vault);
     await this.newComputer("bob", "BobPC");
@@ -471,10 +476,7 @@ class World {
     if (!by || !target) return;
     const id = target.c.account.local?.deviceId;
     if (!id) return;
-    const [vault, grant] = await this.confirmed(this.removalGrant(by, id));
-    const removed = await by.c.account.removeDevice(id, vault, grant).then(() => true, () => false);
-    if (!removed) return;
-    this.entered(by, vault);
+    if (await this.keyChange(by, () => this.removalGrant(by, id), (grant) => by.c.account.removeDevice(id, grant))) return;
     target.in = false;
     target.removedId = id;
     target.loot = [...target.loot, ...(target.c.account.ring?.keys ?? []), ...(target.c.account.local?.ring?.keys ?? [])];
@@ -490,8 +492,8 @@ class World {
    * honest computer holding her keys, what was sent before may be lost (lostBefore).
    */
   async newRecoveryKey(a: number, b: number): Promise<void> {
-    const vault = newVaultKey();
-    this.aliceKeys.push(vault);
+    this.aliceEpoch++;
+    this.putVault(newVaultKey());
     if (!this.honest().some((x) => x.c.account.mode === "ready")) {
       this.lostBefore = this.sent.length;
       return;
@@ -501,15 +503,49 @@ class World {
     if (by) await this.answer(by);
   }
 
-  /** Asks for her new password: holds her keys, and the password was reset by email since it was entered here. */
+  /** Asks for her new password: holds her keys, and the password was reset or changed since it was entered here. */
   private asks(c: Comp): boolean {
-    return c.user === "alice" && c.in && !c.stolen && c.c.account.mode === "ready" && (c.seenVault ?? 0) < this.aliceKeys.length - 1;
+    return c.user === "alice" && c.in && !c.stolen && c.c.account.mode === "ready" && (c.seenEpoch ?? 0) < this.aliceEpoch;
   }
 
   /** Her password was entered on `c` at `vault`, and what it did with it worked (the app keeps the epoch). */
   private entered(c: Comp, vault: string): void {
-    const at = this.aliceKeys.indexOf(vault);
-    if (c.c.account.mode === "ready" && at > (c.seenVault ?? 0)) c.seenVault = at;
+    const at = this.vaultEpochs.get(vault) ?? 0;
+    if (c.c.account.mode === "ready" && at > (c.seenEpoch ?? 0)) c.seenEpoch = at;
+  }
+
+  /** Athion holds `vault` for her now, at the current epoch. */
+  private putVault(vault: string): void {
+    this.aliceKeys.push(vault);
+    this.vaultEpochs.set(vault, this.aliceEpoch);
+  }
+
+  /**
+   * A key change on `c`, confirmed with her password as the app makes it (src/stores/crypto.ts
+   * changeKeys): the change's new vault key (prepareKeyChange) replaces the vault Athion held when
+   * she confirmed, unless it changed since (a compare and swap); then the change, which seals the
+   * new backup key with it. If the change fails after the vault was replaced (and didn't land after
+   * all), the old vault goes back. Null when it was made, else what went wrong.
+   */
+  private async keyChange(c: Comp, grant: () => Promise<string>, run: (grant: string) => Promise<string>): Promise<string | null> {
+    await c.c.account.prepareKeyChange();
+    const next = c.c.account.preparedVaultKey!;
+    const [read, approval] = await this.confirmed(grant());
+    if (c.user === "bob") {
+      this.bobKey = next;
+    } else if (this.vault() !== next) {
+      // Put there already by an attempt that failed after it: nothing to do.
+      if (this.vault() !== read) return "the vault changed meanwhile";
+      this.putVault(next);
+    }
+    const failed = await run(approval).then(() => null, (e: Error) => e.message);
+    if (failed) {
+      // Unless it landed after all (its answer lost), the old vault goes back.
+      if (c.user === "alice" && this.vault() === next && !(await c.c.account.sealedWith(next).catch(() => false))) this.putVault(read);
+      return failed;
+    }
+    if (c.user === "alice") this.entered(c, next);
+    return null;
   }
 
   /**
@@ -540,6 +576,23 @@ class World {
   private async confirmed(grant: Promise<string>): Promise<[string, string]> {
     const approval = await grant;
     return [this.vault(), approval];
+  }
+
+  /**
+   * A vault key a password change, a reset or a key change replaced opens nothing the account
+   * wrote since: after the quiet period, the account's latest version is sealed with the vault her
+   * password opens now, and with no earlier one (review 7, R7-1: a password or vault that got out
+   * opens nothing after she changed the password and removed the computer).
+   */
+  private async checkRetiredVaults(): Promise<void> {
+    const backups = this.server.user("alice").backups;
+    const latest = backups[backups.length - 1];
+    if (!latest) return;
+    const opens = (key: string) => openBackupKey(latest.sealedKey, key, "alice").then(() => true, () => false);
+    if (!(await opens(this.vault()))) throw new Violation("stale-vault", "the latest version isn't sealed with the vault her password opens now");
+    for (const key of new Set(this.aliceKeys.filter((k) => k !== this.vault()))) {
+      if (await opens(key)) throw new Violation("stale-vault", "a vault key she replaced opens the latest version");
+    }
   }
 
   /** Alice's vault key: what her password opens at Athion now. */
@@ -790,9 +843,7 @@ class World {
   async startOver(a: number, _b: number): Promise<void> {
     const c = this.pick(this.comps.filter((x) => x.user === "alice" && x.online && !x.stolen && x.c.account.mode === "locked"), a);
     if (!c) return;
-    const [vault, grant] = await this.confirmed(this.startOverGrant(c));
-    if (!(await c.c.account.startOver(vault, grant).then(() => true, () => false))) return;
-    this.entered(c, vault);
+    if (await this.keyChange(c, () => this.startOverGrant(c), (grant) => c.c.account.startOver(grant))) return;
     c.joinedAt = this.stepIndex;
     c.in = true;
     c.removedId = undefined;
@@ -820,7 +871,7 @@ class World {
     // (the server can't be reached), it goes on asking, and she doesn't reinstall yet.
     if (!(await this.answer(c))) return;
     c.c.clearData();
-    c.seenVault = undefined;
+    c.seenEpoch = undefined;
     c.firstBobKey = undefined;
     c.knewBobBeforeLie = false;
     c.reinstalledAt = this.stepIndex;
@@ -849,7 +900,7 @@ class World {
     if (!by || !target) return;
     const id = target.c.account.local?.deviceId;
     if (!id) return;
-    if (!(await by.c.account.removeDevice(id, this.bobKey!, await this.removalGrant(by, id)).then(() => true, () => false))) return;
+    if (await this.keyChange(by, () => this.removalGrant(by, id), (grant) => by.c.account.removeDevice(id, grant))) return;
     target.in = false;
     target.removedId = id;
     target.loot = [...target.loot, ...(target.c.account.ring?.keys ?? []), ...(target.c.account.local?.ring?.keys ?? [])];
@@ -1031,10 +1082,8 @@ class World {
       for (const c of this.honest()) {
         const lost = c.c.account.alert === "removal-lost" ? c.c.account.lostRemoval : null;
         if (!lost) continue;
-        const [vault, grant] = await this.confirmed(this.removalGrant(c, lost.id));
-        await c.c.account.removeDevice(lost.id, vault, grant).then(() => this.entered(c, vault), (e: Error) => {
-          this.note(`${c.name} removes ${lost.name} again: ${e.message}`);
-        });
+        const failed = await this.keyChange(c, () => this.removalGrant(c, lost.id), (grant) => c.c.account.removeDevice(lost.id, grant));
+        if (failed) this.note(`${c.name} removes ${lost.name} again: ${failed}`);
         await this.server.settle();
       }
       // What the app offered so far was honest (Put mine back, removing again): no false alarm.
@@ -1087,11 +1136,9 @@ class World {
     const opens = !latest || (await openBackupKey(latest.sealedKey, this.vault(), "alice").then(() => true, () => false));
     const stuck = !working.length || this.honest().some((x) => x.c.account.mode !== "ready" || x.c.account.alert === "untrusted-backup" || x.c.account.alert === "tampered");
     const fresh = working.find((x) => x.online) ?? this.honest().find((x) => x.online);
-    if (stuck && !opens && this.aliceKeys.length > 1 && fresh) {
+    if (stuck && !opens && this.aliceEpoch > 0 && fresh) {
       const carried = fresh.c.account.mode === "ready";
-      const [vault, grant] = await this.confirmed(this.startOverGrant(fresh));
-      if (await fresh.c.account.startOver(vault, grant).then(() => true, () => false)) {
-        this.entered(fresh, vault);
+      if (!(await this.keyChange(fresh, () => this.startOverGrant(fresh), (grant) => fresh.c.account.startOver(grant)))) {
         this.note(`${fresh.name} starts over after the reset${carried ? ", with her keys" : ""}`);
         if (!carried && this.lostBefore > 0) this.lostBefore = this.sent.length;
         await this.server.settle();
@@ -1122,11 +1169,11 @@ class World {
       const announced = [...c.c.account.joined, ...(c.c.account.joinedWhile?.devices ?? [])];
       for (const d of announced) {
         if (ours.has(d.id) || !c.c.account.ring?.devices.some((x) => x.id === d.id)) continue;
-                const removed = await c.c.account.removeDevice(d.id, ...(await this.confirmed(this.removalGrant(c, d.id)))).then(() => true, (e: Error) => {
-          this.note(`${c.name} removes announced ${d.name}: ${e.message}`);
-          return false;
-        });
-        if (!removed) continue;
+        const failed = await this.keyChange(c, () => this.removalGrant(c, d.id), (grant) => c.c.account.removeDevice(d.id, grant));
+        if (failed) {
+          this.note(`${c.name} removes announced ${d.name}: ${failed}`);
+          continue;
+        }
         for (const x of this.comps.filter((y) => y.c.account.local?.deviceId === d.id)) {
           x.in = false;
           x.removedId = d.id;
@@ -1146,8 +1193,8 @@ class World {
         thief.in = false;
         continue;
       }
-            const removed = await by.c.account.removeDevice(id, ...(await this.confirmed(this.removalGrant(by, id)))).then(() => "removed", (e: Error) => e.message);
-      if (removed !== "removed") throw new Violation("no-path", `${by.name} can't remove ${thief.name}: ${removed}`);
+      const failed = await this.keyChange(by, () => this.removalGrant(by, id), (grant) => by.c.account.removeDevice(id, grant));
+      if (failed) throw new Violation("no-path", `${by.name} can't remove ${thief.name}: ${failed}`);
       thief.in = false;
       thief.removedId = id;
       thief.loot = [...thief.loot, ...(thief.c.account.ring?.keys ?? [])];
@@ -1204,6 +1251,7 @@ class World {
         throw new Violation("diverged", `${v.name} ${JSON.stringify(v)} vs ${views[0].name} ${JSON.stringify(views[0])}`);
       }
     }
+    await this.checkRetiredVaults();
     await this.checkKept(true);
   }
 
