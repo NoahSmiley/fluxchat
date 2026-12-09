@@ -5,13 +5,14 @@ import SwiftUI
 // The conversation's key state around its composer (src/components/dm-keys/DMKeysGate.tsx): the
 // backup's alerts, the computers that joined, a contact's key that changed, a message sealed with
 // a key they never used, and in place of the composer the unlock panel while this phone can't open
-// the account's keys. The words are the desktop's, with "this phone" for this device.
+// the account's keys. The words are the desktop's, word for word, but "this computer" is "this
+// phone" where it means the device in hand; the look is dm-keys.css's, in the app's tokens.
 
 /// Locked, and the password didn't open the account's keys here.
 let stuckText = "Your messages can be opened on a computer that still has them: open Flux there and enter your password when it asks (or in Settings, Privacy), then unlock here again. Or start over here: messages none of your computers has are lost."
 
 /// After a password changed elsewhere, on a phone that has the messages.
-let resetText = "Your Athion password changed (reset by email, or changed on another computer or on athion.me). Enter the new one here: this phone has your messages, and moves them to it so your other computers can open them. Until then, don't delete Flux from this phone."
+let resetText = "Your Athion password changed (reset by email, or changed on another computer or on athion.me). Enter the new one here: this phone has your messages, and moves them to it so your other computers can open them. Until then, don't reinstall Flux or clear its data on this phone."
 
 struct DMKeysGate<Composer: View>: View {
     let dm: DirectConversation
@@ -56,10 +57,10 @@ struct KeyNoticeCard<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                IconView(icon: icon, size: 18)
-                    .foregroundStyle(icon == .shieldAlert ? Theme.danger : Theme.textSecondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                IconView(icon: icon, size: 16)
+                    .foregroundStyle(Theme.textSecondary)
                     .padding(.top, 1)
                 Text(text)
                     .type(.sm)
@@ -72,9 +73,10 @@ struct KeyNoticeCard<Actions: View>: View {
                 actions()
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+        .padding(.leading, 12)
+        .padding([.top, .bottom, .trailing], 8)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
         .padding(.horizontal, Metrics.edge)
         .padding(.bottom, 8)
         .accessibilityElement(children: .contain)
@@ -87,6 +89,8 @@ private func small(_ variant: FluxButtonStyle.Variant) -> FluxButtonStyle {
 
 /// In place of the composer while this phone can't open the account's keys.
 struct LockedPanel: View {
+    /// Where it shows: the list's ids are its own, beside a conversation's.
+    var place = ""
     @Environment(Session.self) private var session
     @State private var password = ""
     @State private var error: String?
@@ -95,10 +99,10 @@ struct LockedPanel: View {
     private var keys: DMKeysModel { session.keys }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 IconView(icon: .lock, size: 18).foregroundStyle(Theme.textSecondary).padding(.top, 1)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     if keys.finishing {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small).tint(Theme.textSecondary)
@@ -117,7 +121,7 @@ struct LockedPanel: View {
             }
             if !keys.finishing {
                 HStack(spacing: 8) {
-                    SecureField("", text: $password, prompt: Text("Your password").foregroundStyle(Theme.textMuted))
+                    SecureField("", text: $password, prompt: Text("Your Athion password").foregroundStyle(Theme.textMuted))
                         .textContentType(.password)
                         .type(.md)
                         .foregroundStyle(Theme.textPrimary)
@@ -129,14 +133,15 @@ struct LockedPanel: View {
                         .frame(height: 40)
                         .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
                         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(error == nil ? Theme.border : Theme.danger))
-                        .accessibilityIdentifier("unlock-password")
+                        .accessibilityLabel("Password")
+                        .accessibilityIdentifier("\(place)unlock-password")
                     Button("Unlock", action: unlock)
                         .buttonStyle(FluxButtonStyle(variant: .primary, height: 40, fullWidth: false))
                         .disabled(password.isEmpty)
-                        .accessibilityIdentifier("unlock")
+                        .accessibilityIdentifier("\(place)unlock")
                 }
                 if let error {
-                    Text(error).type(.sm).foregroundStyle(Theme.danger).accessibilityIdentifier("unlock-error")
+                    Text(error).type(.sm).foregroundStyle(Theme.danger).accessibilityIdentifier("\(place)unlock-error")
                 }
                 if keys.stuck {
                     Button("Start over") { keys.openChange(.startOver) }
@@ -145,11 +150,12 @@ struct LockedPanel: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
         .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
         .padding(.horizontal, Metrics.edge)
-        .padding(.bottom, 8)
+        .padding(.top, 24)
+        .padding(.bottom, 16)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("locked-panel")
     }
@@ -241,7 +247,7 @@ private struct JoinedNotice: View {
         let names = joined.map(\.name).joined(separator: ", ")
         let one = joined.count == 1
         KeyNoticeCard(text: (one ? "A computer was added to your account: \(names)." : "Computers were added to your account: \(names).")
-            + " If you don't know \(one ? "it" : "them"), remove \(one ? "it" : "them") on one of your computers, in Settings, Privacy.") {
+            + " If you don't know \(one ? "it" : "them"), remove \(one ? "it" : "them") in Settings, Privacy.") {
             Button("Got it") { Task { await session.keys.dismissJoined() } }.buttonStyle(small(.ghost))
         }
     }
@@ -273,7 +279,7 @@ private struct PendingKeyAction: View {
                 Button("Remove \(lost.name) again") { keys.openChange(.remove(deviceId: lost.id, deviceName: lost.name)) }.buttonStyle(small(.secondary))
             }
         } else if snapshot.serverBehind, snapshot.lostRemoval == nil, snapshot.alert != .serverBehind {
-            KeyNoticeCard(text: "Your Flux server still has an older copy of your keys. Put yours back before you delete Flux from this phone.") {
+            KeyNoticeCard(text: "Your Flux server still has an older copy of your keys. Put yours back before you reinstall Flux here.") {
                 Button("Put mine back") { keys.openRestore() }.buttonStyle(small(.secondary))
             }
         }
@@ -289,11 +295,11 @@ private struct BackupAlertBanner: View {
     private var text: String {
         switch kind {
         case .tampered:
-            "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this phone out. This phone kept its keys. Check your computers in Settings, Privacy on one of them, and remove any you don't have."
+            "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this phone out. This phone kept its keys. Check your computers in Settings, Privacy, and remove any you don't have."
         case .untrustedBackup:
-            "Your key backup changed in a way this phone couldn't check, so it kept its keys. If you started over on another computer, enter your password here before you delete Flux from this phone: until then some of your keys may be only on this phone."
+            "Your key backup changed in a way this phone couldn't check, so it kept its keys. If you started over on another computer, enter your password here before you reinstall Flux or clear its data: until then some of your keys may be only on this phone."
         case .serverBehind:
-            "Your Flux server has an older copy of your keys than this phone, as when it's restored from a backup. Put yours back on it before you delete Flux from this phone: until then some of your keys are only on this phone."
+            "Your Flux server has an older copy of your keys than this phone, as when it's restored from a backup. Put yours back on it before you reinstall Flux or clear its data here: until then some of your keys are only on this phone."
         case .removalLost:
             "A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again."
         }

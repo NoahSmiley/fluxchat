@@ -53,6 +53,9 @@ struct DMChatScreen: View {
                     DelayedSpinner()
                 }
             }
+            if let error = dms.errors[dmChannelId] {
+                DMErrorStrip(text: error, dismiss: { dms.clearError(dmChannelId) }, retry: { Task { await dms.retryEncryptionSetup(dmChannelId) } })
+            }
             if let dm {
                 DMKeysGate(dm: dm, name: otherName, notes: notes, comparing: $comparing) {
                     Composer(
@@ -100,14 +103,12 @@ struct DMChatScreen: View {
     private var memberNames: Set<String> { Set(members.map(\.username)) }
 
     private var status: ComposerStatus {
-        if !chat.isConnected { return .reconnecting }
-        if let error = dms.errors[dmChannelId] { return .notice(error) }
-        return .none
+        chat.isConnected ? .none : .reconnecting
     }
 
     private var searchBar: some View {
         HStack(spacing: 8) {
-            TextField("", text: $query, prompt: Text(notes ? "Search your notes" : "Search this conversation").foregroundStyle(Theme.textMuted))
+            TextField("", text: $query, prompt: Text("Search").foregroundStyle(Theme.textMuted))
                 .type(.md)
                 .foregroundStyle(Theme.textPrimary)
                 .tint(Theme.accent)
@@ -117,13 +118,20 @@ struct DMChatScreen: View {
                 .frame(height: 36)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+                .accessibilityLabel("Search this conversation")
                 .accessibilityIdentifier("dm-search")
-            Button("Clear") {
+            Button {
                 query = ""
                 dms.clearSearch()
                 searching = false
+            } label: {
+                IconView(icon: .close, size: 18)
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(FluxButtonStyle(variant: .ghost, height: 32, fullWidth: false))
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear search")
         }
         .padding(.horizontal, Metrics.edge)
         .padding(.vertical, 8)
@@ -223,7 +231,7 @@ struct DMChatScreen: View {
                     name: otherName, image: chat.image(of: dm.otherUser.id) ?? dm.otherUser.image, notes: notes))))
             }
         } else if messages.isEmpty {
-            rows.append(ChatRow(id: "none", kind: .day("No messages match")))
+            rows.append(ChatRow(id: "none", kind: .day("No messages match.")))
         }
         return rows
     }
@@ -286,13 +294,43 @@ private struct DMHeader: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(notes ? "Search your notes" : "Search this conversation")
+            .accessibilityLabel("Search this conversation")
         }
         .padding(.leading, 4)
         .padding(.trailing, 8)
         .frame(height: Theme.headerHeight)
         .background(Theme.bgPrimary)
         .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+    }
+}
+
+/// The desktop's `.dm-error`: what went wrong sending, its triangle, Dismiss and Retry.
+private struct DMErrorStrip: View {
+    let text: String
+    let dismiss: () -> Void
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                IconView(icon: .triangleAlert, size: 16).foregroundStyle(Theme.danger).padding(.top, 1)
+                Text(text).type(.sm).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Dismiss", action: dismiss).buttonStyle(FluxButtonStyle(variant: .ghost, height: 32, fullWidth: false))
+                Button("Retry", action: retry).buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
+            }
+        }
+        .padding(.leading, 12)
+        .padding([.top, .bottom, .trailing], 8)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.dangerSoft))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+        .padding(.horizontal, Metrics.edge)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dm-error")
     }
 }
 
@@ -356,7 +394,7 @@ struct ConversationStart: View {
                 .type(.xl3, .semibold)
                 .foregroundStyle(Theme.textPrimary)
             Text(model.notes
-                 ? "Your notes to yourself. Only your computers and phones can read them, on every one you sign in on."
+                 ? "Your notes to yourself. Only your computers can read them, on every computer you sign in on."
                  : "This is the beginning of your direct messages with \(model.name).")
                 .type(.md)
                 .foregroundStyle(Theme.textSecondary)

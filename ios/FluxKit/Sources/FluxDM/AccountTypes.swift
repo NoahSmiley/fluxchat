@@ -73,9 +73,8 @@ public enum DMText {
     public static let unreadable: Set<String> = [keyUnavailable, decryptionFailed, fromOldApp, copied, afterReplaced]
 }
 
-/// What the account refuses, in the desktop's words, with "computer" said as "phone" where it means
-/// this one, and the password where the desktop's leftover text still says recovery key (0.7's,
-/// which is gone: the password is the way in now).
+/// What the account refuses, in the desktop's words, with "this computer" said "this phone" where it
+/// means the device in hand. (Some still name 0.7's recovery key, as the desktop's do.)
 public enum DMKeyError: Error, Hashable, Sendable, LocalizedError {
     case alreadySetUp
     case locked
@@ -99,22 +98,22 @@ public enum DMKeyError: Error, Hashable, Sendable, LocalizedError {
         switch self {
         case .alreadySetUp: "Your account was just set up on another computer"
         case .locked: "Unlock this phone to send messages"
-        case .approvalNeeded: "Changing your encryption key needs you to approve it with your password first"
+        case .approvalNeeded: "Changing your encryption key needs you to approve it in Athion first"
         case .sendHeld: "Their encryption key changed. Compare codes or accept the new key before sending."
-        case .keyOutOfDate: "Your account has a newer encryption key than this phone. Enter your password to send from it again."
+        case .keyOutOfDate: "Your account has a newer encryption key than this phone. Enter your recovery key to send from it again."
         case .notSealed(let behind):
             behind
                 ? "Your Flux server's copy of your keys doesn't have this phone in it, as after it's restored from a backup: nothing sent from here would arrive. Put your keys back on it first."
-                : "Your key backup on the server doesn't have this phone in it yet: nothing sent from here would arrive. Enter your password to add it."
+                : "Your key backup on the server doesn't have this phone in it yet: nothing sent from here would arrive. Enter your recovery key to add it."
         case .serverTooOld: "Your Flux server answers like an older version, so this can't be sent securely. Try again later."
         case .serverBehind: "Your Flux server has an older copy of your keys than this phone. Put yours back on it first."
-        case .cantPutBack: "Your Flux server has a copy of your keys this phone can't put its own over. Enter your password here instead."
+        case .cantPutBack: "Your Flux server has a copy of your keys this phone can't put its own over. Enter your recovery key here instead."
         case .removalLost: "A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again first."
         case .notesNeedKeys: "Notes to yourself are sealed with your account's key, which isn't set up yet. Enter your password first."
         case .rejoinNeeded: "Your account's backup is on a line this phone can't vouch for: it joins with a new key."
         case .rejoinRaced: "Your key backup changed meanwhile. Try again."
-        case .backupUntrusted: "Your key backup has changes this phone can't check. Unlock it with your password."
-        case .notMoving: "Nothing to move."
+        case .backupUntrusted: "Your key backup has changes this phone can't check. Unlock it with your recovery key."
+        case .notMoving: ""
         case .vaultKeyMismatch: "That password doesn't open this key backup"
         case .message(let text): text
         }

@@ -71,6 +71,7 @@ enum Icon: String {
     case shieldAlert = "shield-alert"
     case shieldCheck = "shield-check"
     case newMessage = "square-pen"
+    case triangleAlert = "triangle-alert"
 }
 
 struct IconView: View {

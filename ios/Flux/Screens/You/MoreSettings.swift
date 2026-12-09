@@ -55,9 +55,10 @@ struct PrivacyScreen: View {
     @State private var failed = false
 
     private var keysFooter: String {
+        // The desktop's Privacy words: "This computer can't read your messages yet. Enter your
+        // Athion password to unlock them."
         switch session.keys.mode {
-        case .ready: "Only your computers and this phone hold the keys to your direct messages."
-        case .locked: "Only your computers hold the keys to your direct messages. Enter your Athion password in Messages to read them on this phone too."
+        case .locked: "This phone can't read your messages yet. Enter your Athion password to unlock them."
         default: "Only your computers hold the keys to your direct messages."
         }
     }
@@ -72,8 +73,11 @@ struct PrivacyScreen: View {
                 if !named.isEmpty {
                     ForEach(Array(named.enumerated()), id: \.element.id) { index, device in
                         if index > 0 { RowDivider(inset: 44) }
-                        FormRow(icon: .file, device.current ? "\(device.device.name) (this phone)" : device.device.name,
-                                detail: device.lastSeen.map { Self.seen(DeviceSeen(id: device.id, createdAt: "", lastSeen: $0)) } ?? device.device.platform)
+                        // As the desktop lists them: the name, its platform, and "Can read your messages"
+                        // for this one, else when it was last used.
+                        FormRow(icon: .file, device.current ? "\(device.device.name), this phone" : device.device.name,
+                                detail: "\(device.device.platform) \u{00B7} " + (device.current ? "Can read your messages"
+                                    : device.lastSeen.map { Self.seen(DeviceSeen(id: device.id, createdAt: "", lastSeen: $0)) } ?? "Not seen yet"))
                     }
                 } else if let devices {
                     if devices.isEmpty {

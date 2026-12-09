@@ -3,15 +3,16 @@ import FluxDM
 import FluxProtocol
 import SwiftUI
 
-/// The Messages tab: your notes to yourself first, then each conversation by its newest message,
-/// with that message as this phone decrypted it, when it came, and how many are unread. New
-/// message starts one with someone from the community (docs/E2EE.md, "Direct messages").
+/// The Messages tab: the desktop's DM sidebar ("Conversations", its lock for end-to-end encrypted,
+/// your notes first as your name with "You"), and what a phone's list adds: each conversation's
+/// newest message as this phone decrypted it, when it came, and how many are unread, newest first.
+/// New message starts one with someone from the community (the desktop starts one from the rail).
+/// Locked, the desktop's unlock panel is at the top.
 struct MessagesScreen: View {
     @Environment(Session.self) private var session
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
     @State private var composing = false
-    @State private var unlocking = false
     @State private var opening = false
 
     private var dms: DMStore { session.dms }
@@ -22,12 +23,8 @@ struct MessagesScreen: View {
             header
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if keys.mode == .locked {
-                        LockedCard { unlocking = true }
-                            .padding(.horizontal, Metrics.edge)
-                            .padding(.top, 12)
-                            .padding(.bottom, 4)
-                    }
+                    if keys.mode == .locked { LockedPanel(place: "list-").padding(.top, -12) }
+                    sectionLabel
                     notesRow
                     ForEach(dms.ordered.filter { !dms.isNotes($0) }) { dm in
                         Button { nav.openDM(dm.id) } label: { row(dm) }
@@ -49,7 +46,6 @@ struct MessagesScreen: View {
                 Task { await open(userId) }
             }
         }
-        .sheet(isPresented: $unlocking) { PasswordSheet(kind: .unlock) }
         .task { await dms.load() }
         .onChange(of: keys.keysVersion) { Task { await dms.previewAgain() } }
     }
@@ -77,6 +73,23 @@ struct MessagesScreen: View {
         .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
     }
 
+    /// "Conversations", with the lock that says they are end-to-end encrypted (DMSidebar.tsx).
+    private var sectionLabel: some View {
+        HStack(spacing: 6) {
+            Text("Conversations")
+                .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
+                .foregroundStyle(Theme.textMuted)
+            IconView(icon: .lock, size: 12)
+                .foregroundStyle(Theme.textMuted)
+                .accessibilityLabel("End-to-end encrypted")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
     /// Your notes, pinned first, before they exist too: opening them makes them.
     private var notesRow: some View {
         let notes = dms.conversations.first(where: dms.isNotes)
@@ -84,10 +97,11 @@ struct MessagesScreen: View {
             if let notes { nav.openDM(notes.id) } else { Task { await open(session.me.id) } }
         } label: {
             DMRow(name: chat.name(of: session.me.id), image: chat.image(of: session.me.id), status: nil,
-                  line: notes.flatMap { dms.previews[$0.id] }.map { previewText($0, notes: true) } ?? "Notes to yourself",
+                  line: notes.flatMap { dms.previews[$0.id] }.map { previewText($0, notes: true) } ?? "",
                   tag: "You", time: notes.flatMap { dms.previews[$0.id] }.flatMap { when($0.createdAt) }, unread: 0)
         }
         .buttonStyle(RowButtonStyle())
+        .accessibilityLabel("\(chat.name(of: session.me.id)), notes to yourself")
         .accessibilityIdentifier("dm-notes")
         .disabled(opening)
     }
@@ -101,27 +115,22 @@ struct MessagesScreen: View {
                      tag: nil, time: preview.flatMap { when($0.createdAt) }, unread: dms.unread[dm.id] ?? 0)
     }
 
+    /// The desktop's "No conversations yet. Click someone on the rail to message them.", as a phone
+    /// starts one: with New message.
     private var empty: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("No direct messages yet")
-                .type(.md, .medium)
-                .foregroundStyle(Theme.textPrimary)
-            Text("They're end-to-end encrypted: only the two of you can read them, on the computers and phones you use Flux on.")
+            Text("No conversations yet. Tap New message to message someone.")
                 .type(.sm)
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("New message") { composing = true }
-                .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
-                .padding(.top, 4)
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The newest message as a line: its text without marks, yours said so.
     private func previewText(_ preview: DMPreview, notes: Bool) -> String {
-        // Locked, the card above says why: the row says only what opens it.
-        if preview.text == DMText.keyUnavailable { return "Encrypted message. Unlock to read it." }
         let message = Message(id: preview.messageId, channelId: "", senderId: preview.senderId, content: preview.text, createdAt: preview.createdAt)
         let text = DMText.unreadable.contains(preview.text) ? preview.text : NotificationText.body(of: message, memberNames: chat.memberNames)
         return !notes && preview.senderId == session.me.id ? "You: \(text)" : text
@@ -179,6 +188,7 @@ private struct DMRow: View {
                             .foregroundStyle(unread > 0 ? Theme.textPrimary : Theme.textMuted)
                     }
                 }
+                if !line.isEmpty || unread > 0 {
                 HStack(spacing: 8) {
                     Text(line)
                         .type(.sm)
@@ -187,6 +197,7 @@ private struct DMRow: View {
                     Spacer(minLength: 0)
                     if unread > 0 { Badge(count: unread, tone: .mention) }
                 }
+                }
             }
         }
         .padding(.horizontal, Metrics.edge)
@@ -194,36 +205,6 @@ private struct DMRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(unread > 0 ? "\(name), \(unread) unread, \(line)" : "\(name), \(line)")
-    }
-}
-
-/// While this phone can't open the account's keys: the password opens them.
-struct LockedCard: View {
-    let unlock: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            IconView(icon: .lock, size: 18)
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Enter your password to unlock your messages")
-                    .type(.md, .medium)
-                    .foregroundStyle(Theme.textPrimary)
-                Text("Your Athion password. Until this phone is unlocked, you can't read or send messages here.")
-                    .type(.sm)
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Unlock", action: unlock)
-                    .buttonStyle(FluxButtonStyle(variant: .primary, height: 32, fullWidth: false))
-                    .padding(.top, 4)
-                    .accessibilityIdentifier("unlock-open")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
     }
 }
 
@@ -287,7 +268,7 @@ struct NewMessageSheet: View {
                         .accessibilityIdentifier("pick-\(member.username)")
                     }
                     if people.isEmpty {
-                        Text("Nobody by that name.")
+                        Text("Nobody is called that.")
                             .type(.sm)
                             .foregroundStyle(Theme.textMuted)
                             .padding(16)

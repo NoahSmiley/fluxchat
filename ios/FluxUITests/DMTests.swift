@@ -29,7 +29,7 @@ final class DMTests: XCTestCase {
         var app = launch(token: tim.token!, fresh: true)
         let row = app.buttons["dm-\(maya.username)"]
         try require(row, "the Messages tab lists the conversation with maya", timeout: 30)
-        try require(app.buttons["unlock-open"], "a locked phone says so on the list", timeout: 10)
+        try require(app.secureTextFields["list-unlock-password"], "a locked phone says so on the list", timeout: 10)
         XCTAssertTrue(app.buttons["dm-notes"].exists, "notes to yourself, pinned")
         keep(app, "01 messages, locked")
 

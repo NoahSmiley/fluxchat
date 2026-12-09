@@ -23,7 +23,7 @@ const names = [
   "monitor", "music", "pause", "skip-forward", "volume-1", "volume-x", "maximize-2", "minimize-2",
   "picture-in-picture-2", "star", "activity",
   // Direct messages and their keys (Screens/DMs), as the desktop's.
-  "key-round", "shield-alert", "shield-check", "square-pen",
+  "key-round", "shield-alert", "shield-check", "square-pen", "triangle-alert",
 ];
 
 mkdirSync(out, { recursive: true });

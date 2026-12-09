@@ -236,7 +236,7 @@ public final class DMStore {
         let content = text
         guard !JS.trim(content).isEmpty, let dm = conversation(dmChannelId) else { return false }
         guard keys.mode != .starting else {
-            errors[dmChannelId] = "Encryption keys not available. Try again in a moment."
+            errors[dmChannelId] = "Encryption keys not available. Try reinitializing encryption."
             return false
         }
         guard let gateway, gateway.isConnected else { return false }
@@ -250,7 +250,7 @@ public final class DMStore {
             if let refusal = error as? DMKeyError, plain.contains(refusal) {
                 errors[dmChannelId] = refusal.localizedDescription
             } else {
-                errors[dmChannelId] = "Failed to encrypt message. Try again."
+                errors[dmChannelId] = "Failed to encrypt message. Try reinitializing encryption."
             }
             return false
         }
@@ -279,6 +279,18 @@ public final class DMStore {
 
     public func clearError(_ dmChannelId: String) {
         errors[dmChannelId] = nil
+    }
+
+    /// Retry: everyone's keys fetched again and a start from the server, then what is open
+    /// decrypted again (src/stores/dm/store.ts retryEncryptionSetup).
+    public func retryEncryptionSetup(_ dmChannelId: String) async {
+        errors[dmChannelId] = nil
+        await keys.retry()
+        if keys.mode == .starting {
+            errors[dmChannelId] = "Encryption setup failed. Please restart the app."
+            return
+        }
+        await decryptAgain()
     }
 
     // MARK: Search

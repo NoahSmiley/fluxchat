@@ -10,15 +10,30 @@ import SwiftUI
 /// A sheet's frame: a title, its words, what it asks for, and its buttons.
 private struct DialogFrame<Content: View, Buttons: View>: View {
     let title: String
+    /// The desktop's dialog closes by its X too (Dialog.tsx).
+    var close: (() -> Void)?
     @ViewBuilder let content: () -> Content
     @ViewBuilder let buttons: () -> Buttons
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title)
-                .type(.lg, .semibold)
-                .foregroundStyle(Theme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                Text(title)
+                    .type(.lg, .semibold)
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button { (close ?? { dismiss() })() } label: {
+                    IconView(icon: .close, size: 18)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .padding(.top, -6)
+            }
             content()
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
@@ -49,6 +64,15 @@ struct FittedSheet: ViewModifier {
     }
 }
 
+/// A field's label above it (the desktop's DialogField).
+private struct FieldLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text).type(.sm, .medium).foregroundStyle(Theme.textSecondary).padding(.bottom, -10)
+    }
+}
+
 private struct DialogText: View {
     let text: String
 
@@ -65,10 +89,13 @@ private struct PasswordInput: View {
     @Binding var password: String
     let invalid: Bool
     let submit: () -> Void
+    /// PasswordField's own "Your Athion password"; none under a "Your password" label (DialogField).
+    var prompt = "Your Athion password"
+    var label = "Password"
     @FocusState private var focused: Bool
 
     var body: some View {
-        SecureField("", text: $password, prompt: Text("Your password").foregroundStyle(Theme.textMuted))
+        SecureField("", text: $password, prompt: Text(prompt).foregroundStyle(Theme.textMuted))
             .textContentType(.password)
             .type(.md)
             .foregroundStyle(Theme.textPrimary)
@@ -80,7 +107,7 @@ private struct PasswordInput: View {
             .frame(height: 44)
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger : (focused ? Theme.accentLine : Theme.border)))
-            .accessibilityLabel("Your password")
+            .accessibilityLabel(label)
             .accessibilityIdentifier("dialog-password")
             .onAppear { focused = true }
     }
@@ -107,7 +134,7 @@ struct PasswordSheet: View {
 
     private var text: String {
         switch kind {
-        case .unlock: session.keys.stuck ? stuckText : "Your Athion password. Until this phone is unlocked, you can't read or send messages here."
+        case .unlock: session.keys.stuck ? stuckText : "Your Athion password. Until this phone is unlocked, you can't send messages from it."
         case .setUp: "It's your Athion password. With it, any computer you sign in on can read your messages."
         case .reset: resetText
         case .moving: "It's your Athion password. Your messages then open with it on a new computer, in place of your recovery key."
@@ -122,16 +149,11 @@ struct PasswordSheet: View {
             if let error {
                 Text(error).type(.sm).foregroundStyle(Theme.danger).accessibilityIdentifier("dialog-error")
             }
-            if busy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(Theme.textSecondary)
-                    Text("Opening your messages").type(.sm).foregroundStyle(Theme.textSecondary)
-                }
-            }
         } buttons: {
-            Button("Cancel") { close() }
-                .buttonStyle(FluxButtonStyle(variant: .ghost, height: 40, fullWidth: false))
-            Button(kind == .unlock ? "Unlock" : "Continue", action: submit)
+            // The desktop's button spins while the keys are worked out.
+            Button(action: submit) {
+                if busy { ProgressView().controlSize(.small).tint(Theme.onAccent) } else { Text(kind == .unlock ? "Unlock" : "Continue") }
+            }
                 .buttonStyle(FluxButtonStyle(variant: .primary, height: 40, fullWidth: false))
                 .disabled(password.isEmpty || busy)
                 .accessibilityIdentifier("dialog-continue")
@@ -194,12 +216,12 @@ struct SafetyCodeSheet: View {
                 if shown?.verified == true {
                     HStack(spacing: 6) {
                         Badge(label: "Verified", tone: .accent)
-                        Text("You compared this code with \(name) before.").type(.sm).foregroundStyle(Theme.textSecondary)
+                        Text("You compared this code with \(name) before.").type(.xs).foregroundStyle(Theme.textMuted)
                     }
                 }
                 if let error { Text(error).type(.sm).foregroundStyle(Theme.danger) }
                 Text("If the codes are different, someone may be reading along. Don't send anything private, and check with \(name) another way.")
-                    .type(.sm)
+                    .type(.xs)
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             case .share:
@@ -265,21 +287,21 @@ struct CodeGrid: View {
 
     var body: some View {
         let groups = code.split(separator: " ").map(String.init)
-        VStack(spacing: 10) {
+        VStack(spacing: 2) {
             ForEach(0..<((groups.count + 2) / 3), id: \.self) { line in
-                HStack(spacing: 18) {
-                    ForEach(groups[(line * 3)..<min(groups.count, line * 3 + 3)], id: \.self) { group in
-                        Text(group)
-                            .font(.system(size: 24, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Theme.textPrimary)
-                    }
-                }
+                Text(groups[(line * 3)..<min(groups.count, line * 3 + 3)].joined(separator: " "))
+                    .font(.system(size: TypeStep.lg.size, design: .monospaced))
+                    .monospacedDigit()
+                    .tracking(TypeStep.lg.size * 0.04)
+                    .lineSpacing(TypeStep.lg.leading - TypeStep.lg.size)
+                    .foregroundStyle(Theme.textPrimary)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+        .padding(.vertical, 20)
+        .padding(.horizontal, 16)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Safety code \(code)")
         .accessibilityValue(code)
@@ -297,7 +319,7 @@ private struct KeyChangeSheet: View {
         let keys = session.keys
         if let change = keys.change {
             let removing: String? = if case let .remove(_, name) = change.what { name } else { nil }
-            DialogFrame(title: removing.map { "Remove \($0)?" } ?? "Start over?") {
+            DialogFrame(title: removing.map { "Remove \($0)?" } ?? "Start over?", close: { keys.closeChange() }) {
                 if removing != nil {
                     DialogText(text: "It keeps the messages it already has, but can't read anything new. Your account gets a new encryption key, and the people you talk to are told it changed.")
                     DialogText(text: "It's signed out of Flux, and can't open your messages again without your password. If someone else might know your password, change it too.")
@@ -305,7 +327,8 @@ private struct KeyChangeSheet: View {
                     DialogText(text: "Your account gets a new encryption key, and Flux signs you out everywhere else. Messages none of your other computers has are lost. The people you talk to still have them, and can share them with you again.")
                     DialogText(text: "If one of your computers still has your messages, open Flux there instead and enter your password in Settings, Privacy: then this phone can open them too.")
                 }
-                PasswordInput(password: $password, invalid: change.error != nil, submit: confirm)
+                FieldLabel(text: "Your password")
+                PasswordInput(password: $password, invalid: change.error != nil, submit: confirm, prompt: "", label: "Your password")
                 if let error = change.error { Text(error).type(.sm).foregroundStyle(Theme.danger) }
             } buttons: {
                 Button("Cancel") { keys.closeChange() }.buttonStyle(FluxButtonStyle(variant: .ghost, height: 40, fullWidth: false))
@@ -336,7 +359,7 @@ private struct RestoreSheet: View {
     var body: some View {
         let keys = session.keys
         if let restore = keys.restore {
-            DialogFrame(title: "Put your keys back on the server") {
+            DialogFrame(title: "Put your keys back on the server", close: { keys.closeRestore() }) {
                 DialogText(text: "Your Flux server has an older copy of your encryption keys than this phone, as when it's restored from a backup. Until this phone's are back on it, your computers can't save changes to your keys, and the people you talk to may be shown an old key of yours.")
                 if restore.step == .checking {
                     HStack(spacing: 8) {
@@ -345,9 +368,10 @@ private struct RestoreSheet: View {
                     }
                 }
                 if restore.password {
+                    FieldLabel(text: "Your password")
+                    PasswordInput(password: $password, invalid: restore.error != nil, submit: put, prompt: "", label: "Your password")
                     Text("That copy is from before a change of your account's key, so confirm it's you.")
-                        .type(.sm).foregroundStyle(Theme.textMuted)
-                    PasswordInput(password: $password, invalid: restore.error != nil, submit: put)
+                        .type(.xs).foregroundStyle(Theme.textMuted)
                 }
                 if let error = restore.error { Text(error).type(.sm).foregroundStyle(Theme.danger) }
             } buttons: {

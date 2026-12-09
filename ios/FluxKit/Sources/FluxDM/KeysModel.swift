@@ -301,7 +301,7 @@ public final class DMKeysModel {
                 vault = try await api.passwordConfirm(authKey: keys.authKey, binding: nil).vault
             }
         }
-        throw DMKeyError.message("Your vault kept changing. Enter your password again to finish.")
+        throw DMKeyError.message("Your vault kept changing. Enter your password in Settings, Privacy to finish.")
     }
 
     /// A key change that makes a new vault key with its new account key: the grant, the change,
