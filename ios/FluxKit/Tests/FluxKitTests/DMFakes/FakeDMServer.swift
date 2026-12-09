@@ -285,7 +285,11 @@ final class FakeServer: @unchecked Sendable {
     }
 
     var dms: [String: [String]] { locked { $0.dms } }
-    var messages: [DirectMessage] { locked { $0.messages } }
+    /// Settable, as the desktop's tests splice `server.messages` (a restore loses what was stored since).
+    var messages: [DirectMessage] {
+        get { locked { $0.messages } }
+        set { locked { $0.messages = newValue } }
+    }
     var shares: [Share] { locked { $0.shares } }
 
     var calls: [String] {
