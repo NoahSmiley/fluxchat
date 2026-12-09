@@ -149,8 +149,8 @@ struct AboutScreen: View {
                 .foregroundStyle(Theme.textMuted)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
-            // Their licences, as each asks to be credited (the files ship in the app).
-            FormSection("Licences") {
+            // Their licenses, as each asks to be credited (the files ship in the app).
+            FormSection("Licenses") {
                 ForEach(["Lucide-LICENSE", "Inter-LICENSE"], id: \.self) { name in
                     if let url = Bundle.main.url(forResource: name, withExtension: "txt"),
                        let text = try? String(contentsOf: url, encoding: .utf8) {
