@@ -4,8 +4,8 @@ Calls and direct messages in Flux are end-to-end encrypted: the server, LiveKit 
 gets into the homelab carry them but cannot read, hear or see them. Text channels are not
 (docs/ARCHITECTURE.md, "Messages, files and search"). The two use different schemes: a call is an
 MLS group that lives as long as the call (the first part below); a conversation's messages stay
-readable for good, so each account has a long-lived DM key, backed up under a recovery key (the
-second part, "Direct messages").
+readable for good, so each account has a long-lived DM key, backed up under a key its Athion
+password opens (the second part, "Direct messages").
 
 # Calls
 
@@ -225,7 +225,7 @@ Each account has one DM key, which every computer the account uses holds. A mess
 conversation key that both people derive from their own key and the other's public key, so each side
 reads a conversation for as long as it keeps its keys. Keys live on the computers. The server keeps
 the public keys each person has had, and each account's key ring sealed with a backup key that only
-the account's computers and its recovery key open. The code is `src/lib/dm-keys/` (with the message
+the account's computers and its password open (through the vault Athion keeps, "The password"). The code is `src/lib/dm-keys/` (with the message
 format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 `crates/server/src/routes/keys.rs`.
 
@@ -235,8 +235,13 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 - Not protected: who writes to whom, when and how much. The server stores and delivers the messages.
   It can't make one person's message look like the other's, nor show a message twice (v2, "Messages").
 - No forward secrecy: the same two keys and conversation always give the same conversation key. Whoever
-  later gets a private key, or a recovery key with the server's data, reads everything that key opened.
-  An older recovery key opens the backup versions it sealed, and the keys in them.
+  later gets a private key, or the password with the server's data, reads everything that key opened.
+  A 0.7 recovery key opens the backup versions it sealed (until the server prunes them), and the keys
+  in them.
+- The password is the way in: whoever has it, or guesses it from a stolen copy of Athion's database
+  (each guess an Argon2id run at 128 MiB), reads the account's messages. A reset by email loses what no
+  computer of the account still has. A hacked athion.me could serve a sign-in page that copies the
+  password. These are accepted ("The password").
 - The server can't read messages or add a reader to existing keys. It could hand out a key of its own
   as someone's new key: a person is warned when a set-up contact's key changes, nothing is sent to that
   contact until the person accepts the new key, and comparing the safety code shows the swap. A
@@ -261,7 +266,7 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   account that was offline since before it, by hiding every version after it: that computer goes on
   sealing what it sends with the old account key, which the removed computer holds, until it sees a
   newer version. With an honest server, a computer that missed versions it can't check sends nothing
-  until the recovery key brings it up to date.
+  until the password brings it up to date.
 - A removed computer that also controls the server can read what the account's contacts send it
   after the removal too: the server never tells them the account's key changed (it goes on handing
   out the key from before the removal, which the removed computer holds), so they seal to that key.
@@ -293,9 +298,10 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   device keys, the install key, what was learned about people and re-shared keys that no version holds
   yet, and whether setup was offered. Signing out keeps it; the keys and decrypted text in memory are
   dropped, and another account signing in gets its own record.
-- **Backup key.** 32 random bytes, AES-256-GCM. Each computer keeps it; the backup holds it sealed by the
-  recovery key and for each computer.
-- **Recovery key.** 40 random digits, never stored by Flux ("Recovery key").
+- **Backup key.** 32 random bytes, AES-256-GCM. Each computer keeps it; the backup holds it sealed with
+  the vault key and for each computer.
+- **Vault key.** V, 32 random bytes; Athion keeps it sealed with the password's unlockKey, and no
+  computer stores it ("The password").
 - **Device keys.** Per computer and account: an ECDH P-256 key that receives the backup key when that
   changes, and an ECDSA P-256 key that signs the versions it writes. Their private halves are CryptoKeys
   made so they can't be exported (a JWK kept by an earlier build is turned into one on start); their
@@ -374,8 +380,8 @@ the latest version seals the backup key for (`send_dm` from any other session is
 session is answered with an `error` naming the message's id, which the app shows). The app itself
 sends nothing from a computer the server's latest version doesn't seal ("Your Flux server's copy of
 your keys doesn't have this computer in it": after a restore that lost its joining it points to Put
-mine back, else to the recovery key), and a computer is in the account only once a version lists it:
-one whose joining write never reached the server asks for the recovery key again, as a new one does,
+mine back, else to the password), and a computer is in the account only once a version lists it:
+one whose joining write never reached the server asks for the password again, as a new one does,
 keeping its keys meanwhile. Not from an
 old app (0.6), and not from a fresh sign-in on a removed computer, which still holds the account key of
 before the removal and would otherwise send what its contacts read as the account's. Removing a
@@ -455,12 +461,12 @@ Worked out on every gateway connection, per account and computer:
   takes "no backup" for an answer: the server lost it, or lies, and the computer carries on as ready.
 - **ready**: this computer holds a ring it trusts.
 - **locked**: the account has a backup this computer can't open (a new computer, cleared data, a removed
-  computer). It reads what its own keys open, doesn't send, and asks for the recovery key or linking.
+  computer). It reads what its own keys open, doesn't send, and asks for the password.
 
 ## The key backup
 
-One row per version in `dm_key_backups`, from 1. The server keeps the newest eight, and the newest
-version of up to eight older sealed keys (what older recovery keys open). With `|` for concatenation
+One row per version in `dm_key_backups`, from 1. The server keeps the newest eight and each
+computer's newest. With `|` for concatenation
 and `0` for a zero byte:
 
 - `data` = base64(IV || AES-256-GCM(backup key, the ring's JSON)), associated data `flux-dm-backup-v1`
@@ -480,9 +486,9 @@ and `0` for a zero byte:
   version, and an approved key change, add it and `pastPublicKeys` (the ring's other public keys) to
   the key history; other versions only mark keys already there as seen.
 - **Writing.** Get the latest version, catch up ("Trusting a version"), and build on the newest version
-  this computer trusts. An ordinary write keeps the backup key that opened it, so the recovery key and
-  every computer go on opening it; a new recovery key, removing a computer and starting over make a new
-  one. Sign it, seal it as the next version and `PUT` it with `expectedVersion` the latest. A 409 means
+  this computer trusts. An ordinary write keeps the backup key that opened it, so the vault key and
+  every computer go on opening it; removing a computer, starting over and sealing it with a new vault
+  key (anchor) make a new one. Sign it, seal it as the next version and `PUT` it with `expectedVersion` the latest. A 409 means
   another computer wrote first: do it all again (up to five times). If the answer to a `PUT` is lost,
   the latest version is checked: if it is this one, the write stands.
 - **Merging.** Keys, by id: all of them, but only pairs whose private half belongs to the public half
@@ -498,7 +504,7 @@ and `0` for a zero byte:
   says ("A computer you removed is back") rather than tampering, and removes again. One under an
   account key new to the computer (an approved change it had no part in: a start over by a computer
   that never knew of the removal) that drops a removal isn't tampering either: the removal stays
-  there all the same, and goes back with its next write. Nor is the version a recovery key or link
+  there all the same, and goes back with its next write. Nor is the version the password
   opens lacking a removal of a computer it doesn't list: it may be from before that computer
   joined (a restore). So the computer the person removes can't undo an
   earlier removal, nor block, by putting a removed computer back, the writes that remove it. A
@@ -524,7 +530,7 @@ order:
 - One so signed with nothing sealed for this computer means this computer was removed, or the account
   started over, only if it also changes the account key, as both do (with an approval): then it
   locks. Otherwise it locks nobody out: this computer keeps its keys and says the backup was tampered
-  with. (For a computer joining, a new recovery key replaces the version its key opened too.)
+  with. (For a computer joining, a new seal of the backup key replaces the version its key opened too.)
 - Anything else isn't trusted, and changes nothing here.
 
 What a trusted version says about the account's computers is checked against what this computer
@@ -536,14 +542,13 @@ hasn't taken in comes in only from a version that computer wrote and signed itse
 by itself (on a walk, the version that seals it, or one the server keeps: a walk that starts past the
 version it wrote in, as after a restore, doesn't open that one): a computer joins by writing itself
 in, and no computer can add another (though a stolen
-one can link a computer of the thief's, which then writes itself in: "Computers"). On a computer's
-first look at the account (a computer that has taken in no computer but itself, unlocking or
-linking), it takes the computers the version it opened seals the backup key for. A computer already
+one can hand a computer of the thief's its backup key, which then writes itself in: "Computers"). On a
+computer's first look at the account (a computer that has taken in no computer but itself,
+unlocking with the password), it takes the computers the version it opened seals the backup key for. A computer already
 in the account that unlocks again (as after starting over elsewhere) takes in only computers that
 wrote themselves in, in that version or in one the server keeps (each computer's newest is kept),
-so entering the recovery key can't bring in a computer a version planted. The tampering alert
-doesn't offer the recovery key, which can't mend what it is about; Settings > Privacy does, for an
-account that started over elsewhere ("Started over on another computer?"). Any other computer a version lists is left out, as is any version that changes a
+so entering the password can't bring in a computer a version planted. The tampering alert doesn't
+offer the password, which can't mend what it is about. Any other computer a version lists is left out, as is any version that changes a
 computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken), and
 the computer writes the account's own version over it, so the server holds the account's ring again.
 It writes over, too, a version that lacks an account key it holds (a stolen computer's write that
@@ -559,12 +564,11 @@ writes it no more. A computer joining starts from an older version its key opens
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
 backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses
-it (offering the recovery key, for an account that started over elsewhere; Settings > Privacy offers it
-after that too, until the next start shows the alert again), and writes the account's
-own version over it, so the recovery key and the other computers keep working. It doesn't write when
+it (offering the password, for an account that started over elsewhere), and writes the account's
+own version over it, so the password and the other computers keep working. It doesn't write when
 versions between are gone (the server keeps eight): a change it missed can't be told from a forgery, so
 it keeps its keys and says so. A version older than the newest trusted here is never taken: an old one
-could undo a removal. A computer joining, by recovery key or linking, starts from the version its key
+could undo a removal. A computer joining with the password starts from the version its vault key
 opens and walks the same way. Each version's number must be the one asked for: one the server answers
 under another number counts as missing.
 
@@ -585,7 +589,7 @@ link one, which then writes itself in, as any computer joins: "Computers"). So a
 computer it counts in, but seals the backup key only for the ones the latest seals and itself: one
 the server's copy doesn't seal (its joining lost by a restore) stays listed, so nobody takes it for
 left out, writes itself back in while it holds the backup key (it starts sending again only then),
-or comes back by its recovery key; and a removal isn't refused for it. And a version leaves
+or comes back with the password; and a removal isn't refused for it. And a version leaves
 out a computer the latest seals it for only as an approved removal or start over, so an ordinary
 write can't lock the others out. The server keeps the newest
 version each of the account's computers wrote, besides the newest eight, so a computer still in the
@@ -615,7 +619,7 @@ that is another computer's, sealed with its backup key and listing every compute
   from), which write themselves back in. Keeping the account key, it also takes in, and announces, computers that joined the server's
   copy by writing themselves in, and it shows that copy's write key, as every ordinary write does:
   from a backup key it held before (the last eight are kept on the computer, never used to trust a
-  version), or one the copy seals for it; with neither, it says to enter the recovery key instead.
+  version), or one the copy seals for it; with neither, it says to enter the password instead.
   If the server's account key is another (the restore lost a removal or a start over), putting it
   back is a key change and needs a fresh approval: the removal again of a computer whose removal the
   server lost (signed out again), else a start over. That needs no write key, and leaves out whoever
@@ -627,7 +631,7 @@ that is another computer's, sealed with its backup key and listing every compute
   check (another computer, one that saw a removal this one missed, put its newer version back): it
   keeps its keys, sends nothing ("Your account has a newer encryption key"), writes nothing, never
   offers Put mine back (which would put back a key a removed computer holds), and says its backup
-  changed in a way it couldn't check: its recovery key brings it in. Unlocking never takes a computer
+  changed in a way it couldn't check: the password brings it in. Unlocking never takes a computer
   back to an account key it saw replaced: that is a server gone back, which Put mine back mends. So is
   a key it never held but saw replaced, as by its own start over (it records the key it started over
   from): a restore from before the start over. It says the server is behind, sends nothing (the
@@ -644,7 +648,7 @@ server made) is removed again all the same, but marks nothing for good, and once
 is again the version this computer trusted then, its "couldn't check" alert goes too. If the server goes back again while this computer trusts such a version, it says the same
 instead of offering Put mine back. A removal on a server gone back (that one, or any other the
 person makes then) writes the version this computer trusts back on the server without the removed
-computer, under the removal's new account key, backup key and recovery key, in its one approved
+computer, under the removal's new account key and backup key, in its one approved
 write, sealed as an approved put-back is (for the computers the server's copy seals that it has
 taken in). A server with no backup at all takes only a setup approval: another computer's Put mine
 back comes first.
@@ -654,75 +658,99 @@ another computer a key. A person whose contact's server went back isn't asked to
 theirs back: an older key named again isn't a change, and what they send is sealed to the key they
 accepted.
 
-## Recovery key
+## The password
 
-40 decimal digits, each from a random byte below 250 (bytes 250 to 255 are drawn again), so all digits
-are equally likely: log2(10^40) = 132.9 bits. Shown as 8 groups of five in two lines, with the call
-code's display; typed or pasted with or without spaces, dashes or line breaks. That much randomness
-needs no slow key derivation. A wrong key fails AES-GCM's check: "That recovery key doesn't match".
-Unlocking starts from the newest version the key opens; if a computer of that version's ring has since
-written a version it can't open, or the account's key has changed in ways it can't check, it is "an
-older recovery key", replaced on that date. Making a new recovery key (Settings > Privacy) makes a new
-backup key with it, so the old recovery key opens no later version.
+The account's Athion password is the only way a computer gets the DM keys: signing in with it on a
+new computer opens the account's messages there, and nothing else is needed or offered. There is no
+recovery key and no linking with codes (0.7 had both; see "Moving from a recovery key"). Neither
+Flux's server nor Athion's ever gets the password, or anything that opens the keys.
+
+**Derivation.** Every client (the Flux app, athion.me's own pages, later the iPhone app) turns the
+password into two keys the same way: `master = Argon2id(NFKC(password), salt, m, t, p, 32 bytes)`,
+then HKDF-SHA-256 with an empty salt: `authKey` (info `athion-auth-v1`) and `unlockKey` (info
+`athion-dm-unlock-v1`). The salt is 16 random bytes per account; Athion's prelogin serves it and
+the cost (issued: 128 MiB, 3 passes, 1 lane). For a login it doesn't know, prelogin answers a
+salt made from the login with a server secret, so the answer doesn't say whether the account
+exists. Each client refuses a cost below 64 MiB and 3 passes (a server serving a cheap cost would
+make the authKey it receives cheap to guess the password from) or above 1 GiB, 10 passes, 4 lanes.
+In the browser and the app, Argon2id is hash-wasm 4.12.0 (WebAssembly; the Content Security Policy
+allows `'wasm-unsafe-eval'`).
+
+**What leaves the computer.** Only `authKey`: Athion keeps an scrypt hash of it (N 2^15, r 8, p 1,
+a random salt), and checks it to sign in, to confirm a key change, and to change the password.
+`unlockKey` never leaves the computer and is never stored.
+
+**The vault.** V, 32 random bytes the app makes the first time an account sets up its DM keys, seals
+every key backup version's backup key (`sealedKey`: `"vault1."` then AES-256-GCM under
+HKDF-SHA-256(V, salt `flux-dm-vault-backup-v1`, info the user id)). Athion keeps V only sealed with
+the unlockKey (`dm_vault`: `"v1." base64url(IV) "." base64url(AES-256-GCM(unlockKey, V, associated
+data "athion-dm-vault-v1"))`), which it can't open. A computer holds V only while the person is
+signing in or confirming a change, and never stores it, nor the unlockKey: a stolen computer has
+neither. So removing a computer doesn't change V: the new backup key the removal makes is sealed with
+V, which the removed computer never held. A password change seals V with the new unlockKey and
+touches nothing at Flux (athion.me's page does the same in the browser).
+
+**Signing in.** In Flux: email or username and password. The app asks Flux's server for the salt
+(prelogin), derives, and sends the authKey; Flux's server asks Athion (with its app secret, as for
+setup codes) and signs the account in, answering the vault with the session. Then, with the same
+keys, before they are dropped:
+- an account with no key backup sets up: V from the vault, or a new V sealed into the vault at
+  Athion; the setup approval is the password itself (a grant for exactly that change);
+- a computer that can't open the backup (new, cleared, removed) unlocks with V, from the newest
+  version V opens;
+- a computer that holds the keys checks that V seals the server's latest version, and if not (an
+  account still on a 0.7 recovery key, or a vault a reset by email replaced) seals the backup with V
+  under a new backup key, so a recovery key or a vault from before opens no later version.
+An account whose password Athion still keeps as a bcrypt hash (from before this scheme) can't sign in
+in Flux until it signs in once on athion.me, whose page derives the keys, sends the password one
+last time so Athion can check the old hash, and then keeps only the authKey's hash.
+
+**Choosing a password.** Where one is chosen (a member added with a setup code chooses theirs in
+Flux, before anything about DM keys; changing it in Settings or on athion.me) the app checks it,
+since Athion can't: 12 to 256 characters (after NFKC); not on the bundled list of common passwords
+(SecLists' 10k most common and the 12-character-or-longer entries of the NCSC 100k list, 11,195
+entries), nor such a password with digits or punctuation added at either end; not one repeated
+character or a run of digits, letters or keyboard keys; not containing the username or the email's
+local part. No outside service is asked.
+
+**Accepted risks**, said where a password is chosen and here:
+- A weak or reused password can be guessed offline from a stolen copy of Athion's database (each
+  guess costs an Argon2id run), or used by anyone who has it: they read the account's messages.
+- A password reset by email can't open the vault, which Athion then drops: on a computer that still
+  has the account's keys, entering the new password moves them to a new vault and nothing is lost;
+  with none, a new computer can only start over, and earlier messages are lost there.
+- A hacked athion.me could serve a sign-in page that copies the password. (The Flux app's own
+  sign-in sends only the authKey; Flux's server, hacked, could not read the password from it, but
+  could from a sign-in page it served, as any page can.)
 
 ## Setting up
 
-The first time DMs are opened after the update (once per account and computer), "Save your recovery
-key", with Later. Copy; Save to file (the system's save dialog, opening in Documents with `Flux recovery
-key.txt`; the file is written there, readable by its owner only, once the change is done and never
-before, so it can't hold a key that never became valid, nor replace the old key's file too early);
-then two random groups of it typed back. Only then is anything written.
-The account key is the install key if the account's key history has it, so nothing changes for anyone,
-else a new key. The ring starts with it and the install key, and goes up as version 1 (`expectedVersion`
-0; a 409 means another computer set the account up meanwhile, and this one becomes locked). Later is
-safe: until then nothing changes but reading with every key, and Settings > Privacy offers Save recovery
-key.
+The first sign-in with the password on an account with no key backup sets it up, with no further
+step. The account key is the install key if the account's key history has it, so nothing changes for
+anyone, else a new key. The ring starts with it and the install key, and goes up as version 1
+(`expectedVersion` 0; a 409 means another computer set the account up meanwhile, and this one opens
+it with V instead).
 
 ## A new computer, or cleared data
 
-While locked, the conversation shows "Enter your recovery key to read your messages on this computer"
-in place of the composer, with Link from another computer and I don't have my recovery key (which
-offers linking or starting over). Unlocking joins from the newest version the key opens: it merges this
-computer's own keys (its 0.6 key, keys from before) and adds the computer to the ring; a removed
-computer comes back with a new device id.
+Signing in with the password unlocks it. A computer signed in another way (an iPhone-style browser
+sign-in, a setup code, a session from before) shows "Enter your password to unlock your messages" in
+place of the composer. Unlocking joins from the newest version V opens: it merges this computer's own
+keys (its 0.6 key, keys from before) and adds the computer to the ring; a removed computer comes back
+with a new device id. If V opens nothing the account wrote (it is still on a recovery key no computer
+has moved, or a reset by email replaced the vault), the computer says so: entering the password on a
+computer that still has the messages fixes it; else Start over, and what none of the account's
+computers has is lost.
 
-## Linking a computer
+## Moving from a recovery key
 
-From a computer already set up (O) to a new one (N), both signed in to the account. The person starts
-it on both: Add a computer in Settings > Privacy on O, which answers one request for the next five
-minutes and none at any other time, and Link from another computer on N. Keys are P-256, sent as
-65-byte uncompressed points in base64; the request id r is 16 random bytes in base64url.
-
-1. N makes a temporary key eN and sends to the account's other connections `{kind: "request",
-   requestId: r, commitment: base64(SHA-256("flux-dm-link-v1" 0 r 0 eN))}`. Nothing about the computer
-   travels in the clear: its name goes into the ring, sealed, when it joins.
-2. O, while Add a computer is open, makes a temporary key eO and answers N's connection with `{kind:
-   "accept", requestId: r, publicKey: eO}`.
-3. N reveals its key to O: `{kind: "reveal", requestId: r, publicKey: eN}`. O refuses it (and says so)
-   unless its SHA-256 matches the commitment.
-4. N shows a 10-digit code: two groups of five from SHA-256(eN || eO || r) by the call code's formula.
-   The person types it on O, which works out its own from the keys it saw and goes on only if they are
-   the same. Three wrong codes end the request (`cancel` to N).
-5. O sends `{kind: "payload", requestId: r, sealed}`: base64(IV || AES-256-GCM(K_L, `{backupKey,
-   version}` as JSON)), associated data `flux-dm-link-v1` 0 r 0 user id 0, where K_L =
-   HKDF-SHA-256(ECDH(eO, eN); salt `flux-dm-link-v1`; info r || eN || eO). It then shows a second
-   10-digit code, from SHA-256(`flux-dm-link-confirm-v1` 0 eN || eO || r) by the same formula.
-6. N holds the payload and asks for the code O shows. Only once the person types it on N, and it is
-   the one N works out from the keys it saw, does N take the payload: it refuses it if the server's
-   latest version is older than `version`, joins from that version as on unlocking, and sends `{kind:
-   "done"}` to all. Three wrong codes end the request (`cancel` to O). A request nobody finishes ends
-   after 5 minutes.
-
-Committing first matters: a server in the middle must fix the key it gives each side before seeing
-that side's key, so it can't steer either code, and a typed code matches by chance once in 10^10.
-Typing the codes, rather than comparing them, means one click on a request nobody asked for can't
-hand the backup key over. The second code is what N checks: a server can answer N's request itself,
-as if it were one of the person's computers, and hand N a backup key and a backup of its own, but it
-can't show a code on the person's other computer, so N never takes them. Each computer takes the
-other's word only through the person. The messages travel as `dm_link {to?, payload}` and arrive as `dm_link {from,
-payload}`, and are checked for shape before anything reads them (known kinds, ids, base64 fields of
-plausible length). The server relays them only between connections of the same user (to the one named,
-or to all the user's others), keeps nothing, and drops a payload that isn't an object or is over 64 KB.
+An account set up under 0.7 has its backup sealed with its recovery key. The first time the password
+is entered on a computer that holds the account's keys, that computer makes V (or opens the one
+another computer already put in the vault), puts it in the vault, and writes the backup sealed with V
+under a new backup key. From then on the recovery key opens only versions from before, which the
+server prunes as usual (it no longer keeps versions apart for earlier seals). Until a computer has
+moved the account, a new computer can't open it with the password: it says to enter the password on
+one that has the messages. The recovery key, linking codes and their screens are gone.
 
 ## Computers
 
@@ -731,38 +759,40 @@ name), platform, call identity fingerprint ("Identity", above), device key and s
 Privacy shows them with when each last started (`PUT /users/me/dm-devices/{id}` on every start, which
 also makes the session that computer's: a session is one computer, and another id is refused).
 
-Removing one takes a confirmation, a fresh sign-in, then a new recovery key to save, then one write: a
-new account key as the current key, a new backup key sealed by the new recovery key and for the
-remaining computers only, the computer out of the list and into `removedDevices`. The version names it
+Removing one takes a confirmation with the password ("A fresh sign-in"), then one write: a new account
+key as the current key, a new backup key sealed with the vault key and for the remaining computers
+only, the computer out of the list and into `removedDevices`. The vault key stays the same: the
+removed computer never held it, nor the unlockKey (no computer keeps either). The version names it
 in `removeDevices`: the server signs its sessions out, closes their connections and refuses its id from
 then on (410). The remaining computers take the new backup key with their device keys, without being
 asked. The removed one keeps what it could read and opens nothing written after. The people the account
 talks to are told its key changed, and send it nothing until they accept the new one.
 
-A stolen computer, before it is removed, can link a computer of the thief's (it shows the codes on
-both ends itself), which joins by writing itself in like any other. The account's other computers
+A stolen computer, before it is removed, holds the backup key: a modified app on it can hand that to a
+computer of the thief's, which joins by writing itself in like any other (the app itself hands it to
+no one; a new computer comes in with the password). The account's other computers
 announce every computer that joins ("A computer was added to your account"), and keep saying so,
 across restarts, until the person dismisses it; the tampering and couldn't-check alerts stay the same
 way. Removing a computer then names, on the computer that removed it, the computers still in the
 account that joined while it was in (as that computer took them in; for computers it took in at
 once, on its first look, by when each entry says it was added), until the person dismisses it: "While
 Stolen laptop was in your account, this computer joined: ... remove it too in Settings, Privacy." A
-linked computer isn't removed with the one it was linked from: the person removes it too.
+computer the thief added isn't removed with the stolen one: the person removes it too.
 
 ## Starting over
 
-For someone with no recovery key and no other computer. On a locked computer (or one that can't open
-the server's copy with any backup key it holds), after a fresh sign-in,
-Start over writes a new ring over the latest version: a new account key, backup key and recovery key,
-plus this computer's own keys and the people's keys it knows. The version carries `signOutOthers`: the
+For an account whose password no longer opens its backup and that no computer of it can move to the
+vault (a reset by email, with every computer that held the keys lost). On a locked computer (or one
+that can't open the server's copy with any backup key it holds), confirmed with the password, Start
+over writes a new ring over the latest version: a new account key and backup key, sealed with the
+vault key (the vault's, or a new one put in the vault), plus this computer's own keys and the
+people's keys it knows. The version carries `signOutOthers`: the
 server signs out every other session of the account, the lost computers' and those of old apps that
 never joined its keys (0.6 installs) alike, and closes their connections. Each has to sign in again.
 Everyone else keeps reading the earlier messages. This account reads them again when an old computer,
-signed in again, is unlocked with the new recovery key (it merges its keys in), when an older recovery
-key is added in Settings > Privacy (its version's keys are merged in), or when the other person
+signed in again, is unlocked with the password (it merges its keys in), or when the other person
 re-shares them. An old computer that wasn't locked keeps its keys and says it couldn't check the
-change; the new recovery key brings it in, entered from that alert or, any time, from Settings >
-Privacy. A computer that was removed comes back under a new id (the server refuses the old one), and
+change; the password brings it in. A computer that was removed comes back under a new id (the server refuses the old one), and
 keeps its old id among the removals it knows, so the ring it starts over with carries that removal as
 every other computer's does (none takes it for tampered with). Under its new id it is no member of the
 ring it trusts: a version it finds sealed for its old id only is its removal, not its being left out,
@@ -770,55 +800,37 @@ even when it learns of the removal while walking to it.
 
 ## A fresh sign-in
 
-Starting over and removing a computer change the account's key, so they first ask Athion: "Confirm
-it's you". The app makes the new account key first, then names the change to Flux's server
-(`POST /api/auth/sso/reauth/start {action, deviceId?, keyId}`: start over, or remove that computer,
-to the key with that id), which starts an Athion approval for it. Only Flux's own server can: it
-asks with its app secret (`ATHION_APP_SECRET`, which Athion knows as `IDE_APP_SECRET_FLUX`) and names
-the change by its id on Athion's fixed list for Flux (`setup`, `start-over`, `remove`). Athion's page
-words it from that list and says it is Flux whatever the page's address says ("Flux wants to confirm
-it's you to remove a computer"), so nobody else can have Athion ask for the person's password in
-Flux's name. Continue in browser opens that page, where the person enters their Athion password, even
-when the browser is signed in to Athion; one click isn't enough. The app builds the page's address
-itself, `https://www.athion.me/auth/ide-login?code=<64 hex digits>&app=flux` (`VITE_ATHION_URL` for
-another Athion), and opens nothing for a code of another shape; it never opens the `loginUrl` the
-server answers with (kept for 0.6 apps), so a compromised server can't send the person, just told
-that Athion asks for their password, to a page of its own. Signing in opens the same page. Flux's server polls Athion with the
-code and its secret (`POST /api/auth/sso/reauth`; Athion answers about a re-auth code to its own app
-only) and, only if Athion says the password was entered for it (`reauthenticated`) and the Athion
-account is this user's (by email, as sign-in matches), hands the app a grant for that change. A code
-that confirms a change never signs in: sign-in (`POST /api/auth/sso/poll`) refuses one this server
-started, or one Athion says is a re-auth code (403). Without the secret nothing can be approved (503);
-an Athion that doesn't take it, or can't ask for the password, can't confirm anything (502). The app
-sends the grant in `x-flux-reauth` with the version.
+Setting up, starting over and removing a computer change the account's key, so the person confirms
+with their password first. The app makes the new account key, then sends Flux's server the authKey
+with the change it names (`POST /api/auth/password/confirm {authKey, binding: {action, deviceId?,
+keyId}}`: set up, start over, or remove that computer, to the key with that id). Flux's server asks
+Athion whether the authKey is this account's (by email, with its app secret, as sign-in does) and,
+only then and within the per-computer approval budgets ("Server"), hands the app a grant for that
+change, with the vault. The password never leaves the app; Athion's page is no longer opened for it.
+A stolen session token can't confirm anything: it doesn't have the password. The app sends the grant
+in `x-flux-reauth` with the version.
 
 The server holds that line: once an account has a backup, a version whose key differs from the
 current one is refused with 403 `{"reauth": true}` unless it carries a grant that is unused, less than
 five minutes old, was issued to this user's same session, and names exactly that change: a removal
 of the one computer the version removes, or a start over (which signs out the other sessions), to the
-version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in the server's memory, so a restart drops them. Setting up needs one too: it sets for good
-the key the person's contacts warn about from then on, so a stolen session mustn't choose it. Its
-approval names the key setting up will use, chosen before it: this computer's 0.6 key when the
-account has used it (nothing changes for anyone), else a new one. If the grant ran out while the person saved the new recovery
-key, the dialog asks for the approval again and then finishes by itself.
+version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in
+the server's memory, so a restart drops them. Setting up needs one too: it sets for good the key the
+person's contacts warn about from then on, so a stolen session mustn't choose it. Its approval names
+the key setting up will use, chosen before it: this computer's 0.6 key when the account has used it
+(nothing changes for anyone), else a new one.
 
 Dev builds also offer Approve locally (dev), as the login page offers Sign in locally: it calls
 `POST /api/auth/test-reauth`, which exists only on servers with a `test-` or `e2e-` auth secret.
 
 Someone who joined with a setup code (docs/ARCHITECTURE.md, "Authentication") has no Athion
-password until they choose one. Setting up takes the code's pass instead of Athion's page:
-`POST /api/auth/setup-code/approve {action: "setup", keyId, pass}` gives the same grant, if the pass
-is the one the code kept for this session (the server has only its SHA-256), it is under 30 days
-old, and the account has no backup yet. It approves nothing else. The setup dialog asks for it by
-itself, so the person goes straight to their recovery key; if the server doesn't take it, the dialog
-says so and asks the usual way, opening nothing until the person does. For removing a computer and
-starting over, the app opens Athion's page with the password token in the address's fragment
-(`#first=<token>`), which the browser sends to no server. The page asks them to choose a password,
-sets it with the token (once, and only while the account has none, which also signs the browser in
-to Athion) and confirms through the same password check as anyone's. A stolen session token can do
-neither: the pass and the token live only on the computer that typed the code. A Flux server already
-compromised when the code is typed could keep their hashes for itself, and choose that member's
-first key or password; once they have a password, or that moment has passed, it can't.
+password until they choose one, and Flux asks them to before anything about DM keys: the app checks
+it against the rules ("The password"), derives with a new salt, and sends
+`POST /api/auth/password/first {passwordToken, salt, kdf, authKey}`, the token being the SHA-256 of
+the password token the code's redemption registered (it lives only on the computer that typed the
+code). Athion takes it once, while the account has no password. A Flux server already compromised
+when the code is typed could keep that hash and choose the member's first password itself; once they
+have one, it can't. The code's pass, which approved setting up in 0.7, is gone with the recovery key.
 
 ## Key changes and the safety code
 
@@ -933,10 +945,13 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
 | `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer, a new seal only for the writer, and none the latest had left out unless an approved key change (400); 30 versions taken a minute per person, approved key changes aside, and 20 refused a minute per session, then 429 for the rest of the minute unless the session holds a live approval. `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
-| `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` (the app opens Athion's page for the code, not `loginUrl`) for an Athion approval of that change (`setup`, `start-over`, or `remove` naming the computer; the new key's id), asked for with the server's app secret; 503 without one, 502 if Athion doesn't take it or can't ask for the password; at most 6 a minute per computer (a session that said which computer it is, sealed in the backup or not yet), 6 per session that never said and 6 for all of those together, and 30 per user, except that a computer's first 2 a minute never wait on that (429). |
-| `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
-| `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |
-| `POST /api/auth/setup-code/approve {action: "setup", keyId, pass}` | `{status: "complete", grant}` for setting up, from a setup code's pass: only the session the code started, under 30 days, and before the account has a backup (403 for another pass or session, 409 once set up, which deletes the pass, 400 for any other change; 10 a minute per session). |
+| `POST /api/auth/password/prelogin {login}` | `{salt, kdf}` from Athion, for any login (Athion answers a made-up salt for one it doesn't know). |
+| `POST /api/auth/password/login {login, authKey}` | Signs in: `{user, token, vault: {dmVault, epoch}}`; 401 `invalid`, 409 `upgrade` (sign in once on athion.me). |
+| `POST /api/auth/password/confirm {authKey, binding?}` | `{vault, grant?}`: with `binding` (`setup`, `start-over`, or `remove` naming the computer, and the new key's id), a grant for exactly that change by this session, within the approval budgets; 401 `invalid`. |
+| `POST /api/auth/password/vault {authKey, dmVault, epoch}` | Keeps the account's first vault at Athion; 409 `exists` (another computer kept one) or `epoch` (a reset by email since). |
+| `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, dmVault}` | Changes the password; the vault sealed anew with the new unlockKey. |
+| `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` | A setup-code member's first password, for the session's own account; 410 `invalid`, 409 `has_password`. |
+| `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without the password; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
 | `GET /api/users/me/dm-devices` | When each computer last started. |
 | `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; once the sender's account set up, `POST` only from one of its computers the latest version seals (403 else), as for sending; `GET` gives the shares kept for the caller, oldest first. |
@@ -946,4 +961,3 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `dm_key_changed {userId}` | Everyone with a DM with the user, when their current key changes (a 0.6 upload or a backup) and on their first backup. |
 | `dm_key_backup_changed {version}` | All the user's own connections. |
 | `dm_key_share {dmChannelId}` | The other person in the DM. |
-| `dm_link {from, payload}` | Relayed from `dm_link {to?, payload}` between one user's connections ("Linking a computer"). |

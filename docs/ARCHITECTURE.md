@@ -48,7 +48,9 @@ each listener ("Room music", below).
 
 ## Authentication
 
-Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
+Sign-in goes through Athion (`ATHION_URL`), and Flux keeps no passwords. The desktop app signs in
+with the Athion password, which never leaves the computer ("The Athion password", below); the iPhone
+app, until it has that too, signs in on Athion's page:
 
 1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
    it (with a login URL, for 0.6 apps). The client opens Athion's page for the code in the system
@@ -56,18 +58,13 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
    only for a code shaped as Athion makes them (64 hex digits): never an address the server names,
    which a compromised server could point at a page of its own. The server asks with its app secret
    (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
-   requests with an app's secret against that app (300 a minute for sign-ins, and 120 for key change
-   approvals, counted apart), not against their address (30). So the server lets each address start
-   only 10 sign-ins a minute (behind a proxy on the same machine, or one named in `TRUSTED_PROXIES`,
-   the address the proxy names in `X-Forwarded-For`; another host that reaches the server directly is
-   a client like any other). `TRUSTED_PROXIES` is the proxy's address as the server sees it; in
+   requests with an app's secret against that app (300 a minute for sign-ins), not against their
+   address (30). So the server lets each address start only 10 sign-ins a minute (behind a proxy on
+   the same machine, or one named in `TRUSTED_PROXIES`, the address the proxy names in
+   `X-Forwarded-For`; another host that reaches the server directly is a client like any other). `TRUSTED_PROXIES` is the proxy's address as the server sees it; in
    Docker with a published port that is the proxy's own (Docker keeps the source), and the server
    logs the first request with `X-Forwarded-For` and that address. For flux.athion.me it is
-   192.168.0.43 (Caddy on CT 109). Approvals are counted per computer (a session that said which
-   computer it is, sealed in the backup or not yet: 6 a minute each), per session that never said
-   (6) and for all of those together (6), with a ceiling of 30 a minute per user that a computer's
-   first 2 a minute never wait on: nobody can use up Flux's budget at Athion, and no stolen session
-   holds off the approval that removes it, nor setting up or starting over.
+   192.168.0.43 (Caddy on CT 109).
 2. The client polls `POST /api/auth/sso/poll` with the code every two seconds, for up to ten minutes. The
    server relays each poll to Athion. Once the user approves, it validates Athion's token against
    `/api/auth/ide/me`, then finds the user by email or creates one. The very first user also creates the
@@ -83,37 +80,56 @@ Flux does not restrict who may join: anyone Athion lets through gets an account 
 **A setup code** is the other way in, with no browser and no password. The owner adds a member on
 athion.me (Admin > Accounts), which makes their Athion account with no password and a code of 12
 digits, shown once, good once for seven days. The sign-in page opens on "Enter your code"; the
-twelfth digit sends it. The client makes two secrets of its own (32 random bytes each, kept in
-`localStorage` as `flux-setup-code`, beside the session token) and sends only their SHA-256 with the
-code: `POST /api/auth/setup-code {code, pass, passwordToken}`. The server takes 5 tries a minute and
-20 an hour per address, then asks Athion with its app secret (`POST /api/auth/setup-code/redeem`),
-which spends the code and names the account (Athion refuses every code past 100 failed tries an hour
-from anywhere, which bounds guessing). The server then signs that account in exactly as step 2 does
-(`routes/auth/provision.rs`, `sign_in`), and keeps the pass's hash for the new session
-(`setup_passes`, gone with the session or after 30 days). Athion keeps the password token's hash if
-the account has no password. The pass approves setting up the account's DM keys once, in place of
-Athion's page (`POST /api/auth/setup-code/approve`); the password token lets the member choose an
-Athion password later, on Athion's own page (docs/E2EE.md, "A fresh sign-in"; Settings > Profile >
-Athion password, shown while `POST /api/auth/setup-code/password` says Athion still takes it).
+twelfth digit sends it. The client makes a secret of its own, the password token, and sends only
+its SHA-256 with the code: `POST /api/auth/setup-code {code, passwordToken}`. The server takes 5
+tries a minute and 20 an hour per address, then asks Athion with its app secret
+(`POST /api/auth/setup-code/redeem`), which spends the code and names the account (Athion refuses
+every code past 100 failed tries an hour from anywhere, which bounds guessing). The server then signs
+that account in exactly as step 2 does (`routes/auth/provision.rs`, `sign_in`). Athion keeps the
+password token's hash if the account has no password: with it the member chooses their Athion
+password in Flux (`POST /api/auth/password/first`, below), before setting up DM keys, while
+`POST /api/auth/setup-code/password` says Athion still takes it. A code approves no key change. (Apps
+from before sent a `pass` too, which approved setting up: it is ignored, and the `setup_passes`
+table is left unused.)
 
 `POST /api/auth/test-signup` creates a user and session without Athion. It only answers when
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.
 
-Changing an account's DM key (setting up, starting over, removing a computer) needs a fresh
-approval through Athion, where the person enters their Athion password. The client names the change
-(`POST /api/auth/sso/reauth/start`), the server starts Athion's approval for it and polls Athion
-(`POST /api/auth/sso/reauth`, by the signed-in client) until the person has approved; if Athion says
-the password was entered and the approving account has this user's email, the server gives a grant
-for that one change by that session, within five minutes. Only Flux's own server can start such an
-approval: it asks with its app secret (`ATHION_APP_SECRET`, Athion's `IDE_APP_SECRET_FLUX`), naming
-the change by its id on Athion's fixed list, and Athion answers about one only to that secret.
-Sign-in (`/api/auth/sso/poll`) refuses a code that confirms a change, so one is never a sign-in. Starting over also signs out every other
-session of the user; removing a computer signs out that computer's. The client sends the grant in
-the `x-flux-reauth` header, which CORS allows. `POST /api/auth/test-reauth` gives one without Athion
-on test deployments, as test-signup does. Someone who joined with a setup code gets the setup grant
-from the code's pass instead (`POST /api/auth/setup-code/approve`), and chooses a password on
-Athion's page for the rest. docs/E2EE.md, "A fresh sign-in", has the details.
+**The Athion password.** The app derives everything from it on the computer (Argon2id with the
+account's salt and parameters, then HKDF): an `authKey`, the only thing derived from it that leaves
+the computer, and the key that opens the account's DM vault, which Athion keeps for the app and
+neither server can open (docs/E2EE.md). The server checks the shape of every field, then relays it to
+Athion's `/api/auth/flux/*` with its app secret (`ATHION_APP_SECRET`, Athion's
+`IDE_APP_SECRET_FLUX`; 503 without it, 502 when Athion can't be reached or doesn't take it), in a
+body it builds from those fields alone (`routes/auth/password.rs`). Refusals carry a `reason` the app
+acts on (`invalid`, `upgrade`, `busy`, `epoch`, `exists`, `has_password`).
+
+- `POST /api/auth/password/prelogin {login}`: the salt and Argon2id parameters (only within the floor
+  and ceiling every client keeps to), for any login, so it says nothing of who has an account. 20 a
+  minute per address.
+- `POST /api/auth/password/login {login, authKey}`: signs in as step 2 does, `{user, token, vault}`.
+  10 tries per address and 10 per login in 15 minutes, each counted against both.
+- `POST /api/auth/password/confirm {authKey, binding?}` (signed in, as are the rest): the vault, and
+  with `binding` (the key change about to be made) a grant for it, below.
+- `POST /api/auth/password/vault {authKey, dmVault, epoch}` keeps the account's first vault;
+  `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, dmVault}` changes the password,
+  with the vault sealed anew; `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` is a
+  setup code member's first password.
+
+Changing an account's DM key (setting up, starting over, removing a computer) needs a grant from a
+fresh confirmation with the password: the app names the change (the action, the computer it removes,
+the new key's id), and once Athion takes the authKey for this user's account (by its email) the
+server gives a grant for that one change by that session, within five minutes. Every check of the
+password from a signed-in session (confirm, vault, change) is counted per computer (a session that
+said which computer it is, sealed in the backup or not yet: 6 a minute each), per session that never
+said (6) and for all of those together (6), with a ceiling of 30 a minute per user that a computer's
+first 2 a minute never wait on: no stolen session holds off the confirmation that removes it, nor
+setting up or starting over. Starting over also signs out every other session of the user; removing a
+computer signs out that computer's. The client sends the grant in the `x-flux-reauth` header, which
+CORS allows. `POST /api/auth/test-reauth` gives one without Athion on test deployments, as
+test-signup does. Sign-in on Athion's page (`/api/auth/sso/poll`) refuses a code Athion says
+confirms a change, so one is never a sign-in.
 
 ## Web client (`src/`)
 
@@ -171,8 +187,7 @@ Athion's page for the rest. docs/E2EE.md, "A fresh sign-in", has the details.
 
 Tauri 2 loads the Vite dev server in debug builds and the bundled `dist/` in release builds, in a
 frameless window with the client's own title bar. The shell adds the shell (open URLs), updater,
-process (relaunch), notification and dialog plugins, plus these commands (the dialog plugin is driven
-from Rust only, so no capability grants the webview a dialog):
+process (relaunch) and notification plugins, plus these commands:
 
 | Command | Purpose |
 | --- | --- |
@@ -181,8 +196,6 @@ from Rust only, so no capability grants the webview a dialog):
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
-| `choose_recovery_key_file` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`) and writes nothing: returns a one-use token for the place and its path (null if cancelled). The webview never names a path |
-| `write_recovery_key_file` | Once the key change is done: writes the key's text (only a recovery key file) to the place chosen for the token, owner-only on macOS and Linux, and returns the path |
 | `start_global_key_listen`, `stop_global_key_listen` | Push-to-talk and push-to-mute while Flux is unfocused: a low-level keyboard/mouse hook on Windows, a listen-only Quartz event tap on macOS (it is handed a copy of each event and can't swallow or hold one up). Each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone. On macOS a hold the tap may not have seen end is checked against the hardware four times a second while it lasts, when another app comes to the front, after waking and when the tap comes back, and let go when the Mac sleeps or the session is switched away from |
 | `global_key_access`, `open_global_key_settings` | macOS only: whether Flux may hear keys while another app is in front (Input Monitoring, or Accessibility, which covers it), asking the person only when push-to-talk is turned on (macOS shows its alert once ever); and System Settings at Privacy & Security, Input Monitoring. Without it the tap isn't made, the window's own key events serve, and Settings says so (Voice & Audio, Keybinds) |
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
@@ -370,7 +383,7 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 - **Client to server:** sending, editing and deleting channel messages (a poll is sent as a message),
   typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), read points (`ack`), DMs,
   voice room join/leave, status and activity updates, room knocks, soundboard plays, the calls' MLS
-  messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account (`dm_link`), pinning
+  messages (`e2ee_*`, see `docs/E2EE.md`), pinning
   (`pin_message`/`unpin_message`), forwarding (`forward_message`), poll votes and ending a poll
   (`poll_vote`, `poll_end`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; the user's own
@@ -380,9 +393,8 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   member, profile, channel and server updates; threads started, changed and deleted (`thread_*`, see
   "Threads"); sticker set changes (`stickers_changed`); each voice room's music (`music_state`, to the
   people in it); soundboard plays; the calls' MLS messages, relayed in order; DM key changes
-  (`dm_key_changed`, `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`),
-  relayed between one user's own connections only; pins (`message_pin`); polls' voter counts and
-  results (`poll_update`, `poll_results`, to whom in "Polls").
+  (`dm_key_changed`, `dm_key_backup_changed`, `dm_key_share`); pins (`message_pin`); polls' voter
+  counts and results (`poll_update`, `poll_results`, to whom in "Polls").
 - **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
   them, except after a request the user should hear the answer to (pinning, forwarding): the next
   error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
@@ -717,15 +729,16 @@ every format, is in `docs/E2EE.md`.
 **DM keys.** Each account has one ECDH P-256 DM key, held by every computer it uses, in a key ring that
 also keeps every earlier key (IndexedDB `flux-dm-keys`, a record per user id). The server keeps the
 public keys each user has had (`dm_public_keys`, 256 at most) and each account's ring, sealed with a
-random backup key that a 40-digit recovery key seals, and each computer's device key too
+random backup key that the account's vault key seals (opened with the Athion password, kept at
+Athion sealed, `docs/E2EE.md`, "The password"), and each computer's device key too
 (`dm_key_backups`, versioned, written only over the version its writer read, the newest eight kept).
 Every version is signed by the computer that wrote it, and a computer takes a new backup key only from
 a version signed by one of the account's computers it trusts. Its own device keys can't be exported
-from the webview. A new computer joins with the recovery key or is linked from one already set up,
-where the person chose Add a computer (a committed-key exchange; the new computer's 10-digit code is
-typed on the old one). Removing a computer, after a fresh Athion approval, gives the account a new
-key, backup key and recovery key, and signs that computer's sessions out (a session is one computer).
-Settings > Privacy holds the recovery key, the computers and Start over.
+from the webview. A new computer joins by signing in with the password, which is all it takes; the
+app sends only a key derived from it (Argon2id, then HKDF), never the password. Removing a computer,
+confirmed with the password, gives the account a new key and backup key, and signs that computer's
+sessions out (a session is one computer). Settings holds the computers, Start over and Change
+password.
 
 **Direct messages.** Both sides derive the same AES-256-GCM key: HKDF-SHA-256 over the ECDH shared
 secret of one key of each, with the DM channel ID as salt and `flux-dm` as info. Each message is
@@ -1098,9 +1111,9 @@ notifications with the app badge; voice and DMs come later.
 - Voice and screen share are end-to-end encrypted (see above and `docs/E2EE.md`). Who is in a call,
   and when, is not.
 - Direct messages are end-to-end encrypted, without forward secrecy: whoever gets a DM private key, or
-  a recovery key together with the server's data, reads what that key opened. Who writes to whom, and
+  the account's password together with the server's data, reads what that key opened. Who writes to whom, and
   when, is not hidden. A stolen session token alone can't change a set-up account's DM key, hand its
-  computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
+  computers a backup key, put a key in its history or add a computer (`docs/E2EE.md`, "What it
   protects").
 - The webviews run under a Content Security Policy ("Content Security Policy", above): no inline or
   remote script, and nothing reached outside the server and the listed hosts.
