@@ -9,11 +9,11 @@ options:
 packages:
   FluxKit:
     path: FluxKit
-  # Calls: LiveKit's client with its frame encryption (Call/VoiceRoom.swift). An exact release, at
-  # least two weeks old when it was taken; a new one is checked with ios/scripts/voicetest.sh.
+  # Calls: LiveKit's Swift SDK 2.20.1, vendored with Flux's patches to its frame encryption
+  # (third_party/client-sdk-swift/README.md). A new release is merged into it and checked with
+  # ios/scripts/voicetest.sh.
   LiveKit:
-    url: https://github.com/livekit/client-sdk-swift
-    exactVersion: "2.20.1"
+    path: ../third_party/client-sdk-swift
 settings:
   base:
     DEVELOPMENT_TEAM: "8656625Z2P"
