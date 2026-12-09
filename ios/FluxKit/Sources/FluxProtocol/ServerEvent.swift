@@ -15,10 +15,13 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     /// Only what changed. `image` is nil when the picture stayed, `.some(nil)` when it was removed.
     case profileUpdate(userId: String, username: String?, image: String??)
     case voiceState(channelId: String, participants: [VoiceParticipant])
-    case serverUpdated(serverId: String, name: String)
+    /// `threadCleanup` from servers that send it.
+    case serverUpdated(serverId: String, name: String, threadCleanup: Bool?)
     case memberJoined(Member)
     case memberLeft(serverId: String, userId: String)
     case memberRoleUpdated(serverId: String, userId: String, role: String)
+    /// What the server calls someone now; nil when they went back to their username.
+    case memberNicknameUpdated(serverId: String, userId: String, nickname: String?)
     /// `name` only when the channel was renamed.
     case channelUpdate(channelId: String, name: String?)
     /// Sent for every new channel, not only rooms (`room_created`).
@@ -48,6 +51,7 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
         case embeds, suppressEmbeds, active, emoji, status, username, image, participants, name
         case role, channel, pinnedAt, voterCount, results, ended, lastReadAt, lastReadMessageId, settings
         case thread, threadId, parentChannelId, starterMessageId
+        case threadCleanup, nickname
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,7 +116,8 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
         case "server_updated":
             self = .serverUpdated(
                 serverId: try c.decode(String.self, forKey: .serverId),
-                name: try c.decode(String.self, forKey: .name)
+                name: try c.decode(String.self, forKey: .name),
+                threadCleanup: try? c.decodeIfPresent(Bool.self, forKey: .threadCleanup)
             )
         case "member_joined":
             self = .memberJoined(Member(
@@ -132,6 +137,12 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
                 serverId: try c.decode(String.self, forKey: .serverId),
                 userId: try c.decode(String.self, forKey: .userId),
                 role: try c.decode(String.self, forKey: .role)
+            )
+        case "member_nickname_updated":
+            self = .memberNicknameUpdated(
+                serverId: try c.decode(String.self, forKey: .serverId),
+                userId: try c.decode(String.self, forKey: .userId),
+                nickname: try c.decodeIfPresent(String.self, forKey: .nickname)
             )
         case "channel_update":
             self = .channelUpdate(

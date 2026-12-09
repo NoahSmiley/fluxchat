@@ -11,13 +11,18 @@ public struct User: Codable, Sendable, Equatable, Identifiable {
     public var image: String?
     /// online, idle, dnd or invisible; only `get-session` sends it.
     public var status: String?
+    /// The header across the top of their card: an absolute URL (or, from before the server kept
+    /// headers as files, an image data URL).
+    public var bannerCss: String?
 
-    public init(id: String, username: String, email: String? = nil, image: String? = nil, status: String? = nil) {
+    public init(id: String, username: String, email: String? = nil, image: String? = nil, status: String? = nil,
+                bannerCss: String? = nil) {
         self.id = id
         self.username = username
         self.email = email
         self.image = image
         self.status = status
+        self.bannerCss = bannerCss
     }
 }
 
@@ -38,6 +43,9 @@ public struct Server: Codable, Sendable, Equatable, Identifiable {
     public var name: String
     public let ownerId: String
     public var role: String?
+    public var createdAt: String?
+    /// Quiet threads are archived, and empty ones deleted, on their own; admins turn it off.
+    public var threadCleanup: Bool?
 }
 
 public enum ChannelKind: String, Codable, Sendable, Equatable {
@@ -108,6 +116,8 @@ public struct Member: Codable, Sendable, Equatable, Identifiable {
     public var joinedAt: String?
     /// What this server calls them instead of their username; nil when they have none.
     public var nickname: String?
+    /// Their header, as `User.bannerCss`.
+    public var bannerCss: String?
 
     public var id: String { userId }
 
@@ -115,7 +125,7 @@ public struct Member: Codable, Sendable, Equatable, Identifiable {
     public var displayName: String { nickname ?? username }
 
     public init(userId: String, serverId: String, role: String, username: String, image: String? = nil,
-                joinedAt: String? = nil, nickname: String? = nil) {
+                joinedAt: String? = nil, nickname: String? = nil, bannerCss: String? = nil) {
         self.userId = userId
         self.serverId = serverId
         self.role = role
@@ -123,6 +133,7 @@ public struct Member: Codable, Sendable, Equatable, Identifiable {
         self.image = image
         self.joinedAt = joinedAt
         self.nickname = nickname
+        self.bannerCss = bannerCss
     }
 }
 
@@ -386,6 +397,9 @@ public struct CustomEmoji: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let attachmentId: String
     public let filename: String
+    /// Who added it, as the settings' list says.
+    public var uploaderUsername: String?
+    public var uploaderImage: String?
 }
 
 /// The emoji someone favorited, most recent first.

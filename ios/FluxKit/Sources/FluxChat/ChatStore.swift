@@ -76,15 +76,15 @@ public struct ChannelHistory: Equatable, Sendable {
 @Observable
 public final class ChatStore {
     public let me: User
-    public private(set) var community: Server?
-    public private(set) var channels: [Channel] = []
-    public private(set) var members: [String: Member] = [:]
-    public private(set) var customEmojis: [CustomEmoji] = []
+    public internal(set) var community: Server?
+    public internal(set) var channels: [Channel] = []
+    public internal(set) var members: [String: Member] = [:]
+    public internal(set) var customEmojis: [CustomEmoji] = []
     /// The community's stickers, which `<sticker:ID>` messages show.
-    public private(set) var stickers: [String: Sticker] = [:]
+    public internal(set) var stickers: [String: Sticker] = [:]
     /// Where this person has read to, by channel: the server's, kept current by the gateway.
     public private(set) var readStates: [String: ReadState] = [:]
-    public private(set) var notificationSettings = NotificationSettings.defaults
+    public internal(set) var notificationSettings = NotificationSettings.defaults
     /// The newest message acknowledged in each channel, so each is sent once.
     @ObservationIgnored private var acked: [String: String] = [:]
     /// The standard emoji this person favorited, most recent first.
@@ -107,7 +107,7 @@ public final class ChatStore {
     /// Who is typing in each channel, other than this person, in the order they started.
     public private(set) var typing: [String: [String]] = [:]
     /// This person's own status (online, idle, dnd or invisible), as their own connections see it.
-    public private(set) var myStatus = "online"
+    public internal(set) var myStatus = "online"
     /// A channel was read up to a time (here, or on another device): the phone takes back the
     /// notifications that covers.
     @ObservationIgnored public var onRead: ((_ channelId: String, _ upTo: String?) -> Void)?
@@ -585,8 +585,13 @@ public final class ChatStore {
             histories[channelId] = nil
             voiceStates[channelId] = nil
             subscribed.remove(channelId)
-        case let .serverUpdated(serverId, name):
-            if community?.id == serverId { community?.name = name }
+        case let .serverUpdated(serverId, name, threadCleanup):
+            if community?.id == serverId {
+                community?.name = name
+                if let threadCleanup { community?.threadCleanup = threadCleanup }
+            }
+        case let .memberNicknameUpdated(serverId, userId, nickname):
+            if serverId == community?.id { members[userId]?.nickname = nickname }
         case .error(let message):
             notice = message
         case let .messagePin(messageId, _, pinnedAt):

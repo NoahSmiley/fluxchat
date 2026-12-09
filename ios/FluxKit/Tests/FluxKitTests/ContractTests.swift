@@ -25,6 +25,8 @@ import Testing
         // Calls: the encryption's relay, who comes and goes, and the room rules.
         "e2ee_create", "e2ee_proposals", "e2ee_commit", "e2ee_welcome", "e2ee_execute", "voice_join_leave",
         "room_knock_accepted", "room_force_move", "room_lock_toggled",
+        // You and server settings: nicknames.
+        "member_nickname_updated",
     ]
 
     @Test func everyGatewayEventReads() throws {
