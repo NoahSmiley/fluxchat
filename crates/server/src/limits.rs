@@ -4,7 +4,7 @@
 
 use axum::http::HeaderMap;
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -46,11 +46,27 @@ pub fn client_address(headers: &HeaderMap, peer: Option<SocketAddr>, proxies: &[
 /// Whether the first request with X-Forwarded-For was logged (client_address).
 static FIRST_FORWARDED: AtomicBool = AtomicBool::new(false);
 
+/// What a limit per address counts `address` (client_address's) as: an IPv4 address as it is, an
+/// IPv6 one by its /64, which one home or one server is usually handed whole, so walking through
+/// its addresses doesn't get anyone more tries. (An IPv4 address seen as IPv6 is already IPv4.)
+pub fn address_bucket(address: &str) -> String {
+    match address.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V6(ip)) => {
+            let s = ip.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        Ok(ip) => ip.to_string(),
+        Err(_) => address.to_string(),
+    }
+}
+
 /// Most keys tracked before old ones are dropped.
 const MAX_TRACKED: usize = 10_000;
 
+/// Each key's times, and the window they count in: the longest it was asked about with, so the
+/// pruning past MAX_TRACKED keeps a key as long as its own window says, whoever's call prunes.
 #[derive(Default)]
-pub struct Limits(Mutex<HashMap<String, Vec<Instant>>>);
+pub struct Limits(Mutex<HashMap<String, (Duration, Vec<Instant>)>>);
 
 impl Limits {
     /// Whether one more is allowed for `key` (at most `max` in any `window`); if so, it counts.
@@ -76,12 +92,18 @@ impl Limits {
 
     /// `run` on `key`'s times within `window`, under the lock.
     fn with<T>(&self, key: &str, window: Duration, run: impl FnOnce(&mut Vec<Instant>, Instant) -> T) -> T {
-        let now = Instant::now();
+        self.with_at(Instant::now(), key, window, run)
+    }
+
+    /// `with`, as of `now`. Past MAX_TRACKED keys, it drops each key with nothing left in its own
+    /// window first.
+    fn with_at<T>(&self, now: Instant, key: &str, window: Duration, run: impl FnOnce(&mut Vec<Instant>, Instant) -> T) -> T {
         let mut counts = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if counts.len() > MAX_TRACKED {
-            counts.retain(|_, times| times.last().is_some_and(|t| now.duration_since(*t) < window));
+            counts.retain(|_, (kept_for, times)| times.last().is_some_and(|t| now.duration_since(*t) < *kept_for));
         }
-        let times = counts.entry(key.to_string()).or_default();
+        let (kept_for, times) = counts.entry(key.to_string()).or_insert((window, Vec::new()));
+        *kept_for = (*kept_for).max(window);
         times.retain(|t| now.duration_since(*t) < window);
         run(times, now)
     }
@@ -123,6 +145,45 @@ mod tests {
         assert_eq!(client_address(&HeaderMap::new(), Some(mapped_client), &[]), "198.51.100.9");
         headers.insert("x-forwarded-for", "not an address".parse().unwrap());
         assert_eq!(client_address(&headers, Some(proxy), &[]), "127.0.0.1");
+    }
+
+    #[test]
+    fn an_ipv6_address_counts_by_its_64_and_an_ipv4_one_as_it_is() {
+        assert_eq!(address_bucket("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
+        assert_eq!(address_bucket("2001:db8:1:2::1"), address_bucket("2001:db8:1:2:ffff::9"));
+        assert_ne!(address_bucket("2001:db8:1:2::1"), address_bucket("2001:db8:1:3::1"));
+        assert_eq!(address_bucket("198.51.100.7"), "198.51.100.7");
+        assert_eq!(address_bucket("::ffff:198.51.100.7"), "198.51.100.7");
+        assert_eq!(address_bucket("unknown"), "unknown");
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "::ffff:198.51.100.7".parse().unwrap());
+        assert_eq!(address_bucket(&client_address(&headers, None, &[])), "198.51.100.7");
+    }
+
+    /// A 15-minute count isn't dropped when a route counting by the minute prunes: each key is
+    /// kept by its own window.
+    #[test]
+    fn pruning_keeps_each_key_by_its_own_window() {
+        let limits = Limits::default();
+        let (minute, quarter) = (Duration::from_secs(60), Duration::from_secs(15 * 60));
+        let start = Instant::now();
+        limits.with_at(start, "sign-ins", quarter, |times, now| times.push(now));
+        for i in 0..=MAX_TRACKED {
+            limits.with_at(start, &format!("starts-{i}"), minute, |times, now| times.push(now));
+        }
+        // Two minutes on, a by-the-minute route prunes: its own keys go, the 15-minute one stays.
+        let later = start + Duration::from_secs(120);
+        limits.with_at(later, "starts-new", minute, |times, now| times.push(now));
+        let kept = limits.0.lock().unwrap().len();
+        assert_eq!(kept, 2, "the minute keys should have gone, and only those");
+        assert_eq!(limits.with_at(later, "sign-ins", quarter, |times, _| times.len()), 1);
+        // And a key goes once its own window is over.
+        let much_later = start + quarter + Duration::from_secs(1);
+        for i in 0..=MAX_TRACKED {
+            limits.with_at(much_later, &format!("again-{i}"), minute, |times, now| times.push(now));
+        }
+        limits.with_at(much_later, "prune", minute, |times, now| times.push(now));
+        assert!(!limits.0.lock().unwrap().contains_key("sign-ins"));
     }
 
     #[test]
