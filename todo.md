@@ -106,14 +106,6 @@
   the server's help, show the account a message as that person's, sealed with it and dated after
   the removal. Keeping, with each re-shared key, the key of this account's it pairs with would let
   the app date them.
-- DMs and notes to yourself: until it is removed, a stolen computer can write into the ring a key
-  pair of its own that is never the account's current key (merging takes any sound pair). The
-  computers that were in the account then never mark it replaced (a computer joining later marks it
-  replaced as of the version it joins from), so after the removal, with the server's help, it can
-  show them a note, or a message as the account's own in any DM, sealed with that key and dated after
-  the removal. Marking a key replaced, on each computer, as of the version in which it first entered
-  that computer's ring without being its current key (as a join already does for the version it
-  joins from) would close it; it changes how replaced keys are kept, so it waits for review.
 - DMs: a message a contact's computer sealed to this account's old key around a removal (before it
   heard of the new key; the server dates it after the removal) is hidden on this account's computers
   for good, as sealed with a replaced key: the contact sends it again. An up-to-date app fetches the

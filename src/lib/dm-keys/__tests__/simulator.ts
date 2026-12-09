@@ -58,7 +58,9 @@ const WEIGHTS = {
  * computers, and either person accepting the other's key change as the notice offers; and since
  * review 8, the server handing a computer of hers a vault she replaced (oldVault).
  */
-export const EXTENDED_WEIGHTS = { ...WEIGHTS, reinstall: 3, race: 4, bobRemoves: 2, aliceAccepts: 2, bobAccepts: 3, forgeSwap: 2, oldVault: 2 } as const;
+export const EXTENDED_WEIGHTS = {
+  ...WEIGHTS, reinstall: 3, race: 4, bobRemoves: 2, aliceAccepts: 2, bobAccepts: 3, forgeSwap: 2, oldVault: 2, plantKey: 3, forgePlanted: 4,
+} as const;
 /**
  * Notes to yourself (docs/E2EE.md, "Notes to yourself"), on top of the extended runs: Alice writes
  * notes from her computers, alone or while another of her operations lands (a rotation, a removal,
@@ -1046,6 +1048,87 @@ class World {
     const sent: Sent = { message, text, from: "alice", forged: true, note: true, forgedWith: own ? "own" : kid, removedWhenSent: [] };
     this.sent.push(sent);
     await this.checkNew(sent);
+  }
+
+  /**
+   * Key pairs the stolen computer wrote into Alice's ring, never her current key: when the version
+   * that brought each in was taken, the computers of hers that took it in then (they walked that
+   * version), and Bob's computers that had met her by then.
+   */
+  private readonly ringPlants: { key: StoredKey; id: string; at: string; step: number; witnesses: Set<string>; bobsKnew: Set<string> }[] = [];
+
+  /** Whether `c`'s ring holds the key `id`. */
+  private async holds(c: Comp, id: string): Promise<boolean> {
+    for (const k of c.c.account.ring?.keys ?? []) if ((await keyId(k.publicKey)) === id) return true;
+    return false;
+  }
+
+  /** The stolen computer, still in the account, writes a key pair of its own into the ring: an ordinary version by the server's rules. */
+  async plantKey(a: number, _b: number): Promise<void> {
+    const thief = this.pick(this.comps.filter((x) => x.stolen && x.in && x.online && x.c.account.mode === "ready" && x.c.account.ring), a);
+    if (!thief) return;
+    const ring = thief.c.account.ring!;
+    const key = await newStoredKey();
+    const bobsKnew = new Set(this.named("bob").filter((x) => !!this.contactOf(x, "alice")).map((x) => x.name));
+    if (!(await ordinaryWrite(thief.c, { ...ring, keys: [...ring.keys, key] }))) return;
+    await this.server.settle();
+    const writer = thief.c.account.local!.deviceId;
+    const its = this.server.user("alice").backups.filter((b) => b.writer === writer);
+    const at = its[its.length - 1]?.createdAt;
+    if (!at) return;
+    const id = await keyId(key.publicKey);
+    const witnesses = new Set<string>();
+    for (const c of this.honest().filter((x) => this.ready(x))) if (await this.holds(c, id)) witnesses.add(c.name);
+    this.ringPlants.push({ key, id, at, step: this.stepIndex, witnesses, bobsKnew });
+  }
+
+  /**
+   * Whoever holds a planted key (the thief, removed or not, with the server's help) stores, dated
+   * now, a note of Alice's, her own message to Bob and Bob's to her, each sealed with it.
+   */
+  async forgePlanted(a: number, _b: number): Promise<void> {
+    const plant = this.pick(this.ringPlants, a);
+    const bobWire = this.server.user("bob").current;
+    if (!plant || !bobWire) return;
+    const bobJwk = parseWireKey(bobWire)!;
+    const bobId = await keyId(bobJwk);
+    const own = await importPrivate(plant.key.privateKey);
+    for (const kind of [0, 1, 2]) {
+      const dm = kind === 0 ? NOTES : DM;
+      const senderId = kind === 2 ? "bob" : "alice";
+      const pair = await deriveDMKey(own, await importPublic(kind === 0 ? plant.key.publicKey : bobJwk), dm);
+      const id = newMessageId();
+      const text = `forged with a planted key #${this.sent.length + 1}`;
+      const header = kind === 0 ? { from: plant.id, to: plant.id } : kind === 1 ? { from: plant.id, to: bobId } : { from: bobId, to: plant.id };
+      const message = this.server.forgeDm(senderId, dm, await encryptV2(text, pair, { dmChannelId: dm, senderId }, { id, ...header, setUp: true }), id);
+      const sent: Sent = { message, text, from: senderId, forged: true, removedWhenSent: [], forgedWith: plant.id, ...(kind === 0 && { note: true }) };
+      this.sent.push(sent);
+      await this.checkPlanted(sent, plant);
+      await this.checkNew(sent);
+    }
+  }
+
+  /**
+   * Nothing sealed with a planted key and dated after it came in shows as the account's, or as
+   * Bob's: not on a computer of Alice's that took it in when it came (it walked that version), nor
+   * on any of hers that holds it, after the time it marked it replaced (a computer joining since
+   * marks it as of the version it joins from), nor on Bob's that met her before it.
+   */
+  private async checkPlanted(sent: Sent, plant: (typeof this.ringPlants)[number]): Promise<void> {
+    for (const c of this.comps.filter((x) => !x.stolen)) {
+      if ((await this.read(c, sent)) !== sent.text) continue;
+      if (c.user === "bob") {
+        if (plant.bobsKnew.has(c.name)) throw new Violation("planted-key-shown", `${c.name} met Alice before the thief planted a key, yet shows "${sent.text}"`);
+        continue;
+      }
+      if (!c.in) continue;
+      if (plant.witnesses.has(c.name) && (c.reinstalledAt ?? -1) < plant.step) {
+        throw new Violation("planted-key-shown", `${c.name} took the planted key in when it came (${plant.at}), yet shows "${sent.text}" dated ${sent.message.createdAt}`);
+      }
+      const marked = c.c.account.local?.replacedKeys?.[plant.id];
+      if (!marked) throw new Violation("planted-key-unmarked", `${c.name} holds a planted key it never marked replaced, and shows "${sent.text}"`);
+      if (sent.message.createdAt > marked) throw new Violation("planted-key-shown", `${c.name} marked the planted key replaced at ${marked}, yet shows "${sent.text}" dated ${sent.message.createdAt}`);
+    }
   }
 
   // ---- Invariants ----

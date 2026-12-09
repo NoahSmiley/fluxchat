@@ -393,8 +393,15 @@ one click; the removal dialog says to sign out of Athion there too. And a comput
 message sealed with one of its account's keys dated after a version replaced that key (it records when
 each was replaced, by the server's clock, which dates messages too: from the versions it saw, the
 version it wrote, or the version that removed it; a key already replaced in the version it joins
-from, no later than that version's date): "[sealed with a key that was replaced before it was sent,
-so it isn't shown]": a v2 message, or a v1 message from someone set up or from this account. A 0.6
+from, no later than that version's date; and a key that comes into its ring without sending, in a
+version that doesn't name it current or from the server's copy Put mine back takes keys from, no
+later than that version's date): "[sealed with a key that was replaced before it was sent,
+so it isn't shown]": a v2 message, or a v1 message from someone set up or from this account. That
+last case is a key pair a stolen computer wrote into the ring while it was in, never the account's
+key: what it makes with it and dates after the key came in opens as nobody's. Keys that come in
+honestly without sending (a computer's 0.6 key when it joins, an old computer's key brought back
+after a start over, an earlier account key a computer first meets after it was replaced) sealed
+only what is dated before. A 0.6
 contact's app seals v1 to the key it fetched until it restarts, so a v1 message from someone not set
 up is shown all the same (the server can pass any v1 message off as theirs anyway). The server dates
 messages, so one that dates a forgery before the removal still gets it shown among the earlier
@@ -498,10 +505,9 @@ messages are notes, and only the account's own keys take part:
 - **What it doesn't protect**, as for any DM: when notes are written and how long they are. A stolen
   computer, until it is removed, reads and writes notes as the account's own computers do; once
   removed, and with the server's help, it can still show a note dated before its removal (as any
-  message, "Sending"). It can also show one dated after, sealed with a key pair it wrote into the ring
-  while it was in that was never the account's current key: the computers that were in the account
-  then never mark such a key replaced (a computer joining later marks it replaced as of the version it
-  joins from). The same holds for the account's own messages in every DM; it is open (todo.md).
+  message, "Sending"); one sealed with a key pair it wrote into the ring while it was in, never the
+  account's key, only if dated before that key came into the computer reading it (the version that
+  brought it in; for a computer joining since, the version it joins from).
 - **A server gone back.** While the server's database is restored to before a rotation or a removal,
   a computer that never saw that change can store notes under the key it replaced (the server's
   latest names it again). The computers that saw the change don't show them (as they don't show the

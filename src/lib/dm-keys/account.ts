@@ -1020,6 +1020,16 @@ export class DMKeyAccount {
     };
   }
 
+  /**
+   * The ids of the account's keys this computer holds: `ring`'s, the rings it keeps (trusted and in
+   * use), and its install key. Not another account's 0.6 key it reads its own old messages with.
+   */
+  private async heldKeyIds(ring: Ring): Promise<Set<string>> {
+    const local = this.local;
+    const keys = [...ring.keys, ...(local?.ring?.keys ?? []), ...(this.ring?.keys ?? []), ...(local?.installKey ? [local.installKey] : [])];
+    return new Set(await Promise.all(keys.map(storedKeyId)));
+  }
+
   /** Records when the account's keys were replaced (the earliest time seen for each). */
   private keysReplaced(replaced: Record<string, string>): void {
     const local = this.state;
@@ -1099,6 +1109,8 @@ export class DMKeyAccount {
     // A computer a version seals that wrote itself in in one the walk doesn't open (one before the
     // walk's start: another's under this computer's number, after a restore), the server keeping it.
     const wroteItselfIn = this.ownVersionFinder();
+    // The keys this computer holds for the account before the walk, and each walked version's.
+    const held = await this.heldKeyIds(from.ring);
     let gap = false;
     let replacedAt: string | undefined;
     for (let v = from.version + 1; v <= latest.version; v++) {
@@ -1117,6 +1129,17 @@ export class DMKeyAccount {
       }
       if (verdict.kind === "open") {
         if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
+        // A key that enters this computer's ring in a version that doesn't send with it (a key pair
+        // a stolen computer wrote in, never the account's current key) was replaced, here, no later
+        // than that version: a message sealed with it and dated after is its maker's, or the
+        // server's. One that came in sending (a rotation) is replaced when a version moves on from
+        // it, above. Keys merged in from earlier (a computer's 0.6 key, one an old computer brings
+        // back after a start over) sealed only what is dated before.
+        for (const key of verdict.ring.keys) {
+          const id = await storedKeyId(key);
+          if (!held.has(id) && id !== verdict.ring.current) walk.replaced[id] ??= backup.createdAt;
+          held.add(id);
+        }
         const before = trusted;
         const screened = await this.screen(verdict.ring, backup, walk, false, wroteItselfIn, trusted.ring, () => sealsOf(before));
         trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v, data: backup.data };
@@ -2377,6 +2400,18 @@ export class DMKeyAccount {
     }
     // What the server's copy holds that this computer can open comes along (keys, people's keys,
     // re-shared keys; not its computers or removals): putting this version back loses none of it.
+    // A key of the copy's this computer didn't hold comes in without sending, as on a walk: it was
+    // replaced, here, no later than the copy's version (one a stolen computer wrote into the copy).
+    if (theirs) {
+      const heldIds = await this.heldKeyIds(from.ring);
+      const sending = removal ? await storedKeyId(removal.account) : from.ring.current;
+      const entered: Record<string, string> = {};
+      for (const key of theirs.keys) {
+        const id = await storedKeyId(key);
+        if (!heldIds.has(id) && id !== sending) entered[id] = latest.createdAt;
+      }
+      this.keysReplaced(entered);
+    }
     const ring = await this.withThisDevice(await this.mergeLocal({ ...base, devices: listed },
       [this.ring, this.local?.ring ?? null, theirs && { ...theirs, removedDevices: [] }]));
     // A removal: the computers that joined while that one was in are told from its entry.
