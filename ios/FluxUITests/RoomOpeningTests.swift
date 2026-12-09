@@ -20,12 +20,12 @@ extension VoiceCallTests {
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
                                 "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
-                                "-FluxCallTone", "660", "-FluxTab", "channels"]
+                                "-FluxCallTone", "660", "-FluxMenu", "YES"]
         app.launch()
 
-        // Nobody is in a room: Create room, at the foot of the rooms.
-        let create = app.buttons["create-room"]
-        try await see(create, in: app, "the Channels tab offers Create room", timeout: 20)
+        // Nobody is in a room: Create room, at the foot of the rooms in the channel bar's menu.
+        let create = app.buttons["menu-create-room"]
+        try await see(create, in: app, "the channel menu offers Create room", timeout: 20)
         snapshot(app, "room 1 create room")
         create.tap()
 
@@ -45,6 +45,7 @@ extension VoiceCallTests {
         snapshot(app, "room 2 in its call")
 
         // Alone in it, the phone can't open another; dana joining lets it again.
+        openMenu(app)
         try await gone(create, "Create room goes while you're alone in a room")
         try await harness.command("dana", "join", room.id)
         try await wait("dana is in the phone's room") { try await harness.state().peer("dana")?.occupants.contains(phone) == true }
@@ -60,6 +61,11 @@ extension VoiceCallTests {
     }
 
     // MARK: Helpers (VoiceCallTests' own are its file's)
+
+    /// The channel menu down from Home's channel bar (Create room closes it).
+    private func openMenu(_ app: XCUIApplication) {
+        if !app.descendants(matching: .any)["channel-switcher"].exists { app.buttons["channel-menu"].tap() }
+    }
 
     private func see(_ element: XCUIElement, in app: XCUIApplication, _ what: String, timeout: TimeInterval) async throws {
         let deadline = Date().addingTimeInterval(timeout)

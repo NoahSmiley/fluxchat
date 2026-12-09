@@ -60,8 +60,7 @@ final class VoiceCallTests: XCTestCase {
             s.phone?.hears(dana, 440) == true && s.phone?.speaker(440) == true && s.peer("dana")?.hears(phone, 660) == true
         }
         try require(app.descendants(matching: .any)["call-face-\(dana)"], "dana's face is on the bar", timeout: 10)
-        XCTAssertTrue(app.otherElements["live-\(setup.roomName)"].exists || app.buttons["live-\(setup.roomName)"].exists,
-                      "Home lists the room live")
+        XCTAssertTrue(app.buttons["live-\(setup.roomName)"].exists, "Home's channel bar shows the room live")
         XCTAssertFalse(app.buttons["join-\(room)"].exists, "no Join for the room you're in")
         keep(app, "2 with dana")
 
@@ -76,14 +75,11 @@ final class VoiceCallTests: XCTestCase {
         keep(app, "2a the call's code")
         app.buttons["call-details-done"].tap()
 
-        // In a conversation the bar hangs under its header.
-        app.buttons["channel-general"].tap()
-        try require(app.buttons["back"], "general opens", timeout: 10)
-        XCTAssertTrue(app.buttons["call-leave"].waitForExistence(timeout: 5), "the call bar is under the conversation's header")
-        XCTAssertLessThan(app.buttons["call-mute"].frame.minY, app.frame.midY, "at the top, under the header")
-        keep(app, "2b in a conversation")
-        app.buttons["back"].tap()
-        try require(app.buttons["live-\(setup.roomName)"], "back on Home", timeout: 10)
+        // On Home the bar hangs between the channel bar and the conversation.
+        XCTAssertTrue(app.buttons["call-leave"].waitForExistence(timeout: 5), "the call bar shows on Home")
+        XCTAssertGreaterThan(app.buttons["call-mute"].frame.minY, app.buttons["channel-menu"].frame.maxY, "under the channel bar")
+        XCTAssertLessThan(app.buttons["call-mute"].frame.minY, app.frame.midY, "at the top, over the conversation")
+        keep(app, "2b on Home")
 
         // In the LiveKit room without the call's keys: eve with keys of her own, mallory with none,
         // sending in clear, and the ghost, hidden by the server, sending in clear.
@@ -244,9 +240,12 @@ final class VoiceCallTests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["call-leave"].exists, "the bar goes with the call")
 
-        // Back in from Home's live row: this time dana's group welcomes the phone.
+        // Back in from the live room's chip, its sheet's Join: this time dana's group welcomes the phone.
+        let chip = app.buttons["live-\(setup.roomName)"]
+        try require(chip, "the channel bar shows the room live", timeout: 10)
+        chip.tap()
         let again = app.buttons["join-\(room)"]
-        try require(again, "Home shows the room live, with Join", timeout: 10)
+        try require(again, "its sheet has Join", timeout: 10)
         again.tap()
         try await until("rejoined: one epoch and code with dana") { s in
             guard let p = s.phone, let d = s.peer("dana") else { return false }
@@ -262,6 +261,7 @@ final class VoiceCallTests: XCTestCase {
         // Locked: Join knocks, and dana's yes brings the phone in.
         try await harness.command("dana", "lock", room)
         try await Task.sleep(for: .seconds(1))
+        chip.tap()
         try require(again, "Join still shows on the locked room", timeout: 10)
         again.tap()
         try require(app.descendants(matching: .any)["call-knocking"], "the bar says the phone knocked", timeout: 10)

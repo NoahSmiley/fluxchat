@@ -244,10 +244,17 @@ struct RoomSheet: View {
     @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav
     @State private var person: String?
+    /// Another live room, picked from the list under this one's people.
+    @State private var picked: String?
 
     var body: some View {
+        let roomId = picked ?? self.roomId
         let room = chat.channel(roomId)
         let people = chat.voiceStates[roomId] ?? []
+        // The other rooms people are in, busiest first: the live chip on Home shows only one.
+        let others = chat.rooms
+            .filter { $0.id != roomId && !(chat.voiceStates[$0.id] ?? []).isEmpty }
+            .sorted { (chat.voiceStates[$0.id]?.count ?? 0) > (chat.voiceStates[$1.id]?.count ?? 0) }
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 RoomGlyph(size: 20)
@@ -281,9 +288,39 @@ struct RoomSheet: View {
                 }
             }
             .padding(.horizontal, 8)
+            if !others.isEmpty {
+                Text("Also live")
+                    .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(others) { other in
+                    Button { withAnimation(.easeOut(duration: 0.15)) { picked = other.id } } label: {
+                        HStack(spacing: 10) {
+                            RoomGlyph(size: 16)
+                            Text(other.name)
+                                .type(size: 14, leading: 18, .medium)
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            FacePile(people: chat.voiceStates[other.id] ?? [], size: 22, surface: Theme.bgSecondary)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(other.name)
+                    .accessibilityIdentifier("also-live-\(other.name)")
+                }
+            }
             Spacer(minLength: 0)
         }
-        .modifier(RoomSheetDetents(base: people.count > 4 ? 330 : 230, roomId: roomId, media: session.call.media, music: session.call.media.music))
+        // Taller by the other live rooms' list, and by the room's streams and music.
+        .modifier(RoomSheetDetents(base: (people.count > 4 ? 330 : 230) + (others.isEmpty ? 0 : 36 + CGFloat(others.count) * 44),
+                                   roomId: roomId, media: session.call.media, music: session.call.media.music))
         .presentationBackground(Theme.bgSecondary)
         .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)

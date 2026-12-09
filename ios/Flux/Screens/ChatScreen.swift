@@ -12,6 +12,9 @@ import UIKit
 /// list was left, or the "New" divider when there is something unread above the fold.
 struct ChatScreen: View {
     let channelId: String
+    /// In Home, under its channel bar and call bar: no header or call bar of its own. The channel
+    /// bar's threads and pins open this chat's sheets (`Navigator.chatPanel`).
+    var embedded = false
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav
@@ -98,20 +101,22 @@ struct ChatScreen: View {
         let unreadId = unreadFrom(history)
         let rows = rows(history, channelName: name, unreadId: unreadId)
         return VStack(spacing: 0) {
-            ChatHeader(title: name, thread: thread.map { thread in
-                (channel: chat.channel(thread.parentChannelId)?.name ?? "", channelId: thread.parentChannelId, archived: thread.archived)
-            }, menuOpen: switching, openMenu: { setSwitching(!switching) }, openPeople: {
-                setSwitching(false)
-                showingPeople = true
-            }, extras: AnyView(ChatHeaderExtras(
-                channelId: channelId, isThread: isThread,
-                showThreads: { showingThreads = true },
-                showPins: { showingPins = true },
-                rename: { renaming = thread?.name ?? "" },
-                delete: { deletingThread = true }
-            )))
-            // The call you're in, under the header.
-            CallBar(call: session.call, edge: .top)
+            if !embedded {
+                ChatHeader(title: name, thread: thread.map { thread in
+                    (channel: chat.channel(thread.parentChannelId)?.name ?? "", channelId: thread.parentChannelId, archived: thread.archived)
+                }, menuOpen: switching, openMenu: { setSwitching(!switching) }, openPeople: {
+                    setSwitching(false)
+                    showingPeople = true
+                }, extras: AnyView(ChatHeaderExtras(
+                    channelId: channelId, isThread: isThread,
+                    showThreads: { showingThreads = true },
+                    showPins: { showingPins = true },
+                    rename: { renaming = thread?.name ?? "" },
+                    delete: { deletingThread = true }
+                )))
+                // The call you're in, under the header.
+                CallBar(call: session.call, edge: .top)
+            }
             ZStack(alignment: .top) {
             VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
@@ -190,7 +195,7 @@ struct ChatScreen: View {
         .overlay(alignment: .top) {
             if let label = opening.map({ "Opening \($0)" }) ?? toast {
                 Pill(text: label, spinning: opening != nil)
-                    .padding(.top, Theme.headerHeight + 8)
+                    .padding(.top, embedded ? 8 : Theme.headerHeight + 8)
                     .transition(.opacity)
             }
         }
@@ -232,17 +237,26 @@ struct ChatScreen: View {
             fill(savedDraft)
             savedDraft = ""
         }
+        // In Home: the channel bar's threads or pins.
+        .onChange(of: embedded ? nav.chatPanel : nil) { _, panel in
+            guard let panel else { return }
+            nav.chatPanel = nil
+            switch panel {
+            case .threads: showingThreads = true
+            case .pins: showingPins = true
+            }
+        }
         #if DEBUG
         // For looking at screens: the channel menu (`-FluxMenu YES`), the people sheet
         // (`-FluxPeople YES`), pins (`-FluxPins YES`), threads (`-FluxThreads YES`) or Create
-        // poll (`-FluxCreatePoll YES`), once.
+        // poll (`-FluxCreatePoll YES`), once. In Home, Home drops its own menu and people sheet.
         .task {
             guard !Self.openedDebugPanel else { return }
             Self.openedDebugPanel = true
             try? await Task.sleep(for: .milliseconds(600))
             let defaults = UserDefaults.standard
-            if defaults.bool(forKey: "FluxMenu") { setSwitching(true) }
-            if defaults.bool(forKey: "FluxPeople") { showingPeople = true }
+            if !embedded, defaults.bool(forKey: "FluxMenu") { setSwitching(true) }
+            if !embedded, defaults.bool(forKey: "FluxPeople") { showingPeople = true }
             if defaults.bool(forKey: "FluxPins") { showingPins = true }
             if defaults.bool(forKey: "FluxThreads") { showingThreads = true }
             if defaults.bool(forKey: "FluxCreatePoll") { creatingPoll = true }

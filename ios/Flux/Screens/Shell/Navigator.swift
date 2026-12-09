@@ -1,16 +1,18 @@
+import FluxChat
 import FluxProtocol
 import Observation
 import SwiftUI
 
-/// Where the app is. Four tabs (Home, Channels, Messages, You), and over them a stack of screens
-/// pushed full width: a channel, a thread from it, the mentions. Back (the header's chevron or a swipe
-/// from the left edge) pops one. Search, a person's card and a room's sheet open over everything.
+/// Where the app is. Home is the chat: one channel at a time, switched in place from the channel
+/// bar's menu. Over Home, screens are pushed full width: a thread, your mentions, the direct
+/// messages and a conversation, You. Back (a header's chevron or a swipe from the left edge) pops
+/// one. Search, a person's card and a room's sheet open over everything.
 @MainActor
 @Observable
 final class Navigator {
     /// A pushed screen.
     enum Route: Hashable {
-        /// A channel or a thread (a thread is a channel of its own), by id.
+        /// A thread (a channel of its own), or a channel opened over another screen, by id.
         case channel(String)
         /// A thread being started from a channel's message: it exists once it is written in.
         case newThread(Message)
@@ -18,16 +20,17 @@ final class Navigator {
         case mentions
         /// A direct conversation, by id (notes to yourself among them).
         case dm(String)
-        /// The list of direct conversations, pushed (a shell whose Messages isn't a tab).
+        /// The list of direct conversations.
         case messages
+        /// You: your card, your status and the settings.
+        case you
 
         static func == (a: Route, b: Route) -> Bool {
             switch (a, b) {
             case let (.channel(x), .channel(y)): x == y
             case let (.newThread(x), .newThread(y)): x.id == y.id
-            case (.mentions, .mentions): true
             case let (.dm(x), .dm(y)): x == y
-            case (.messages, .messages): true
+            case (.mentions, .mentions), (.messages, .messages), (.you, .you): true
             default: false
             }
         }
@@ -47,19 +50,15 @@ final class Navigator {
                 hasher.combine(id)
             case .messages:
                 hasher.combine(4)
+            case .you:
+                hasher.combine(5)
             }
         }
     }
 
-    enum Tab {
-        case home
-        case channels
-        case messages
-        case you
-    }
-
+    /// The channel Home shows.
+    var channel: String?
     var path: [Route] = []
-    var tab = Tab.home
     var searching = false
     /// Whose card is open.
     var person: String?
@@ -69,36 +68,56 @@ final class Navigator {
     var focusComposer = false
     /// The room Join was tapped on, for the phone's voice to take up (`VoiceSupport`).
     var joining: String?
+    /// The channel's threads or pins, asked for from Home's channel bar, for Home's chat to open.
+    var chatPanel: ChatPanel?
 
-    /// The channel or thread in front, if one is.
+    enum ChatPanel: Equatable {
+        case threads
+        case pins
+    }
+    /// What tells a channel from a thread, for `open`.
+    @ObservationIgnored weak var chat: ChatStore?
+
+    /// The channel or thread in front: the top of the stack, else Home's channel.
     var openChannelId: String? {
         if case .channel(let id)? = path.last { return id }
-        return nil
+        return path.isEmpty ? channel : nil
     }
 
-    /// Opens a channel or thread from Home, a notification or search: it alone over Home.
+    /// Opens a channel or a thread from a notification, search or a mention: a channel as Home,
+    /// a thread over its channel.
     func open(_ channelId: String, focus: Bool = false) {
         focusComposer = focus
         searching = false
-        tab = .home
-        path = [.channel(channelId)]
+        if let chat, chat.channel(channelId) == nil {
+            // A thread (or one this phone doesn't list yet, from a notification): over its channel.
+            if let parent = chat.thread(channelId)?.parentChannelId { show(parent) }
+            path = [.channel(channelId)]
+        } else {
+            show(channelId)
+            path = []
+        }
     }
 
-    /// Opens a channel or thread over what is in front (a thread from its channel, a mention from
-    /// the list), so back comes here again.
+    /// Opens a thread over what is in front, so back comes here again.
     func push(_ channelId: String, focus: Bool = false) {
         focusComposer = focus
         path.append(.channel(channelId))
     }
 
-    /// Another channel in the same place, from the header's menu: no slide, as a switch.
+    /// Another channel from the channel bar's menu: Home's chat swaps in place; a thread pushes.
     func switchTo(_ channelId: String) {
-        guard openChannelId != channelId else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if path.isEmpty { path = [.channel(channelId)] } else { path[path.count - 1] = .channel(channelId) }
+        if let chat, chat.channel(channelId) == nil {
+            push(channelId)
+        } else {
+            withAnimation(Self.swap) { show(channelId) }
         }
+    }
+
+    /// Home shows the channel, and opens on it next time.
+    func show(_ channelId: String) {
+        channel = channelId
+        UserDefaults.standard.set(channelId, forKey: Self.lastChannelKey)
     }
 
     /// The thread just started takes the place of the screen that started it.
@@ -121,11 +140,10 @@ final class Navigator {
         }
     }
 
-    func showMentions() {
-        path.append(.mentions)
-    }
+    func showMentions() { path.append(.mentions) }
+    func showYou() { path.append(.you) }
 
-    /// A direct conversation over what is in front (the Messages tab, a person's card).
+    /// A direct conversation over what is in front (the Messages list, a person's card).
     func openDM(_ dmChannelId: String) {
         searching = false
         path.append(.dm(dmChannelId))
@@ -137,24 +155,23 @@ final class Navigator {
         path.append(.messages)
     }
 
-    /// A direct conversation from a notification: it alone over the Messages tab.
+    /// A direct conversation from a notification: it alone over Home.
     func showDM(_ dmChannelId: String) {
         searching = false
-        tab = .messages
         path = [.dm(dmChannelId)]
     }
 
     /// A screen's slide over another (search): quick, settling without a bounce, as a push moves.
     static let slide = Animation.spring(response: 0.34, dampingFraction: 1)
+    /// A channel swapping in Home: the desktop's fade (`ui-fade-in`, --dur-2 and --ease-out).
+    static let swap = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.15)
+
+    /// The channel Home showed last, which the app opens on.
+    static let lastChannelKey = "FluxLastChannel"
 
     func back() {
         dismissKeyboard()
         if !path.isEmpty { path.removeLast() }
-    }
-
-    func select(_ tab: Tab) {
-        dismissKeyboard()
-        self.tab = tab
     }
 
     private func dismissKeyboard() {

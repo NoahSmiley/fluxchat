@@ -46,8 +46,7 @@ struct ProfileSheet: View {
                 Button {
                     nav?.person = nil
                     dismiss()
-                    nav?.path = []
-                    nav?.select(.you)
+                    nav?.path = [.you]
                     YouRoute.shared.editing = true
                 } label: {
                     Label { Text("Edit profile") } icon: { IconView(icon: .edit, size: 16) }

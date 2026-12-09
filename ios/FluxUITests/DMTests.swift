@@ -28,7 +28,7 @@ final class DMTests: XCTestCase {
         // the account has keys (tim's desktop set it up), this phone none yet.
         var app = launch(token: tim.token!, fresh: true)
         let row = app.buttons["dm-\(maya.username)"]
-        try require(row, "the Messages tab lists the conversation with maya", timeout: 30)
+        try require(row, "the Messages list lists the conversation with maya", timeout: 30)
         try require(app.secureTextFields["list-unlock-password"], "a locked phone says so on the list", timeout: 10)
         XCTAssertTrue(app.buttons["dm-notes"].exists, "notes to yourself, pinned")
         keep(app, "01 messages, locked")
@@ -198,8 +198,8 @@ final class DMTests: XCTestCase {
         XCTAssertFalse(app.secureTextFields["unlock-password"].exists, "and the conversation isn't locked")
         app.terminate()
 
-        // The list as a shell without tabs shows it. In a sheet: its own close button, and a
-        // conversation opened from it closes the sheet and pushes over what was under it.
+        // The list as Home shows it. In a sheet: its own close button, and a conversation opened
+        // from it closes the sheet and pushes over Home.
         app = launch(token: try await harness.token("tim"), fresh: false, extra: ["-FluxMessagesAs", "sheet"])
         let close = app.buttons["messages-close"]
         try require(close, "in a sheet, the list closes with its own button", timeout: 30)
@@ -209,11 +209,12 @@ final class DMTests: XCTestCase {
         try require(composer(app), "the conversation opens from the sheet", timeout: 15)
         XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the sheet closed for it")
         try tapVisible(app, app.buttons.matching(identifier: "back"), "the conversation's back")
-        try require(app.buttons["new-message"], "back, the list that was under the sheet", timeout: 10)
-        XCTAssertTrue(app.buttons["back"].waitForNonExistence(timeout: 5), "a root list has no back")
+        try require(app.buttons["channel-menu"], "back, Home, which was under the sheet", timeout: 10)
+        XCTAssertFalse(app.buttons["new-message"].exists, "the sheet stays closed")
         app.terminate()
 
-        // Pushed: its own back; a conversation pushes over it, and back comes to it.
+        // Pushed over Home, as Home's Messages opens it: its own back; a conversation pushes over
+        // it, and back comes to it, then to Home.
         app = launch(token: try await harness.token("tim"), fresh: false, extra: ["-FluxMessagesAs", "pushed"])
         try require(app.buttons["back"], "pushed, the list goes back", timeout: 30)
         try require(row, "and lists the conversation", timeout: 15)
@@ -224,8 +225,8 @@ final class DMTests: XCTestCase {
         try tapVisible(app, app.buttons.matching(identifier: "back"), "the conversation's back")
         try require(app.buttons["new-message"], "back from it, the pushed list", timeout: 10)
         try tapVisible(app, app.buttons.matching(identifier: "back"), "the pushed list's back")
-        XCTAssertTrue(app.buttons["back"].waitForNonExistence(timeout: 5), "back again, the root list")
-        XCTAssertTrue(app.buttons["new-message"].exists, "which is the list under it")
+        try require(app.buttons["channel-menu"], "back again, Home", timeout: 10)
+        XCTAssertFalse(app.buttons["back"].exists, "Home has no back")
     }
 
     // MARK: Steps

@@ -31,12 +31,11 @@ final class SignInAndChatTests: XCTestCase {
                                        XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")]),
                       "the system asks to open the sign-in sheet")
 
-        // The app opens on Home, general among the channels with its newest message.
-        let channel = app.buttons["channel-general"]
+        // The app opens on Home, which is the chat: the first channel, general, under its bar.
+        let channel = app.buttons["channel-menu"]
         XCTAssertTrue(channel.waitForExistence(timeout: 30), "the sheet closes and Home shows once Athion approves")
+        XCTAssertEqual(channel.label, "general", "Home opens on the first channel")
         keep(app, "2 home")
-
-        channel.tap()
         XCTAssertTrue(app.staticTexts["Morning, everyone \(tag)"].waitForExistence(timeout: 10), "history loads")
         keep(app, "3 history")
 
@@ -164,11 +163,12 @@ final class SignInAndChatTests: XCTestCase {
         keep(app, "8b card")
     }
 
-    /// Home: who is on (maya among the faces, her card a tap away), the room she is in under Live
-    /// now with its sheet, and general under Recent with her mention of you. A channel opens over
-    /// Home and back returns; the header's name switches channel in place; its faces open the
-    /// people sheet; Home's @ lists the mention, which opens its channel.
-    func testHomeChannelsAndPeople() async throws {
+    /// Home is the chat. Its faces: maya, in a room, with the ring and her dot, her card a tap
+    /// away; the chevron opens everyone. The channel bar: its name drops the channel menu, which
+    /// finds a channel by name and switches the chat to it in place; the live room's chip opens
+    /// its sheet. The top row's @ lists the mention, which opens its channel in Home; Messages and
+    /// You open over Home, and back returns.
+    func testHomeFacesChannelBarAndButtons() async throws {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let maya = try await Peer.signIn("maya", server: server)
         defer { maya.gateway.stop() }
@@ -183,144 +183,74 @@ final class SignInAndChatTests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
-                                "-FluxDevToken", me.token]
+                                "-FluxDevToken", me.token, "-FluxOpen", "general"]
         app.launch()
+        let bar = app.buttons["channel-menu"]
+        try require(bar, "Home's channel bar", timeout: 15)
+        let line = app.staticTexts["@rae\(tag) home \(tag)"]
+        try require(line, "general's conversation is Home", timeout: 10)
 
-        // Home: the faces, the live room, and general with what maya said.
-        try require(app.descendants(matching: .any)["online-strip"], "Home shows who is on", timeout: 15)
-        try require(app.buttons["live-Den \(tag)"], "the room maya is in is live", timeout: 10)
-        let recent = app.buttons["channel-general"]
-        try require(recent, "Recent lists general", timeout: 10)
-        try await waitUntil { (recent.value as? String)?.contains("home \(tag)") == true }
+        // maya's face: in the room (the ring), online (the dot); her card a tap away.
+        let face = app.buttons["face-maya"]
+        try require(face, "maya is among the faces", timeout: 10)
+        try await waitUntil { (face.value as? String)?.hasPrefix("In Den \(tag)") == true }
         keep(app, "14 home")
-
-        // maya's face opens her card.
-        let face = app.buttons["online-maya"]
-        try await hittable(face, "maya is among the faces")
         face.tap()
-        let card = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Member since'")).firstMatch
+        let card = app.buttons["profile-message"]
         try require(card, "her card opens", timeout: 5)
         close(sheetHolding: card)
         try await hittable(face, "the card closes")
 
-        // The live room's sheet says who is in it.
-        app.buttons["live-Den \(tag)"].tap()
-        let here = app.staticTexts["1 here"]
-        try require(here, "the room's sheet opens", timeout: 5)
-        keep(app, "15 room")
-        close(sheetHolding: here)
-        try await hittable(recent, "the room's sheet closes")
-
-        // A channel opens over Home, and back returns.
-        recent.tap()
-        let line = app.staticTexts["@rae\(tag) home \(tag)"]
-        try require(line, "general opens", timeout: 10)
-        app.buttons["back"].tap()
-        try await hittable(recent, "back comes to Home")
-
-        // The header's name switches channel in place; back still comes to Home.
-        recent.tap()
-        try require(line, timeout: 10)
-        app.buttons["channel-menu"].tap()
-        let other = app.buttons["menu-channel-\(side.name)"]
-        try require(other, "the channel menu drops", timeout: 5)
-        keep(app, "16 channel menu")
-        other.tap()
-        try await waitUntil { app.buttons["channel-menu"].label == side.name }
-        XCTAssertFalse(line.exists, "general's messages are gone")
-
-        // Its faces open the people sheet, maya in the room's section.
+        // The chevron opens everyone, maya under her room.
         app.buttons["people"].tap()
         let person = app.buttons["people-maya"]
         try require(person, "the people sheet opens", timeout: 5)
-        keep(app, "17 people")
+        keep(app, "15 people")
         close(sheetHolding: person)
-        app.buttons["back"].tap()
-        try await hittable(recent, "back on Home")
+        try await hittable(bar, "the people sheet closes")
 
-        // Home's @ lists the mention, which opens its channel.
+        // The live room's chip opens its sheet.
+        let chip = app.buttons["live-Den \(tag)"]
+        try require(chip, "the room maya is in is live on the channel bar", timeout: 10)
+        chip.tap()
+        let here = app.staticTexts["1 here"]
+        try require(here, "the room's sheet opens", timeout: 5)
+        keep(app, "16 room")
+        close(sheetHolding: here)
+        try await hittable(bar, "the room's sheet closes")
+
+        // The name drops the channel menu; it finds a channel by name and switches the chat.
+        bar.tap()
+        let find = app.textFields["find-channel"]
+        try require(find, "the channel menu drops", timeout: 5)
+        find.tap()
+        find.typeText(side.name)
+        try await waitUntil { !app.buttons["menu-channel-general"].exists }
+        let other = app.buttons["menu-channel-\(side.name)"]
+        try require(other, "the menu finds it", timeout: 5)
+        keep(app, "17 channel menu")
+        other.tap()
+        try await waitUntil { bar.label == side.name }
+        XCTAssertFalse(line.exists, "general's conversation is gone from Home")
+
+        // The @ lists the mention, which opens general in Home again.
         app.buttons["home-mentions"].tap()
         let mention = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "home \(tag)")).firstMatch
         try require(mention, "Mentions lists it", timeout: 10)
         keep(app, "18 mentions")
         mention.tap()
-        try await hittable(line, "a mention opens its channel")
+        try await hittable(line, "the mention opens its channel in Home")
+        XCTAssertEqual(bar.label, "general")
 
-        // You has sign-out.
+        // Messages and You open over Home, and back returns.
+        app.buttons["messages"].tap()
+        try require(app.staticTexts["Messages"], "Messages opens", timeout: 5)
         app.buttons["back"].tap()
-        app.buttons["back"].tap()
-        try await hittable(app.buttons["tab-you"], "back on Home")
-        app.buttons["tab-you"].tap()
-        try require(app.buttons["sign-out"], "You has sign-out", timeout: 5)
-    }
-
-    /// Recent leaves out a channel nobody has written in; its last row goes to the Channels tab,
-    /// which lists every channel. Its field finds one by name as it is typed, a category folds with
-    /// a tap on its name and stays folded the next time, and a channel opens over the tab.
-    func testChannelsTabFindsAndFolds() async throws {
-        let tag = String(UUID().uuidString.prefix(6)).lowercased()
-        let maya = try await Peer.signIn("maya", server: server)
-        defer { maya.gateway.stop() }
-        let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag)")
-        let category = try await maya.ownerMakesChannel("shelf\(tag)", type: "category", server: server)
-        let quiet = try await maya.ownerMakesChannel("quiet\(tag)", in: category, server: server)
-        let general = try await maya.channel(named: "general")
-        try await maya.say("tidying up \(tag)", in: general)
-
-        let app = XCUIApplication()
-        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
-                                "-FluxDevToken", me.token]
-        app.launch()
-
-        // Recent: general, written in today, but not the channel nobody has written in.
-        try require(app.buttons["channel-general"], "Recent lists general", timeout: 15)
-        XCTAssertFalse(app.buttons["channel-\(quiet.name)"].exists, "a quiet channel isn't recent")
-        let all = app.buttons["all-channels"]
-        try require(all, "Recent ends with the way to every channel", timeout: 5)
-        all.tap()
-
-        // The Channels tab lists it under its category.
-        let row = app.buttons["list-channel-\(quiet.name)"]
-        try require(row, "the Channels tab lists every channel", timeout: 5)
-        XCTAssertTrue(app.buttons["list-channel-general"].exists)
-        keep(app, "19 channels tab")
-
-        // The field finds it as it is typed.
-        let find = app.textFields["find-channel"]
-        find.tap()
-        find.typeText("quiet\(tag)")
-        try await waitUntil { !app.buttons["list-channel-general"].exists }
-        XCTAssertTrue(row.exists, "the channel called that stays")
-        keep(app, "20 channels found")
-        app.buttons["Clear"].tap()
-        try require(app.buttons["list-channel-general"], "clearing the field lists them all again", timeout: 5)
-
-        // Its category folds with a tap on its name, and opens again.
-        let shelf = app.buttons["list-category-\(category.name)"]
-        reveal(shelf, in: app)
-        try await hittable(shelf, "the category's name shows")
-        shelf.tap()
-        try await waitUntil { !row.exists }
-        XCTAssertEqual(shelf.value as? String, "collapsed")
-        keep(app, "21 folded")
-
-        // Folded the next time too.
-        app.terminate()
-        app.launchArguments = ["-FluxSilent", "YES", "-FluxServerURL", server.absoluteString, "-FluxDevToken", me.token,
-                               "-FluxTab", "channels"]
-        app.launch()
-        try require(shelf, "the Channels tab again", timeout: 15)
-        XCTAssertEqual(shelf.value as? String, "collapsed", "the category stays folded")
-        reveal(shelf, in: app)
-        shelf.tap()
-        try require(row, "and opens again", timeout: 5)
-        reveal(row, in: app)
-
-        // A channel opens over the tab, and back returns to it.
-        row.tap()
-        try await waitUntil { app.buttons["channel-menu"].exists && app.buttons["channel-menu"].label == quiet.name }
-        app.buttons["back"].tap()
-        try await hittable(row, "back comes to the Channels tab")
+        try await hittable(bar, "back on Home")
+        app.buttons["you"].tap()
+        try require(app.buttons["sign-out"], "You opens, with sign-out", timeout: 5)
+        app.buttons["back"].firstMatch.tap()
+        try await hittable(bar, "back on Home")
     }
 
     /// Scrolls the list until the element is on screen.
@@ -434,9 +364,7 @@ final class SignInAndChatTests: XCTestCase {
         suggestion.tap()
         XCTAssertEqual(composer.value as? String, "@maya ")
 
-        // Search, from Home's header, finds the plan and opens its channel.
-        app.buttons["back"].tap()
-        try require(app.buttons["search"], "back on Home", timeout: 5)
+        // Search, from Home's top row, finds the plan and opens its channel.
         app.buttons["search"].tap()
         let field = app.textFields["search-field"]
         try require(field, timeout: 5)

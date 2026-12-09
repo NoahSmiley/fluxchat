@@ -2,10 +2,10 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The channel menu, from the chat header's name: a field to find a channel by name, the rooms
-/// with who is in them, then the channels under their categories, the open one checked and the
-/// ones with something new marked (the Channels tab's list, as a menu). A channel switches the
-/// chat to it in place.
+/// The channel menu, from the channel bar's name on Home (or a thread's header): a field to find a
+/// channel by name, the rooms with who is in them and Create room, then the channels under their
+/// categories, the open one checked and the ones with something new marked. A channel switches
+/// Home's chat to it in place; a thread opens over it.
 struct ChannelSwitcher: View {
     let current: String
     let close: () -> Void

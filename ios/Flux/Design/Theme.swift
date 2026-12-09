@@ -88,8 +88,6 @@ enum Metrics {
     /// A channel's row (Discord: 36 apart).
     static let channelRow: CGFloat = 36
     static let threadRow: CGFloat = 32
-    /// Home, Channels, Messages and You above the home indicator (Discord: 45, 20-point icons).
-    static let tabBar: CGFloat = 46
 }
 
 extension Color {

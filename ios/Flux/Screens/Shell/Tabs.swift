@@ -2,60 +2,6 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The bar under the app's pages: Home, Channels, Messages (direct messages), and You.
-struct TabBar: View {
-    let nav: Navigator
-    @Environment(ChatStore.self) private var chat
-    @Environment(Session.self) private var session
-
-    var body: some View {
-        HStack(spacing: 0) {
-            item(.home, "Home") {
-                FluxMark(size: 21)
-            }
-            item(.channels, "Channels") {
-                IconView(icon: .hash, size: 20)
-            }
-            item(.messages, "Messages", count: session.dms.unreadTotal) {
-                IconView(icon: .directMessages, size: 20)
-            }
-            item(.you, "You") {
-                Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 22,
-                       status: chat.myStatus == "invisible" ? nil : chat.myStatus, surface: Theme.bgSecondary)
-            }
-        }
-        .frame(height: Metrics.tabBar)
-        .background(Theme.bgPrimary.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Theme.border.frame(height: 1) }
-    }
-
-    private func item<Mark: View>(_ tab: Navigator.Tab, _ label: String, count: Int = 0, @ViewBuilder mark: () -> Mark) -> some View {
-        let active = nav.tab == tab
-        return Button { nav.select(tab) } label: {
-            VStack(spacing: 3) {
-                mark()
-                    .frame(height: 22)
-                    .overlay(alignment: .topTrailing) {
-                        if count > 0 { Badge(count: count, tone: .mention).offset(x: 16, y: -6) }
-                    }
-                Text(label)
-                    .font(Inter.font(10, .medium))
-            }
-            .foregroundStyle(active ? Theme.textPrimary : Theme.textMuted)
-            .opacity(active ? 1 : 0.85)
-            // As Discord's bar sets them: the mark 10 under the hairline, the name's baseline on
-            // the home indicator's area.
-            .padding(.top, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(count > 0 ? "\(label), \(count) unread" : label)
-        .accessibilityAddTraits(active ? [.isSelected] : [])
-        .accessibilityIdentifier("tab-\(label.lowercased())")
-    }
-}
-
 /// A page's title in the page-title step over a hairline, with the back chevron before it on a
 /// pushed page.
 struct PageHeader: View {
@@ -98,7 +44,8 @@ struct BackButton: View {
 // MARK: - Mentions
 
 /// The messages that mention you, newest first, as the desktop's search finds them
-/// ("mentions:" you), opened from Home's @; a tap opens the message's channel over it.
+/// ("mentions:" you), opened from Home's @; a tap opens the message's channel in Home, or its
+/// thread over Home.
 struct MentionsScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
@@ -114,7 +61,7 @@ struct MentionsScreen: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(found) { message in
-                                Button { nav.push(message.channelId) } label: {
+                                Button { nav.open(message.channelId) } label: {
                                     // Each mentions you: the mention bar and tint, as in the channel.
                                     ResultRow(message: message, mentionsYou: true)
                                 }

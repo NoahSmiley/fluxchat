@@ -2,57 +2,110 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// Home: what people open the app for. Who is on (a strip of faces, under their count with your
-/// mentions and search beside it), the rooms people are in now, and what is recent: the channels
-/// with something new (the ones that mention you first) and the ones written in this week, with
-/// what was last said in each. Every channel is a tap away on the Channels tab.
+/// Home is the chat. At the top, how many others are on, with your mentions, search, the direct
+/// messages and you; under it everyone's face (a ring while they're in a room, their status dot
+/// always), then the channel bar: the channel's name, which drops the channel menu, its threads and
+/// pins, and the room people are in now. The call you're in hangs under it, then the channel's
+/// conversation.
 struct HomeScreen: View {
     @Environment(ChatStore.self) private var chat
+    @Environment(Session.self) private var session
+    @Environment(Navigator.self) private var nav
+    /// The channel menu, dropped from the channel bar's name.
+    @State private var switching = false
+    @State private var showingPeople = false
+
+    var body: some View {
+        let people = MemberEntry.ordered(chat).filter { !$0.isMe }
+        VStack(spacing: 0) {
+            TopRow(online: people.filter(\.online).count)
+            FacesRow(people: people) {
+                setSwitching(false)
+                showingPeople = true
+            }
+            ChannelBar(channelId: nav.channel, menuOpen: switching) { setSwitching(!switching) }
+            // The call you're in, between the channel bar and the conversation.
+            CallBar(call: session.call, edge: .top)
+            ZStack(alignment: .top) {
+                Group {
+                    if let channel = nav.channel {
+                        ChatScreen(channelId: channel, embedded: true)
+                            .id(channel)
+                            .transition(.opacity)
+                    } else {
+                        loading
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if switching, let channel = nav.channel {
+                    Theme.scrim
+                        .ignoresSafeArea(edges: .bottom)
+                        .onTapGesture { setSwitching(false) }
+                        .transition(.opacity)
+                        .accessibilityHidden(true)
+                    ChannelSwitcher(current: channel) { setSwitching(false) }
+                        .padding(.top, 6)
+                        .padding(.bottom, 24)
+                        .transition(.opacity.combined(with: .offset(y: -8)))
+                }
+            }
+        }
+        .background(Theme.bgPrimary)
+        .sheet(isPresented: $showingPeople) { PeopleSheet() }
+        #if DEBUG
+        // For looking at screens: the channel menu (`-FluxMenu YES`) or the people sheet
+        // (`-FluxPeople YES`), once.
+        .task(id: nav.channel) {
+            guard nav.channel != nil, !Self.openedDebugPanel else { return }
+            Self.openedDebugPanel = true
+            try? await Task.sleep(for: .milliseconds(600))
+            if UserDefaults.standard.bool(forKey: "FluxMenu") { setSwitching(true) }
+            if UserDefaults.standard.bool(forKey: "FluxPeople") { showingPeople = true }
+        }
+        #endif
+    }
+
+    #if DEBUG
+    @MainActor private static var openedDebugPanel = false
+    #endif
+
+    /// Before the channels are in: what is wrong, or that they're coming.
+    @ViewBuilder
+    private var loading: some View {
+        switch chat.state {
+        case .failed(let message):
+            VStack(spacing: 12) {
+                Text(message).type(.md).foregroundStyle(Theme.textSecondary)
+                Button("Retry") { Task { await chat.load() } }
+                    .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
+            }
+        case .loaded where chat.channels.contains(where: { $0.type == .text }) == false:
+            Text("No channels yet.").type(.md).foregroundStyle(Theme.textMuted)
+        default:
+            DelayedSpinner()
+        }
+    }
+
+    /// Drops the channel menu or takes it back up; the keyboard goes while it is down.
+    private func setSwitching(_ open: Bool) {
+        if open {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        withAnimation(.easeOut(duration: 0.16)) { switching = open }
+    }
+}
+
+// MARK: - The top row
+
+/// How many others are on, then your mentions (with how many wait), search, the direct messages
+/// (with how many are unread) and your own face with your status, which opens You.
+private struct TopRow: View {
+    let online: Int
+    @Environment(ChatStore.self) private var chat
+    @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav
 
     var body: some View {
-        let people = MemberEntry.ordered(chat)
-        let live = chat.rooms.filter { !(chat.voiceStates[$0.id] ?? []).isEmpty }
-        let recent = chat.recent()
-        VStack(spacing: 0) {
-            header(online: people.filter(\.online).count)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    OnlineStrip(people: people)
-                    if !live.isEmpty {
-                        HomeLabel(title: "Live now")
-                        ForEach(live) { room in
-                            LiveRow(room: room, people: chat.voiceStates[room.id] ?? [])
-                        }
-                    } else {
-                        // No room is live: a quiet way to open one (Shell/CreateRoom.swift).
-                        CreateRoomRow(look: .home)
-                    }
-                    HomeLabel(title: "Recent").padding(.top, 6)
-                    if recent.isEmpty {
-                        Text("Nothing new")
-                            .type(size: 15, leading: 19, .medium)
-                            .foregroundStyle(Theme.textSecondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                            .accessibilityIdentifier("nothing-new")
-                    }
-                    ForEach(recent) { entry in
-                        RecentRow(item: entry)
-                    }
-                    allChannels
-                }
-                .padding(.bottom, 16)
-            }
-            .refreshable { await chat.loadRecent() }
-        }
-        .background(Theme.bgPrimary)
-        .task(id: chat.channels.count) { await chat.loadRecent() }
-        .task(id: chat.isConnected) { if chat.isConnected { await chat.loadRecent() } }
-    }
-
-    /// How many are on, over their faces, then your mentions (with how many are waiting) and search.
-    private func header(online: Int) -> some View {
         HStack(spacing: 0) {
             Text("Online · \(online)")
                 .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
@@ -61,258 +114,246 @@ struct HomeScreen: View {
                 .accessibilityIdentifier("online-count")
             Spacer(minLength: 8)
             Button { nav.showMentions() } label: {
-                IconView(icon: .mention, size: 22)
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: 44)
+                IconView(icon: .mention, size: 21)
+                    .frame(width: 40, height: 44)
                     .overlay(alignment: .topTrailing) {
                         if mentions > 0 {
-                            Badge(count: mentions, tone: .mention)
-                                .offset(x: 2, y: 3)
+                            Badge(count: mentions, tone: .mention).offset(y: 4)
                         }
                     }
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(mentions > 0 ? "Mentions, \(mentions) unread" : "Mentions")
+            .buttonStyle(HeaderIconStyle())
+            .accessibilityLabel(mentions > 0 ? "Mentions, \(mentions) new" : "Mentions")
             .accessibilityIdentifier("home-mentions")
             Button { withAnimation(Navigator.slide) { nav.searching = true } } label: {
-                IconView(icon: .search, size: 22)
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                IconView(icon: .search, size: 20).frame(width: 40, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HeaderIconStyle())
             .accessibilityLabel("Search")
             .accessibilityIdentifier("search")
+            Button { nav.showMessages() } label: {
+                IconView(icon: .directMessages, size: 21)
+                    .frame(width: 40, height: 44)
+                    .overlay(alignment: .topTrailing) {
+                        if unreadDMs > 0 {
+                            Badge(count: unreadDMs, tone: .mention).offset(y: 4)
+                        }
+                    }
+            }
+            .buttonStyle(HeaderIconStyle())
+            .accessibilityLabel(unreadDMs > 0 ? "Messages, \(unreadDMs) unread" : "Messages")
+            .accessibilityIdentifier("messages")
+            Button { nav.showYou() } label: {
+                Avatar(name: chat.name(of: chat.me.id), url: chat.image(of: chat.me.id), size: 28,
+                       status: chat.myStatus == "invisible" ? nil : chat.myStatus)
+                    .frame(width: 40, height: 44)
+            }
+            .buttonStyle(HeaderIconStyle())
+            .accessibilityLabel("You, \(Avatar.statusLabel(chat.myStatus))")
+            .accessibilityIdentifier("you")
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
         .frame(height: 44)
     }
 
-    /// The way to every channel, quiet, under what is recent.
-    private var allChannels: some View {
-        Button { nav.select(.channels) } label: {
-            HStack(spacing: 4) {
-                Text("All channels")
-                    .type(size: 13.5, leading: 17, .medium)
-                IconView(icon: .chevronRight, size: 14)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Theme.textMuted)
-            .padding(.horizontal, 16)
-            .frame(height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("all-channels")
-    }
-
     private var mentions: Int {
         chat.readStates.values.reduce(0) { $0 + $1.mentions }
     }
+
+    private var unreadDMs: Int { session.dms.unreadTotal }
 }
 
-/// A section's name: small capitals, muted, sitting on the line under it.
-private struct HomeLabel: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
-            .foregroundStyle(Theme.textMuted)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .bottomLeading)
-            .accessibilityAddTraits(.isHeader)
+/// A header's icon: secondary at rest, dimmer while pressed.
+private struct HeaderIconStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Theme.textSecondary)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(Rectangle())
     }
 }
 
-// MARK: - Who is on
+// MARK: - Faces
 
-/// Everyone's face, sideways: you, the people in rooms (a green speaker on their face), then
-/// online, idle and do not disturb, the offline ones last and faded. A face opens their card.
-private struct OnlineStrip: View {
+/// Everyone else's face, sideways: the people in a room first (the desktop's speaking ring around
+/// them while they're in it), then online, idle and do not disturb, offline last and faded; each
+/// keeps its status dot. A face opens their card, a long press what you may do to them; the
+/// chevron opens everyone, in the people sheet.
+private struct FacesRow: View {
     let people: [MemberEntry]
+    let showEveryone: () -> Void
     @Environment(Navigator.self) private var nav
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(people) { person in
-                    Button { nav.person = person.id } label: { face(person) }
-                        .buttonStyle(.plain)
-                        .personActions(person.id)
-                        .accessibilityLabel("\(person.shownName), \(person.detail)")
-                        .accessibilityIdentifier("online-\(person.member.username)")
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(people) { person in
+                        Button { nav.person = person.id } label: { face(person) }
+                            .buttonStyle(.plain)
+                            .personActions(person.id)
+                            .accessibilityLabel(person.member.displayName)
+                            .accessibilityValue(person.room.map { "In \($0), \(Avatar.statusLabel(person.status))" } ?? person.detail)
+                            .accessibilityIdentifier("face-\(person.member.username)")
+                    }
                 }
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
+                .padding(.top, 6)
+                .padding(.bottom, 14)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
-            .padding(.bottom, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("faces")
+            Button(action: showEveryone) {
+                IconView(icon: .chevronRight, size: 14)
+                    .foregroundStyle(Theme.textMuted)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 6)
+            .padding(.bottom, 8)
+            .accessibilityLabel("\(people.filter(\.online).count) online, show everyone")
+            .accessibilityIdentifier("people")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("online-strip")
+        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
     }
 
     private func face(_ person: MemberEntry) -> some View {
-        VStack(spacing: 6) {
-            Avatar(name: person.member.displayName, url: person.member.image, size: 52, status: person.dot)
-                .opacity(person.online ? 1 : 0.55)
-                .overlay(alignment: .topTrailing) {
-                    if person.room != nil {
-                        IconView(icon: .voice, size: 10)
-                            .foregroundStyle(Color(hex: 0x04140C))
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(Theme.statusOnline))
-                            .padding(2)
-                            .background(Circle().fill(Theme.bgPrimary))
-                            .offset(x: 6, y: -6)
-                    }
-                }
-            Text(person.shownName)
-                .type(size: 11.5, leading: 14)
-                .foregroundStyle(person.isMe ? Theme.textPrimary : person.online ? Theme.textSecondary : Theme.textMuted)
-                .lineLimit(1)
-                .truncationMode(.tail)
+        Avatar(name: person.member.displayName, url: person.member.image, size: Self.size, status: person.dot)
+            .opacity(person.online ? 1 : 0.55)
+            .speakingRing(person.room != nil, size: Self.size)
+            .contentShape(Circle())
+    }
+
+    static let size: CGFloat = 38
+}
+
+extension View {
+    /// The desktop's speaking ring (Avatar.css `.ui-avatar-ring`): 2 in the speaking color, a gap
+    /// of 5% of the face (1.5 to 3) out from it, taking no room of its own.
+    func speakingRing(_ on: Bool, size: CGFloat) -> some View {
+        let gap = min(max(1.5, size * 0.05), 3)
+        return overlay {
+            if on {
+                Circle()
+                    .strokeBorder(Theme.accent, lineWidth: 2)
+                    .padding(-(gap + 2))
+                    .accessibilityHidden(true)
+            }
         }
-        .frame(width: 60)
-        .contentShape(Rectangle())
     }
 }
 
-// MARK: - Live now
+// MARK: - The channel bar
 
-/// A room people are in: its mark, its name, who is in it (and since when, if the server says),
-/// their faces, and Join once the phone can take part. The row opens the room's sheet.
-private struct LiveRow: View {
+/// The channel's name in bold with its chevron, which drops the channel menu (a blue dot after it
+/// while another channel has something new); on the right, the room people are in now, the
+/// busiest when several are, which opens its sheet.
+private struct ChannelBar: View {
+    let channelId: String?
+    let menuOpen: Bool
+    let toggleMenu: () -> Void
+    @Environment(ChatStore.self) private var chat
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        let name = channelId.flatMap { chat.channel($0)?.name } ?? ""
+        HStack(spacing: 10) {
+            Button(action: toggleMenu) {
+                HStack(spacing: 6) {
+                    Text(name)
+                        .type(size: 18, leading: 22, .bold)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    IconView(icon: .chevronDown, size: 14)
+                        .foregroundStyle(menuOpen ? Theme.textPrimary : Theme.textSecondary)
+                        .rotationEffect(.degrees(menuOpen ? 180 : 0))
+                    if newElsewhere {
+                        Circle().fill(Theme.mention).frame(width: 8, height: 8).padding(.leading, 2)
+                    }
+                }
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+            .accessibilityLabel(name)
+            .accessibilityValue(newElsewhere ? "Unread elsewhere" : "")
+            .accessibilityHint("Switch channel")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("channel-menu")
+            Spacer(minLength: 0)
+            // The channel's threads and pins, as the desktop's channel header has them.
+            if let channelId {
+                ChatHeaderExtras(channelId: channelId, isThread: false,
+                                 showThreads: { nav.chatPanel = .threads }, showPins: { nav.chatPanel = .pins },
+                                 rename: {}, delete: {})
+                    .padding(.trailing, busiest == nil ? -8 : -6)
+            }
+            if let room = busiest {
+                LiveChip(room: room, people: chat.voiceStates[room.id] ?? [])
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: 48)
+        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+    }
+
+    /// Something unread in another channel or thread, not muted.
+    private var newElsewhere: Bool {
+        chat.readStates.values.contains { state in
+            guard state.channelId != channelId, state.unread || state.mentions > 0 else { return false }
+            let channel = chat.channel(state.channelId) ?? chat.thread(state.channelId).flatMap { chat.channel($0.parentChannelId) }
+            guard let channel else { return false }
+            return state.mentions > 0 || !chat.isMuted(channel)
+        }
+    }
+
+    /// The room with the most people in it, the sidebar's first of those tied.
+    private var busiest: Channel? {
+        chat.rooms
+            .filter { !(chat.voiceStates[$0.id] ?? []).isEmpty }
+            .max { (chat.voiceStates[$0.id]?.count ?? 0) < (chat.voiceStates[$1.id]?.count ?? 0) }
+    }
+}
+
+/// The live room, small and green: its mark, its name and up to three faces. A tap opens its
+/// sheet, with Join and the other rooms people are in.
+private struct LiveChip: View {
     let room: Channel
     let people: [VoiceParticipant]
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Button { nav.room = room.id } label: {
-                HStack(spacing: 12) {
-                    IconView(icon: .voice, size: 20)
-                        .foregroundStyle(Theme.statusOnline)
-                        .frame(width: 40, height: 40)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.statusOnline.opacity(0.12)))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(room.name)
-                            .type(size: 15, leading: 19, .semibold)
-                            .foregroundStyle(Theme.textPrimary)
-                            .lineLimit(1)
-                        Text(names)
-                            .type(size: 13, leading: 17)
-                            .foregroundStyle(Theme.textMuted)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    FacePile(people: people)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(room.name): \(names)")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("live-\(room.name)")
-            JoinButton(room: room.id, solid: true)
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 58)
-    }
-
-    /// Who is in it, by the names this server gives them. The server doesn't say when each came
-    /// in, so no time is given.
-    private var names: String {
-        people.map { chat.displayName(of: $0.userId) }.joined(separator: ", ")
-    }
-}
-
-// MARK: - Recent
-
-/// A channel's row: its name (bright and bold while something is new), when the last message
-/// came, and that message in a line; on the right the mentions in blue, how many are new in
-/// white, or a dot. Muted channels are grey and count nothing. A thread says where it hangs.
-private struct RecentRow: View {
-    let item: RecentEntry
-    @Environment(ChatStore.self) private var chat
-    @Environment(Navigator.self) private var nav
+    /// The online green mixed into the page: 6% for the chip, 18% for its edge.
+    static let fill = Color(hex: 0x0C1713)
+    static let line = Color(hex: 0x16352A)
 
     var body: some View {
-        let bright = item.unread || item.mentions > 0
-        Button { nav.open(item.id) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    if item.parentName != nil {
-                        IconView(icon: .thread, size: 14)
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                    Text(item.name)
-                        .type(size: 15, leading: 19, bright ? .semibold : .medium)
-                        .foregroundStyle(item.muted ? Theme.textMuted : bright ? Theme.textPrimary : Theme.textSecondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if let time = item.time {
-                        Text(RecentLine.when(time))
-                            .type(size: 12, leading: 15)
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                }
-                HStack(spacing: 8) {
-                    Text(line)
-                        .type(size: 13.5, leading: 17)
-                        .foregroundStyle(item.muted ? Theme.textMuted.opacity(0.8) : bright ? Theme.textSecondary : Theme.textMuted)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    waiting
-                }
+        Button { nav.room = room.id } label: {
+            HStack(spacing: 6) {
+                IconView(icon: .voice, size: 13)
+                Text(room.name)
+                    .type(size: 12.5, leading: 16, .semibold)
+                    .lineLimit(1)
+                FacePile(people: people, size: 20, surface: Self.fill)
+                    .padding(.leading, 2)
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .overlay(alignment: .bottom) { Theme.bgTertiary.frame(height: 1) }
-            .contentShape(Rectangle())
+            .foregroundStyle(Theme.statusOnline)
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .frame(height: 32)
+            .background(Capsule().fill(Self.fill))
+            .overlay(Capsule().strokeBorder(Self.line))
+            .contentShape(Capsule())
         }
-        .buttonStyle(RowButtonStyle())
-        .contextMenu {
-            if let channel = chat.channel(item.id) { ChannelMenu(channel: channel) }
-        }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.parentName.map { "\(item.name), thread in \($0)" } ?? item.name)
-        .accessibilityValue([line, item.mentions > 0 ? "\(item.mentions) \(item.mentions == 1 ? "mention" : "mentions")" : nil,
-                             item.unread && item.mentions == 0 ? "unread" : nil, item.muted ? "muted" : nil]
-            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel("\(room.name): \(people.map { chat.displayName(of: $0.userId) }.joined(separator: ", "))")
         .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("channel-\(item.name)")
-    }
-
-    /// The message in a line; for a thread, where it hangs.
-    private var line: String {
-        if let channel = item.parentName { return "in \(channel)" }
-        guard let latest = item.latest else { return chat.histories[item.id]?.firstPage == .loaded ? "No messages yet" : " " }
-        return RecentLine.text(of: latest, author: chat.displayName(of: latest.senderId), memberNames: chat.memberNames)
-    }
-
-    @ViewBuilder
-    private var waiting: some View {
-        if item.muted {
-            EmptyView()
-        } else if item.mentions > 0 {
-            Badge(count: item.mentions, tone: .mention)
-        } else if let count = item.unreadCount {
-            Text("\(count)")
-                .type(size: 11, leading: 13, .bold)
-                .monospacedDigit()
-                .foregroundStyle(Theme.bgPrimary)
-                .padding(.horizontal, 5)
-                .frame(minWidth: 18, minHeight: 18)
-                .background(Capsule().fill(Theme.textPrimary))
-        } else if item.unread {
-            Circle().fill(Theme.textPrimary).frame(width: 8, height: 8)
-        }
+        .accessibilityIdentifier("live-\(room.name)")
     }
 }

@@ -327,8 +327,17 @@ final class ChatFeatureTests: XCTestCase {
         let composer = field(app, "composer")
         composer.tap()
         composer.typeText("half a thought \(tag)")
-        app.buttons["back"].tap()
-        try require(app.buttons["search"], "back on Home", timeout: 5)
+        // Away to general from the channel bar's menu: Home's chat swaps in place.
+        let bar = app.buttons["channel-menu"]
+        bar.tap()
+        let find = field(app, "find-channel")
+        try require(find, "the channel menu drops", timeout: 5)
+        find.tap()
+        find.typeText("general")
+        let general = app.buttons["menu-channel-general"]
+        try require(general, "the menu finds general", timeout: 5)
+        general.tap()
+        try await waitUntil { bar.label == "general" }
 
         // A relaunch: the draft is there.
         // The draft settles on disk, as it does a moment after typing stops.

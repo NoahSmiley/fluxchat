@@ -20,6 +20,7 @@ struct YouTab: View {
     @State private var choosingStatus = false
     @State private var signingOut = false
     @State private var route = YouRoute.shared
+    @Environment(\.dismiss) private var dismiss
     #if DEBUG
     @State private var page: DebugPage?
     @Environment(YouActions.self) private var actions
@@ -28,7 +29,8 @@ struct YouTab: View {
     var body: some View {
         @Bindable var route = route
         VStack(spacing: 0) {
-            FormHeader(title: "You")
+            // Opened over Home from your face in its top row.
+            FormHeader(title: "You", back: { dismiss() })
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ProfileCard(userId: chat.me.id, surface: Theme.bgTertiary)
