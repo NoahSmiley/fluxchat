@@ -255,13 +255,17 @@ enum InstallCheck {
         guard !defaults.bool(forKey: seenKey) else { return }
         let bundle = Bundle.main.bundleIdentifier ?? ""
         let earlier = !(defaults.persistentDomain(forName: bundle) ?? [:]).isEmpty
-        if !earlier {
-            Keychain.clear()
-            KeychainDMKeyStore.wipe()
-            KeychainItems.delete(PhonePasswordMemory.pinService, nil, KeychainItems.app)
-        }
+        if !earlier { clearLeftovers() }
         defaults.set(true, forKey: seenKey)
         UserDefaults(suiteName: SharedDirectory.appGroup)?.set(true, forKey: seenKey)
+    }
+
+    /// Everything of the app's in the Keychain but the call identity, which clears its own
+    /// (Call/CallIdentity.swift).
+    static func clearLeftovers() {
+        Keychain.clear()
+        KeychainDMKeyStore.wipe()
+        KeychainItems.delete(PhonePasswordMemory.pinService, nil, KeychainItems.app)
     }
 
     /// The extension's side: the app has run since it was installed (it says so in the App

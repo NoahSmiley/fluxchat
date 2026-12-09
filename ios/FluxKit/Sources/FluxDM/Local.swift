@@ -127,7 +127,7 @@ public struct LocalAccount: Codable, Equatable, Sendable {
     }
 
     /// A new computer: a fresh id and device keys (local.ts newDevice).
-    static func fresh(_ userId: String) -> LocalAccount {
+    public static func fresh(_ userId: String) -> LocalAccount {
         var account = LocalAccount(userId: userId, deviceId: "", deviceKey: .newDeviceKey(), signingKey: .newSigningKey(), installKey: nil,
                                    legacyKey: nil, ring: nil, backupKey: nil, sealedKey: nil, version: 0, contacts: [:], conversationKeys: [:])
         account.newDevice()
