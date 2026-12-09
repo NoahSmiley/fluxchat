@@ -336,21 +336,32 @@ private struct SendButtonStyle: ButtonStyle {
     }
 }
 
-/// Three dots that brighten in turn while someone types: one of the few motions allowed.
+/// Three dots that brighten in turn while someone types, as the desktop's `typing-dot`
+/// (chat-editing.css): each rises from a quarter to full over 0.36 s and falls back by 0.72 s of
+/// a 1.2 s beat, easing in and out, the second 0.15 s behind the first and the third 0.3 s.
 struct TypingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let ease = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.65, y: 0), endControlPoint: UnitPoint(x: 0.35, y: 1))
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.15, paused: reduceMotion)) { timeline in
-            let phase = Int(timeline.date.timeIntervalSinceReferenceDate / 0.3) % 3
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+            let now = timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { index in
                     Circle()
-                        .fill(Theme.textSecondary.opacity(reduceMotion || index == phase ? 1 : 0.35))
+                        .fill(Theme.textSecondary.opacity(reduceMotion ? 1 : Self.opacity(now - 0.15 * Double(index))))
                         .frame(width: 4, height: 4)
                 }
             }
         }
         .accessibilityHidden(true)
+    }
+
+    static func opacity(_ time: TimeInterval) -> Double {
+        let beat = time.truncatingRemainder(dividingBy: 1.2)
+        let p = (beat < 0 ? beat + 1.2 : beat) / 1.2
+        if p < 0.3 { return 0.25 + 0.75 * ease.value(at: p / 0.3) }
+        if p < 0.6 { return 1 - 0.75 * ease.value(at: (p - 0.3) / 0.3) }
+        return 0.25
     }
 }

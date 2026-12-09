@@ -45,9 +45,9 @@ final class HitchTests: XCTestCase {
         let app = try await launch(["-FluxTab", "channels"])
         let row = app.buttons["list-channel-busy"]
         XCTAssertTrue(row.waitForExistence(timeout: 20))
-        // Where to tap, found once: no element is looked up while it moves (a lookup is an
-        // accessibility snapshot on the app's main thread, which would count against it).
-        let origin = app.coordinate(withNormalizedOffset: .zero)
+        // Where to tap, found once: no element of the app is looked up while it moves (a lookup is
+        // an accessibility snapshot on its main thread, which would count against it).
+        let origin = Self.screen
         let open = origin.withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY))
         row.tap()
         let back = app.buttons["back"]
@@ -65,10 +65,20 @@ final class HitchTests: XCTestCase {
 
     // MARK: Measuring
 
+    /// The screen's top left, through SpringBoard: a gesture at an app's coordinate first takes a
+    /// snapshot of the app's whole accessibility tree on its main thread (in a profile, nine
+    /// tenths of what the main thread did while a channel opened and closed), which then counts
+    /// as the app's own late frames. SpringBoard's is taken instead, in its own process, and the
+    /// touch goes to whatever is on screen.
+    private static var screen: XCUICoordinate {
+        XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: .zero)
+    }
+
     /// A fast flick up and down the middle of the screen, by coordinates found once.
     private func flicks(_ app: XCUIApplication) -> (up: () -> Void, down: () -> Void) {
-        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        let size = app.frame.size
+        let high = Self.screen.withOffset(CGVector(dx: size.width * 0.5, dy: size.height * 0.25))
+        let low = Self.screen.withOffset(CGVector(dx: size.width * 0.5, dy: size.height * 0.8))
         return ({ low.press(forDuration: 0.01, thenDragTo: high, withVelocity: .fast, thenHoldForDuration: 0) },
                 { high.press(forDuration: 0.01, thenDragTo: low, withVelocity: .fast, thenHoldForDuration: 0) })
     }

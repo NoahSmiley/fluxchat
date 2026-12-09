@@ -316,7 +316,13 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
         let newerArrived = !order.isEmpty && order.first != ids.first
         let heightBefore = collectionView.contentSize.height
         let offsetBefore = collectionView.contentOffset.y
-        dataSource.apply(snapshot, animatingDifferences: !previous.isEmpty && atBottom && opened)
+        // What arrived below while you were here, once the list has opened (upside down, the first
+        // rows are the newest); a whole new list (another channel) isn't an arrival.
+        var fresh = previous.isEmpty || !opened ? [] : Array(ids.prefix { previous[$0] == nil })
+        if fresh.count == ids.count { fresh = [] }
+        // The list moves as the desktop's does, at once; only what arrived comes in, rising.
+        dataSource.apply(snapshot, animatingDifferences: false)
+        if atBottom, !fresh.isEmpty { rise(fresh) }
         if newerArrived && !atBottom {
             // Something arrived below while you read above: what you read stays where it was.
             collectionView.layoutIfNeeded()
@@ -456,6 +462,29 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
         default:
             break
         }
+    }
+
+    /// A new message's entrance, the desktop's `.msg[data-fresh]` (chat-messages.css): a 6 point
+    /// rise and a fade over 150 ms, easing out; with Reduce Motion, the fade alone.
+    private func rise(_ ids: [String]) {
+        collectionView.layoutIfNeeded()
+        let cells = ids.compactMap { dataSource.indexPath(for: $0).flatMap(collectionView.cellForItem(at:)) }
+        guard !cells.isEmpty else { return }
+        // Upside down, a smaller y is lower on the screen.
+        let travel: CGFloat = UIAccessibility.isReduceMotionEnabled ? 0 : 6
+        for cell in cells {
+            cell.alpha = 0
+            cell.transform = CGAffineTransform(translationX: 0, y: -travel)
+        }
+        let curve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.16, y: 1), controlPoint2: CGPoint(x: 0.3, y: 1))
+        let animator = UIViewPropertyAnimator(duration: 0.15, timingParameters: curve)
+        animator.addAnimations {
+            for cell in cells {
+                cell.alpha = 1
+                cell.transform = .identity
+            }
+        }
+        animator.startAnimation()
     }
 
     #if DEBUG
