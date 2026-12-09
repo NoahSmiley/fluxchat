@@ -34,6 +34,12 @@ public protocol PasswordMemory: Sendable {
 public enum PasswordText {
     public static let upgrade = "Your Athion account needs a one-time upgrade: sign in on athion.me once, then sign in here."
 
+    /// Athion wants the account signed in on athion.me once before the password works here (409 `upgrade`).
+    public static func wantsUpgrade(_ e: Error) -> Bool {
+        let api = e as? APIError
+        return api?.status == 409 && api?.reason == "upgrade"
+    }
+
     /// `wrong` for a password Athion turned down.
     public static func error(_ e: Error, wrong: String = "That password isn't right.") -> String {
         let api = e as? APIError
@@ -107,6 +113,11 @@ public final class DMKeysModel {
     @ObservationIgnored private var changeAttempt = 0
     @ObservationIgnored private var restoreAttempt = 0
     @ObservationIgnored private var ended = false
+    /// The password's keys and the account's vault from signing in with the password here, for
+    /// the DM keys to finish with as soon as they start, so the password isn't asked for twice
+    /// (src/stores/auth.ts takeSignInKeys). In memory only, for a few minutes, taken once.
+    @ObservationIgnored private var signInKeys: (keys: Password.Keys, vault: DmVault, at: ContinuousClock.Instant)?
+    static let signInKeysFor: Duration = .seconds(5 * 60)
 
     /// How often a running app asks the server for the vault's epoch, besides each start and reconnect.
     static let vaultCheck: Duration = .seconds(600)
@@ -143,6 +154,11 @@ public final class DMKeysModel {
     // MARK: Starting
 
     /// On sign-in and every gateway connection.
+    /// The password just signed in with (`passwordLogin`): its keys and the account's vault.
+    public func signedIn(with keys: Password.Keys, vault: DmVault) {
+        signInKeys = (keys, vault, .now)
+    }
+
     public func initialize() async {
         guard !ended else { return }
         do {
@@ -151,6 +167,15 @@ public final class DMKeysModel {
             // Carries on with what it has; the next connection tries again.
         }
         await sync()
+        // Just signed in with the password: the DM keys finish with its keys, without asking again.
+        if mode != .starting, let held = signInKeys {
+            signInKeys = nil
+            if held.at.duration(to: .now) < Self.signInKeysFor {
+                finishing = true
+                try? await finish(held.keys, held.vault)
+                finishing = false
+            }
+        }
         vaultTimer?.cancel()
         vaultTimer = Task { [weak self] in
             while !Task.isCancelled {

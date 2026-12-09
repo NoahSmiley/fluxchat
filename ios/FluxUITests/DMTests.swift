@@ -174,13 +174,37 @@ final class DMTests: XCTestCase {
         XCTAssertFalse(after.plaintextFound, "still no text in the server's database: \(after.found ?? [])")
         app.terminate()
 
+        // Another new phone, signed in with the password on the sign-in page, as the desktop signs
+        // in (src/pages/LoginPage.tsx): the DM keys finish with the same keys, so the password
+        // isn't asked for again, and the history reads.
+        app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxServerURL", server, "-FluxSignedOut", "YES", "-FluxTab", "messages"]
+        app.launch()
+        let login = app.textFields["signin-login"]
+        try require(login, "the sign-in page takes the Athion password", timeout: 20)
+        login.tap()
+        login.typeText("tim")
+        let signInPassword = app.secureTextFields["signin-password"]
+        signInPassword.tap()
+        signInPassword.typeText(newPassword)
+        keep(app, "12 sign in with the password")
+        app.buttons["signin-submit"].tap()
+        try require(row, "signed in, the list", timeout: 60)
+        let opened = NSPredicate(format: "label CONTAINS %@", "after my own password change")
+        await fulfillment(of: [expectation(for: opened, evaluatedWith: row)], timeout: 60)
+        XCTAssertFalse(app.secureTextFields["list-unlock-password"].exists, "never asked for the password again")
+        row.tap()
+        try require(text(app, "hello from the desktop"), "the first message reads", timeout: 30)
+        XCTAssertFalse(app.secureTextFields["unlock-password"].exists, "and the conversation isn't locked")
+        app.terminate()
+
         // The list as a shell without tabs shows it. In a sheet: its own close button, and a
         // conversation opened from it closes the sheet and pushes over what was under it.
         app = launch(token: try await harness.token("tim"), fresh: false, extra: ["-FluxMessagesAs", "sheet"])
         let close = app.buttons["messages-close"]
         try require(close, "in a sheet, the list closes with its own button", timeout: 30)
         try require(row, "and lists the conversation", timeout: 15)
-        keep(app, "12 messages in a sheet")
+        keep(app, "13 messages in a sheet")
         try tapVisible(app, app.buttons.matching(identifier: "dm-\(maya.username)"), "maya's row in the sheet")
         try require(composer(app), "the conversation opens from the sheet", timeout: 15)
         XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the sheet closed for it")
@@ -194,7 +218,7 @@ final class DMTests: XCTestCase {
         try require(app.buttons["back"], "pushed, the list goes back", timeout: 30)
         try require(row, "and lists the conversation", timeout: 15)
         try await Task.sleep(for: .seconds(1))
-        keep(app, "13 messages pushed")
+        keep(app, "14 messages pushed")
         try tapVisible(app, app.buttons.matching(identifier: "dm-\(maya.username)"), "maya's row in the pushed list")
         try require(composer(app), "the conversation pushes over the pushed list", timeout: 15)
         try tapVisible(app, app.buttons.matching(identifier: "back"), "the conversation's back")

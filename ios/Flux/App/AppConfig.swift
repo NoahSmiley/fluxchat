@@ -13,6 +13,10 @@ enum AppConfig {
         return URL(string: configured ?? "https://flux.athion.me")!
     }
 
+    /// Where Athion asks an account to sign in once before its password works in Flux
+    /// (src/lib/athion.ts athionSignInUrl).
+    static let athionLogin = URL(string: "https://athion.me/login")!
+
     /// `-FluxSilent YES` (debug builds): nothing plays sound. Tests and screenshots run with it, as
     /// the simulator plays through the Mac's speakers: videos start muted, and web players can't
     /// start at all.

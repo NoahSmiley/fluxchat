@@ -1,4 +1,5 @@
 import AuthenticationServices
+import FluxDM
 import FluxProtocol
 import Observation
 import UIKit
@@ -19,7 +20,11 @@ final class AuthModel {
 
     private(set) var phase: Phase = .restoring
     private(set) var signingIn = false
+    /// Signing in with the password: its keys are being worked out (a moment, on purpose).
+    private(set) var checkingPassword = false
     private(set) var error: String?
+    /// Athion wants the account signed in on athion.me once first (`PasswordText.upgrade`).
+    private(set) var upgrade = false
 
     @ObservationIgnored private let api = APIClient(baseURL: AppConfig.serverURL)
     @ObservationIgnored private var sheet: WebSignIn?
@@ -66,9 +71,54 @@ final class AuthModel {
         }
     }
 
+    /// The Athion password, with an email or a username, as the desktop signs in
+    /// (src/stores/auth.ts passwordSignIn): the password stays on the phone, its keys are worked
+    /// out here, and only what proves it goes to Athion, through Flux. The same keys then open the
+    /// DM keys, so it isn't asked for twice. A page on athion.me never sees it.
+    func signInWithPassword(_ login: String, _ password: String) async -> Bool {
+        guard !signingIn else { return false }
+        error = nil
+        upgrade = false
+        signingIn = true
+        checkingPassword = true
+        defer {
+            signingIn = false
+            checkingPassword = false
+        }
+        let memory = PhonePasswordMemory()
+        do {
+            let trimmed = JS.trim(login)
+            let prelogin = try await api.passwordPrelogin(trimmed)
+            // The account isn't known yet: the pin this login took on this phone holds.
+            guard let kdf = prelogin.kdf, kdf.acceptable, !Password.below(kdf, memory.pinnedKdf(.login(login))) else { throw Password.WeakKdf() }
+            let salt = prelogin.salt
+            let keys = try await Task.detached(priority: .userInitiated) { try Password.derive(password: password, salt: salt, kdf: kdf) }.value
+            let result = try await api.passwordLogin(login: trimmed, authKey: keys.authKey)
+            memory.pinKdf(.login(login), kdf)
+            if let email = result.user.email { memory.pinKdf(.login(email), kdf) }
+            memory.pinKdf(.user(result.user.id), kdf)
+            let user = (try? await api.signedIn(as: result.token).currentUser()) ?? result.user
+            begin(SignedIn(user: user, token: result.token), signInKeys: (keys, result.vault))
+            return true
+        } catch {
+            if PasswordText.wantsUpgrade(error) {
+                upgrade = true
+            } else {
+                self.error = PasswordText.error(error, wrong: "Wrong email, username or password.")
+            }
+            return false
+        }
+    }
+
+    func clearError() {
+        error = nil
+        upgrade = false
+    }
+
     func signInWithAthion() {
         guard !signingIn else { return }
         error = nil
+        upgrade = false
         signingIn = true
         polling = Task { await runAthionSignIn() }
     }
@@ -140,7 +190,7 @@ final class AuthModel {
     }
 
     /// Kept in the Keychain with the server it is for, which the notification extension reads.
-    private func begin(_ signedIn: SignedIn) {
+    private func begin(_ signedIn: SignedIn, signInKeys: (keys: Password.Keys, vault: DmVault)? = nil) {
         Keychain.save(.init(token: signedIn.token, user: signedIn.user, server: AppConfig.serverURL))
         let session = Session(signedIn: signedIn, serverURL: AppConfig.serverURL) { [weak self] in
             // The server no longer takes the token (signed out elsewhere, or 30 days passed).
@@ -151,6 +201,7 @@ final class AuthModel {
             Keychain.clear()
             self.phase = .signedOut
         }
+        if let signInKeys { session.keys.signedIn(with: signInKeys.keys, vault: signInKeys.vault) }
         phase = .signedIn(session)
         session.start()
         PushCenter.shared.signedIn(session)
