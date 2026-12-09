@@ -116,6 +116,13 @@ pixels), read from CoreGraphics or GDI, which need no permission (`crates/flux-s
 | 1080p | 1920 x 1080 | 60 / 120 | 12 / 18 Mbps |
 | 720p | 1280 x 720 | 60 | 6 Mbps |
 
+A named preset is a number of pixels and of lines, not a box: at most the pixels of its 16:9 size
+(what its bitrate is for) and at most its lines on the short side, at the target's own aspect
+ratio, never scaled up (`capture_size` in `crates/flux-voice/src/stream.rs`, `streamSize` in
+`src/stores/voice/go-live.ts`). A 16:9 display gets the sizes in the table; a 32:9 5120 x 1440
+display gets 3620 x 1018 at 1440p, 2714 x 764 at 1080p and 1810 x 508 at 720p, where fitting the
+16:9 box by width gave 2560 x 720 and 1280 x 360, half and a quarter of the pixels paid for.
+
 Two modes: **Motion** (games, video: hold the frame rate, give up resolution first) and
 **Detail** (text, code: hold resolution, give up frame rate first).
 
