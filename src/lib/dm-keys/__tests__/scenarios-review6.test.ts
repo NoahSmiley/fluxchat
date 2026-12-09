@@ -355,6 +355,19 @@ describe("scenario simulator, review 6's reproductions", () => {
       ],
     ],
     [
+      // Found at scale (extended seed 100268, 60 steps). Two computers join; a restore loses their
+      // joining; the Mac removes one on the restored copy (a new vault key) and a reset replaces
+      // that. The PC, its own line gone (its "couldn't check" alert up), was handed the removal's
+      // vault key, which opens the restored latest: it joined it and wrote, sealing its keys with a
+      // vault the account had moved on from. Now it joins a line it can't vouch for only by a
+      // rotation, sealing with a new vault key (UnlockResult "stale", rejoin).
+      "a vault key handed to a computer off its own line seals nothing: it joins by a rotation",
+      [
+        { op: "snapshot", a: 115, b: 802 }, { op: "addByKey", a: 883, b: 304 }, { op: "addByLink", a: 757, b: 625 }, { op: "restore", a: 182, b: 207 },
+        { op: "remove", a: 136, b: 506 }, { op: "newRecoveryKey", a: 830, b: 757 }, { op: "oldVault", a: 530, b: 967 },
+      ],
+    ],
+    [
       // Found at scale (extended seed 100397, 60 steps). PC-5 puts its version back as version 4 on
       // a restored server; a second restore takes the server back to an older copy, and the prune
       // drops that copy's own version 4. Walking from its version 4, PC-5 judged the copy's version
@@ -366,6 +379,21 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "snapshot", a: 680, b: 501 }, { op: "addByKey", a: 448, b: 808 }, { op: "race", a: 543, b: 577 }, { op: "race", a: 913, b: 929 },
         { op: "remove", a: 618, b: 489 }, { op: "snapshot", a: 196, b: 524 }, { op: "oldVault", a: 487, b: 438 }, { op: "restore", a: 466, b: 816 },
         { op: "putBack", a: 750, b: 784 }, { op: "newRecoveryKey", a: 850, b: 157 }, { op: "restore", a: 827, b: 78 }, { op: "aliceSends", a: 396, b: 944 },
+      ],
+    ],
+    [
+      // Found at scale (extended seed 100021, 60 steps) with the rejoin above. After a restore and a
+      // reset, the Mac starts over (the quiet period's last resort), signing the laptop out; the
+      // laptop, its line gone, joins by a rotation. Its write lost a race with another (409) and
+      // rejoin gave up; once it did go in, the Mac, which no longer counts the laptop in, couldn't
+      // check the new key and sent nothing. Rejoin now tries again from the new latest (the server
+      // takes the grant only with the write), and the Mac's "couldn't check" alert asks for her
+      // password, as the app does: she enters it there too.
+      "a computer that rejoins by a rotation after another started over: it tries again on a race, and the other takes the new key with her password",
+      [
+        { op: "remove", a: 253, b: 443 }, { op: "snapshot", a: 343, b: 902 }, { op: "race", a: 794, b: 267 }, { op: "addByKey", a: 667, b: 407 },
+        { op: "unlock", a: 798, b: 509 }, { op: "restore", a: 363, b: 56 }, { op: "remove", a: 18, b: 296 }, { op: "steal", a: 548, b: 633 },
+        { op: "newRecoveryKey", a: 192, b: 266 },
       ],
     ],
   ];

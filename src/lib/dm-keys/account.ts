@@ -86,7 +86,14 @@ export interface KeyNotice {
   before?: string[];
 }
 
-export type UnlockResult = { ok: true } | { ok: false; reason: "format" | "mismatch" | "older"; replacedAt?: string };
+/**
+ * `stale`: the vault key opens the server's latest version, but that is off the line of versions
+ * this computer trusts (older by number, or another line under its number: a server gone back), or
+ * is sealed with a vault this computer saw the account move on from. The key may be one the account
+ * replaced on a line the server hides from this computer, so nothing is sealed with it: this
+ * computer joins only by a rotation (rejoin), approved with the password.
+ */
+export type UnlockResult = { ok: true } | { ok: false; reason: "format" | "mismatch" | "older" | "stale"; replacedAt?: string };
 
 export type AccountDevice = RingDevice & { lastSeen: string | null; current: boolean };
 
@@ -247,6 +254,23 @@ export class RemovalLost extends Error {
 export class NotesNeedKeys extends Error {
   constructor() {
     super("Notes to yourself are sealed with your account's key, which isn't set up yet. Enter your password first.");
+  }
+}
+
+/**
+ * The vault key opens a line this computer can't vouch for (UnlockResult `stale`): it joins only by
+ * a rotation, approved with the password (rejoin).
+ */
+export class RejoinNeeded extends Error {
+  constructor() {
+    super("Your account's backup is on a line this computer can't vouch for: it joins with a new key.");
+  }
+}
+
+/** Another computer wrote a version while a rejoin wrote its own (409): rejoin tries again. */
+class RejoinRaced extends Error {
+  constructor() {
+    super("Your key backup changed meanwhile. Try again.");
   }
 }
 
@@ -2094,7 +2118,50 @@ export class DMKeyAccount {
     return this.serial(() => this.unlockWith(vaultKey));
   }
 
-  private async unlockWith(vaultKey: string): Promise<UnlockResult> {
+  /**
+   * Unlocks as unlock() does where that answers `stale`: joins the line the vault key opens by a
+   * rotation, a new account key, backup key and vault key (the prepared ones, prepareKeyChange),
+   * approved by `grant`, so nothing is ever sealed with the key it was handed. The vault key the new
+   * backup key is sealed with, which the app puts in the vault (src/stores/crypto.ts changeKeys).
+   */
+  rejoin(vaultKey: string, grant: string): Promise<string> {
+    return this.serial(async () => {
+      // Another computer wrote first (409): all again, from the new latest, as write() does. The
+      // server refuses on the version before it takes the grant, so the grant still holds.
+      let result: UnlockResult | null = null;
+      for (let attempt = 0; attempt < WRITE_ATTEMPTS && !result; attempt++) {
+        result = await this.unlockWith(vaultKey, grant).catch((e: unknown) => {
+          if (e instanceof RejoinRaced && attempt < WRITE_ATTEMPTS - 1) return null;
+          throw e;
+        });
+      }
+      if (!result?.ok) throw new Error("This computer couldn't bring its keys into your account's backup. Try again.");
+      const vault = this.pendingVault;
+      if (!vault) throw new Error("Something went wrong. Try again.");
+      this.pendingKey = null;
+      this.pendingVault = null;
+      return vault;
+    });
+  }
+
+  /**
+   * Whether joining `latest` with `vaultKey` would seal this computer's keys on a line it can't
+   * vouch for: the server's latest is off the line of versions it trusts (diverged: older by
+   * number, or another line under its number), or `vaultKey` opens a seal it saw the account move
+   * on from (local.retiredSeals). A computer that trusts no version yet (new, or its data cleared)
+   * vouches for nothing, and joins as it finds the account.
+   */
+  private async offOwnLine(latest: KeyBackup, vaultKey: string): Promise<boolean> {
+    const local = this.state;
+    for (const seal of local.retiredSeals ?? []) {
+      if (isVaultSeal(seal) && (await openBackupKey(seal, vaultKey, this.userId).then(() => true, () => false))) return true;
+    }
+    if (!local.ring || !local.backupKey || !local.version) return false;
+    const mine = await this.trustedVersion();
+    return !!mine && (await this.diverged(latest, mine));
+  }
+
+  private async unlockWith(vaultKey: string, rotating?: string): Promise<UnlockResult> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(vaultKey)) return { ok: false, reason: "format" };
     const latest = (await this.api.getKeyBackup()).backup;
     if (!latest) return { ok: false, reason: "mismatch" };
@@ -2121,10 +2188,65 @@ export class DMKeyAccount {
       if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey || replacedAt) {
         return { ok: false, reason: "older", replacedAt: caught.replacedAt ?? replacedAt };
       }
+      // A line this computer can't vouch for, with a vault key that may be one the account moved
+      // on from (review 8, R8-1; review 9, R9-1): nothing is sealed with it. Joined by a rotation only.
+      // Unless it seals again a computer this one removed: joining refuses then (RemovalLost), and
+      // nothing is written but that removal again, under new keys.
+      if ((await this.offOwnLine(latest, vaultKey)) && this.lostRemovals(latest, caught.trusted.ring).length === 0) {
+        if (!rotating) return { ok: false, reason: "stale" };
+        await this.joinRotating(caught, rotating);
+        return { ok: true };
+      }
       await this.joinFrom(caught);
       return { ok: true };
     }
     return { ok: false, reason: "mismatch" };
+  }
+
+  /**
+   * Joins `caught`'s line in one approved rotation: its ring with this computer's keys, people's
+   * keys and itself in it, under a new account key and a new backup key sealed with a new vault key
+   * (the prepared ones), for the computers the latest seals and this one. Nothing is taken as this
+   * computer's version until the server takes it (put adopts it), so a failed write leaves no
+   * version sealed with the handed vault key trusted here. The line's keys this computer didn't hold
+   * (its account key among them) are replaced, here, as of the rotation.
+   */
+  private async joinRotating(caught: CaughtUp, grant: string): Promise<void> {
+    const local = this.state;
+    const trusted = caught.trusted;
+    // The rotation seals for every computer the latest seals: never for one this computer removed.
+    if (this.lostRemovals(caught.latest, trusted.ring).length) throw new RemovalLost();
+    if (trusted.ring.removedDevices.includes(local.deviceId)) await this.comeBackAsNew();
+    this.noteWalk(caught);
+    const held = await this.heldKeyIds({ ...trusted.ring, keys: [] });
+    const entering: string[] = [];
+    for (const key of trusted.ring.keys) {
+      const id = await storedKeyId(key);
+      if (!held.has(id)) entering.push(id);
+    }
+    const account = this.pendingKey ?? (await newStoredKey());
+    this.pendingKey = account;
+    const vaultKey = (this.pendingVault ??= newVaultKey());
+    const backupKey = randomBytes(32);
+    const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
+    this.firstLook = caught.firstLook;
+    let base: Ring;
+    try {
+      base = await this.checkRing(trusted.ring);
+    } finally {
+      this.firstLook = false;
+    }
+    const merged = await addKeys(await this.mergeLocal(base, [this.ring, local.ring, trusted.ring]), [account]);
+    const ring = await this.withThisDevice({ ...merged, current: await storedKeyId(account) });
+    const latest = caught.latest;
+    const written = await this.put(latest.version, { ring, backupKey, sealedKey }, {
+      grant, replacing: trusted.backupKey, sealFor: (d) => !!latest.deviceKeys[d.id],
+    });
+    if (!written) throw new RejoinRaced();
+    const at = this.writtenAt ?? nowIso();
+    this.keysReplaced(Object.fromEntries(entering.map((id) => [id, at])));
+    await this.save();
+    this.touch();
   }
 
   /**
@@ -2475,6 +2597,7 @@ export class DMKeyAccount {
       if (latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false))) {
         if (latest.version <= this.state.version) return false;
         const joined = await this.unlockWith(vaultKey);
+        if (!joined.ok && joined.reason === "stale") throw new RejoinNeeded();
         if (!joined.ok) throw new Error("This computer couldn't bring its keys into your account's newest backup.");
         return true;
       }

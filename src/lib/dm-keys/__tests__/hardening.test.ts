@@ -605,9 +605,31 @@ describe("DM keys, hardened", () => {
     await expect(pc.send(DM, "bob", "from the PC")).rejects.toThrow(/newer encryption key/);
     await expect(rewrite(pc)).rejects.toThrow(/can't check/);
     await expect(pc.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(CantPutBack);
-    // Its recovery key (the removal's) brings it in.
-    expect(await pc.account.unlock(newRecovery)).toEqual({ ok: true });
+    // Its recovery key (the removal's) brings it in, by a rotation: off its own line, the PC can't
+    // tell that key from one the account moved on from on a line the server hides from it, so it
+    // seals nothing with it (the vault key the server hands it may be a retired one).
+    expect(await pc.account.unlock(newRecovery)).toEqual({ ok: false, reason: "stale" });
+    await pc.account.prepareKeyChange();
+    // The Mac writes meanwhile (it meets Dave), and its write goes in first: the PC's is refused
+    // (409), and it tries again from the Mac's with the same approval (the server takes an
+    // approval only with the write it approves).
+    server.holdWrites("alice");
+    server.dm("dm-a-dave", "alice", "dave");
+    await new Computer(server, "Dave's PC").signIn("dave");
+    const macWrites = mac.account.safetyCodeFor("dave");
+    await server.writesWaiting(1);
+    const conflicts = server.conflicts;
+    const rejoined = pc.account.rejoin(newRecovery, server.approve("alice"));
+    await server.writesWaiting(2);
+    server.releaseWrites();
+    await macWrites;
+    await rejoined;
+    await server.settle();
+    expect(server.conflicts).toBeGreaterThan(conflicts);
     expect(pc.account.ring!.current).toBe(mac.account.ring!.current);
+    expect(mac.account.ring!.current).toBe(await keyId_(alice.current!));
+    const latest = alice.backups[alice.backups.length - 1];
+    expect(await openBackupKey(latest.sealedKey, newRecovery, "alice").then(() => true, () => false)).toBe(false);
   });
 
   it("shows a contact's v1 message sealed to a replaced key only while they aren't set up: not one from a set-up contact, nor one from the account itself", async () => {

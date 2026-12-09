@@ -704,8 +704,9 @@ that is another computer's, sealed with its backup key and listing every compute
   check (another computer, one that saw a removal this one missed, put its newer version back): it
   keeps its keys, sends nothing ("Your account has a newer encryption key"), writes nothing, never
   offers Put mine back (which would put back a key a removed computer holds), and says its backup
-  changed in a way it couldn't check: the password brings it in. Unlocking never takes a computer
-  back to an account key it saw replaced: that is a server gone back, which Put mine back mends. So is
+  changed in a way it couldn't check: the password brings it in, by a rotation ("The password").
+  Unlocking never takes a computer back to an account key it saw replaced: that is a server gone
+  back, which Put mine back mends. So is
   a key it never held but saw replaced, as by its own start over (it records the key it started over
   from): a restore from before the start over. It says the server is behind, sends nothing (the
   server's copy doesn't seal it), and Put mine back writes its version back with a start-over approval
@@ -832,7 +833,19 @@ keys, before they are dropped:
 - an account with no key backup sets up: V from the vault, or a new V sealed into the vault at
   Athion; the setup approval is the password itself (a grant for exactly that change);
 - a computer that can't open the backup (new, cleared, removed) unlocks with V, from the newest
-  version V opens;
+  version V opens. One that already trusts a version, though, joins a line off its own (the server's
+  latest older than that version by number or by date, or another line under its number) or a line
+  sealed with a V it saw the account move on from only by a rotation, a new account key and V
+  approved by the password (`rejoin`): it can't tell V from one the account replaced on a line the
+  server hides from it, so nothing it brings is sealed with V (found at scale, seed 100268, the
+  class of R8-1 and R9-1). The same holds for a computer whose "couldn't check" alert the password
+  answers, and for anchoring. Unless that line seals again a computer this one removed: then it
+  refuses as before, and writes nothing but that removal again, under new keys. Another computer's
+  write in first (409) has it try again from the new latest with the same approval (the server takes
+  an approval only with the write it approves). The cost: the rotation is followed at once by the
+  computers that count the rejoining one in; one that doesn't (it started over after the restore,
+  dropping the others) can't check the new key and sends nothing until its "couldn't check" alert
+  takes the password there too (found at scale, seed 100021);
 - a computer that holds the keys checks that V seals the server's latest version (one older than
   the version it trusts, answered as the latest, isn't). If it does but the latest is newer than
   any version this computer took in (another computer started over or rotated,

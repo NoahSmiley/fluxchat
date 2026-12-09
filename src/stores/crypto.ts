@@ -4,7 +4,7 @@ import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { gateway } from "@/lib/ws.js";
 import {
-  ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, SendHeld, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
+  ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, RejoinNeeded, SendHeld, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
 import { derivePasswordKeys, ISSUED_KDF, newSalt } from "@/lib/password/derive.js";
@@ -275,6 +275,15 @@ async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyC
  *   them, reads nothing sent from now on (review 8, R8-1 and R8-2). V from the vault is never used
  *   to seal anything then.
  */
+/**
+ * Joins the line `vaultKey` opens by a rotation, where unlocking with it alone would seal this
+ * computer's keys on a line it can't vouch for (UnlockResult `stale`): a new account key and vault
+ * key, confirmed with the password, so nothing is sealed with the key it was handed.
+ */
+async function rejoin(a: DMKeyAccount, keys: PasswordKeys, vaultKey: string): Promise<void> {
+  await changeKeys(a, keys, { action: "rotate", keyId: await a.prepareKeyChange() }, (grant) => a.rejoin(vaultKey, grant));
+}
+
 async function finishKeys(a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVault, again = false): Promise<"done" | "stuck"> {
   if (a.mode === "unset") {
     try {
@@ -288,14 +297,31 @@ async function finishKeys(a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVaul
   }
   if (a.mode === "locked") {
     if (!vault.dmVault) return "stuck";
-    const result = await a.unlock(await openVault(vault.dmVault, keys.unlockKey));
+    const v = await openVault(vault.dmVault, keys.unlockKey);
+    const result = await a.unlock(v);
+    if (!result.ok && result.reason === "stale") {
+      await rejoin(a, keys, v);
+      return "done";
+    }
     return result.ok ? "done" : "stuck";
   }
   if (a.mode === "ready") {
     const v = vault.dmVault ? await openVault(vault.dmVault, keys.unlockKey) : null;
-    if (v && a.alert === "untrusted-backup" && (await a.unlock(v)).ok) return "done";
+    if (v && a.alert === "untrusted-backup") {
+      const result = await a.unlock(v);
+      if (result.ok) return "done";
+      if (result.reason === "stale") {
+        await rejoin(a, keys, v);
+        return "done";
+      }
+    }
     if (v && (await a.sealedWith(v))) {
-      await a.anchor(v);
+      try {
+        await a.anchor(v);
+      } catch (e) {
+        if (!(e instanceof RejoinNeeded)) throw e;
+        await rejoin(a, keys, v);
+      }
       return "done";
     }
     if (a.onRecoveryKey) {

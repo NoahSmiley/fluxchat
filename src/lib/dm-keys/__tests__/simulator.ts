@@ -21,7 +21,7 @@
 import type { DMMessage } from "@/types/shared.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, decryptV2, deriveDMKey, messageHeader, newMessageId, encryptV2 } from "@/lib/crypto.js";
-import type { DMKeyAccount, DMKeysApi } from "../account.js";
+import { RejoinNeeded, type DMKeyAccount, type DMKeysApi, type UnlockResult } from "../account.js";
 import { generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url, toWireKey } from "../primitives.js";
 import { newVaultKey } from "@/lib/password/vault.js";
 import { openBackupKey } from "../vault-key.js";
@@ -612,16 +612,32 @@ class World {
    */
   private async flowD(c: Comp, vault: string): Promise<boolean> {
     const account = c.c.account;
-    if (account.alert === "untrusted-backup" && (await account.unlock(vault).catch(() => ({ ok: false }))).ok) {
-      this.entered(c, vault);
-      return true;
+    if (account.alert === "untrusted-backup") {
+      const result = await account.unlock(vault).catch((): UnlockResult => ({ ok: false, reason: "mismatch" }));
+      if (result.ok) {
+        this.entered(c, vault);
+        return true;
+      }
+      if (result.reason === "stale") return this.rejoin(c, vault);
     }
     if (await account.sealedWith(vault).catch(() => false)) {
-      const taken = await account.anchor(vault).then(() => true, () => false);
+      const taken = await account.anchor(vault).then(() => "anchored" as const, (e: unknown) => (e instanceof RejoinNeeded ? ("rejoin" as const) : false));
+      if (taken === "rejoin") return this.rejoin(c, vault);
       if (taken) this.entered(c, vault);
-      return taken;
+      return !!taken;
     }
     return !(await this.keyChange(c, () => this.rotateGrant(c), (grant) => account.rotateKey(grant)));
+  }
+
+  /**
+   * The app's rejoin (src/stores/crypto.ts): where unlocking with `vault` alone would seal her keys
+   * on a line `c` can't vouch for (`stale`), it joins that line by a rotation, approved with her
+   * password, sealing with a new vault key. Whether it is done.
+   */
+  private async rejoin(c: Comp, vault: string): Promise<boolean> {
+    const failed = await this.keyChange(c, () => this.rotateGrant(c), (grant) => c.c.account.rejoin(vault, grant));
+    this.note(`${c.name} rejoins by a rotation: ${failed ?? "done"}`);
+    return !failed;
   }
 
   /**
@@ -765,10 +781,15 @@ class World {
     for (const [i, key] of [this.vault()].entries()) {
       let result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
       // "Something went wrong. Check your connection and try again.": in extended runs she does.
-      if (this.options.extended && !result.ok && !["format", "mismatch", "older"].includes(result.reason)) {
+      if (this.options.extended && !result.ok && !["format", "mismatch", "older", "stale"].includes(result.reason)) {
         result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
       }
       this.note(`${c.name} unlock with key -${i}: ${JSON.stringify(result)}`);
+      // A line it can't vouch for: the app joins it by a rotation, with her password (rejoin).
+      if (!result.ok && result.reason === "stale" && (await this.rejoin(c, key))) {
+        if (!wasIn) c.joinedAt = this.stepIndex;
+        break;
+      }
       if (result?.ok) {
         this.entered(c, key);
         if (!wasIn) c.joinedAt = this.stepIndex;
@@ -1339,6 +1360,8 @@ class World {
         if (this.bobKey && (account.mode === "locked" || account.alert === "untrusted-backup" || account.alert === "tampered")) {
           const result = await account.unlock(this.bobKey).catch((e: Error) => ({ ok: false, reason: e.message }));
           this.note(`${c.name} unlock: ${JSON.stringify(result)}`);
+          // A line it can't vouch for: his app joins it by a rotation, with his password (rejoin).
+          if (!result.ok && result.reason === "stale") await this.rejoin(c, this.bobKey);
           account.dismissAlert();
         }
         await this.server.settle();
@@ -1425,6 +1448,21 @@ class World {
     // Everyone takes what happened; Bob accepts Alice's key as she shows it.
     for (const c of this.comps.filter((x) => (x.user === "bob" || (x.in && !x.stolen)))) await c.c.signIn(c.user);
     await this.server.settle();
+    // Her password where a computer of hers asks for it (locked, or "couldn't check"). One that
+    // joins there by a rotation (rejoin: a line it can't vouch for, as after a restore) leaves those
+    // that don't count it in (a start over dropped it) with a key they can't check: they ask in
+    // turn once they take it, and she enters it there too.
+    for (let pass = 0; pass < 3; pass++) {
+      const asking = this.honest().filter((c) => c.c.account.mode === "locked" || c.c.account.alert === "untrusted-backup");
+      if (!asking.length) break;
+      for (const c of asking) {
+        await this.unlockWithKnownKeys(c, 0);
+        c.c.account.dismissAlert();
+        await this.server.settle();
+      }
+      for (const c of this.honest()) await c.c.signIn("alice");
+      await this.server.settle();
+    }
     // The person opens the conversation (their keys are fetched again) and compares codes: each
     // accepts the other's key only as the other really has it.
     for (const bob of this.named("bob")) await bob.c.account.theirKeyChanged("alice");
