@@ -28,8 +28,10 @@ final class Session {
     @ObservationIgnored private var lastPath: NWPath.Status?
     @ObservationIgnored private var uploadQueues: [String: UploadQueue] = [:]
     @ObservationIgnored private var inBackground = false
-    /// What was being written in each channel and thread, kept while you look elsewhere.
-    @ObservationIgnored var drafts: [String: String] = [:]
+    /// What was being written in each channel and thread, kept while you look elsewhere and
+    /// between launches (this account's own file, deleted at sign-out).
+    @ObservationIgnored let drafts: DraftStore
+    @ObservationIgnored private var snapshotSave: Task<Void, Never>?
 
     /// The files picked for a channel's next message; they wait there while you look elsewhere.
     func uploads(for channelId: String) -> UploadQueue {
@@ -41,6 +43,7 @@ final class Session {
 
     init(signedIn: SignedIn, serverURL: URL, onExpired: @escaping () -> Void) {
         me = signedIn.user
+        drafts = DraftStore(file: URL.applicationSupportDirectory.appending(path: "drafts-\(signedIn.user.id).json"))
         api = APIClient(baseURL: serverURL, token: signedIn.token)
         previews = LinkPreviews(api: api)
         let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
@@ -112,6 +115,7 @@ final class Session {
         gateway.start()
         Task {
             await chat.load()
+            saveSnapshotSoon()
             #if DEBUG
             // The voice interop test (ios/scripts/voicetest.sh): into a call as soon as the
             // channels are known (`-FluxJoinRoom <channel id>`).
@@ -119,6 +123,17 @@ final class Session {
             #endif
         }
         watchNetwork()
+    }
+
+    /// The snapshot a little after what was read settles (a channel left, the channels loaded),
+    /// so a cold start shows it even when the app never reached the background.
+    func saveSnapshotSoon() {
+        snapshotSave?.cancel()
+        snapshotSave = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.saveSnapshot()
+        }
     }
 
     /// This account's own: deleted when it signs out (`forget`).
@@ -139,6 +154,7 @@ final class Session {
     func forget(keepDMKeys: Bool = false) {
         keys.end()
         if !keepDMKeys { KeychainDMKeyStore.wipe() }
+        drafts.forget()
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
         SharedDirectory.clear()
@@ -172,6 +188,7 @@ final class Session {
     func enteredBackground() {
         inBackground = true
         saveSnapshot()
+        drafts.flush()
         if !call.inCall {
             gateway.stop()
             chat.gatewayDisconnected()

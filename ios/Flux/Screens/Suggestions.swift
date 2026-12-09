@@ -48,8 +48,9 @@ struct SuggestionOption: Identifiable {
                 return SuggestionOption(
                     id: member.userId,
                     value: "@\(member.username)",
-                    leading: .avatar(name: member.username, image: member.image, status: status),
-                    label: member.username,
+                    leading: .avatar(name: member.displayName, image: member.image, status: status),
+                    // Their nickname here, then the username the mention names.
+                    label: member.nickname.map { "\($0) (\(member.username))" } ?? member.username,
                     hint: statusHints[status]
                 )
             }

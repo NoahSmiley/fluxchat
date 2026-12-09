@@ -27,9 +27,17 @@ final class UploadQueue {
         var state: State = .preparing
     }
 
+    /// Where a file came from, so a failed upload can go again from the start.
+    private enum Source {
+        case photo(PhotosPickerItem)
+        case file(URL)
+        case camera(UIImage)
+    }
+
     private(set) var items: [Item] = []
     @ObservationIgnored private let api: APIClient
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var sources: [UUID: Source] = [:]
 
     init(api: APIClient) {
         self.api = api
@@ -43,52 +51,63 @@ final class UploadQueue {
     }
 
     func add(_ pick: PhotosPickerItem) {
-        let item = Item(name: "Photo")
-        items.append(item)
-        tasks[item.id] = Task { [weak self] in
-            do {
-                let prepared = try await Prepare.photo(pick)
-                await self?.upload(item.id, prepared)
-            } catch {
-                self?.fail(item.id, "Couldn't read that.")
-            }
-        }
+        start(Item(name: "Photo"), .photo(pick))
     }
 
     func add(file url: URL) {
-        let item = Item(name: url.lastPathComponent)
-        items.append(item)
-        tasks[item.id] = Task { [weak self] in
-            do {
-                let prepared = try await Task.detached { try Prepare.file(url) }.value
-                await self?.upload(item.id, prepared)
-            } catch {
-                self?.fail(item.id, "Couldn't read that file.")
-            }
-        }
+        start(Item(name: url.lastPathComponent), .file(url))
     }
 
     func add(camera image: UIImage) {
-        let item = Item(name: "Photo", thumbnail: image)
+        start(Item(name: "Photo", thumbnail: image), .camera(image))
+    }
+
+    /// A failed one goes again, from reading it on.
+    func retry(_ id: UUID) {
+        guard let source = sources[id], let index = items.firstIndex(where: { $0.id == id }), case .failed = items[index].state else { return }
+        items[index].state = .preparing
+        run(id, source)
+    }
+
+    private func start(_ item: Item, _ source: Source) {
         items.append(item)
-        tasks[item.id] = Task { [weak self] in
+        sources[item.id] = source
+        run(item.id, source)
+    }
+
+    private func run(_ id: UUID, _ source: Source) {
+        tasks[id]?.cancel()
+        tasks[id] = Task { [weak self] in
             do {
-                let prepared = try await Task.detached { try Prepare.camera(image) }.value
-                await self?.upload(item.id, prepared)
+                let prepared: Prepare.Prepared
+                switch source {
+                case .photo(let pick): prepared = try await Prepare.photo(pick)
+                case .file(let url): prepared = try await Task.detached { try Prepare.file(url) }.value
+                case .camera(let image): prepared = try await Task.detached { try Prepare.camera(image) }.value
+                }
+                guard !Task.isCancelled else { return }
+                await self?.upload(id, prepared)
             } catch {
-                self?.fail(item.id, "Couldn't save that photo.")
+                switch source {
+                case .photo: self?.fail(id, "Couldn't read that.")
+                case .file: self?.fail(id, "Couldn't read that file.")
+                case .camera: self?.fail(id, "Couldn't save that photo.")
+                }
             }
         }
     }
 
+    /// Cancels an upload under way, or takes a file out.
     func remove(_ id: UUID) {
         tasks.removeValue(forKey: id)?.cancel()
+        sources[id] = nil
         items.removeAll { $0.id == id }
     }
 
     func clear() {
         for task in tasks.values { task.cancel() }
         tasks = [:]
+        sources = [:]
         items = []
     }
 
@@ -251,7 +270,15 @@ struct UploadTray: View {
             HStack(spacing: 8) {
                 ForEach(queue.items) { item in
                     ZStack(alignment: .topTrailing) {
-                        tile(item)
+                        if case .failed = item.state {
+                            // A failed one goes again on a tap.
+                            Button { queue.retry(item.id) } label: { tile(item) }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Tries the upload again")
+                                .accessibilityIdentifier("retry-upload")
+                        } else {
+                            tile(item)
+                        }
                         Button { queue.remove(item.id) } label: {
                             IconView(icon: .close, size: 12)
                                 .foregroundStyle(Theme.textPrimary)
@@ -260,7 +287,7 @@ struct UploadTray: View {
                                 .overlay(Circle().strokeBorder(Theme.border))
                         }
                         .offset(x: 6, y: -6)
-                        .accessibilityLabel("Remove \(item.name)")
+                        .accessibilityLabel(Self.isUnderWay(item.state) ? "Cancel \(item.name)" : "Remove \(item.name)")
                     }
                 }
             }
@@ -288,13 +315,25 @@ struct UploadTray: View {
                 Theme.bgPrimary.opacity(0.5)
                 ProgressView().controlSize(.small).tint(Theme.textPrimary)
             case .uploading(let share):
-                Theme.bgPrimary.opacity(0.5)
-                ProgressView(value: share)
-                    .progressViewStyle(.circular)
-                    .tint(Theme.accent)
+                Theme.bgPrimary.opacity(0.55)
+                // How far, as a ring that fills, with the share in the middle.
+                Circle().stroke(Theme.textPrimary.opacity(0.18), lineWidth: 3).frame(width: 30, height: 30)
+                Circle()
+                    .trim(from: 0, to: max(0.02, share))
+                    .stroke(Theme.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 30, height: 30)
+                    .animation(.linear(duration: 0.15), value: share)
+                Text("\(Int(share * 100))")
+                    .font(Inter.font(10, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textPrimary)
             case .failed:
                 Theme.dangerSoft
-                IconView(icon: .alert, size: 18).foregroundStyle(Theme.danger)
+                VStack(spacing: 2) {
+                    IconView(icon: .alert, size: 18).foregroundStyle(Theme.danger)
+                    Text("Retry").font(Inter.font(10, .semibold)).foregroundStyle(Theme.danger)
+                }
             case .done:
                 EmptyView()
             }
@@ -305,6 +344,13 @@ struct UploadTray: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.name)
         .accessibilityValue(Self.describe(item.state))
+    }
+
+    static func isUnderWay(_ state: UploadQueue.Item.State) -> Bool {
+        switch state {
+        case .preparing, .uploading: true
+        case .done, .failed: false
+        }
     }
 
     static func describe(_ state: UploadQueue.Item.State) -> String {

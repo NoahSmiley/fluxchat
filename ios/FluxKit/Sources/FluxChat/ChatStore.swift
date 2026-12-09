@@ -99,7 +99,16 @@ public final class ChatStore {
     public internal(set) var members: [String: Member] = [:]
     public internal(set) var customEmojis: [CustomEmoji] = []
     /// The community's stickers, which `<sticker:ID>` messages show.
-    public internal(set) var stickers: [String: Sticker] = [:]
+    public internal(set) var stickers: [String: Sticker] = [:] {
+        // Server settings add, rename and delete here: the list keeps its order, new ones last.
+        didSet {
+            let kept = stickerList.compactMap { stickers[$0.id] }
+            let known = Set(kept.map(\.id))
+            stickerList = kept + stickers.values.filter { !known.contains($0.id) }.sorted { $0.id < $1.id }
+        }
+    }
+    /// The same, in the order they were added, as the picker lists them.
+    public private(set) var stickerList: [Sticker] = []
     /// Where this person has read to, by channel: the server's, kept current by the gateway.
     public private(set) var readStates: [String: ReadState] = [:]
     public internal(set) var notificationSettings = NotificationSettings.defaults
@@ -744,6 +753,7 @@ public final class ChatStore {
     private func loadStickers() async {
         guard let community, let list = try? await service.stickers(serverId: community.id) else { return }
         stickers = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        stickerList = list
     }
 
     /// Votes in a poll: the answer's index (a poll that takes several gets one at a time here).

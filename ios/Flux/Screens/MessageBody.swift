@@ -24,6 +24,75 @@ enum SpoilerLink {
     }
 }
 
+/// A masked link ([text](url)) shows text instead of its address, so it never opens directly: it
+/// is drawn as a link to this, and the row asks first, showing the whole address (the desktop's
+/// MessageGuard and confirmLink.ts).
+enum MaskedLink {
+    static let scheme = "flux-masked"
+
+    static func url(_ href: String) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.path = "link"
+        parts.queryItems = [URLQueryItem(name: "to", value: href)]
+        return parts.url
+    }
+
+    /// Where a masked link goes, if `url` is one.
+    static func target(_ url: URL) -> URL? {
+        guard url.scheme == scheme,
+              let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "to" })?.value
+        else { return nil }
+        return URL(string: to)
+    }
+}
+
+extension View {
+    /// What a tap on a message's text does: a hidden spoiler shows, a masked link asks first, and
+    /// any other link opens as usual.
+    func messageLinks(reveal: @escaping (Int) -> Void = { _ in }, confirm: @escaping (URL) -> Void) -> some View {
+        environment(\.openURL, OpenURLAction { url in
+            if let number = SpoilerLink.number(url) {
+                reveal(number)
+                return .handled
+            }
+            if let target = MaskedLink.target(url) {
+                confirm(target)
+                return .handled
+            }
+            return .systemAction
+        })
+    }
+}
+
+extension View {
+    /// Masked links in what this holds ask before they open: the whole address, its host set
+    /// apart, and Open sends exactly that address on (MessageGuard.tsx's dialog).
+    func confirmingLinks(_ asking: Binding<URL?>? = nil) -> some View {
+        modifier(LinkConfirmation(external: asking))
+    }
+}
+
+private struct LinkConfirmation: ViewModifier {
+    let external: Binding<URL?>?
+    @State private var own: URL?
+
+    private var asking: Binding<URL?> { external ?? $own }
+
+    // `Self.Content`: FluxChat has a Content of its own.
+    func body(content: Self.Content) -> some View {
+        content
+            .messageLinks(confirm: { asking.wrappedValue = $0 })
+            .alert("Leaving Flux", isPresented: Binding(get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }),
+                   presenting: asking.wrappedValue) { url in
+                Button("Cancel", role: .cancel) {}
+                Button("Open") { UIApplication.shared.open(url) }
+            } message: { url in
+                Text("This link goes to \(url.host() ?? url.absoluteString):\n\(url.absoluteString)")
+            }
+    }
+}
+
 /// A message's text, drawn from Markdown's blocks the way the desktop draws them: links in the
 /// accent, mention pills (yours in the mention blue), code on the field color, quotes behind a
 /// rule, headings, subtext, nested lists, fenced code, and spoilers hidden until tapped.
@@ -243,7 +312,8 @@ struct InlineText {
                     let yours = ["everyone", "here", context.me.lowercased()].contains(name.lowercased())
                     var mention = style
                     mention.weight = .medium
-                    add("@\(name)", mention,
+                    // Someone with a nickname here is shown by it, as the desktop's mentions are.
+                    add("@\(context.markup.nicknames[name] ?? name)", mention,
                         foreground: yours ? Theme.mention : Theme.accent,
                         background: yours ? Theme.mention.opacity(0.18) : Theme.accentSoft)
                 case .customEmoji(let name):
@@ -288,7 +358,8 @@ struct InlineText {
                     }
                     walk(inner, next)
                 case let .link(href, _, _, inner):
-                    next.link = URL(string: href)
+                    // Its text isn't its address: opening it asks first.
+                    next.link = MaskedLink.url(href)
                     walk(inner, next)
                 }
             }
@@ -317,28 +388,51 @@ struct InlineText {
     }
 }
 
-/// Fenced code: mono on the field color with a hairline, scrolling sideways. Its language is a
-/// small label on the right of a line of its own, since code that scrolls can't flow round it as
-/// it does on the desktop.
+/// Fenced code: mono on the field color with a hairline, scrolling sideways. A line of its own
+/// above it holds its language and Copy: code that scrolls can't flow round a label as it does on
+/// the desktop, and a phone can't select a block of it the way a pointer does.
 struct CodeBlock: View {
     let language: String
     let text: String
+    @State private var copied = false
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            if !language.isEmpty {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
                 Text(language)
                     .type(.label)
                     .foregroundStyle(Theme.textMuted)
-                    .padding(.top, 6)
-                    .padding(.horizontal, 12)
+                Spacer(minLength: 8)
+                Button {
+                    UIPasteboard.general.string = text
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        IconView(icon: copied ? .check : .copy, size: 13)
+                        Text(copied ? "Copied" : "Copy").type(.xs, .medium)
+                    }
+                    .foregroundStyle(copied ? Theme.accent : Theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copied ? "Copied" : "Copy code")
             }
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .padding(.top, 2)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: 13 * Inter.scale(dynamicType), design: .monospaced))
                     .lineSpacing(4)
                     .foregroundStyle(Theme.textPrimary)
-                    .padding(.top, language.isEmpty ? 8 : 2)
                     .padding(.bottom, 8)
                     .padding(.horizontal, 12)
             }

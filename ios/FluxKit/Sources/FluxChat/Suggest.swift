@@ -37,12 +37,14 @@ public enum Suggest {
         String(text[..<trigger.start]) + value + " "
     }
 
-    /// Members whose name holds the query, those it starts first, at most eight.
+    /// Members whose username or nickname holds the query, those it starts first, at most eight
+    /// (a nickname finds them as Discord's do; the mention itself names the username).
     public static func people(_ query: String, among members: [Member], limit: Int = 8) -> [Member] {
         let q = query.lowercased()
+        let names = { (m: Member) in [m.username.lowercased()] + (m.nickname.map { [$0.lowercased()] } ?? []) }
         let sorted = members.sorted { $0.username.lowercased() < $1.username.lowercased() }
-        let starting = sorted.filter { $0.username.lowercased().hasPrefix(q) }
-        let containing = sorted.filter { !$0.username.lowercased().hasPrefix(q) && $0.username.lowercased().contains(q) }
+        let starting = sorted.filter { names($0).contains { $0.hasPrefix(q) } }
+        let containing = sorted.filter { m in !names(m).contains { $0.hasPrefix(q) } && names(m).contains { $0.contains(q) } }
         return Array((starting + containing).prefix(limit))
     }
 

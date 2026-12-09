@@ -1,62 +1,176 @@
 import AVFoundation
 import AVKit
+import Photos
 import QuickLook
 import SwiftUI
 import UIKit
 
-/// A picture full screen: pinch or double-tap to zoom, swipe down to close, share to save it.
-struct ImageViewer: View {
+/// A picture in the viewer: where it is, what it is called, and whether it is a file of the
+/// channel's (which Save keeps as it was sent) or an embed's.
+struct GalleryItem: Identifiable, Equatable {
     let url: URL
     let title: String
+
+    var id: URL { url }
+}
+
+/// The channel's pictures full screen, the one tapped first: swipe sideways through them, pinch
+/// or double-tap to zoom, swipe down to close; Save puts one in Photos, Share hands it on. The
+/// desktop's viewer shows one picture (ImageViewer.tsx); a phone's goes through them, as Photos does.
+struct ImageViewer: View {
+    let items: [GalleryItem]
+    @State var index: Int
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var failed = false
+    @State private var images: [URL: UIImage] = [:]
+    @State private var failed: Set<URL> = []
     /// How far a swipe down has gone, from 0 to 1: the backdrop and controls fade with it.
     @State private var pulled: CGFloat = 0
+    @State private var saved: String?
+
+    init(items: [GalleryItem], index: Int) {
+        self.items = items
+        _index = State(initialValue: min(max(0, index), max(0, items.count - 1)))
+    }
+
+    /// One picture, as an embed's is shown.
+    init(url: URL, title: String) {
+        self.init(items: [GalleryItem(url: url, title: title)], index: 0)
+    }
+
+    private var current: GalleryItem? { items.indices.contains(index) ? items[index] : nil }
 
     var body: some View {
         ZStack {
             Color.black.opacity(Double(1 - pulled * 0.7)).ignoresSafeArea()
-            if let image {
-                ZoomingImage(image: image, pulled: { pulled = $0 }, close: { dismiss() })
-                    .ignoresSafeArea()
-                    .accessibilityLabel(title)
-            } else if failed {
-                Text("Couldn't load this picture.")
-                    .type(.md)
-                    .foregroundStyle(Theme.textSecondary)
-            } else {
-                DelayedSpinner()
+            TabView(selection: $index) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
+                    page(item).tag(offset)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .top) { bar.opacity(Double(1 - pulled * 2)) }
+        .overlay(alignment: .bottom) {
+            if let saved {
+                Text(saved)
+                    .type(.sm, .medium)
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(Capsule().fill(Theme.bgTertiary))
+                    .padding(.bottom, 24)
+                    .transition(.opacity)
             }
         }
-        .overlay(alignment: .top) {
-            HStack {
-                Button { dismiss() } label: {
-                    IconView(icon: .close, size: 20)
+        .statusBarHidden()
+        .task(id: index) {
+            // This one, and the ones either side, so a swipe finds them ready.
+            for offset in [index, index + 1, index - 1] where items.indices.contains(offset) {
+                await load(items[offset].url)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func page(_ item: GalleryItem) -> some View {
+        if let image = images[item.url] {
+            ZoomingImage(image: image, pulled: { pulled = $0 }, close: { dismiss() })
+                .accessibilityLabel(item.title)
+        } else if failed.contains(item.url) {
+            Text("Couldn't load this picture.")
+                .type(.md)
+                .foregroundStyle(Theme.textSecondary)
+        } else {
+            DelayedSpinner()
+        }
+    }
+
+    private var bar: some View {
+        HStack(spacing: 4) {
+            Button { dismiss() } label: {
+                IconView(icon: .close, size: 20)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Close")
+            .accessibilityIdentifier("viewer-close")
+            Spacer()
+            if items.count > 1 {
+                Text("\(index + 1) of \(items.count)")
+                    .type(.sm, .medium)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("viewer-position")
+            }
+            Spacer()
+            if let current, let image = images[current.url] {
+                Button { save(current) } label: {
+                    IconView(icon: .download, size: 20)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("viewer-close")
-                Spacer()
-                if let image {
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview(title, image: Image(uiImage: image))) {
-                        IconView(icon: .share, size: 20)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Share")
+                .accessibilityLabel("Save to Photos")
+                .accessibilityIdentifier("viewer-save")
+                ShareLink(item: Image(uiImage: image), preview: SharePreview(current.title, image: Image(uiImage: image))) {
+                    IconView(icon: .share, size: 20)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Share")
+            } else {
+                Color.clear.frame(width: 88, height: 44)
+            }
+        }
+        .foregroundStyle(Theme.textPrimary)
+        .padding(.horizontal, 8)
+    }
+
+    private func load(_ url: URL) async {
+        guard images[url] == nil, !failed.contains(url) else { return }
+        // The original, decoded no larger than a zoomed-in screen needs.
+        if let image = await ImageStore.shared.load(url, maxPixel: 4096) {
+            images[url] = image
+        } else {
+            failed.insert(url)
+        }
+    }
+
+    private func save(_ item: GalleryItem) {
+        Task {
+            let done = await PhotoSaver.save([item.url])
+            UINotificationFeedbackGenerator().notificationOccurred(done ? .success : .error)
+            withAnimation(.easeOut(duration: 0.15)) { saved = done ? "Saved to Photos" : "Couldn't save to Photos" }
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation(.easeOut(duration: 0.15)) { saved = nil }
+        }
+    }
+}
+
+/// Pictures into Photos as they were sent (the file itself, not a re-encoded copy), with the
+/// add-only permission the app asks for.
+enum PhotoSaver {
+    static func save(_ urls: [URL]) async -> Bool {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return false }
+        var files: [URL] = []
+        defer { for file in files { try? FileManager.default.removeItem(at: file) } }
+        for url in urls {
+            guard let (downloaded, response) = try? await URLSession.shared.download(from: url),
+                  (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else { return false }
+            let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+            let file = FileManager.default.temporaryDirectory.appending(path: "save-\(UUID().uuidString).\(ext)")
+            guard (try? FileManager.default.moveItem(at: downloaded, to: file)) != nil else { return false }
+            files.append(file)
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for file in files {
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
                 }
             }
-            .foregroundStyle(Theme.textPrimary)
-            .padding(.horizontal, 8)
-            .opacity(Double(1 - pulled * 2))
-        }
-        .statusBarHidden()
-        .task(id: url) {
-            // The original, decoded no larger than a zoomed-in screen needs.
-            image = await ImageStore.shared.load(url, maxPixel: 4096)
-            failed = image == nil
+            return true
+        } catch {
+            return false
         }
     }
 }

@@ -14,7 +14,7 @@ const out = join(here, "../Flux/Resources/Assets.xcassets/Icons");
 const names = [
   "arrow-down", "arrow-left", "at-sign", "audio-lines", "bell", "bell-off", "calendar-days", "camera", "chart-bar-big", "check",
   "chevron-down", "chevron-right", "circle-alert", "corner-down-right", "download", "ellipsis", "external-link", "forward",
-  "copy", "file", "file-archive", "file-audio", "file-code", "file-text", "file-video", "folder", "house", "image", "link",
+  "copy", "file", "file-archive", "file-audio", "file-code", "file-text", "file-video", "folder", "hash", "house", "image", "link",
   "lock", "log-out", "menu", "message-square-text", "messages-square", "paperclip", "pencil", "pin", "pin-off", "play", "plus",
   "reply", "search", "send-horizontal", "settings", "share", "smile", "smile-plus", "star", "sticker", "trash-2", "user",
   "users", "video", "volume-2",

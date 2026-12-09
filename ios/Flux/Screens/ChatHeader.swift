@@ -14,6 +14,8 @@ struct ChatHeader: View {
     /// What the name does: opens the channel menu. Nil where there is none (a thread being started).
     var openMenu: (() -> Void)?
     var openPeople: (() -> Void)?
+    /// What the chat adds on the right of the faces (ChatHeaderExtras: threads, pins, following).
+    var extras: AnyView?
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
 
@@ -30,6 +32,7 @@ struct ChatHeader: View {
                 .accessibilityIdentifier("channel-menu")
             Spacer(minLength: 8)
             if let openPeople { faces(openPeople) }
+            extras
         }
         .padding(.leading, 4)
         .padding(.trailing, 12)

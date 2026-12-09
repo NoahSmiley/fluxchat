@@ -3,16 +3,22 @@ import FluxProtocol
 import SwiftUI
 
 /// Search across the community's channels, over everything (a swipe from the left edge or the
-/// back arrow closes it): the server's full-text search, newest first, as you type. The bar over
-/// the results says how many there are, as the desktop's does; each result is the message as it
-/// reads, the words that matched in the selection tint, and opens its channel.
+/// back arrow closes it): the server's full-text search, newest first, as you type, with the
+/// desktop's filters (SearchBar.tsx): from a person, mentioning one, in a channel, having a link,
+/// image, video, sound or file, and before, on or after a day. Typing "from:" and the like offers
+/// what it could be, as the desktop's field does; a bare name shows that person's messages and the
+/// ones mentioning them. The bar over the results says how many there are and what for; each
+/// result opens its channel at the message, marked for a moment.
 struct SearchScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav
     @State private var query = ""
+    @State private var filters = SearchFilters()
     @State private var results: [Message] = []
     @State private var phase = Phase.idle
+    /// The filter being chosen from a chip: its list or its calendar.
+    @State private var choosing: SearchFilters.Key?
     @FocusState private var focused: Bool
 
     enum Phase: Equatable {
@@ -22,13 +28,24 @@ struct SearchScreen: View {
         case failed
     }
 
+    /// What runs: the text and the filters together.
+    private struct Asked: Equatable {
+        let text: String
+        let filters: SearchFilters
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
-            if phase == .done || !results.isEmpty {
-                banner
+            chips
+            if let trigger = SearchText.trigger(query) {
+                suggestions(trigger)
+            } else {
+                if phase == .done || !results.isEmpty {
+                    banner
+                }
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.bgPrimary)
         // A swipe in from the left edge goes back, as a pushed screen's does.
@@ -40,7 +57,10 @@ struct SearchScreen: View {
                     if drag.translation.width > 60 { close() }
                 })
         }
-        .task(id: query) { await search() }
+        .task(id: Asked(text: SearchText.trigger(query) == nil ? query : SearchText.dropTrigger(query), filters: filters)) { await search() }
+        .sheet(item: $choosing) { key in
+            FilterPicker(key: key, filters: $filters)
+        }
         .onAppear {
             #if DEBUG
             if query.isEmpty, let text = UserDefaults.standard.string(forKey: "FluxSearch") { query = text }
@@ -71,44 +91,197 @@ struct SearchScreen: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("search-field")
-                if !query.isEmpty {
-                    Button { query = "" } label: {
+                if !query.isEmpty || !filters.isEmpty {
+                    Button {
+                        query = ""
+                        filters = SearchFilters()
+                    } label: {
                         IconView(icon: .close, size: 14)
                             .foregroundStyle(Theme.textSecondary)
                             .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Clear")
+                    .accessibilityLabel(results.isEmpty ? "Clear" : "Clear search")
                 }
             }
             .padding(.leading, 12)
-            .frame(height: 36)
+            .frame(minHeight: 36)
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
             .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(focused ? Theme.accentLine : Theme.border))
         }
         .padding(.leading, 4)
         .padding(.trailing, 12)
-        .frame(height: Theme.headerHeight)
+        .frame(minHeight: Theme.headerHeight)
+    }
+
+    /// The filters set, as tags that come off with a tap, then the ones to add.
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(filters.tags, id: \.key) { tag in
+                    Button { filters.remove(tag.key) } label: {
+                        HStack(spacing: 4) {
+                            Text("\(tag.key.keyword):").type(.sm).foregroundStyle(Theme.textSecondary)
+                            Text(tag.value).type(.sm, .medium).foregroundStyle(Theme.accent)
+                            IconView(icon: .close, size: 12).foregroundStyle(Theme.textSecondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(Capsule().fill(Theme.accentSoft))
+                        .overlay(Capsule().strokeBorder(Theme.accentLine))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(tag.key.keyword) filter, \(tag.value)")
+                    .accessibilityIdentifier("filter-tag-\(tag.key.keyword)")
+                }
+                ForEach(addable, id: \.self) { key in
+                    Button { choosing = key } label: {
+                        HStack(spacing: 4) {
+                            IconView(icon: icon(key), size: 14)
+                            Text(chipLabel(key)).type(.sm, .medium)
+                        }
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .overlay(Capsule().strokeBorder(Theme.border))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(key.label)
+                    .accessibilityIdentifier("filter-\(key.keyword)")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
         .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
     }
 
-    /// "4 results", or "No results" once.
+    /// The filters still to add: one chip for the three dates, which share a calendar.
+    private var addable: [SearchFilters.Key] {
+        let unused = filters.unused
+        var keys = unused.filter { !$0.isDate }
+        if filters.before == nil, filters.on == nil, filters.after == nil { keys.append(.on) }
+        return keys
+    }
+
+    private func chipLabel(_ key: SearchFilters.Key) -> String {
+        switch key {
+        case .from: "From"
+        case .mentions: "Mentions"
+        case .in: "In"
+        case .has: "Has"
+        case .before, .on, .after: "Date"
+        }
+    }
+
+    private func icon(_ key: SearchFilters.Key) -> Icon {
+        switch key {
+        case .from: .user
+        case .mentions: .mention
+        case .in: .hash
+        case .has: .attach
+        case .before, .on, .after: .calendar
+        }
+    }
+
+    /// While "from:ma" or the like is typed at the end: what it could be (SearchFilterDropdown.tsx).
+    private func suggestions(_ trigger: (key: SearchFilters.Key, partial: String)) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text(trigger.key.label).type(.label).foregroundStyle(Theme.textMuted).padding(.horizontal, 16).padding(.vertical, 8)
+                switch trigger.key {
+                case .from, .mentions:
+                    let people = SearchText.members(matching: trigger.partial, among: Array(chat.members.values))
+                    if people.isEmpty { emptySuggestion("Nobody matches") }
+                    ForEach(people) { member in
+                        suggestionRow(member.displayName, detail: member.nickname == nil ? nil : member.username,
+                                      leading: AnyView(Avatar(name: member.displayName, url: member.image, size: 24))) {
+                            apply(trigger.key, person: member)
+                        }
+                    }
+                case .in:
+                    let channels = chat.channels.filter { $0.type == .text && (trigger.partial.isEmpty || $0.name.lowercased().contains(trigger.partial.lowercased())) }
+                    if channels.isEmpty { emptySuggestion("No channels match") }
+                    ForEach(channels.prefix(8)) { channel in
+                        suggestionRow(channel.name, leading: AnyView(IconView(icon: .hash, size: 18).foregroundStyle(Theme.textMuted))) {
+                            filters.place = .init(id: channel.id, name: channel.name)
+                            query = SearchText.dropTrigger(query)
+                        }
+                    }
+                case .has:
+                    ForEach(SearchFilters.kinds.filter { trigger.partial.isEmpty || $0.value.hasPrefix(trigger.partial.lowercased()) }, id: \.value) { kind in
+                        suggestionRow(kind.label, detail: "has:\(kind.value)", leading: AnyView(IconView(icon: .attach, size: 18).foregroundStyle(Theme.textMuted))) {
+                            filters.has = kind.value
+                            query = SearchText.dropTrigger(query)
+                        }
+                    }
+                case .before, .on, .after:
+                    suggestionRow("Choose a day", leading: AnyView(IconView(icon: .calendar, size: 18).foregroundStyle(Theme.textMuted))) {
+                        query = SearchText.dropTrigger(query)
+                        choosing = trigger.key
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func apply(_ key: SearchFilters.Key, person member: Member) {
+        let person = SearchFilters.Person(userId: member.userId, username: member.username, name: member.displayName)
+        if key == .from { filters.from = person } else { filters.mentions = person }
+        query = SearchText.dropTrigger(query)
+    }
+
+    private func emptySuggestion(_ text: String) -> some View {
+        Text(text).type(.md).foregroundStyle(Theme.textSecondary).padding(16)
+    }
+
+    private func suggestionRow(_ title: String, detail: String? = nil, leading: AnyView, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            HStack(spacing: 12) {
+                leading.frame(width: 24)
+                Text(title).type(.md, .medium).foregroundStyle(Theme.textPrimary)
+                if let detail { Text(detail).type(.sm).foregroundStyle(Theme.textMuted) }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle())
+        .accessibilityIdentifier("search-suggestion-\(title)")
+    }
+
+    /// "4 results for from maya, has image", or "No results" once.
     private var banner: some View {
-        HStack(spacing: 4) {
-            if results.isEmpty {
-                Text("No results").type(.sm).foregroundStyle(Theme.textSecondary)
-            } else {
-                Text("\(Text("\(results.count)").foregroundStyle(Theme.textPrimary).fontWeight(.semibold)) \(results.count == 1 ? "result" : "results")")
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let what = (words.isEmpty ? [] : ["\u{201C}\(words)\u{201D}"]) + filters.summary
+        return HStack(spacing: 4) {
+            Group {
+                if results.isEmpty {
+                    Text("No results")
+                } else {
+                    Text("\(Text("\(results.count)").foregroundStyle(Theme.textPrimary).fontWeight(.semibold)) \(results.count == 1 ? "result" : "results")")
+                }
+            }
+            .type(.sm)
+            .foregroundStyle(Theme.textSecondary)
+            .monospacedDigit()
+            if !what.isEmpty {
+                Text("for \(what.joined(separator: ", "))")
                     .type(.sm)
-                    .foregroundStyle(Theme.textSecondary)
-                    .monospacedDigit()
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
             }
             Spacer()
         }
         .padding(.horizontal, 16)
-        .frame(height: 40)
+        .frame(minHeight: 40)
         .background(Theme.bgSecondary)
         .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("search-banner")
     }
 
     @ViewBuilder
@@ -117,16 +290,14 @@ struct SearchScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(results) { message in
-                        Button {
-                            focused = false
-                            nav.open(message.channelId)
-                        } label: {
+                        Button { open(message) } label: {
                             ResultRow(message: message, query: query,
-                                      mentionsYou: Replies.mentionsMe(message.content, username: chat.name(of: chat.me.id),
-                                                                      memberNames: chat.memberNames))
+                                      mentionsYou: message.senderId != chat.me.id
+                                        && Replies.mentionsMe(message.content, username: chat.name(of: chat.me.id), memberNames: chat.memberNames))
                         }
                         .buttonStyle(RowButtonStyle())
                         .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+                        .accessibilityHint("Shows it in its channel")
                         .accessibilityIdentifier("result-\(message.id)")
                     }
                 }
@@ -136,11 +307,11 @@ struct SearchScreen: View {
         } else {
             switch phase {
             case .idle:
-                note("Search messages in \(chat.community?.name ?? "this community").")
+                note("Search messages in \(chat.community?.name ?? "this community"). Type a name to see everything from and about that person.")
             case .searching:
                 DelayedSpinner()
             case .done:
-                note("Nothing found for \u{201C}\(query.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}.")
+                note("Nothing found.")
             case .failed:
                 VStack(spacing: 12) {
                     note("Search didn't work. Check your connection and try again.")
@@ -159,10 +330,23 @@ struct SearchScreen: View {
             .padding(.horizontal, 32)
     }
 
+    /// Its channel opens at it (a thread's over its channel), marked for a moment.
+    private func open(_ message: Message) {
+        focused = false
+        if let thread = chat.thread(message.channelId), chat.channel(thread.parentChannelId) != nil {
+            nav.open(thread.parentChannelId)
+            nav.push(thread.id)
+        } else {
+            nav.open(message.channelId)
+        }
+        Task { await chat.jump(to: JumpTarget(message)) }
+    }
+
     /// A pause in typing runs the search; each keystroke cancels the one before.
     private func search(waiting: Bool = true) async {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let community = chat.community else {
+        let text = (SearchText.trigger(query) == nil ? query : SearchText.dropTrigger(query)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let asked = filters.query(text)
+        guard !asked.isEmpty, let community = chat.community else {
             results = []
             phase = .idle
             return
@@ -173,7 +357,16 @@ struct SearchScreen: View {
         }
         phase = .searching
         do {
-            let found = try await session.api.search(serverId: community.id, text: text)
+            let found: [Message]
+            if filters.isEmpty, let member = SearchText.member(named: text, among: Array(chat.members.values)) {
+                // A bare name: what they sent, and what mentions them (full-text search indexes
+                // "@name" as "name").
+                async let sent = session.api.search(serverId: community.id, MessageSearch(senderId: member.userId))
+                async let mentioning = session.api.search(serverId: community.id, MessageSearch(text: member.username))
+                found = SearchText.merged([try await sent, try await mentioning])
+            } else {
+                found = try await session.api.search(serverId: community.id, asked)
+            }
             guard !Task.isCancelled else { return }
             results = found
             phase = .done
@@ -182,6 +375,105 @@ struct SearchScreen: View {
             results = []
             phase = .failed
         }
+    }
+}
+
+extension SearchFilters.Key: Identifiable {
+    public var id: String { rawValue }
+}
+
+/// A filter chosen from its chip: a person, a channel, a kind, or a day before, on or after which.
+private struct FilterPicker: View {
+    let key: SearchFilters.Key
+    @Binding var filters: SearchFilters
+    @Environment(ChatStore.self) private var chat
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var dateKey = SearchFilters.Key.on
+    @State private var date = Date()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if key.isDate {
+                SheetHeader(title: "Date", action: "Apply", actionId: "date-apply") {
+                    filters.setDate(dateKey, SearchText.day(date))
+                    dismiss()
+                }
+                VStack(spacing: 12) {
+                    Picker("When", selection: $dateKey) {
+                        Text("Before").tag(SearchFilters.Key.before)
+                        Text("On").tag(SearchFilters.Key.on)
+                        Text("After").tag(SearchFilters.Key.after)
+                    }
+                    .pickerStyle(.segmented)
+                    DatePicker("Day", selection: $date, in: ...Date(), displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .tint(Theme.accent)
+                }
+                .padding(16)
+                Spacer(minLength: 0)
+            } else {
+                SheetHeader(title: key.label)
+                if key == .from || key == .mentions {
+                    FieldBox(text: $search, prompt: "Find someone", id: "filter-search", icon: .search).padding(16)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) { options }
+                }
+            }
+        }
+        .background(Theme.bgSecondary)
+        .presentationDetents(key.isDate ? [.large] : [.medium, .large])
+        .presentationBackground(Theme.bgSecondary)
+    }
+
+    @ViewBuilder
+    private var options: some View {
+        switch key {
+        case .from, .mentions:
+            ForEach(SearchText.members(matching: search, among: Array(chat.members.values))) { member in
+                row(member.displayName, detail: member.nickname == nil ? nil : member.username) {
+                    Avatar(name: member.displayName, url: member.image, size: 28)
+                } pick: {
+                    let person = SearchFilters.Person(userId: member.userId, username: member.username, name: member.displayName)
+                    if key == .from { filters.from = person } else { filters.mentions = person }
+                }
+            }
+        case .in:
+            ForEach(chat.channelRows.filter { $0.channel.type == .text }) { row in
+                self.row(row.channel.name) { IconView(icon: .hash, size: 18).foregroundStyle(Theme.textMuted) } pick: {
+                    filters.place = .init(id: row.channel.id, name: row.channel.name)
+                }
+            }
+        case .has:
+            ForEach(SearchFilters.kinds, id: \.value) { kind in
+                row(kind.label, detail: "has:\(kind.value)") { IconView(icon: .attach, size: 18).foregroundStyle(Theme.textMuted) } pick: {
+                    filters.has = kind.value
+                }
+            }
+        case .before, .on, .after:
+            EmptyView()
+        }
+    }
+
+    private func row<Leading: View>(_ title: String, detail: String? = nil, @ViewBuilder leading: () -> Leading,
+                                    pick: @escaping () -> Void) -> some View {
+        Button {
+            pick()
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                leading().frame(width: 28)
+                Text(title).type(.md, .medium).foregroundStyle(Theme.textPrimary)
+                if let detail { Text(detail).type(.sm).foregroundStyle(Theme.textMuted) }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle())
+        .accessibilityIdentifier("filter-option-\(title)")
     }
 }
 
@@ -195,7 +487,7 @@ struct ResultRow: View {
     @Environment(ChatStore.self) private var chat
 
     var body: some View {
-        let author = chat.name(of: message.senderId)
+        let author = chat.displayName(of: message.senderId)
         // "Dec 9, 2026, 1:07 AM", as the desktop dates a result.
         let when = Timestamp.parse(message.createdAt).map {
             "\($0.formatted(.dateTime.month(.abbreviated).day().year())), \($0.formatted(date: .omitted, time: .shortened))"
@@ -203,32 +495,27 @@ struct ResultRow: View {
         let reply = Replies.parse(message.content, memberNames: chat.memberNames).reply
         VStack(alignment: .leading, spacing: 2) {
             if let reply {
-                ReplyLine(reply: reply, avatar: chat.members.values.first { $0.username == reply.author }?.image)
+                ReplyLine(reply: reply, name: chat.displayName(username: reply.author),
+                          avatar: chat.members.values.first { $0.username == reply.author }?.image)
             }
         HStack(alignment: .top, spacing: Metrics.avatarGap) {
             Avatar(name: author, url: chat.image(of: message.senderId), size: Metrics.messageAvatar)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(author)
-                        .type(.lg, .semibold)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    Text(place)
-                        .type(.xs, .medium)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
-                    Text(when)
-                        .type(.xs)
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { header(author, when) }
+                    VStack(alignment: .leading, spacing: 0) { header(author, when) }
                 }
-                Text(highlighted)
-                    .type(.lg)
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(6)
-                    .multilineTextAlignment(.leading)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if message.poll != nil {
+                        IconView(icon: .poll, size: 14).foregroundStyle(Theme.textMuted).accessibilityLabel("Poll")
+                    }
+                    Text(highlighted)
+                        .type(.lg)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(6)
+                        .multilineTextAlignment(.leading)
+                }
                 if !message.attachments.isEmpty, !message.content.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text(message.attachments.map(\.filename).joined(separator: ", "))
                         .type(.sm)
@@ -251,6 +538,23 @@ struct ResultRow: View {
         .contentShape(Rectangle())
     }
 
+    @ViewBuilder
+    private func header(_ author: String, _ when: String) -> some View {
+        Text(author)
+            .type(.lg, .semibold)
+            .foregroundStyle(Theme.textPrimary)
+            .lineLimit(1)
+        Text(place)
+            .type(.xs, .medium)
+            .foregroundStyle(Theme.textSecondary)
+            .lineLimit(1)
+        Text(when)
+            .type(.xs)
+            .monospacedDigit()
+            .foregroundStyle(Theme.textMuted)
+            .lineLimit(1)
+    }
+
     /// "in general", or in a thread's name.
     private var place: String {
         chat.placeName(message.channelId).map { "in \($0)" } ?? ""
@@ -271,17 +575,12 @@ struct ResultRow: View {
             text[range].backgroundColor = yours ? Theme.mention.opacity(0.18) : Theme.accentSoft
             text[range].font = Inter.font(TypeStep.lg.size, .medium)
         }
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count > 1 }
-        let plain = String(text.characters).lowercased()
-        for word in words {
-            var from = plain.startIndex
-            while let found = plain.range(of: word, range: from..<plain.endIndex) {
-                let start = plain.distance(from: plain.startIndex, to: found.lowerBound)
-                let lower = text.index(text.startIndex, offsetByCharacters: start)
-                let upper = text.index(lower, offsetByCharacters: word.count)
-                text[lower..<upper].backgroundColor = Theme.selection
-                from = found.upperBound
-            }
+        // The words that start with the query's, as the server matched them (searchHighlight.ts).
+        let plain = String(text.characters)
+        for range in SearchTerms.matches(in: plain, terms: SearchTerms.terms(query)) {
+            let lower = text.index(text.startIndex, offsetByCharacters: plain.distance(from: plain.startIndex, to: range.lowerBound))
+            let upper = text.index(lower, offsetByCharacters: plain[range].count)
+            text[lower..<upper].backgroundColor = Theme.selection
         }
         return text
     }

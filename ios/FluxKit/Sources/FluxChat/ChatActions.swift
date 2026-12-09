@@ -165,6 +165,12 @@ extension ChatStore {
         handle(.threadDeleted(threadId: threadId, parentChannelId: thread?.parentChannelId ?? "", starterMessageId: thread?.starterMessageId))
     }
 
+    /// A thread as the server answered this person (with whether they follow it).
+    public func remember(_ thread: ChatThread) {
+        guard thread.serverId == community?.id || community == nil else { return }
+        learn(thread)
+    }
+
     /// May rename it: its creator, or an admin.
     public func mayRename(_ thread: ChatThread) -> Bool { thread.creatorId == me.id || isAdmin }
 

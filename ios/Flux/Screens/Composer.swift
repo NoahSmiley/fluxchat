@@ -3,10 +3,17 @@ import FluxProtocol
 import PhotosUI
 import SwiftUI
 
-/// One field, with attach on the left and Send inside it on the right, which lights up with
-/// something to send. The line above says "Reconnecting…" while the socket is down (what was typed
-/// then stays in the field), what the server refused, or who is typing. Replying and editing show
-/// a bar above the field, picked files a tray, and an @name being typed the people it could be.
+/// What the composer's picker sends at once: a sticker, or a GIF with the search that found it.
+struct ComposerExpressions {
+    let sendSticker: (Sticker) -> Void
+    let sendGif: (Gif, String) -> Void
+}
+
+/// One field, with attach on the left and the picker and Send inside it on the right; Send lights
+/// up with something to send. The line above says "Reconnecting…" while the socket is down (what
+/// was typed then stays in the field), what the server refused, or who is typing. Replying and
+/// editing show a bar above the field, picked files a tray, and an @name being typed the people it
+/// could be. In a channel the "+" also creates a poll, as the desktop's does.
 struct Composer: View {
     let placeholder: String
     @Binding var text: String
@@ -22,12 +29,19 @@ struct Composer: View {
     var focusOnAppear = false
     /// False where messages carry no files (a DM: the server couldn't read them, so it can't keep them).
     var allowsFiles = true
+    /// A channel's composer: Create poll (a thread's offers none).
+    var createPoll: (() -> Void)?
+    /// Stickers and GIFs; without them the picker has emoji alone.
+    var expressions: ComposerExpressions?
 
     @State private var photos: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var usingCamera = false
+    @State private var picking = false
+    /// Where the caret is, so a picked emoji lands there.
+    @State private var selection: TextSelection?
 
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// Something to send, and nothing still uploading.
@@ -50,7 +64,8 @@ struct Composer: View {
                 }
                 HStack(alignment: .bottom, spacing: 0) {
                     if !mode.isEditing, allowsFiles { attach }
-                    TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.textMuted), axis: .vertical)
+                    TextField("", text: $text, selection: $selection, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.textMuted),
+                              axis: .vertical)
                         .lineLimit(1...6)
                         .type(.lg)
                         .foregroundStyle(Theme.textPrimary)
@@ -59,6 +74,16 @@ struct Composer: View {
                         .padding(.vertical, (Metrics.composerLine - TypeStep.lg.leading) / 2)
                         .padding(.leading, mode.isEditing ? 14 : 2)
                         .accessibilityIdentifier("composer")
+                    if !mode.isEditing {
+                        Button { picking = true } label: {
+                            IconView(icon: .smile, size: 20)
+                                .foregroundStyle(Theme.textSecondary)
+                                .frame(width: 36, height: Metrics.composerLine)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(expressions == nil ? "Emoji" : "Emoji, stickers and GIFs")
+                        .accessibilityIdentifier("expressions")
+                    }
                     Button {
                         if send() { text = "" }
                     } label: {
@@ -101,6 +126,27 @@ struct Composer: View {
         .fullScreenCover(isPresented: $usingCamera) {
             CameraPicker { uploads.add(camera: $0) }.ignoresSafeArea()
         }
+        .sheet(isPresented: $picking) {
+            ExpressionPicker(
+                insertEmoji: insert,
+                sendSticker: { expressions?.sendSticker($0) },
+                sendGif: { expressions?.sendGif($0, $1) }
+            )
+        }
+    }
+
+    /// An emoji where the caret is (at the end when the field never had it), as the desktop's
+    /// picker inserts at the caret.
+    private func insert(_ emoji: String) {
+        if case .selection(let range)? = selection?.indices, range.lowerBound >= text.startIndex, range.upperBound <= text.endIndex {
+            let offset = text.distance(from: text.startIndex, to: range.lowerBound)
+            text.replaceSubrange(range, with: emoji)
+            let caret = text.index(text.startIndex, offsetBy: min(text.count, offset + emoji.count))
+            selection = TextSelection(insertionPoint: caret)
+        } else {
+            text += emoji
+        }
+        focused = true
     }
 
     private var attach: some View {
@@ -110,6 +156,9 @@ struct Composer: View {
                 Button { usingCamera = true } label: { Label { Text("Camera") } icon: { Image(Icon.camera.rawValue) } }
             }
             Button { pickingFiles = true } label: { Label { Text("Files") } icon: { Image(Icon.file.rawValue) } }
+            if let createPoll {
+                Button(action: createPoll) { Label { Text("Create poll") } icon: { Image(Icon.poll.rawValue) } }
+            }
         } label: {
             // The desktop's "+": the field's left edge stays as it is, and the menu has room.
             IconView(icon: .plus, size: 20)
@@ -117,7 +166,7 @@ struct Composer: View {
                 .frame(width: 44, height: Metrics.composerLine)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("Attach")
+        .accessibilityLabel(createPoll == nil ? "Attach" : "Attach or create a poll")
         .accessibilityIdentifier("attach")
     }
 
@@ -261,135 +310,5 @@ struct TypingDots: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// What a long press on a message offers, as the desktop's message menu (messageActions.tsx): a
-/// reaction, then Reply in thread (in a channel, where a reply goes in the message's thread) or
-/// Reply (in a thread, quoting it), Edit message, Copy text, and Delete message last, in red.
-struct MessageActions: View {
-    let message: Message
-    let mine: Bool
-    /// In a channel: replying goes to the message's thread.
-    var inChannel = true
-    let quick: [String]
-    /// The reactions already yours, which a tap takes back.
-    let chosen: Set<String>
-    let react: (String) -> Void
-    let reply: () -> Void
-    let edit: () -> Void
-    let delete: () -> Void
-    /// The whole picker, once the sheet has gone.
-    var more: () -> Void = {}
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(quick, id: \.self) { emoji in
-                    let isChosen = chosen.contains(emoji)
-                    Button {
-                        react(emoji)
-                        dismiss()
-                    } label: {
-                        Text(verbatim: emoji)
-                            .font(.system(size: 24))
-                            .frame(width: 48, height: 48)
-                            .background(Circle().fill(isChosen ? Theme.accentSoft : Theme.bgHover))
-                            .overlay(Circle().strokeBorder(isChosen ? Theme.accentLine : Theme.border))
-                    }
-                    .accessibilityLabel(isChosen ? "Remove \(emoji)" : "React with \(emoji)")
-                    .frame(maxWidth: .infinity)
-                }
-                Button {
-                    more()
-                    dismiss()
-                } label: {
-                    IconView(icon: .react, size: 22)
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(Theme.bgHover))
-                        .overlay(Circle().strokeBorder(Theme.border))
-                }
-                .accessibilityLabel("More reactions")
-                .accessibilityIdentifier("more-reactions")
-                .frame(maxWidth: .infinity)
-            }
-            .padding(.bottom, 12)
-            VStack(spacing: 0) {
-                if inChannel {
-                    // In a channel a reply goes in the message's thread: one entry for both.
-                    action(.reply, "Reply in thread") { reply() }
-                } else {
-                    action(.reply, "Reply") { reply() }
-                }
-                if mine {
-                    action(.edit, "Edit message") { edit() }
-                }
-                if hasText {
-                    separator
-                    action(.copy, "Copy text") { UIPasteboard.general.string = message.content }
-                }
-                if mine {
-                    separator
-                    action(.delete, "Delete message", danger: true) { delete() }
-                }
-            }
-            .padding(4)
-            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgSecondary))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
-        }
-        .padding([.horizontal, .top], 16)
-        .presentationDetents([.height(height)])
-        .presentationBackground(Theme.bgTertiary)
-        .presentationCornerRadius(Theme.radiusLarge)
-        .presentationDragIndicator(.hidden)
-    }
-
-    private var hasText: Bool { !message.content.trimmingCharacters(in: .whitespaces).isEmpty }
-
-    /// Its content, exactly: the reactions (16 + 48 + 12), then the menu's rows of 48, its
-    /// separators of 9 and its 8 of padding. The sheet keeps the home indicator's strip below.
-    private var height: CGFloat {
-        var rows = 1
-        var separators = 0
-        if mine { rows += 2; separators += 1 }
-        if hasText { rows += 1; separators += 1 }
-        return 16 + 48 + 12 + CGFloat(rows) * 48 + CGFloat(separators) * 9 + 8 + 8
-    }
-
-    private var separator: some View {
-        Theme.border.frame(height: 1).padding(.vertical, 4).padding(.horizontal, -4)
-    }
-
-    private func action(_ icon: Icon, _ label: String, id: String? = nil, danger: Bool = false, run: @escaping () -> Void) -> some View {
-        Button {
-            dismiss()
-            run()
-        } label: {
-            HStack(spacing: 12) {
-                IconView(icon: icon, size: 18)
-                    .foregroundStyle(danger ? Theme.danger : Theme.textSecondary)
-                Text(label).type(.md)
-                Spacer()
-            }
-            .foregroundStyle(danger ? Theme.danger : Theme.textPrimary)
-            .padding(.horizontal, 12)
-            .frame(height: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MenuRowStyle(danger: danger))
-        .accessibilityIdentifier("action-\(id ?? label)")
-    }
-
-    /// A menu row: the raised hover color while pressed (the danger tint on the red one).
-    private struct MenuRowStyle: ButtonStyle {
-        let danger: Bool
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSmall)
-                    .fill(configuration.isPressed ? (danger ? Theme.dangerSoft : Theme.bgHover) : .clear))
-        }
     }
 }

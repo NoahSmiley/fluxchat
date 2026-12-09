@@ -8,6 +8,8 @@ struct EmojiPicker: View {
     let custom: [CustomEmoji]
     let images: [String: UIImage]
     let pick: (String) -> Void
+    /// Inside the composer's picker, one tab of three: the sheet is that picker's.
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
@@ -56,8 +58,20 @@ struct EmojiPicker: View {
             }
         }
         .background(Theme.bgSecondary)
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bgSecondary)
+        .modifier(PickerSheet(active: !embedded))
+    }
+
+    /// The reaction picker's sheet: half the screen, or all of it.
+    struct PickerSheet: ViewModifier {
+        let active: Bool
+
+        func body(content: Self.Content) -> some View {
+            if active {
+                content.presentationDetents([.medium, .large]).presentationBackground(Theme.bgSecondary)
+            } else {
+                content
+            }
+        }
     }
 
     private func header(_ title: String) -> some View {

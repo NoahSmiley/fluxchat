@@ -60,7 +60,10 @@ extension ChatStore {
     /// loaded yet, or not current since the socket dropped, a few at a time. Opening one of them
     /// afterwards has its history at once.
     public func loadRecent() async {
-        let ids = channels.filter { $0.type == .text }.map(\.id).filter { id in
+        // Recent's threads too (those written in during the last day): they open at once as well.
+        let day = Date().addingTimeInterval(-24 * 60 * 60)
+        let recentThreads = threads.values.filter { !$0.archived && (Timestamp.parse($0.lastMessageAt) ?? .distantPast) > day }.map(\.id)
+        let ids = (channels.filter { $0.type == .text }.map(\.id) + recentThreads).filter { id in
             guard let history = histories[id] else { return true }
             return history.stale || history.firstPage != .loaded
         }

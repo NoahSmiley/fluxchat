@@ -10,6 +10,8 @@ struct ChatRow: Identifiable, Equatable {
         case loadingOlder
         case olderFailed
         case day(String)
+        /// Where the messages you haven't read begin ("New").
+        case unread
         case message(MessageRowModel)
         /// A thread's top: the message it started from, as it reads in the channel (nil once deleted).
         case starter(MessageRowModel?)
@@ -19,6 +21,8 @@ struct ChatRow: Identifiable, Equatable {
 
     let id: String
     let kind: Kind
+
+    static let unreadId = "unread"
 }
 
 /// A message as its text reads: worked out once per message and kept, not on every redraw.
@@ -46,6 +50,7 @@ struct MessageRowModel: Equatable {
     let head: Bool
     /// Right under a day divider, which already spaces it.
     let afterDivider: Bool
+    /// As the community shows them: their nickname here, else their username.
     let author: String
     let avatar: String?
     let time: String
@@ -71,6 +76,20 @@ struct MessageRowModel: Equatable {
     var highlighted = false
     /// False for a thread's starter at its top, which has no actions there.
     var interactive = true
+    /// The reply quote's author as the community shows them (their nickname here).
+    var replyAuthorName: String?
+    /// Who pinned it, as the community shows them; nil while it isn't pinned.
+    var pinnedBy: String?
+    /// It is collecting replies in the channel: it offers Continue in a thread.
+    var nudge = false
+    /// Just jumped to (a search result, a pin, a reply's quote): marked for a moment.
+    var flashed = false
+    /// It mentions you, and isn't your own (your own @everyone doesn't).
+    var mentionsMe = false
+    /// A poll you may end: your own, or any as an admin.
+    var canEndPoll = false
+    /// The poll's voters by name, for who chose each answer.
+    var voterNames: [String: String] = [:]
 
     /// An embed stands in for the link the text is made of, as on the desktop: the text hides.
     @MainActor
@@ -104,6 +123,20 @@ struct MessageListActions {
     var openFile: (AttachmentFile) -> Void = { _ in }
     var vote: ([Int], Message) -> Void = { _, _ in }
     var openThread: (String) -> Void = { _ in }
+    /// A tap on a reply's quote: the message it answers.
+    var openReply: (Message) -> Void = { _ in }
+    /// Swiped, or Continue in a thread: replying, by the screen's rule.
+    var reply: (Message) -> Void = { _ in }
+    var continueInThread: (Message) -> Void = { _ in }
+    /// A long press on a reaction: who reacted.
+    var showReactors: (Message, String) -> Void = { _, _ in }
+    /// Their face or name: their card.
+    var openPerson: (String) -> Void = { _ in }
+    var endPoll: (Message) -> Void = { _ in }
+    /// Its time is up and its results haven't come.
+    var refreshPoll: (Message) -> Void = { _ in }
+    /// A masked link, which asks before it opens.
+    var confirmLink: (URL) -> Void = { _ in }
 }
 
 /// The card under a message that started a thread (ThreadLine.tsx).
@@ -143,29 +176,84 @@ struct ThreadCardModel: Equatable {
     }
 }
 
+/// Where the list is, as the screen's "Jump to present" needs it: at the newest message, or so
+/// far back that jumping should be instant.
+struct ListPosition: Equatable {
+    var atBottom = true
+    var far = false
+}
+
+/// The screen's hold on its list: scrolling it to a message or the newest, and where it was left.
+@MainActor
+final class MessageListProxy {
+    fileprivate weak var controller: MessageListController?
+
+    enum Place {
+        /// Under the top of the screen (an unread divider, a restored spot).
+        case top
+        case center
+    }
+
+    func scrollToBottom(animated: Bool) { controller?.scrollToBottom(animated: animated) }
+
+    /// Brings a row into view; false while it isn't in the list.
+    @discardableResult
+    func reveal(_ id: String, at place: Place = .center, animated: Bool = true) -> Bool {
+        controller?.reveal(id, at: place, animated: animated) ?? false
+    }
+
+    /// The message at the top of the screen and how far it is scrolled past; nil at the newest.
+    func spot() -> ScrollSpot? { controller?.spot() }
+}
+
 /// The message list. A collection view drawn upside down, the way chat lists are built: it
 /// starts at the newest message without measuring everything above it, rows above can change
 /// height without moving what is on screen, and older pages land above it.
 struct MessageList: UIViewControllerRepresentable {
     let rows: [ChatRow]
     let actions: MessageListActions
+    var proxy: MessageListProxy?
+    /// Where it opens: a spot left before, or a row brought under the top (the unread divider).
+    var opening: Opening = .bottom
+    var onPosition: (ListPosition) -> Void = { _ in }
+
+    enum Opening: Equatable {
+        case bottom
+        case spot(ScrollSpot)
+        case row(String)
+    }
 
     func makeUIViewController(context: Context) -> MessageListController {
-        MessageListController()
+        let controller = MessageListController()
+        controller.opening = opening
+        proxy?.controller = controller
+        return controller
     }
 
     func updateUIViewController(_ controller: MessageListController, context: Context) {
+        proxy?.controller = controller
         controller.actions = actions
+        controller.onPosition = onPosition
+        // Until it has opened, where it opens follows what is known (the history may come later).
+        if !controller.opened { controller.opening = opening }
         controller.show(rows)
     }
 }
 
-final class MessageListController: UIViewController, UICollectionViewDelegate {
+final class MessageListController: UIViewController, UICollectionViewDelegate, UIGestureRecognizerDelegate {
     var actions = MessageListActions()
+    var onPosition: (ListPosition) -> Void = { _ in }
+    var opening = MessageList.Opening.bottom
+    private(set) var opened = false
     private var rows: [String: ChatRow] = [:]
     private var order: [String] = []
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
+    private var position = ListPosition()
+    /// The swipe to reply: the row it moves, and the mark behind it.
+    private var swiped: (id: String, cell: UICollectionViewCell)?
+    private let replyMark = UIImageView(image: UIImage(named: Icon.reply.rawValue))
+    private var swipeArmed = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -181,6 +269,18 @@ final class MessageListController: UIViewController, UICollectionViewDelegate {
         collectionView.keyboardDismissMode = .onDrag
         collectionView.delegate = self
         view.addSubview(collectionView)
+
+        // Swiping a message to the left replies to it, as Discord's list does.
+        let swipe = UIPanGestureRecognizer(target: self, action: #selector(swiping(_:)))
+        swipe.delegate = self
+        collectionView.addGestureRecognizer(swipe)
+        // The list scrolls once a swipe that isn't one to the left has been ruled out.
+        collectionView.panGestureRecognizer.require(toFail: swipe)
+        replyMark.tintColor = UIColor(Theme.textSecondary)
+        replyMark.contentMode = .scaleAspectFit
+        replyMark.alpha = 0
+        replyMark.isAccessibilityElement = false
+        collectionView.addSubview(replyMark)
 
         let registration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rows[id] else { return }
@@ -216,16 +316,146 @@ final class MessageListController: UIViewController, UICollectionViewDelegate {
         let newerArrived = !order.isEmpty && order.first != ids.first
         let heightBefore = collectionView.contentSize.height
         let offsetBefore = collectionView.contentOffset.y
-        dataSource.apply(snapshot, animatingDifferences: !previous.isEmpty && atBottom)
+        dataSource.apply(snapshot, animatingDifferences: !previous.isEmpty && atBottom && opened)
         if newerArrived && !atBottom {
             // Something arrived below while you read above: what you read stays where it was.
             collectionView.layoutIfNeeded()
             collectionView.contentOffset.y = offsetBefore + (collectionView.contentSize.height - heightBefore)
         }
         order = ids
+        openOnce()
         #if DEBUG
         scrollForScreenshot()
         #endif
+    }
+
+    /// The first time there are messages: where the list was left, or the unread divider under
+    /// the top when it is above the fold, else the newest.
+    private func openOnce() {
+        guard !opened, order.contains(where: { if case .message? = rows[$0]?.kind { true } else { false } }) else { return }
+        switch opening {
+        case .bottom:
+            opened = true
+        case .spot(let spot):
+            collectionView.layoutIfNeeded()
+            opened = restore(spot)
+        case .row(let id):
+            collectionView.layoutIfNeeded()
+            opened = true
+            guard let path = dataSource.indexPath(for: id) else { break }
+            // Only when it is above what the newest screenful shows.
+            if let frame = collectionView.layoutAttributesForItem(at: path)?.frame, frame.maxY > collectionView.bounds.height - 24 {
+                _ = reveal(id, at: .top, animated: false)
+            }
+        }
+        report()
+    }
+
+    func scrollToBottom(animated: Bool) {
+        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: animated)
+    }
+
+    func reveal(_ id: String, at place: MessageListProxy.Place, animated: Bool) -> Bool {
+        guard let path = dataSource.indexPath(for: id) else { return false }
+        // Upside down, the list's bottom is the screen's top.
+        collectionView.scrollToItem(at: path, at: place == .top ? .bottom : .centeredVertically, animated: animated)
+        if place == .top, !animated {
+            collectionView.layoutIfNeeded()
+            let limit = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+            collectionView.contentOffset.y = min(limit, collectionView.contentOffset.y + 24)
+        }
+        return true
+    }
+
+    func spot() -> ScrollSpot? {
+        guard collectionView.contentOffset.y > 2 else { return nil }
+        let top = collectionView.contentOffset.y + collectionView.bounds.height
+        let visible = collectionView.indexPathsForVisibleItems.compactMap { path -> (String, CGRect)? in
+            guard let id = dataSource.itemIdentifier(for: path), case .message? = rows[id]?.kind,
+                  let frame = collectionView.layoutAttributesForItem(at: path)?.frame, frame.minY < top else { return nil }
+            return (id, frame)
+        }
+        guard let highest = visible.max(by: { $0.1.maxY < $1.1.maxY }) else { return nil }
+        return ScrollSpot(messageId: highest.0, offset: Double(highest.1.maxY - top))
+    }
+
+    private func restore(_ spot: ScrollSpot) -> Bool {
+        guard let path = dataSource.indexPath(for: spot.messageId) else { return false }
+        collectionView.scrollToItem(at: path, at: .bottom, animated: false)
+        collectionView.layoutIfNeeded()
+        guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return true }
+        let limit = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+        collectionView.contentOffset.y = min(limit, max(0, frame.maxY - CGFloat(spot.offset) - collectionView.bounds.height))
+        return true
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        report()
+    }
+
+    private func report() {
+        let offset = collectionView.contentOffset.y
+        let next = ListPosition(atBottom: offset <= 24, far: offset > collectionView.bounds.height * 2)
+        guard next != position else { return }
+        position = next
+        let onPosition = onPosition
+        // Out of the update that scrolled: the screen's state changes after it.
+        DispatchQueue.main.async { onPosition(next) }
+    }
+
+    // MARK: The swipe to reply
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let pan = gesture as? UIPanGestureRecognizer, pan.view === collectionView else { return true }
+        let velocity = pan.velocity(in: collectionView)
+        // Mostly leftward: the list's own scroll and the back swipe from the left edge keep theirs.
+        guard velocity.x < 0, abs(velocity.x) > abs(velocity.y) * 1.6 else { return false }
+        // Code and the files' tray scroll sideways themselves.
+        var view = collectionView.hitTest(pan.location(in: collectionView), with: nil)
+        while let current = view, current !== collectionView {
+            if let scroller = current as? UIScrollView, scroller.contentSize.width > scroller.bounds.width + 1 { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    @objc private func swiping(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            let point = pan.location(in: collectionView)
+            guard let path = collectionView.indexPathForItem(at: point), let id = dataSource.itemIdentifier(for: path),
+                  case .message(let model)? = rows[id]?.kind, model.interactive,
+                  let cell = collectionView.cellForItem(at: path) else { return }
+            swiped = (id, cell)
+            swipeArmed = false
+            replyMark.frame = CGRect(x: collectionView.bounds.width - 40, y: cell.frame.midY - 11, width: 22, height: 22)
+            replyMark.transform = CGAffineTransform(scaleX: 1, y: -1)
+        case .changed:
+            guard let swiped else { return }
+            let distance = min(0, pan.translation(in: collectionView).x)
+            // It follows the finger, then resists past the point where letting go replies.
+            let moved = distance > -64 ? distance : -64 + (distance + 64) * 0.25
+            swiped.cell.contentView.transform = CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: moved, y: 0)
+            replyMark.alpha = min(1, -moved / 64)
+            let armed = moved <= -60
+            if armed != swipeArmed {
+                swipeArmed = armed
+                if armed { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                replyMark.tintColor = UIColor(armed ? Theme.accent : Theme.textSecondary)
+            }
+        case .ended, .cancelled, .failed:
+            guard let swiped else { return }
+            let reply = pan.state == .ended && swipeArmed
+            UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut) {
+                swiped.cell.contentView.transform = CGAffineTransform(scaleX: 1, y: -1)
+                self.replyMark.alpha = 0
+            }
+            if reply, case .message(let model)? = rows[swiped.id]?.kind { actions.reply(model.message) }
+            self.swiped = nil
+            swipeArmed = false
+        default:
+            break
+        }
     }
 
     #if DEBUG
@@ -283,10 +513,13 @@ struct ChatRowView: View {
             .frame(maxWidth: .infinity, minHeight: 48)
         case .day(let label):
             DayDivider(label: label)
+        case .unread:
+            DayDivider(label: "New", unread: true)
         case .message(let model):
             MessageRowView(model: model, actions: actions)
         case .starter(let model?):
-            MessageRowView(model: model, actions: MessageListActions(view: actions.view, openFile: actions.openFile))
+            MessageRowView(model: model, actions: MessageListActions(view: actions.view, openFile: actions.openFile,
+                                                                     openPerson: actions.openPerson, confirmLink: actions.confirmLink))
                 .padding(.bottom, 8)
         case .conversationStart(let model):
             ConversationStart(model: model)
@@ -326,29 +559,35 @@ struct ChannelStart: View {
     }
 }
 
+/// A hairline across the list with the day ("Today", "Monday, November 30"), or where the
+/// messages you haven't read begin: "New", in the danger red as Discord marks it (ListMarkers.tsx).
 struct DayDivider: View {
     let label: String
+    var unread = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(unread ? Theme.danger.opacity(0.6) : Theme.border).frame(height: 1)
             Text(label)
-                .type(.xs, .medium)
+                .type(.xs, unread ? .semibold : .medium)
                 .monospacedDigit()
-                .foregroundStyle(Theme.textMuted)
+                .foregroundStyle(unread ? Theme.danger : Theme.textMuted)
                 .fixedSize()
-            Rectangle().fill(Theme.border).frame(height: 1)
+            Rectangle().fill(unread ? Theme.danger.opacity(0.6) : Theme.border).frame(height: 1)
         }
         .padding(.horizontal, Metrics.edge)
         .padding(.top, 16)
         .padding(.bottom, 8)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(unread ? "New messages" : label)
+        .accessibilityIdentifier(unread ? "unread-divider" : "day-divider")
     }
 }
 
 /// A message: the first of a group shows the avatar, name and time (and, for a reply, the quote
 /// above them); the rest only their text. No card per message. A message that mentions you has
-/// the mention bar and tint. A long press offers reactions, replying, editing and the text.
+/// the mention bar and tint. A long press offers reactions, replying, editing and the text; a
+/// swipe to the left replies.
 struct MessageRowView: View {
     let model: MessageRowModel
     let actions: MessageListActions
@@ -362,14 +601,23 @@ struct MessageRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let reply = model.parsed.reply, model.head {
-                ReplyLine(reply: reply, avatar: model.replyAvatar)
+                Button { actions.openReply(model.message) } label: {
+                    ReplyLine(reply: reply, name: model.replyAuthorName ?? reply.author, avatar: model.replyAvatar)
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.interactive)
+                .accessibilityHint("Shows the message it answers")
             }
             HStack(alignment: .top, spacing: Metrics.avatarGap) {
                 Group {
                     if model.head {
                         // Its top on the name's cap height, as Discord sets it.
-                        Avatar(name: model.author, url: model.avatar, size: Metrics.messageAvatar)
-                            .padding(.top, 3)
+                        Button { actions.openPerson(model.message.senderId) } label: {
+                            Avatar(name: model.author, url: model.avatar, size: Metrics.messageAvatar)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 3)
+                        .accessibilityLabel("\(model.author)'s profile")
                     } else {
                         Color.clear.frame(height: 1)
                     }
@@ -383,6 +631,7 @@ struct MessageRowView: View {
                                 .type(.lg, .semibold)
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
+                                .onTapGesture { actions.openPerson(model.message.senderId) }
                             Text(model.time)
                                 .type(.xs)
                                 .monospacedDigit()
@@ -405,7 +654,10 @@ struct MessageRowView: View {
                         )
                     }
                     if model.message.forward == nil, let poll = model.message.poll {
-                        PollView(poll: poll, me: model.me) { actions.vote($0, model.message) }
+                        PollView(poll: poll, me: model.me, canEnd: model.canEndPoll, voterNames: model.voterNames,
+                                 vote: { actions.vote($0, model.message) },
+                                 end: { actions.endPoll(model.message) },
+                                 refresh: { actions.refreshPoll(model.message) })
                     }
                     if model.message.forward == nil, !model.files.isEmpty {
                         MessageAttachments(files: model.files, media: model.media, actions: actions)
@@ -414,14 +666,20 @@ struct MessageRowView: View {
                     if model.message.forward == nil, model.showsEmbeds {
                         MessageEmbeds(embeds: model.embeds, links: model.parsed.links, media: model.media, actions: actions)
                     }
+                    if let pinnedBy = model.pinnedBy {
+                        PinMark(by: pinnedBy)
+                    }
                     if !model.reactions.isEmpty {
-                        ReactionChips(messageId: model.message.id, groups: model.reactions, me: model.me) { emoji in
-                            actions.toggleReaction(emoji, model.message)
-                        }
-                        .padding(.top, 4)
+                        ReactionChips(messageId: model.message.id, groups: model.reactions, me: model.me,
+                                      toggle: { emoji in actions.toggleReaction(emoji, model.message) },
+                                      reactors: { emoji in actions.showReactors(model.message, emoji) })
+                            .padding(.top, 4)
                     }
                     if let thread = model.thread {
                         ThreadCard(thread: thread) { actions.openThread(thread.id) }
+                            .padding(.top, 4)
+                    } else if model.nudge {
+                        ThreadNudge { actions.continueInThread(model.message) }
                             .padding(.top, 4)
                     }
                 }
@@ -433,7 +691,9 @@ struct MessageRowView: View {
         .padding(.top, model.head ? (model.afterDivider ? 4 : Metrics.groupTop) : Metrics.followTop)
         .padding(.bottom, 2)
         .background {
-            if model.parsed.mentionsMe {
+            if model.flashed {
+                Theme.accent.opacity(0.12)
+            } else if model.mentionsMe {
                 (model.highlighted ? Theme.mention.opacity(0.14) : Theme.mentionSoft)
                     .overlay(alignment: .leading) { Theme.mention.frame(width: 2) }
             } else if model.highlighted {
@@ -443,6 +703,7 @@ struct MessageRowView: View {
                 Theme.ownMessage
             }
         }
+        .animation(.easeOut(duration: 0.4), value: model.flashed)
         .background(alignment: .topLeading) {
             if model.thread != nil {
                 ThreadSpine(head: model.head, reply: model.head && model.parsed.reply != nil,
@@ -450,21 +711,59 @@ struct MessageRowView: View {
             }
         }
         .contentShape(Rectangle())
-        // A hidden spoiler is a link to itself: a tap shows it; other links open as usual.
-        .environment(\.openURL, OpenURLAction { url in
-            guard let number = SpoilerLink.number(url) else { return .systemAction }
-            revealed.insert(number)
-            return .handled
-        })
+        // A hidden spoiler is a link to itself: a tap shows it; a masked link asks first; other
+        // links open as usual.
+        .messageLinks(reveal: { revealed.insert($0) }, confirm: actions.confirmLink)
         .onLongPressGesture(minimumDuration: 0.35) {
             guard model.interactive else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             actions.openActions(model.message)
         }
         .accessibilityAction(named: "Message actions") { if model.interactive { actions.openActions(model.message) } }
+        .accessibilityAction(named: model.thread == nil ? "Reply" : "Open thread") {
+            guard model.interactive else { return }
+            if let thread = model.thread { actions.openThread(thread.id) } else { actions.reply(model.message) }
+        }
     }
 }
 
+/// A pinned message's mark after its parts: a small muted pin and who pinned it, which the
+/// desktop's says on hover (pins/PinMark.tsx).
+struct PinMark: View {
+    let by: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            IconView(icon: .pin, size: 12)
+            Text("Pinned by \(by)").type(.xs)
+        }
+        .foregroundStyle(Theme.textMuted)
+        .padding(.top, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Under a message collecting replies in the channel (threads/nudge.ts): the one quiet way to take
+/// that conversation to a thread, where its card will hang once it starts.
+struct ThreadNudge: View {
+    let start: () -> Void
+
+    var body: some View {
+        Button(action: start) {
+            HStack(spacing: 6) {
+                IconView(icon: .thread, size: 14)
+                Text("Continue in a thread").type(.compact, .medium)
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("continue-in-thread")
+    }
+}
 
 /// The card under a message that started a thread: the thread mark, its name when someone gave
 /// one, the last three who wrote in it, how many messages and when the last came. No color at
@@ -566,20 +865,23 @@ struct ThreadSpine: View {
 }
 
 /// A reply's quote, above its header: the quoted person's picture and name, and the first line
-/// of what they said, joined to the avatar by a spine.
+/// of what they said, joined to the avatar by a spine. A tap shows the message it answers.
 struct ReplyLine: View {
     let reply: ReplyQuote
+    /// As the community shows them (their nickname here).
+    var name: String?
     let avatar: String?
 
     var body: some View {
+        let shown = name ?? reply.author
         HStack(spacing: 6) {
             // To the text column, where the quote's face sits (as the desktop's `msg-reply`).
             ReplySpine()
                 .stroke(Theme.spine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 .frame(width: Metrics.textColumn - Metrics.edge - 10, height: 18)
                 .padding(.trailing, 4)
-            Avatar(name: reply.author, url: avatar, size: 16)
-            Text(reply.author)
+            Avatar(name: shown, url: avatar, size: 16)
+            Text(shown)
                 .type(.sm, .semibold)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
@@ -589,9 +891,10 @@ struct ReplyLine: View {
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
         }
+        .contentShape(Rectangle())
         // One element, with nothing of the quote's text standing apart from the message's own.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Replying to \(reply.author): \(reply.text)")
+        .accessibilityLabel("Replying to \(shown): \(reply.text)")
     }
 }
 
@@ -610,34 +913,45 @@ struct ReplySpine: Shape {
     }
 }
 
-/// A photo at its own shape, up to 280 by 320; any other file as its name, which opens it.
-/// Reaction chips under a message: tabular counts, an accent edge on the ones you added.
+/// Reaction chips under a message: tabular counts, an accent edge on the ones you added. A tap
+/// adds yours or takes it back; a long press says who reacted.
 struct ReactionChips: View {
     let messageId: String
     let groups: [ReactionGroup]
     let me: String
     let toggle: (String) -> Void
+    var reactors: (String) -> Void = { _ in }
 
     var body: some View {
         FlowLayout(spacing: 4) {
             ForEach(groups) { group in
                 let mine = group.userIds.contains(me)
-                Button { toggle(group.emoji) } label: {
-                    HStack(spacing: 6) {
-                        Text(verbatim: group.emoji).font(.system(size: 15))
-                        Text("\(group.count)")
-                            .type(.sm, .medium)
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(mine ? Theme.accent : Theme.textSecondary)
-                    .padding(.leading, 6)
-                    .padding(.trailing, 8)
-                    .frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
+                HStack(spacing: 6) {
+                    Text(verbatim: group.emoji).font(.system(size: 15))
+                    Text("\(group.count)")
+                        .type(.sm, .medium)
+                        .monospacedDigit()
                 }
-                .buttonStyle(.plain)
+                .foregroundStyle(mine ? Theme.accent : Theme.textSecondary)
+                .padding(.leading, 6)
+                .padding(.trailing, 8)
+                .frame(minHeight: 28)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    toggle(group.emoji)
+                }
+                .onLongPressGesture(minimumDuration: 0.35) {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    reactors(group.emoji)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("\(group.emoji), \(group.count) \(group.count == 1 ? "reaction" : "reactions")\(mine ? ", including yours" : "")")
+                .accessibilityAction { toggle(group.emoji) }
+                .accessibilityAction(named: "Who reacted") { reactors(group.emoji) }
                 .accessibilityIdentifier("reaction-\(messageId)-\(group.emoji)")
             }
         }
@@ -678,5 +992,45 @@ struct FlowLayout: Layout {
             widest = max(widest, x - spacing)
         }
         return (CGSize(width: widest, height: y + rowHeight), origins)
+    }
+}
+
+/// Over the bottom of the list while reading back through history: how many new messages came
+/// in, and a way back to the newest (ListMarkers.tsx JumpToPresent).
+struct JumpToPresent: View {
+    let newCount: Int
+    let since: String?
+    let jump: () -> Void
+
+    var body: some View {
+        Button(action: jump) {
+            HStack(spacing: 8) {
+                Group {
+                    if newCount > 0 {
+                        Text("\(newCount) new \(newCount == 1 ? "message" : "messages")\(since.map { " since \($0)" } ?? "")")
+                    } else {
+                        Text("You're viewing older messages")
+                    }
+                }
+                .type(.sm, .medium)
+                .monospacedDigit()
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    Text("Jump to present").type(.sm, .semibold)
+                    IconView(icon: .arrowDown, size: 14)
+                }
+                .foregroundStyle(Theme.accent)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 40)
+            .background(Capsule().fill(Theme.bgTertiary))
+            .overlay(Capsule().strokeBorder(Theme.border))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, Metrics.edge)
+        .accessibilityIdentifier("jump-to-present")
     }
 }

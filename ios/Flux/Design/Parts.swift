@@ -72,6 +72,21 @@ enum Icon: String {
     case shieldCheck = "shield-check"
     case newMessage = "square-pen"
     case triangleAlert = "triangle-alert"
+    // The rest of the chat: the message sheet, pins, polls, the expression picker, search.
+    case arrowDown = "arrow-down"
+    case calendar = "calendar-days"
+    case download
+    case ellipsis
+    case externalLink = "external-link"
+    case forward
+    case gif
+    case jump = "corner-down-right"
+    case link
+    case pinOff = "pin-off"
+    case poll = "chart-bar-big"
+    case sticker
+    case user
+    case video
 }
 
 struct IconView: View {
