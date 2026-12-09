@@ -86,6 +86,8 @@ final class VoiceRoom: NSObject {
     private(set) var remote: [String: Remote] = [:]
     /// Our microphone went out through an encrypting cryptor (nil before it's published).
     private(set) var localEncrypted: Bool?
+    /// What LiveKit's cryptor last said of our microphone.
+    private(set) var localE2EEState: E2EEState?
     private var deafened = false
     private var unreadable: Set<String> = []
     private var subscribing: Set<String> = []
@@ -213,7 +215,10 @@ final class VoiceRoom: NSObject {
     }
 
     fileprivate func encryption(_ identity: String, local: Bool, _ state: E2EEState) {
-        guard !local else { return }
+        guard !local else {
+            localE2EEState = state
+            return
+        }
         let failing = state == .decryption_failed || state == .missing_key || state == .internal_error
         if failing { unreadable.insert(identity) } else if state == .ok { unreadable.remove(identity) }
         refresh()
@@ -267,8 +272,8 @@ extension VoiceRoom: RoomDelegate {
     nonisolated func room(_ room: Room, trackPublication: TrackPublication, didUpdateE2EEState state: E2EEState) {
         let local = trackPublication is LocalTrackPublication
         let sid = trackPublication.sid
-        guard let owner = room.remoteParticipants.values.first(where: { $0.trackPublications[sid] != nil }),
-              let identity = owner.identity?.stringValue else { return }
+        let owner: Participant? = local ? room.localParticipant : room.remoteParticipants.values.first { $0.trackPublications[sid] != nil }
+        guard let identity = owner?.identity?.stringValue else { return }
         Task { @MainActor in self.encryption(identity, local: local, state) }
     }
 

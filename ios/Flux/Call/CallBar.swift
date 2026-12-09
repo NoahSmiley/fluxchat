@@ -7,20 +7,26 @@ import SwiftUI
 /// a call, except what stopped the last join until it's dismissed.
 struct CallBar: View {
     @ObservedObject var call: CallController
+    /// Where it hangs: under a header (`.top`) or over the tab bar (`.bottom`), the gap on the
+    /// side that faces the page.
+    var edge: VerticalEdge = .top
 
     var body: some View {
-        Group {
-            switch call.phase {
-            case .connecting, .connected:
-                inCall
-            case .knocking:
-                knocking
-            case .idle:
-                if let problem = call.problem { notice(problem) }
-            }
+        switch call.phase {
+        case .connecting, .connected:
+            placed(inCall)
+        case .knocking:
+            placed(knocking)
+        case .idle:
+            if let problem = call.problem { placed(notice(problem)) }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+    }
+
+    private func placed(_ card: some View) -> some View {
+        card
+            .padding(.horizontal, 12)
+            .padding(edge == .top ? .top : .bottom, 8)
+            .transition(.opacity)
     }
 
     // MARK: In a call

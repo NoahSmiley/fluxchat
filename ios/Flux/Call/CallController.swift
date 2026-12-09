@@ -432,7 +432,8 @@ final class CallController: ObservableObject {
                 id: person.userId,
                 name: chat.name(of: person.userId),
                 image: chat.image(of: person.userId),
-                talking: speaking.contains(person.userId),
+                // The server's speaker list lags a moment behind a mute: our own ring goes with it.
+                talking: speaking.contains(person.userId) && (!isMe || sending),
                 muted: isMe ? !sending : (person.serverMuted || person.serverDeafened || !(live?.micLive ?? false)),
                 deafened: isMe ? (isDeafened || serverDeafened) : (person.serverDeafened || (live?.deafened ?? false))
             )

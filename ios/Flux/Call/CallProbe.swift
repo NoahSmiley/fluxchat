@@ -39,13 +39,15 @@ final class CallProbe {
         meters = [:]
         voice.onRemoteAudio = { [weak self] identity, track in
             guard let self else { return }
-            let meter = self.meters[identity] ?? ToneMeter(frequencies: [440, 660, 880])
+            let meter = self.meters[identity] ?? ToneMeter(frequencies: [440, 550, 660, 880])
             self.meters[identity] = meter
             track.add(audioRenderer: meter)
         }
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.send() }
+        // From the first call on, for the rest of the session: the test sees the calls end too.
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.send() }
+            }
         }
     }
 
@@ -55,12 +57,10 @@ final class CallProbe {
         generator = ToneGenerator(frequency: tone)
     }
 
+    /// The call ended: its tone stops and what it heard goes.
     func detach() {
         generator?.stop()
         generator = nil
-        send()
-        timer?.invalidate()
-        timer = nil
         meters = [:]
     }
 
@@ -82,6 +82,11 @@ final class CallProbe {
             "unheard": Array(controller.unheard),
             "faces": controller.faces.map { ["id": $0.id, "talking": $0.talking, "muted": $0.muted, "deafened": $0.deafened] },
             "localEncrypted": voice?.localEncrypted ?? NSNull(),
+            "localE2EE": voice?.localE2EEState.map { "\($0.rawValue)" } ?? NSNull(),
+            "localLevel": voice?.room.localParticipant.audioLevel ?? 0,
+            "engineRunning": AudioManager.shared.isEngineRunning,
+            "manualRendering": AudioManager.shared.isManualRenderingMode,
+            "toneTicks": generator?.ticks ?? 0,
             "problem": controller.problem ?? NSNull(),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
@@ -100,6 +105,7 @@ private final class ToneGenerator: @unchecked Sendable {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
     private let step: Double
     private var phase = 0.0
+    private(set) var ticks = 0
 
     init(frequency: Double) {
         step = 2 * .pi * frequency / 48_000
@@ -119,6 +125,7 @@ private final class ToneGenerator: @unchecked Sendable {
         }
         phase = phase.truncatingRemainder(dividingBy: 2 * .pi)
         AudioManager.shared.mixer.capture(appAudio: buffer)
+        ticks += 1
     }
 
     func stop() {
@@ -136,6 +143,7 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
     private var latest: (rms: Double, tones: [Double], at: Date) = (0, [], .distantPast)
     private var peakRms = 0.0
     private var frames = 0
+    private var layout = ""
 
     init(frequencies: [Double]) {
         self.frequencies = frequencies
@@ -143,17 +151,21 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
 
     func render(pcmBuffer: AVAudioPCMBuffer) {
         let count = Int(pcmBuffer.frameLength)
-        let rate = pcmBuffer.format.sampleRate
+        let format = pcmBuffer.format
+        let rate = format.sampleRate
+        // The first channel, whatever the layout: interleaved channels sit side by side.
+        let stride = format.isInterleaved ? Int(format.channelCount) : 1
         var samples = [Float](repeating: 0, count: count)
         if let float = pcmBuffer.floatChannelData?[0] {
-            for i in 0..<count { samples[i] = float[i] }
+            for i in 0..<count { samples[i] = float[i * stride] }
         } else if let int16 = pcmBuffer.int16ChannelData?[0] {
-            for i in 0..<count { samples[i] = Float(int16[i]) / 32_768 }
+            for i in 0..<count { samples[i] = Float(int16[i * stride]) / 32_768 }
         } else {
             return
         }
         lock.lock()
         defer { lock.unlock() }
+        layout = "\(Int(rate)) Hz, \(format.channelCount) ch, \(format.isInterleaved ? "interleaved" : "planar"), \(format.commonFormat.rawValue)"
         frames += count
         window.append(contentsOf: samples)
         let size = Int(rate / 10)
@@ -171,7 +183,7 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
         let fresh = Date().timeIntervalSince(latest.at) < 1
         var tones: [String: Double] = [:]
         for (frequency, share) in zip(frequencies, latest.tones) { tones[String(Int(frequency))] = fresh ? share : 0 }
-        return ["rms": fresh ? latest.rms : 0, "tones": tones, "frames": frames, "peakRms": peakRms]
+        return ["rms": fresh ? latest.rms : 0, "tones": tones, "frames": frames, "peakRms": peakRms, "format": layout]
     }
 
     private static func measure(_ block: [Float], rate: Double, frequencies: [Double]) -> (Double, [Double], Date) {

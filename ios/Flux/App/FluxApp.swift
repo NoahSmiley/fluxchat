@@ -63,13 +63,6 @@ struct RootView: View {
                     .environment(session)
                     .environment(session.chat)
                     .id(session.me.id)
-                    #if DEBUG
-                    // The voice interop test's call bar (ios/scripts/voicetest.sh), until the
-                    // shell has its own.
-                    .overlay(alignment: .bottom) {
-                        if session.call.probe != nil { CallBar(call: session.call).padding(.bottom, 90) }
-                    }
-                    #endif
             }
         }
         #if DEBUG

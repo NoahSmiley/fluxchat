@@ -76,20 +76,37 @@ struct JoinButton: View {
     /// Green on Home, as the live rows are; the accent elsewhere, as an action.
     var solid = false
     @Environment(Navigator.self) private var nav
+    @Environment(Session.self) private var session
 
     var body: some View {
         if VoiceSupport.available {
-            Button { nav.joining = room } label: {
-                Text("Join")
-                    .type(size: solid ? 13 : 12.5, leading: 16, solid ? .bold : .semibold)
-                    .foregroundStyle(solid ? Color(hex: 0x04140C) : Theme.accent)
-                    .padding(.horizontal, solid ? 14 : 12)
-                    .frame(height: solid ? 32 : 30)
-                    .background(Capsule().fill(solid ? Theme.statusOnline : Theme.accentSoft))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("join-\(room)")
+            // Not for the room you're already in: the call bar is that room's.
+            InCall(call: session.call, room: room) { button }
         }
+    }
+
+    private var button: some View {
+        Button { nav.joining = room } label: {
+            Text("Join")
+                .type(size: solid ? 13 : 12.5, leading: 16, solid ? .bold : .semibold)
+                .foregroundStyle(solid ? Color(hex: 0x04140C) : Theme.accent)
+                .padding(.horizontal, solid ? 14 : 12)
+                .frame(height: solid ? 32 : 30)
+                .background(Capsule().fill(solid ? Theme.statusOnline : Theme.accentSoft))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("join-\(room)")
+    }
+}
+
+/// What it holds, unless the phone is in (or joining) this room's call.
+private struct InCall<Content: View>: View {
+    @ObservedObject var call: CallController
+    let room: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if !(call.inCall && call.roomId == room) { content() }
     }
 }
 

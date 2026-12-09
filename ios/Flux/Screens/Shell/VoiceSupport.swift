@@ -1,5 +1,5 @@
-/// Whether this phone can join rooms. Voice on the iPhone is being built; until it is turned on
-/// here, no Join button shows anywhere, and rooms only say who is in them.
+/// Whether this phone can join rooms: Join buttons show only when it can. Calls on the phone are
+/// Call/CallController.swift, with the desktop's end-to-end encryption.
 enum VoiceSupport {
-    static let available = false
+    static let available = true
 }

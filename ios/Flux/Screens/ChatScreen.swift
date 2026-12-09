@@ -51,6 +51,8 @@ struct ChatScreen: View {
                 setSwitching(false)
                 showingPeople = true
             })
+            // The call you're in, under the header.
+            CallBar(call: session.call, edge: .top)
             ZStack(alignment: .top) {
             VStack(spacing: 0) {
             ZStack {
@@ -477,6 +479,7 @@ struct NewThreadScreen: View {
         let channel = chat.channel(starter.channelId)?.name ?? ""
         VStack(spacing: 0) {
             ChatHeader(title: "New thread", thread: (channel: channel, channelId: starter.channelId, archived: false))
+            CallBar(call: session.call, edge: .top)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     MessageRowView(model: starterModel, actions: MessageListActions())

@@ -37,6 +37,13 @@ struct HomeShell: View {
         }
         // Outside the sheets, so what they hold has it too.
         .environment(nav)
+        // Join, from Home, a room's sheet or the people: into the call, the sheet closing for it.
+        .onChange(of: nav.joining) { _, room in
+            guard let room else { return }
+            nav.joining = nil
+            nav.room = nil
+            session.call.join(room)
+        }
         .onChange(of: chat.channels.count, initial: true) { placeOnce() }
         // A tapped notification opens its channel, over whatever was open.
         .onChange(of: PushCenter.shared.requested, initial: true) { _, requested in
@@ -60,6 +67,8 @@ struct HomeShell: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The call you're in, above the bar.
+            CallBar(call: session.call, edge: .bottom)
             TabBar(nav: nav)
                 .ignoresSafeArea(.keyboard)
         }
