@@ -28,9 +28,6 @@ serde_json = "1"
 sysinfo = { version = "0.34", default-features = false, features = ["system"] }
 # No inspector in release builds: see the `devtools` feature below.
 tauri = "2"
-# The save dialog for the DM recovery key, driven from Rust: the webview gets no dialog
-# permission. 2.7 is the last release for tauri 2.10 (2.8 needs 2.12).
-tauri-plugin-dialog = "~2.7.3"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-shell = "2"

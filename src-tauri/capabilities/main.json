@@ -29,8 +29,6 @@
     "notification:allow-notify",
     "allow-detect-activity",
     "allow-device-name",
-    "allow-choose-recovery-key-file",
-    "allow-write-recovery-key-file",
     "allow-get-system-idle-ms",
     "allow-native-logs",
     "allow-open-popout-window",

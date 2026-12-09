@@ -10,8 +10,6 @@
 pub const COMMANDS: &[&str] = &[
     "detect_activity",
     "device_name",
-    "choose_recovery_key_file",
-    "write_recovery_key_file",
     "get_system_idle_ms",
     "native_logs",
     "open_popout_window",
