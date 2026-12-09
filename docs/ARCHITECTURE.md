@@ -1016,9 +1016,9 @@ its notification extension `me.athion.flux.notifications`, team 8656625Z2P). It 
 the channel list with unread and mention counts, history and live messages, formatting, sending,
 uploads, link embeds, replies, editing and deleting, reactions, @ and :emoji: suggestions, search,
 typing, presence, status, notification settings, stickers, forwarded messages, polls, push
-notifications with the app badge, and calls (joining a room, talking and listening, watching
-streams, the room's music and its soundboard, end-to-end encrypted as on the desktop); DMs come
-later.
+notifications with the app badge, calls (joining a room, talking and listening, watching
+streams, the room's music and its soundboard, end-to-end encrypted as on the desktop), and
+direct messages and notes to yourself, end-to-end encrypted as on the desktop.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -1135,6 +1135,33 @@ later.
     community's sounds grouped as the desktop groups them; a tap sends `play_sound`, a long press
     previews or makes a favorite, and `soundboard_play` is heard at the sound's volume times this
     listener's, unless deafened. Adding and editing sounds stay on the desktop.
+- **Direct messages** (`ios/Flux/Screens/DMs`, `FluxDM` in FluxKit), end-to-end encrypted as on
+  the desktop (docs/E2EE.md, "Direct messages", which says where the phone differs).
+  - `FluxDM` is `src/lib/dm-keys`, `src/lib/crypto.ts`, `src/stores/crypto.ts` and
+    `src/stores/password.ts` ported rule for rule onto CryptoKit: the account (`DMKeyAccount`, an
+    actor, the desktop's method names and order of steps), the ring and its backup, the versions'
+    signatures, the vault, the people's keys, safety codes and re-shares. JSON that is signed is
+    written as `JSON.stringify` writes it (`JSText`), and strings compare as JavaScript compares
+    them. Argon2id is the reference C (`CArgon2`, P-H-C/phc-winner-argon2 20190702, checked by
+    `ios/scripts/vendor-argon2.sh`).
+  - The phone signs in through Athion's page, so it starts locked: the Messages tab and a
+    conversation ask for the Athion password, which unlocks the phone as a new computer of the
+    account (the vault, then the newest version V opens). The password is never kept or sent: the
+    keys from it live for one flow.
+  - The keys are the desktop's record (`LocalAccount`), kept in the Keychain on this device only,
+    readable after the first unlock, in the group the notification extension reads
+    (`ios/Shared/DMKeychain.swift`). Signing out wipes them; a session the server ended (the
+    password changed elsewhere, the phone removed) keeps them, as the desktop does, so the phone
+    can move them to the new password.
+  - The Messages tab lists notes to yourself first, then each conversation by its newest message,
+    decrypted here, with its time and unread count (the server's read state). New message picks
+    someone from the community.
+  - A conversation is the chat screen's parts (the message list and its rows, the composer) over
+    `DMStore`, which hands them messages as decrypted here. As on the desktop: replies and copying,
+    search on the phone over the newest 500, stickers (the whole set asked for first); no
+    reactions, edits, deletes, pins or files, and no link previews or embeds. Around the composer,
+    the desktop's gate: unlocking, a contact's key change (Accept new key, Compare codes), the
+    backup's alerts, computers that joined; Verify in the header shows the safety code.
 - **Opening offline.** Going to the background saves the community, its channels, members, emoji,
   read state and each open channel's newest 50 messages to the caches folder; the next launch shows
   them at once and the server's answers replace them. The file is the account's own and is deleted
@@ -1167,9 +1194,12 @@ later.
     whose picture is the sender's, since a group's notification shows the group's picture. If the
     message can't be had in time it says where, from the channel names the app keeps in the App Group
     (`SharedDirectory`): "New message in general".
-  - DMs: the extension finds the conversation and the sealed message and hands them to `DMOpening`,
-    where Phase 5 opens them with the phone's DM keys. Until then it says who wrote, "New direct
-    message", and offers only Mark as read.
+  - DMs: the extension finds the conversation and the sealed message and opens it on the phone
+    with the DM keys the app keeps in the shared Keychain (`KeychainDMKeys`: FluxDM's account, read
+    only, by the rules the app reads with). What no key there opens, or what shows in place of its
+    text (a copy, one sealed after its key was replaced), says who wrote and "New direct message".
+    A DM's notification offers only Mark as read: a DM goes over the gateway, which an app woken
+    for a notification's action doesn't open. A tap opens the conversation.
   - On a notification: a tap opens its channel; Reply sends over REST (`POST
     /api/channels/{id}/messages` with a nonce) and reads the channel up to it; Mark as read acks the
     message. Both work with the app started only for them, from the Keychain's session. On screen, a

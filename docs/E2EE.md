@@ -357,6 +357,27 @@ the account's computers and its password open (through the vault Athion keeps, "
 format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 `crates/server/src/routes/keys.rs`.
 
+The iPhone app is a computer of the account like any other ("iPhone", platform iOS, its call
+identity's fingerprint): `ios/FluxKit/Sources/FluxDM` is that code ported rule for rule, held to
+vectors the desktop's own code writes (`ios/scripts/dm-vectors.mjs`, both ways) and to the desktop's
+code in `ios/scripts/dmtest.sh`. Where it differs:
+
+- **Where the keys live.** The record of "On each computer" below is kept in the Keychain, on the
+  phone only (never in a backup or on another phone), readable after the first unlock, in the group
+  the notification extension shares. The device keys' private halves are raw P-256 keys in that
+  record, not keys the system won't export; like the desktop's ring, the record is readable by the
+  app's own code. Signing out wipes it (a desktop keeps it); a session the server ended keeps it, as
+  a desktop does, so the phone can still move its keys to a new password. A phone signed in again
+  after a wipe is a new computer, and its old entry stays in the ring until removed on a computer.
+- **The notification extension** opens a DM's notification with that record, read only: it never
+  saves, claims its session, syncs or writes a version, and starts from what the app trusts without
+  asking the server (`startOffline`). What it can't open says who wrote, not what.
+- **Unlocking.** The phone signs in through Athion's page, so it is locked until the password is
+  entered in Messages ("A new computer, or cleared data"). It doesn't choose or change passwords, or
+  take setup codes: that is the desktop's and athion.me's.
+- **What it shows.** As the desktop's DM view, without its local video players for links (a link in a
+  DM has no preview on the phone) or forwards; its words say "this phone" for itself.
+
 ## What it protects, and what it doesn't
 
 - Protected: what DMs say, from the server and from anyone with its database or its traffic.
@@ -875,7 +896,7 @@ new computer opens the account's messages there, and nothing else is needed or o
 recovery key and no linking with codes (0.7 had both; see "Moving from a recovery key"). Neither
 Flux's server nor Athion's ever gets the password, or anything that opens the keys.
 
-**Derivation.** Every client (the Flux app, athion.me's own pages, later the iPhone app) turns the
+**Derivation.** Every client (the Flux app, athion.me's own pages, the iPhone app) turns the
 password into three keys the same way: `master = Argon2id(NFKC(password), salt, m, t, p, 32 bytes)`,
 then HKDF-SHA-256 with an empty salt: Flux's key (`authKey` in Flux; info `athion-auth-flux-v1`),
 athion.me's key (info `athion-auth-web-v1`) and `unlockKey` (info `athion-dm-unlock-v1`). The salt
@@ -887,7 +908,10 @@ password from) or above 1 GiB, 10 passes, 4 lanes, and the Flux app also refuses
 the one it last derived that login's keys with and Athion took (kept no higher than the cost it
 issues, so a server's made-up success can't pin one that locks it out, and forgotten when the vault's
 epoch moves on, as a new password's cost may differ). In the browser and the app,
-Argon2id is hash-wasm 4.12.0 (WebAssembly; the Content Security Policy allows `'wasm-unsafe-eval'`).
+Argon2id is hash-wasm 4.12.0 (WebAssembly; the Content Security Policy allows `'wasm-unsafe-eval'`);
+on the iPhone it is the reference implementation, P-H-C/phc-winner-argon2 at tag 20190702 (its
+portable `ref.c`, vendored in `ios/FluxKit/Sources/CArgon2` and checked against the release's
+SHA-256 by `ios/scripts/vendor-argon2.sh`), held to the same vectors.
 
 **What leaves the computer.** The Flux app sends Flux's key, and only to Flux's server, which passes
 it on to Athion; athion.me's pages send athion.me's key, and only to athion.me. Athion keeps a
