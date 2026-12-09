@@ -205,14 +205,18 @@ final class VoiceRoom: NSObject {
     private var tracks: [String: (identity: String, publication: RemoteTrackPublication, track: RemoteAudioTrack)] = [:]
     /// The volume last given each track.
     private var volumes: [String: Double] = [:]
-    /// Tracks a frame of which has decrypted.
-    private var decrypted: Set<String> = []
-    /// What each remote track's decryptor last said.
-    private var decryptorStates: [String: E2EEState] = [:]
+    /// Publications a frame of which has decrypted, by the publication itself, not its sid: a
+    /// reconnect may bring a new track under an old sid, and what the old one's decryptor said
+    /// must not count for it.
+    private var decrypted: [ObjectIdentifier: RemoteTrackPublication] = [:]
+    /// What each remote publication's decryptor last said (the test probe).
+    private var decryptorStates: [ObjectIdentifier: E2EEState] = [:]
+    /// What happened to remote microphones lately, newest last (the test probe).
+    private(set) var trackLog: [String] = []
     /// When each participant's frames started failing to decrypt.
     private var failingSince: [String: Date] = [:]
-    /// Our publications whose encryptor has reported a state.
-    private var encryptorReported: Set<String> = []
+    /// Our publications whose encryptor has reported a state, by the publication itself.
+    private var encryptorReported: [ObjectIdentifier: LocalTrackPublication] = [:]
     private var subscribing: Set<String> = []
     /// One per remote microphone, by track sid: only one that plays counts as its sender talking.
     private var meters: [String: LevelMeter] = [:]
@@ -242,9 +246,10 @@ final class VoiceRoom: NSObject {
         super.init()
         room.add(delegate: self)
         // Nothing reaches the encoder until the microphone's publication is checked. The mixer is
-        // the app's for good, so a call starts by closing it, whatever came before.
+        // the app's for good, so a call starts by taking it and closing it, whatever came before.
+        Self.owner = self
         micSourceOpen = false
-        Self.setSource(open: false)
+        setSource(open: false)
         AudioManager.shared.add(localAudioRenderer: localMeter)
         ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -290,7 +295,7 @@ final class VoiceRoom: NSObject {
         AudioManager.shared.remove(localAudioRenderer: localMeter)
         room.remove(delegate: self)
         micSourceOpen = false
-        Self.setSource(open: false)
+        setSource(open: false)
         onMicSource?(false)
         for entry in tracks.values { entry.track.volume = 0 }
         await room.disconnect()
@@ -299,26 +304,34 @@ final class VoiceRoom: NSObject {
     // MARK: The microphone's source
 
     /// The current publication of our microphone, as the gate reads it.
-    private var currentMicrophone: MicSourceGate.Publication? {
-        guard let publication = room.localParticipant.localAudioTracks.first(where: { $0.source == .microphone }) else { return nil }
-        return MicSourceGate.Publication(sid: publication.sid.stringValue, markedEncrypted: publication.encryptionType == .gcm,
-                                         identity: room.localParticipant.identity?.stringValue)
+    private var currentMicrophone: (gate: MicSourceGate.Publication, publication: LocalTrackPublication)? {
+        guard let publication = room.localParticipant.localAudioTracks.first(where: { $0.source == .microphone }) as? LocalTrackPublication
+        else { return nil }
+        return (MicSourceGate.Publication(sid: publication.sid.stringValue, markedEncrypted: publication.encryptionType == .gcm,
+                                          identity: room.localParticipant.identity?.stringValue), publication)
     }
 
     private func applyMicSource() {
         let current = currentMicrophone
-        if let current { localEncrypted = current.markedEncrypted }
-        let open = MicSourceGate.isOpen(current: current, selfId: selfId, encryptorReported: encryptorReported, canSend: canSend)
+        if let current { localEncrypted = current.gate.markedEncrypted }
+        // Only this publication's own encryptor counts, whatever sid an earlier one had.
+        let reported: Set<String> = current.map { encryptorReported[ObjectIdentifier($0.publication)] != nil ? [$0.gate.sid] : [] } ?? []
+        let open = MicSourceGate.isOpen(current: current?.gate, selfId: selfId, encryptorReported: reported, canSend: canSend)
         guard open != micSourceOpen else { return }
         micSourceOpen = open
-        Self.setSource(open: open)
+        setSource(open: open)
         onMicSource?(open)
         onChange?()
     }
 
-    /// The microphone (and, in the tests, the app audio standing in for it) as it enters the
-    /// engine, before the encoder.
-    private static func setSource(open: Bool) {
+    /// The room the engine's mixer belongs to: the newest. One still disconnecting can't open or
+    /// close the microphone of the call after it.
+    private static weak var owner: VoiceRoom?
+
+    /// The microphone (and the app's audio, which nothing in a call uses) as it enters the engine,
+    /// before the encoder, if the mixer is this room's.
+    private func setSource(open: Bool) {
+        guard Self.owner === self else { return }
         let mixer = AudioManager.shared.mixer
         mixer.micVolume = open ? 1 : 0
         mixer.appVolume = open ? 1 : 0
@@ -330,6 +343,7 @@ final class VoiceRoom: NSObject {
     /// lets go of any other, and plays each one only as `PlaybackPolicy` allows.
     fileprivate func refresh() {
         var next: [String: Remote] = [:]
+        var untracked: [(String, RemoteTrackPublication, RemoteAudioTrack)] = []
         for participant in room.remoteParticipants.values {
             guard let identity = participant.identity?.stringValue, !Self.isWatcher(identity) else { continue }
             var entry = Remote()
@@ -342,9 +356,18 @@ final class VoiceRoom: NSObject {
                     continue
                 }
                 entry.micLive = entry.micLive || !publication.isMuted
+                // Subscribed, and not held here (the SDK's events for a track that came back under
+                // its old sid arrived the other way round): taken up now.
+                if publication.isSubscribed, let track = publication.track as? RemoteAudioTrack, tracks[sid]?.track !== track {
+                    untracked.append((identity, publication, track))
+                }
                 if !publication.isSubscribed, !subscribing.contains(sid) {
                     subscribing.insert(sid)
                     Task { [weak self] in
+                        // After a full reconnect the SDK still prefers the track subscribed while it
+                        // has none, and asking for what it prefers sends nothing: the preference is
+                        // cleared first, so the subscription is asked for again.
+                        try? await publication.set(subscribed: false)
                         try? await publication.set(subscribed: true)
                         self?.subscribing.remove(sid)
                     }
@@ -352,10 +375,15 @@ final class VoiceRoom: NSObject {
             }
             next[identity] = entry
         }
+        for (identity, publication, track) in untracked {
+            note("took up \(identity.prefix(8)) \(publication.sid.stringValue)")
+            return subscribed(identity, publication, track)
+        }
         // Volumes, track by track: only what the policy allows plays.
         for (sid, entry) in tracks {
             let allowed = PlaybackPolicy.mayPlay(identity: entry.identity, markedEncrypted: entry.publication.encryptionType == .gcm,
-                                                 decrypted: decrypted.contains(sid), group: group, deafened: deafened)
+                                                 decrypted: decrypted[ObjectIdentifier(entry.publication)] != nil, group: group,
+                                                 deafened: deafened)
             setVolume(allowed ? 1 : 0, sid: sid, track: entry.track)
             if allowed { next[entry.identity, default: Remote()].playing = true }
         }
@@ -378,10 +406,13 @@ final class VoiceRoom: NSObject {
     private func letGo(_ publication: RemoteTrackPublication, sid: String) {
         let track = publication.track as? RemoteAudioTrack ?? tracks[sid]?.track
         track?.volume = 0
-        if let track { dropMeter(sid, track) }
-        tracks[sid] = nil
-        volumes[sid] = nil
-        decrypted.remove(sid)
+        if tracks[sid]?.publication === publication {
+            if let track { dropMeter(sid, track) }
+            tracks[sid] = nil
+            volumes[sid] = nil
+        }
+        forget(publication)
+        note("let go of \(sid)")
         Task {
             try? await track?.stop()
             try? await publication.set(subscribed: false)
@@ -393,9 +424,10 @@ final class VoiceRoom: NSObject {
         // Silent from the start (the SDK starts it at 0; this is said again here), until it decrypts.
         track.volume = 0
         volumes[sid] = 0
-        decrypted.remove(sid)
+        // Starts undecrypted: its decryptor is attached after this, and reports from then on.
+        forget(publication)
         if let old = tracks[sid]?.track { dropMeter(sid, old) }
-        decryptorStates[sid] = nil
+        note("subscribed \(identity.prefix(8)) \(sid) \(ObjectIdentifier(publication).hashValue % 10000)")
         tracks[sid] = (identity, publication, track)
         let meter = LevelMeter()
         meters[sid] = meter
@@ -406,11 +438,26 @@ final class VoiceRoom: NSObject {
 
     fileprivate func unsubscribed(_ publication: RemoteTrackPublication) {
         let sid = publication.sid.stringValue
-        if let track = tracks[sid]?.track { dropMeter(sid, track) }
-        tracks[sid] = nil
-        volumes[sid] = nil
-        decrypted.remove(sid)
+        let held = tracks[sid]?.publication === publication
+        note("unsubscribed \(sid) \(ObjectIdentifier(publication).hashValue % 10000) held \(held) subscribed \(publication.isSubscribed)")
+        // An old track going after a new one came under its sid (a reconnect) leaves the new one.
+        if tracks[sid]?.publication === publication {
+            if let track = tracks[sid]?.track { dropMeter(sid, track) }
+            tracks[sid] = nil
+            volumes[sid] = nil
+        }
+        forget(publication)
         refresh()
+    }
+
+    private func note(_ text: String) {
+        let stamp = Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))
+        trackLog = Array((trackLog + ["\(stamp) \(text)"]).suffix(30))
+    }
+
+    private func forget(_ publication: RemoteTrackPublication) {
+        decrypted[ObjectIdentifier(publication)] = nil
+        decryptorStates[ObjectIdentifier(publication)] = nil
     }
 
     private func dropMeter(_ sid: String, _ track: RemoteAudioTrack) {
@@ -419,17 +466,17 @@ final class VoiceRoom: NSObject {
     }
 
     fileprivate func encryption(_ publication: TrackPublication, identity: String, local: Bool, _ state: E2EEState) {
-        let sid = publication.sid.stringValue
         if local {
             localE2EEState = state
-            encryptorReported.insert(sid)
+            if let local = publication as? LocalTrackPublication { encryptorReported[ObjectIdentifier(local)] = local }
             applyMicSource()
             return
         }
-        decryptorStates[sid] = state
+        guard let remote = publication as? RemoteTrackPublication else { return }
+        decryptorStates[ObjectIdentifier(remote)] = state
         switch state {
         case .ok:
-            decrypted.insert(sid)
+            decrypted[ObjectIdentifier(remote)] = remote
             failingSince[identity] = nil
         case .decryption_failed, .missing_key, .internal_error:
             if failingSince[identity] == nil { failingSince[identity] = Date() }
@@ -462,8 +509,8 @@ final class VoiceRoom: NSObject {
         }
     }
 
-    fileprivate func localPublicationsChanged(unpublished sid: String? = nil) {
-        if let sid { encryptorReported.remove(sid) }
+    fileprivate func localPublicationsChanged(unpublished: LocalTrackPublication? = nil) {
+        if let unpublished { encryptorReported[ObjectIdentifier(unpublished)] = nil }
         applyMicSource()
         onChange?()
     }
@@ -472,7 +519,7 @@ final class VoiceRoom: NSObject {
     fileprivate func reconnected() {
         guard identityIsOurs else {
             micSourceOpen = false
-            Self.setSource(open: false)
+            setSource(open: false)
             onMicSource?(false)
             onFailed?(.wrongIdentity)
             return
@@ -492,8 +539,8 @@ final class VoiceRoom: NSObject {
     func trackReport() -> [[String: Any]] {
         tracks.map { sid, entry in
             ["sid": sid, "identity": entry.identity, "marked": entry.publication.encryptionType == .gcm,
-             "decrypted": decrypted.contains(sid), "volume": volumes[sid] ?? 0,
-             "decryptor": decryptorStates[sid]?.toString() ?? ""]
+             "decrypted": decrypted[ObjectIdentifier(entry.publication)] != nil, "volume": volumes[sid] ?? 0,
+             "decryptor": decryptorStates[ObjectIdentifier(entry.publication)]?.toString() ?? ""]
         }
     }
 
@@ -601,8 +648,7 @@ extension VoiceRoom: RoomDelegate {
     }
 
     nonisolated func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
-        let sid = publication.sid.stringValue
-        Task { @MainActor in self.localPublicationsChanged(unpublished: sid) }
+        Task { @MainActor in self.localPublicationsChanged(unpublished: publication) }
     }
 
     nonisolated func room(_ room: Room, didStartReconnectWithMode reconnectMode: ReconnectMode) {
