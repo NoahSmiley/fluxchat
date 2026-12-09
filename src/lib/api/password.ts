@@ -55,10 +55,11 @@ export const passwordVaultReplace = (body: { authKey: string; dmVault: string; c
   post<{ epoch: number }>("/auth/password/vault-replace", body);
 
 /**
- * A new password: its salt and cost, Flux's authKey and the hash of athion.me's key. Athion drops
- * the vault and moves its epoch on (the new epoch), and the server signs out every other session.
+ * A new password: its salt and cost and Flux's authKey. Athion drops the vault and moves its epoch
+ * on (the new epoch), clears athion.me's own sign-in key (set again there, through an email link:
+ * nothing Flux relays sets it), and the server signs out every other session.
  */
-export const passwordChange = (body: { oldAuthKey: string; salt: string; kdf: Kdf; authKey: string; webKeyHash: string }) =>
+export const passwordChange = (body: { oldAuthKey: string; salt: string; kdf: Kdf; authKey: string }) =>
   post<{ epoch: number }>("/auth/password/change", body);
 
 /**
@@ -66,5 +67,5 @@ export const passwordChange = (body: { oldAuthKey: string; salt: string; kdf: Kd
  * (src/lib/setup-code.ts), which Athion checks against the commitment it kept. 410 a token Athion
  * no longer takes, 409 an account that has a password already.
  */
-export const passwordFirst = (body: { passwordToken: string; salt: string; kdf: Kdf; authKey: string; webKeyHash: string }) =>
+export const passwordFirst = (body: { passwordToken: string; salt: string; kdf: Kdf; authKey: string }) =>
   post<Record<string, never>>("/auth/password/first", body);

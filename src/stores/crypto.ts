@@ -507,7 +507,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       try {
         const salt = newSalt();
         keys = await derivePasswordKeys(password, salt, ISSUED_KDF);
-        await api.passwordFirst({ passwordToken, salt, kdf: ISSUED_KDF, authKey: keys.authKey, webKeyHash: keys.webKeyHash });
+        await api.passwordFirst({ passwordToken, salt, kdf: ISSUED_KDF, authKey: keys.authKey });
         pinKdf(user.email, ISSUED_KDF);
       } catch (e) {
         dbg("crypto", "Choosing a password failed:", e);
@@ -551,14 +551,14 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
         fresh = await derivePasswordKeys(next, salt, ISSUED_KDF);
         // Athion drops the vault (V goes with the old password: whoever had it opens nothing
         // written from now on) and moves its epoch on; the server signs out every other session.
-        ({ epoch } = await api.passwordChange({ oldAuthKey: old.authKey, salt, kdf: ISSUED_KDF, authKey: fresh.authKey, webKeyHash: fresh.webKeyHash }));
+        ({ epoch } = await api.passwordChange({ oldAuthKey: old.authKey, salt, kdf: ISSUED_KDF, authKey: fresh.authKey }));
         pinKdf(user.email, ISSUED_KDF);
       } catch (e) {
         dbg("crypto", "Changing the password failed:", e);
         return passwordErrorText(e, wrong);
       }
-      // This computer, holding the keys, makes the new vault at once and moves them to it; the
-      // others are asked for the new password when they sign in again.
+      // This computer, holding the keys, gives the account a new key and a new vault at once (a
+      // rotation, confirmed with the new password); the others take it in when they sign in again.
       const a = current();
       if (a?.mode === "ready") {
         try {

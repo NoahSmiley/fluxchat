@@ -12,10 +12,9 @@ describe("the password's keys", () => {
       const master = await argon2Master(v.password, fromBase64Url(v.salt), kdf);
       expect(toBase64Url(master)).toBe(v.master);
       const keys = await keysFromMaster(master);
-      // Flux's key is what Flux sends; of athion.me's key only its SHA-256 ever leaves for Flux.
-      expect({ authKey: keys.authKey, webKeyHash: keys.webKeyHash, unlockKey: toBase64Url(keys.unlockKey) })
-        .toEqual({ authKey: v.fluxKey, webKeyHash: v.webKeyHash, unlockKey: v.unlockKey });
-      expect(Object.values(keys).map(String)).not.toContain(v.webKey);
+      // Flux's key is what Flux sends; athion.me's key, or anything made from it, Flux never makes.
+      expect({ authKey: keys.authKey, unlockKey: toBase64Url(keys.unlockKey) }).toEqual({ authKey: v.fluxKey, unlockKey: v.unlockKey });
+      expect(Object.keys(keys).sort()).toEqual(["authKey", "unlockKey"]);
       // At or above the floor, the checked way gives the same.
       if (acceptableKdf(kdf)) expect((await derivePasswordKeys(v.password, v.salt, kdf)).authKey).toBe(v.fluxKey);
     }

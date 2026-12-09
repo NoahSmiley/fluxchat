@@ -12,7 +12,6 @@ async function digest(label: string, password: string, salt: string): Promise<Ui
 export async function fakeKeys(password: string, salt: string): Promise<PasswordKeys> {
   return {
     authKey: toBase64Url(await digest("auth", password, salt)),
-    webKeyHash: toBase64Url(await digest("web", password, salt)),
     unlockKey: await digest("unlock", password, salt),
   };
 }

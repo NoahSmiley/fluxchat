@@ -415,7 +415,8 @@ describe("a first password, for someone who joined with a code", () => {
     expect(first.kdf).toEqual(KDF);
     expect(first.salt).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(first.authKey).toBe((await fakeKeys(PASSWORD, first.salt)).authKey);
-    expect(first.webKeyHash).toBe((await fakeKeys(PASSWORD, first.salt)).webKeyHash);
+    // Nothing for athion.me's own sign-in: what Flux relays doesn't set it (it is set there).
+    expect(first).not.toHaveProperty("webKeyHash");
     // The DM keys straight after, with the same keys: setting up confirmed by that password.
     expect(confirmations()).toContainEqual({ authKey: first.authKey, binding: { action: "setup", keyId: NEW_KEY } });
     const made = vi.mocked(api.passwordVault).mock.calls[0][0];

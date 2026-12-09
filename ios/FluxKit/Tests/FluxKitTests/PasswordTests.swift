@@ -14,7 +14,6 @@ import Testing
         let kdf: Password.Kdf
         let master: String
         let fluxKey: String
-        let webKeyHash: String
         let unlockKey: String
     }
 
@@ -30,7 +29,6 @@ import Testing
         for v in vectors {
             let keys = Password.keys(master: try #require(Password.fromBase64URL(v.master)))
             #expect(keys.authKey == v.fluxKey)
-            #expect(keys.webKeyHash == v.webKeyHash)
             #expect(keys.unlockKey.withUnsafeBytes { Password.base64URL(Data($0)) } == v.unlockKey)
         }
         // The floor: the issued cost passes, a cheap one doesn't.
