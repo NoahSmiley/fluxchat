@@ -15,6 +15,9 @@
 // and every removal and start over makes a new vault key, which replaces the vault Athion holds
 // when she confirms (a compare and swap) before the change seals the new backup key with it.
 // Reproductions found under the recovery key keep their comments, which say what happened then.
+// Notes to yourself (NOTES_WEIGHTS, with `notes`): Alice's notes to herself, in the DM whose two
+// people are both her, are held to the same invariants as messages, plus their own: nobody else's
+// key opens one, and none the server makes is shown with a key of its own or one known replaced.
 import type { DMMessage } from "@/types/shared.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, decryptV2, deriveDMKey, messageHeader, newMessageId, encryptV2 } from "@/lib/crypto.js";
@@ -28,6 +31,8 @@ import { FakeServer } from "./fake-server.js";
 import { ordinaryWrite } from "./hostile.js";
 
 const DM = "dm-ab";
+/** Alice's notes to herself: the DM whose two people are both her. */
+const NOTES = "dm-aa";
 
 /** A small, fast, seeded generator (mulberry32). */
 function prng(seed: number): () => number {
@@ -54,7 +59,14 @@ const WEIGHTS = {
  * review 8, the server handing a computer of hers a vault she replaced (oldVault).
  */
 export const EXTENDED_WEIGHTS = { ...WEIGHTS, reinstall: 3, race: 4, bobRemoves: 2, aliceAccepts: 2, bobAccepts: 3, forgeSwap: 2, oldVault: 2 } as const;
-type OpName = keyof typeof EXTENDED_WEIGHTS;
+/**
+ * Notes to yourself (docs/E2EE.md, "Notes to yourself"), on top of the extended runs: Alice writes
+ * notes from her computers, alone or while another of her operations lands (a rotation, a removal,
+ * a restore's Put mine back...), and the server stores notes of its own making as hers (with a key
+ * of its own, or one a removed or stolen computer held). Run with `notes` (SimOptions).
+ */
+export const NOTES_WEIGHTS = { ...EXTENDED_WEIGHTS, aliceNotes: 8, raceNotes: 4, forgeNote: 2 } as const;
+type OpName = keyof typeof NOTES_WEIGHTS;
 export interface Step {
   op: OpName;
   a: number;
@@ -72,6 +84,8 @@ export interface SimOptions {
   extended?: boolean;
   /** Extended invariants not to check (to look past a class already found). */
   ignore?: string[];
+  /** Notes to yourself too: the quiet period ends with a note from each of Alice's computers, read on all. */
+  notes?: boolean;
 }
 
 /** `length` steps drawn from `seed`. */
@@ -153,6 +167,10 @@ interface Sent {
   removedWhenSent: string[];
   /** Alice's account key as the server named it when the send began (a rotation may land meanwhile). */
   aliceKey?: string | null;
+  /** A note of Alice's to herself: only her account's computers read it. */
+  note?: boolean;
+  /** A forged note: the id of the key it was made with, or "own" for a key of the server's own. */
+  forgedWith?: string;
 }
 
 interface Snapshot {
@@ -226,6 +244,7 @@ class World {
     // Extended runs keep the versions the real server keeps (each computer's newest too).
     this.server.realPrune = !!options.extended;
     this.server.dm(DM, "alice", "bob");
+    this.server.dm(NOTES, "alice", "alice");
     const honest = this.server.apiFor.bind(this.server);
     this.server.apiFor = (userId: string) => {
       const owner = this.signingIn ?? "";
@@ -408,8 +427,27 @@ class World {
     if (from) await this.send(from, "alice");
   }
 
+  /** Alice writes a note to herself from one of her computers that is ready. */
+  async aliceNotes(a: number, _b: number): Promise<void> {
+    const from = this.pick(this.honest().filter((x) => this.ready(x)), a);
+    if (from) await this.send(from, "alice");
+  }
+
+  /**
+   * A note of hers while another operation lands (a rotation, a removal, a computer joining, a start
+   * over elsewhere, a thief's write...). Not a restart, reinstall or restore: those start the app
+   * again, which doesn't run beside the one writing.
+   */
+  async raceNotes(a: number, b: number): Promise<void> {
+    const ops = ["newRecoveryKey", "remove", "addByKey", "unlock", "putBack", "startOver", "aliceNotes", "hostileWrite", "oldVault", "thiefLinks"] as const;
+    const other = ops[b % ops.length];
+    this.log.push(`   race: aliceNotes | ${other}`);
+    await Promise.all([this.aliceNotes(a, b), this[other](b, a)]);
+  }
+
   private async send(from: Comp, to: "alice" | "bob"): Promise<void> {
-    const text = `${from.name} #${this.sent.length + 1}`;
+    const note = to === from.user;
+    const text = `${from.name} ${note ? "note " : ""}#${this.sent.length + 1}`;
     const kept = to === "bob" ? this.contactOf(from, "bob") : undefined;
     // Took the server's key at first sight (it met Bob through the lie) and still seals to it.
     const fooled = (!!this.swap && from.firstBobKey === this.swap.id && kept?.keyId === this.swap.id) || !!from.acceptedSwap;
@@ -417,16 +455,16 @@ class World {
     const aliceKey = this.server.user("alice").current;
     let message: DMMessage;
     try {
-      message = await from.c.send(DM, to, text);
+      message = await from.c.send(note ? NOTES : DM, to, text);
     } catch {
-      return; // Held, out of date, locked: nothing is sent, as the app says.
+      return; // Held, out of date, locked, a note under a key the server has moved on from: nothing is sent, as the app says.
     }
     // The app took it without a word; the real server drops it unless the session is one of the
     // computers the latest version seals: it is gone, and nobody was told.
     if (this.options.extended && !this.options.ignore?.includes("send-dropped") && !this.realServerStores(from)) {
       throw new Violation("send-dropped", `${from.name} (${from.c.account.mode}, alert ${from.c.account.alert}) sent "${text}" without an error; the real server drops it`);
     }
-    const sent: Sent = { message, text, from: from.user, removedWhenSent: this.removedNow(), aliceKey };
+    const sent: Sent = { message, text, from: from.user, removedWhenSent: this.removedNow(), aliceKey, ...(note && { note }) };
     this.sent.push(sent);
     // A set-up Bob, known as such here, never gets a message sealed to a key the server swapped in
     // (unless the person accepted it here, perhaps while this was being sent: a race).
@@ -989,15 +1027,39 @@ class World {
     await this.checkNew(sent);
   }
 
+  /**
+   * The server stores a note of its own making as Alice's: sealed (as a note is, from a key to
+   * itself) with a key a removed or stolen computer of hers held, or with a key of its own. An
+   * honest computer of hers never shows one made with a key of the server's, nor one made with a
+   * key it knows was replaced before.
+   */
+  async forgeNote(a: number, b: number): Promise<void> {
+    const loot = this.comps.filter((x) => x.user === "alice" && (!x.in || x.stolen)).flatMap((x) => x.loot);
+    const own = b % 3 === 0 || loot.length === 0;
+    const key = own ? await newStoredKey() : loot[a % loot.length];
+    const kid = await keyId(key.publicKey);
+    const pair = await deriveDMKey(await importPrivate(key.privateKey), await importPublic(key.publicKey), NOTES);
+    const id = newMessageId();
+    const text = `forged note #${this.sent.length + 1}`;
+    const sealed = await encryptV2(text, pair, { dmChannelId: NOTES, senderId: "alice" }, { id, from: kid, to: kid, setUp: true });
+    const message = this.server.forgeDm("alice", NOTES, sealed, id);
+    const sent: Sent = { message, text, from: "alice", forged: true, note: true, forgedWith: own ? "own" : kid, removedWhenSent: [] };
+    this.sent.push(sent);
+    await this.checkNew(sent);
+  }
+
   // ---- Invariants ----
 
   /**
    * Whether `key` opens `message` between Alice and Bob: one of Alice's keys (a thief's) with any
-   * of Bob's, or the server's swapped key with any of Alice's.
+   * of Bob's, or the server's swapped key with any of Alice's. A note of Alice's: `key` with itself
+   * or any key her history lists (a note is sealed from one of her keys to the same).
    */
   private async sealedTo(key: StoredKey, message: DMMessage): Promise<boolean> {
     const swapped = !!this.swap && toWireKey(key.publicKey) === this.swap.wire;
-    const theirs = [...this.server.user(swapped ? "alice" : "bob").history.keys()];
+    const theirs = message.dmChannelId === NOTES
+      ? [toWireKey(key.publicKey), ...this.server.user("alice").history.keys()]
+      : [...this.server.user(swapped ? "alice" : "bob").history.keys()];
     const own = await importPrivate(key.privateKey);
     for (const wire of theirs) {
       const jwk = parseWireKey(wire);
@@ -1035,9 +1097,9 @@ class World {
     return false;
   }
 
-  /** What `c` shows for `sent`. */
+  /** What `c` shows for `sent` (a note, read as Alice's notes to herself: Bob's app reads it as from her). */
   private read(c: Comp, sent: Sent): Promise<string> {
-    return c.c.read(sent.message, c.user === "alice" ? "bob" : "alice").catch(() => "[error]");
+    return c.c.read(sent.message, sent.note || c.user === "bob" ? "alice" : "bob").catch(() => "[error]");
   }
 
   /** A message just sent: who may and may not read it. */
@@ -1056,12 +1118,30 @@ class World {
       }
       // A message the server made isn't shown as its sender's on an honest computer of Alice's
       // that knows the key it used was replaced (v2, from a set-up Bob).
-      if (sent.forged && own && c.user === "alice" && !c.stolen && c.in) {
+      if (sent.forged && !sent.note && own && c.user === "alice" && !c.stolen && c.in) {
         const replaced = c.c.account.local?.replacedKeys ?? {};
         const used = messageHeader(sent.message.ciphertext)?.to;
         if (used && replaced[used]) throw new Violation("forged-shown", `${c.name} shows the server's "${sent.text}" as Bob's`);
       }
+      if (sent.note) {
+        // Nobody but Alice's account reads her notes: not Bob, with any key of his.
+        if (own && c.user === "bob") throw new Violation("note-read-by-another", `${c.name} reads Alice's note "${sent.text}"`);
+        // A note the server made: never shown with a key of its own, nor with one this computer knows was replaced.
+        if (sent.forged && own && c.user === "alice" && !c.stolen && c.in) {
+          const replaced = c.c.account.local?.replacedKeys ?? {};
+          if (sent.forgedWith === "own" || replaced[sent.forgedWith ?? ""]) {
+            throw new Violation("forged-note-shown", `${c.name} shows the server's "${sent.text}" as her note (${sent.forgedWith === "own" ? "its own key" : "a replaced key"})`);
+          }
+        }
+      }
       if (own && !sent.forged && (c.in || c.user === "bob") && !c.stolen) c.readable.add(sent.message.id);
+    }
+    // The server never reads a note: no key of Bob's, nor the one it swaps in for him, opens it.
+    if (sent.note && !sent.forged) {
+      const outsiders = [...this.named("bob").flatMap((x) => [...(x.c.account.ring?.keys ?? []), ...(x.c.account.local?.ring?.keys ?? [])]), ...(this.swap ? [this.swap.key] : [])];
+      for (const key of outsiders) {
+        if (await this.sealedTo(key, sent.message)) throw new Violation("note-read-by-another", `a key that isn't Alice's opens her note "${sent.text}"`);
+      }
     }
     // Once the account's key is none of those an old password could have taken (a computer of hers
     // gave it a new one after the change), what is sent opens with none of them (review 8, R8-2).
@@ -1299,6 +1379,21 @@ class World {
       await this.checkNew(sent);
       for (const c of this.honest()) {
         if ((await c.c.read(message, "bob")) !== text) throw new Violation("no-path", `${c.name} can't read Bob after the quiet period`);
+      }
+    }
+    // A note from each of her computers, which every one of them reads.
+    if (this.options.notes) {
+      for (const c of this.honest()) {
+        const text = `${c.name} note after the quiet period`;
+        const message = await c.c.send(NOTES, "alice", text).catch((e: Error) => {
+          throw new Violation("no-path", `${c.name} can't write a note after the quiet period: ${e.message}`);
+        });
+        const sent: Sent = { message, text, from: "alice", note: true, removedWhenSent: this.removedNow() };
+        this.sent.push(sent);
+        await this.checkNew(sent);
+        for (const other of this.honest()) {
+          if ((await other.c.read(message, "alice")) !== text) throw new Violation("no-path", `${other.name} can't read ${c.name}'s note after the quiet period`);
+        }
       }
     }
     // Honest computers agree: the same account key and computers.
