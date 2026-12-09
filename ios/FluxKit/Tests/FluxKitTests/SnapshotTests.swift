@@ -9,14 +9,14 @@ import Testing
 @Suite struct SnapshotTests {
     @Test func aSnapshotOpensWhereTheAppLeftOff() async throws {
         let service = FakeService()
-        service.setPages("general", [MessagesPage(items: (1...60).map { message("m\($0)", at: $0) }, cursor: nil, hasMore: true)])
+        service.setPages("general", [MessagesPage(items: (1...120).map { message("m\($0)", at: $0) }, cursor: nil, hasMore: true)])
         service.states = [ReadState(channelId: "builds", unread: true, mentions: 1)]
         let store = ChatStore(me: User(id: "me", username: "noah"), service: service, gateway: FakeGateway())
         await store.load()
         await store.open("general")
         let saved = try #require(store.snapshot())
         #expect(saved.messages["general"]?.count == ChatSnapshot.messagesKept)
-        #expect(saved.messages["general"]?.last?.id == "m60")
+        #expect(saved.messages["general"]?.last?.id == "m120")
 
         let data = try JSONEncoder().encode(saved)
         let read = try JSONDecoder().decode(ChatSnapshot.self, from: data)
@@ -26,7 +26,7 @@ import Testing
         fresh.restore(read)
         #expect(fresh.state == .loaded)
         #expect(fresh.channels.map(\.id) == store.channels.map(\.id))
-        #expect(fresh.histories["general"]?.messages.last?.id == "m60")
+        #expect(fresh.histories["general"]?.messages.last?.id == "m120")
         #expect(fresh.readState("builds").mentions == 1)
         #expect(fresh.name(of: "maya") == "maya")
 

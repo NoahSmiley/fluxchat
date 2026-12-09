@@ -8,10 +8,14 @@ public enum Markup {
     public struct Context: Sendable, Hashable {
         public var memberNames: Set<String>
         public var customEmoji: Set<String>
+        /// The nicknames of those who have one, by username: "@username" shows as "@nickname",
+        /// as the desktop's mentions do (lib/names.ts nicknamesByUsername).
+        public var nicknames: [String: String]
 
-        public init(memberNames: Set<String> = [], customEmoji: Set<String> = []) {
+        public init(memberNames: Set<String> = [], customEmoji: Set<String> = [], nicknames: [String: String] = [:]) {
             self.memberNames = memberNames
             self.customEmoji = customEmoji
+            self.nicknames = nicknames
         }
     }
 }

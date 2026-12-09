@@ -52,7 +52,11 @@ import Testing
         #expect(ServerEvent.decode(#"{"type":"poll_results","messageId":"m","channelId":"c","voterCount":2,"results":[{"count":2,"voterIds":["a","b"]}],"ended":true}"#)
             == .pollResults(messageId: "m", channelId: "c", voterCount: 2, results: [Poll.Tally(count: 2, voterIds: ["a", "b"])], ended: true))
         #expect(ServerEvent.decode(#"{"type":"message_pin","messageId":"m","channelId":"c","pinnedAt":"2026-12-07T10:00:00Z","pinnedBy":"u"}"#)
-            == .messagePin(messageId: "m", channelId: "c", pinnedAt: "2026-12-07T10:00:00Z"))
+            == .messagePin(messageId: "m", channelId: "c", pinnedAt: "2026-12-07T10:00:00Z", pinnedBy: "u"))
+        #expect(ServerEvent.decode(#"{"type":"poll_update","messageId":"m","channelId":"c","voterCount":1,"voted":false}"#)
+            == .pollUpdate(messageId: "m", channelId: "c", voterCount: 1, voted: false))
+        #expect(ServerEvent.decode(#"{"type":"member_nickname_updated","serverId":"s","userId":"u","nickname":null}"#)
+            == .memberNicknameUpdated(serverId: "s", userId: "u", nickname: nil))
     }
 
     /// A forward or a poll is read; one whose shape has changed loses only that part.

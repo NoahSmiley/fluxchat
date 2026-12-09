@@ -5,10 +5,14 @@ import Foundation
 public enum ClientEvent: Encodable, Sendable, Equatable {
     /// `nonce`: the same one on a repeat, which the server then answers without storing it twice.
     case sendMessage(channelId: String, content: String, attachmentIds: [String] = [], nonce: String? = nil)
+    /// A poll, sent as a message whose text is its question (`send_message` with `poll`).
+    case postPoll(channelId: String, poll: NewPoll, nonce: String? = nil)
     /// Read to here: the server keeps it for every device.
     case ack(channelId: String, messageId: String)
     case editMessage(messageId: String, content: String)
     case deleteMessage(messageId: String)
+    /// The author takes a message's link previews away, for everyone.
+    case suppressEmbeds(messageId: String)
     case addReaction(messageId: String, emoji: String)
     case removeReaction(messageId: String, emoji: String)
     /// Subscribes to a channel's messages, reactions and typing.
@@ -17,8 +21,15 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
     case typingStart(channelId: String)
     case typingStop(channelId: String)
     case updateStatus(status: String)
+    /// Admins pin and unpin a channel's messages.
+    case pinMessage(messageId: String)
+    case unpinMessage(messageId: String)
+    /// A channel message into another text channel of the server: the server makes the forward.
+    case forwardMessage(messageId: String, channelId: String)
     /// The answers this person chooses (by index; one unless the poll takes several).
     case pollVote(messageId: String, answers: [Int])
+    /// Its author or an admin ends a poll before its time.
+    case pollEnd(messageId: String)
     /// Into a call (`voice_state_update`, `action: join`), saying it speaks the call protocol
     /// (`e2ee: 1`, docs/E2EE.md). `resume` takes back this person's own seat, with its MLS leaf,
     /// after their connection dropped.
@@ -44,7 +55,7 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
 
     private enum Key: String, CodingKey {
         case type, channelId, messageId, content, attachmentIds, emoji, status, answers, nonce
-        case action, e2ee, resume, keyPackage, epoch, commit, welcome, soundId
+        case action, e2ee, resume, keyPackage, epoch, commit, welcome, soundId, poll
         case dmChannelId, ciphertext, mlsEpoch, id
     }
 
@@ -55,9 +66,10 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
 
     public var type: String {
         switch self {
-        case .sendMessage: "send_message"
+        case .sendMessage, .postPoll: "send_message"
         case .editMessage: "edit_message"
         case .deleteMessage: "delete_message"
+        case .suppressEmbeds: "suppress_embeds"
         case .addReaction: "add_reaction"
         case .removeReaction: "remove_reaction"
         case .joinChannel: "join_channel"
@@ -66,7 +78,11 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case .typingStop: "typing_stop"
         case .updateStatus: "update_status"
         case .ack: "ack"
+        case .pinMessage: "pin_message"
+        case .unpinMessage: "unpin_message"
+        case .forwardMessage: "forward_message"
         case .pollVote: "poll_vote"
+        case .pollEnd: "poll_end"
         case .voiceJoin, .voiceLeave: "voice_state_update"
         case .roomKnock: "room_knock"
         case .e2eeKeyPackage: "e2ee_key_package"
@@ -90,13 +106,19 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
             try c.encode(content, forKey: .content)
             if !attachmentIds.isEmpty { try c.encode(attachmentIds, forKey: .attachmentIds) }
             try c.encodeIfPresent(nonce, forKey: .nonce)
+        case let .postPoll(channelId, poll, nonce):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode(poll.question, forKey: .content)
+            try c.encode(poll, forKey: .poll)
+            try c.encodeIfPresent(nonce, forKey: .nonce)
         case let .ack(channelId, messageId):
             try c.encode(channelId, forKey: .channelId)
             try c.encode(messageId, forKey: .messageId)
         case let .editMessage(messageId, content):
             try c.encode(messageId, forKey: .messageId)
             try c.encode(content, forKey: .content)
-        case let .deleteMessage(messageId):
+        case let .deleteMessage(messageId), let .suppressEmbeds(messageId), let .pinMessage(messageId),
+             let .unpinMessage(messageId), let .pollEnd(messageId):
             try c.encode(messageId, forKey: .messageId)
         case let .addReaction(messageId, emoji), let .removeReaction(messageId, emoji):
             try c.encode(messageId, forKey: .messageId)
@@ -106,6 +128,9 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
             try c.encode(channelId, forKey: .channelId)
         case let .updateStatus(status):
             try c.encode(status, forKey: .status)
+        case let .forwardMessage(messageId, channelId):
+            try c.encode(messageId, forKey: .messageId)
+            try c.encode(channelId, forKey: .channelId)
         case let .pollVote(messageId, answers):
             try c.encode(messageId, forKey: .messageId)
             try c.encode(answers, forKey: .answers)

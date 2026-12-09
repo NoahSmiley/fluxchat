@@ -177,8 +177,9 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
     /// Link embeds once the server has unfurled them (absent until then).
     public var embeds: [Embed]?
     public var suppressEmbeds: Bool
-    /// When it was pinned to its channel.
+    /// When it was pinned to its channel, and by whom (absent while it isn't pinned).
     public var pinnedAt: String?
+    public var pinnedBy: String?
     /// The message this one passes on, as it was.
     public var forward: Forward?
     public var poll: Poll?
@@ -188,7 +189,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
     public init(
         id: String, channelId: String, senderId: String, content: String, createdAt: String,
         editedAt: String? = nil, attachments: [Attachment] = [], embeds: [Embed]? = nil, suppressEmbeds: Bool = false,
-        pinnedAt: String? = nil, forward: Forward? = nil, poll: Poll? = nil, thread: ChatThread? = nil
+        pinnedAt: String? = nil, pinnedBy: String? = nil, forward: Forward? = nil, poll: Poll? = nil, thread: ChatThread? = nil
     ) {
         self.id = id
         self.channelId = channelId
@@ -200,13 +201,14 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         self.embeds = embeds
         self.suppressEmbeds = suppressEmbeds
         self.pinnedAt = pinnedAt
+        self.pinnedBy = pinnedBy
         self.forward = forward
         self.poll = poll
         self.thread = thread
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, channelId, senderId, content, createdAt, editedAt, attachments, embeds, suppressEmbeds, pinnedAt, forward, poll, thread
+        case id, channelId, senderId, content, createdAt, editedAt, attachments, embeds, suppressEmbeds, pinnedAt, pinnedBy, forward, poll, thread
     }
 
     public init(from decoder: Decoder) throws {
@@ -223,6 +225,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         suppressEmbeds = try c.decodeIfPresent(Bool.self, forKey: .suppressEmbeds) ?? false
         // Newer parts, read leniently: a shape this app doesn't know mustn't lose the message.
         pinnedAt = try? c.decodeIfPresent(String.self, forKey: .pinnedAt)
+        pinnedBy = try? c.decodeIfPresent(String.self, forKey: .pinnedBy)
         forward = try? c.decodeIfPresent(Forward.self, forKey: .forward)
         poll = try? c.decodeIfPresent(Poll.self, forKey: .poll)
         thread = try? c.decodeIfPresent(ChatThread.self, forKey: .thread)
@@ -247,10 +250,13 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
     public var archived: Bool
     /// The last three people who wrote in it, the most recent first.
     public var recentSenderIds: [String]
+    /// Whether the person asking follows it: only in answers to them (a list, a thread asked
+    /// for), never in what the gateway broadcasts.
+    public var following: Bool?
 
     public init(id: String, serverId: String, parentChannelId: String, name: String, starterMessageId: String?,
                 creatorId: String, createdAt: String, lastMessageAt: String, messageCount: Int = 0,
-                archived: Bool = false, recentSenderIds: [String] = []) {
+                archived: Bool = false, recentSenderIds: [String] = [], following: Bool? = nil) {
         self.id = id
         self.serverId = serverId
         self.parentChannelId = parentChannelId
@@ -262,11 +268,12 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
         self.messageCount = messageCount
         self.archived = archived
         self.recentSenderIds = recentSenderIds
+        self.following = following
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, serverId, parentChannelId, name, starterMessageId, creatorId, createdAt, lastMessageAt, messageCount
-        case archived, recentSenderIds
+        case archived, recentSenderIds, following
     }
 
     public init(from decoder: Decoder) throws {
@@ -283,6 +290,7 @@ public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
         archived = try c.decodeFlag(.archived)
         // Older servers send none.
         recentSenderIds = (try? c.decodeIfPresent([String].self, forKey: .recentSenderIds)) ?? []
+        following = c.contains(.following) ? try? c.decodeFlag(.following) : nil
     }
 }
 
