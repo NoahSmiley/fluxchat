@@ -198,13 +198,12 @@ struct PersonMenu: View {
 
     private var manage: Management { Management(chat: chat, service: session.api) }
 
-    /// Direct messages are the Messages tab's, which says where they are for now.
+    /// The conversation with them, as the desktop's card opens it.
     private func showMessages() {
         guard let nav else { return }
         nav.person = nil
         nav.room = nil
-        nav.path = []
-        nav.select(.messages)
+        Task { await messagePerson(userId, session: session, chat: chat, nav: nav) }
     }
 }
 

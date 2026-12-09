@@ -16,7 +16,7 @@ struct TabBar: View {
             item(.channels, "Channels") {
                 IconView(icon: .hash, size: 20)
             }
-            item(.messages, "Messages", count: session.dms.unread.values.reduce(0, +)) {
+            item(.messages, "Messages", count: session.dms.unreadTotal) {
                 IconView(icon: .directMessages, size: 20)
             }
             item(.you, "You") {

@@ -49,6 +49,8 @@ public final class DMStore {
     public private(set) var previews: [String: DMPreview] = [:]
     /// Unread messages per conversation (the server's read state, and what came since).
     public private(set) var unread: [String: Int] = [:]
+    /// Every conversation's unread, for wherever the shell puts Messages.
+    public var unreadTotal: Int { unread.values.reduce(0, +) }
     /// What went wrong sending in each conversation, in the desktop's words, until the next send.
     public private(set) var errors: [String: String] = [:]
     public private(set) var openId: String?

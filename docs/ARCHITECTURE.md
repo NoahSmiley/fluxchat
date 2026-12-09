@@ -1144,7 +1144,7 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     written as `JSON.stringify` writes it (`JSText`), and strings compare as JavaScript compares
     them. Argon2id is the reference C (`CArgon2`, P-H-C/phc-winner-argon2 20190702, checked by
     `ios/scripts/vendor-argon2.sh`).
-  - The phone signs in through Athion's page, so it starts locked: the Messages tab and a
+  - The phone signs in through Athion's page, so it starts locked: the Messages list and a
     conversation ask for the Athion password, which unlocks the phone as a new computer of the
     account (the vault, then the newest version V opens). The password is never kept or sent: the
     keys from it live for one flow.
@@ -1153,9 +1153,13 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     (`ios/Shared/DMKeychain.swift`). Signing out wipes them; a session the server ended (the
     password changed elsewhere, the phone removed) keeps them, as the desktop does, so the phone
     can move them to the new password.
-  - The Messages tab lists notes to yourself first, then each conversation by its newest message,
-    decrypted here, with its time and unread count (the server's read state). New message picks
-    someone from the community.
+  - The Messages list (`MessagesScreen`) has notes to yourself first, then each conversation by
+    its newest message, decrypted here, with its time and unread count (the server's read state).
+    New message picks someone from the community. It reads nothing of the shell's but the
+    navigator's path: pushed over Home by default (`Navigator.Route.messages`, its own back), in a
+    sheet (`presentation: .sheet`, its own close) or a tab's root (`.root`); a conversation from
+    it pushes onto Home's stack, the sheet closing first. A person's Message opens the conversation with them, as the desktop's
+    card does.
   - A conversation is the chat screen's parts (the message list and its rows, the composer) over
     `DMStore`, which hands them messages as decrypted here. As on the desktop: replies and copying,
     search on the phone over the newest 500, stickers (the whole set asked for first); no

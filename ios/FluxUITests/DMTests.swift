@@ -172,14 +172,45 @@ final class DMTests: XCTestCase {
         }
         let after = try await harness.db()
         XCTAssertFalse(after.plaintextFound, "still no text in the server's database: \(after.found ?? [])")
+        app.terminate()
+
+        // The list as a shell without tabs shows it. In a sheet: its own close button, and a
+        // conversation opened from it closes the sheet and pushes over what was under it.
+        app = launch(token: try await harness.token("tim"), fresh: false, extra: ["-FluxMessagesAs", "sheet"])
+        let close = app.buttons["messages-close"]
+        try require(close, "in a sheet, the list closes with its own button", timeout: 30)
+        try require(row, "and lists the conversation", timeout: 15)
+        keep(app, "12 messages in a sheet")
+        try tapVisible(app, app.buttons.matching(identifier: "dm-\(maya.username)"), "maya's row in the sheet")
+        try require(composer(app), "the conversation opens from the sheet", timeout: 15)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the sheet closed for it")
+        try tapVisible(app, app.buttons.matching(identifier: "back"), "the conversation's back")
+        try require(app.buttons["new-message"], "back, the list that was under the sheet", timeout: 10)
+        XCTAssertTrue(app.buttons["back"].waitForNonExistence(timeout: 5), "a root list has no back")
+        app.terminate()
+
+        // Pushed: its own back; a conversation pushes over it, and back comes to it.
+        app = launch(token: try await harness.token("tim"), fresh: false, extra: ["-FluxMessagesAs", "pushed"])
+        try require(app.buttons["back"], "pushed, the list goes back", timeout: 30)
+        try require(row, "and lists the conversation", timeout: 15)
+        try await Task.sleep(for: .seconds(1))
+        keep(app, "13 messages pushed")
+        try tapVisible(app, app.buttons.matching(identifier: "dm-\(maya.username)"), "maya's row in the pushed list")
+        try require(composer(app), "the conversation pushes over the pushed list", timeout: 15)
+        try tapVisible(app, app.buttons.matching(identifier: "back"), "the conversation's back")
+        try require(app.buttons["new-message"], "back from it, the pushed list", timeout: 10)
+        try tapVisible(app, app.buttons.matching(identifier: "back"), "the pushed list's back")
+        XCTAssertTrue(app.buttons["back"].waitForNonExistence(timeout: 5), "back again, the root list")
+        XCTAssertTrue(app.buttons["new-message"].exists, "which is the list under it")
     }
 
     // MARK: Steps
 
-    private func launch(token: String, fresh: Bool) -> XCUIApplication {
+    private func launch(token: String, fresh: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxServerURL", server, "-FluxDevToken", token, "-FluxTab", "messages"]
         if fresh { app.launchArguments += ["-FluxSignedOut", "YES"] }
+        app.launchArguments += extra
         app.launch()
         return app
     }
@@ -220,6 +251,27 @@ final class DMTests: XCTestCase {
     }
 
     private struct Missing: Error {}
+
+    /// The one of these on screen: a list under a sheet, or under a push, keeps its own (a list
+    /// pushed over stays in the tree, its frame empty).
+    private func tapVisible(_ app: XCUIApplication, _ query: XCUIElementQuery, _ what: String, timeout: TimeInterval = 10) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let screen = app.frame
+            for index in 0..<query.count {
+                let element = query.element(boundBy: index)
+                let frame = element.frame
+                guard !frame.isEmpty, screen.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+                // At its place on screen: the element itself would resolve again when tapped.
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX - screen.minX, dy: frame.midY - screen.minY)).tap()
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTFail("not on screen: \(what)")
+        throw Missing()
+    }
 
     private func keep(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())

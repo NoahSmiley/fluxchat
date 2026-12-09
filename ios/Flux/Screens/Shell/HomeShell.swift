@@ -73,7 +73,7 @@ struct HomeShell: View {
                 switch nav.tab {
                 case .home: HomeScreen()
                 case .channels: ChannelsScreen()
-                case .messages: MessagesScreen()
+                case .messages: MessagesScreen(presentation: .root)
                 case .you: YouTab()
                 }
             }
@@ -97,6 +97,8 @@ struct HomeShell: View {
             MentionsScreen()
         case .dm(let id):
             DMChatScreen(dmChannelId: id).id("dm-\(id)")
+        case .messages:
+            MessagesScreen()
         }
     }
 

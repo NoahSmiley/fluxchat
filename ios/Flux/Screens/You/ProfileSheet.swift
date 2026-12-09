@@ -7,6 +7,7 @@ import SwiftUI
 struct ProfileSheet: View {
     let userId: String
     @Environment(ChatStore.self) private var chat
+    @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.dismiss) private var dismiss
 
@@ -35,8 +36,7 @@ struct ProfileSheet: View {
                 guard let nav else { return dismiss() }
                 nav.person = nil
                 nav.room = nil
-                nav.path = []
-                nav.select(.messages)
+                Task { await messagePerson(userId, session: session, chat: chat, nav: nav) }
             } label: {
                 Label { Text(userId == chat.me.id ? "Message yourself" : "Message") } icon: { IconView(icon: .directMessages, size: 16) }
             }

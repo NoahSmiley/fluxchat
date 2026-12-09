@@ -8,12 +8,26 @@ import SwiftUI
 /// newest message as this phone decrypted it, when it came, and how many are unread, newest first.
 /// New message starts one with someone from the community (the desktop starts one from the rail).
 /// Locked, the desktop's unlock panel is at the top.
+///
+/// It shows wherever a shell puts it, and reads nothing of the shell's but the navigator's path:
+/// a tab's root (no button before the title), pushed over Home (a back chevron, and a swipe from
+/// the edge), or in a sheet (a close button). A conversation opened from it pushes onto Home's
+/// stack: over this list when it is pushed there too, so back comes to it; from a sheet, the sheet
+/// closes and the conversation pushes over Home.
 struct MessagesScreen: View {
+    enum Presentation { case root, pushed, sheet }
+
+    /// How it is shown: pushed unless the shell says otherwise (a tab's root, a sheet).
+    var presentation: Presentation = .pushed
+
     @Environment(Session.self) private var session
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
+    @Environment(\.dismiss) private var dismiss
     @State private var composing = false
     @State private var opening = false
+
+    private var shown: Presentation { presentation }
 
     private var dms: DMStore { session.dms }
     private var keys: DMKeysModel { session.keys }
@@ -27,7 +41,7 @@ struct MessagesScreen: View {
                     sectionLabel
                     notesRow
                     ForEach(dms.ordered.filter { !dms.isNotes($0) }) { dm in
-                        Button { nav.openDM(dm.id) } label: { row(dm) }
+                        Button { show(dm.id) } label: { row(dm) }
                             .buttonStyle(RowButtonStyle())
                             .accessibilityIdentifier("dm-\(dm.otherUser.username)")
                     }
@@ -48,10 +62,17 @@ struct MessagesScreen: View {
         }
         .task { await dms.load() }
         .onChange(of: keys.keysVersion) { Task { await dms.previewAgain() } }
+        #if DEBUG
+        .modifier(DebugPresented(root: shown == .root))
+        #endif
     }
 
     private var header: some View {
         HStack(spacing: 0) {
+            if shown == .pushed {
+                BackButton { dismiss() }
+                    .padding(.leading, -10)
+            }
             Text("Messages")
                 .type(.xl2, .semibold)
                 .foregroundStyle(Theme.textPrimary)
@@ -66,6 +87,17 @@ struct MessagesScreen: View {
             .buttonStyle(.plain)
             .accessibilityLabel("New message")
             .accessibilityIdentifier("new-message")
+            if shown == .sheet {
+                Button { dismiss() } label: {
+                    IconView(icon: .close, size: 18)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("messages-close")
+            }
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
@@ -94,7 +126,7 @@ struct MessagesScreen: View {
     private var notesRow: some View {
         let notes = dms.conversations.first(where: dms.isNotes)
         return Button {
-            if let notes { nav.openDM(notes.id) } else { Task { await open(session.me.id) } }
+            if let notes { show(notes.id) } else { Task { await open(session.me.id) } }
         } label: {
             DMRow(name: chat.name(of: session.me.id), image: chat.image(of: session.me.id), status: nil,
                   line: notes.flatMap { dms.previews[$0.id] }.map { previewText($0, notes: true) } ?? "",
@@ -148,9 +180,55 @@ struct MessagesScreen: View {
             chat.report("Couldn't open the conversation. Try again.")
             return
         }
-        nav.openDM(dm.id)
+        show(dm.id)
+    }
+
+    /// The conversation, pushed onto Home's stack; from a sheet, the sheet closes first.
+    private func show(_ dmChannelId: String) {
+        if shown == .sheet { dismiss() }
+        nav.openDM(dmChannelId)
     }
 }
+
+/// A person's Message, as the desktop's card: the conversation with them, made if it isn't yet,
+/// pushed over Home (what was pushed there goes, as a notification's conversation replaces it).
+@MainActor
+func messagePerson(_ userId: String, session: Session, chat: ChatStore, nav: Navigator) async {
+    guard let dm = await session.dms.openConversation(with: userId) else {
+        chat.report("Couldn't open the conversation. Try again.")
+        return
+    }
+    nav.path = []
+    nav.openDM(dm.id)
+}
+
+#if DEBUG
+/// For looking at the list as another shell shows it: `-FluxMessagesAs pushed|sheet` shows a
+/// second list over the tab's, pushed onto Home's stack (`Navigator.Route.messages`) or in a
+/// sheet (FluxUITests/DMTests).
+private struct DebugPresented: ViewModifier {
+    let root: Bool
+    @Environment(Navigator.self) private var nav
+    /// Once per launch: back on the tab, it stays there.
+    @State private var done = false
+    @State private var sheet = false
+
+    // FluxChat has a Content of its own.
+    func body(content: Self.Content) -> some View {
+        content
+            .sheet(isPresented: $sheet) { MessagesScreen(presentation: .sheet) }
+            .task {
+                guard root, !done else { return }
+                done = true
+                switch UserDefaults.standard.string(forKey: "FluxMessagesAs") {
+                case "pushed": nav.showMessages()
+                case "sheet": sheet = true
+                default: break
+                }
+            }
+    }
+}
+#endif
 
 /// One conversation in the list.
 private struct DMRow: View {

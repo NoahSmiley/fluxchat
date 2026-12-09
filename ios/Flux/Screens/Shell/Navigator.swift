@@ -18,6 +18,8 @@ final class Navigator {
         case mentions
         /// A direct conversation, by id (notes to yourself among them).
         case dm(String)
+        /// The list of direct conversations, pushed (a shell whose Messages isn't a tab).
+        case messages
 
         static func == (a: Route, b: Route) -> Bool {
             switch (a, b) {
@@ -25,6 +27,7 @@ final class Navigator {
             case let (.newThread(x), .newThread(y)): x.id == y.id
             case (.mentions, .mentions): true
             case let (.dm(x), .dm(y)): x == y
+            case (.messages, .messages): true
             default: false
             }
         }
@@ -42,6 +45,8 @@ final class Navigator {
             case .dm(let id):
                 hasher.combine(3)
                 hasher.combine(id)
+            case .messages:
+                hasher.combine(4)
             }
         }
     }
@@ -124,6 +129,12 @@ final class Navigator {
     func openDM(_ dmChannelId: String) {
         searching = false
         path.append(.dm(dmChannelId))
+    }
+
+    /// The list of direct conversations, pushed over what is in front.
+    func showMessages() {
+        searching = false
+        path.append(.messages)
     }
 
     /// A direct conversation from a notification: it alone over the Messages tab.
