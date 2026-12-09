@@ -13,7 +13,7 @@ const MAX_PASSWORD_LENGTH = 256;
 
 let common: Set<string> | null = null;
 function commonPasswords(): Set<string> {
-  return (common ??= new Set(commonList.split("\n").filter(Boolean)));
+  return (common ??= new Set(commonList.split(/\r?\n/).filter(Boolean)));
 }
 
 const RUNS = ["0123456789".repeat(4), "abcdefghijklmnopqrstuvwxyz".repeat(2), "qwertyuiopasdfghjklzxcvbnm".repeat(2)];

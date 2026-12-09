@@ -1,0 +1,2 @@
+# Word lists read as text must keep LF on Windows checkouts too.
+src/lib/password/common-passwords.txt text eol=lf
