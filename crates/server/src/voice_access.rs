@@ -7,9 +7,9 @@
 //!
 //! - Voice tokens (`POST /api/voice/token`) last [`TOKEN_TTL`], ten minutes, not LiveKit's six
 //!   hours. They are for connecting: a client asks for a fresh one each time it joins. LiveKit
-//!   hands a connected participant a refreshed token every five minutes (ten minutes' worth, the
-//!   same grants), which its SDK keeps for its own reconnects, so a call lasts as long as it
-//!   needs to.
+//!   hands a connected participant a refreshed token as it joins and every five minutes after
+//!   (ten minutes' worth, the same grants; measured with livekit-server 1.9.11), which its SDK
+//!   keeps for its own reconnects, so a call lasts as long as it needs to.
 //! - When someone leaves a call (a leave, a drop whose grace ran out, a move to another channel,
 //!   an admin's move, being removed from the server or the room), their identities are removed
 //!   from both of its rooms through LiveKit's RoomService (`RemoveParticipant`): `<userId>` in

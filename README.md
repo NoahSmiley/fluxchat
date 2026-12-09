@@ -85,7 +85,11 @@ cargo test -p flux-tauri    # desktop shell unit tests
 cargo test -p flux-voice    # native voice client (playout, concealment, stretching, limiter, settings)
 cargo test -p flux-audio    # voice processing (models, switching, latency, echo cancellation)
 cargo test -p flux-e2ee -p flux-e2ee-ffi   # call encryption, and its C interface for the iPhone
+node scripts/e2ee-viewer-test/run.mjs   # the screen share viewer against unencrypted and spoofed streams
 ```
+
+The last needs `livekit-server` on `PATH` and Chrome, which it runs headless with its sound muted
+(docs/E2EE.md, "Screen share in the webview").
 
 The iPhone app's checks are `ios/scripts/selftest.sh` (docs/ARCHITECTURE.md, "iPhone app"), the last
 of them a call between the app and the desktop's call encryption (`ios/scripts/voicetest.sh`).

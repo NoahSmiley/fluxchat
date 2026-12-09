@@ -827,7 +827,12 @@ membership and signs two JWTs for the self-hosted LiveKit server, both with the 
 one for the voice room (named after the channel ID, microphone only) and one for the screen room
 (`<channel>:screen`, screen share and its audio). The desktop app's native engine joins the voice room
 and its webview the screen room, so all screen shares live there. Pop-out viewer tokens only reach the
-screen room.
+screen room. Tokens last ten minutes: they are for connecting, so a client asks for fresh ones for
+every connection it makes itself, and LiveKit refreshes a connected participant's token during the
+call, which its SDKs reconnect with. Someone who leaves a call (or is moved, removed, or has the
+channel deleted) is taken out of its LiveKit rooms through LiveKit's RoomService, and the server sweeps
+the rooms every 30 seconds for anyone else not in the call (`crates/server/src/voice_access.rs`;
+`docs/E2EE.md`, "Who is heard").
 The client then announces the join on the gateway. The gateway's occupancy list is what everyone's
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
