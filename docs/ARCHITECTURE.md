@@ -1217,10 +1217,10 @@ later.
   ways. The music and sounds play at volume 0 under `-FluxSilent`, and the music's tap silences
   what it reads.
   Then `ios/scripts/dmtest.sh` runs direct messages: the app in the simulator, through a private
-  flux-server and fake Athion (ports 5280, 5281), with desktop computers in Node beside it (the
+  flux-server and fake Athion (ports 5290, 5291), with desktop computers in Node beside it (the
   desktop's own `src/stores/crypto.ts`, `src/stores/auth.ts` and `src/lib/dm-keys` on
   fake-indexeddb, one process per computer; `ios/scripts/dm-interop`), which the UI tests drive
-  through the harness's control API on 5282. `dmtest.sh check` runs two desktop computers alone.
+  through the harness's control API on 5292. `dmtest.sh check` runs two desktop computers alone.
   The iPhone's port of the DM formats is held to `ios/scripts/dm-vectors.mjs`, which writes what
   the desktop's code makes (FluxKit's `Fixtures/dm/vectors.json`) and checks what the Swift side
   makes with it.

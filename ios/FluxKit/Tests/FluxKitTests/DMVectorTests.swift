@@ -277,7 +277,8 @@ import Testing
     /// The other way: what the phone seals, signs and works out, opened and checked by the desktop's
     /// own code (ios/scripts/dm-vectors.mjs check). Runs where the desktop's node_modules are
     /// (FLUX_NODE_MODULES, which selftest.sh sets).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["FLUX_NODE_MODULES"] != nil, "set FLUX_NODE_MODULES to check with the desktop's code"))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["FLUX_NODE_MODULES"].map { FileManager.default.fileExists(atPath: "\($0)/esbuild") } ?? false,
+                   "set FLUX_NODE_MODULES to the desktop's node_modules to check with the desktop's code"))
     func whatThePhoneMakesOpensOnTheDesktop() throws {
         var out: [String: Any] = [:]
         out["conversationKeys"] = try Self.list("conversationKeys").map { e in
