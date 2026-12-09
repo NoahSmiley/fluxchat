@@ -144,8 +144,7 @@ struct NicknameSheet: View {
                 .padding(.top, 16)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Nickname").type(.label).foregroundStyle(Theme.textMuted)
-                FormField(placeholder: member?.username ?? "Nickname", text: $draft, invalid: problem != nil, id: "nickname-field")
-                    .focused($focused)
+                FormField(placeholder: member?.username ?? "Nickname", text: $draft, invalid: problem != nil, id: "nickname-field", focus: $focused)
                     .submitLabel(.done)
                     .onSubmit { save(draft) }
                     .onChange(of: draft) { problem = nil }

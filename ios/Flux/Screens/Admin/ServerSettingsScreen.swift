@@ -110,8 +110,7 @@ struct RenameServerSheet: View {
         SheetPage(title: "Server name") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Name").type(.label).foregroundStyle(Theme.textMuted)
-                FormField(placeholder: "Server name", text: $name, invalid: problem != nil, id: "server-name-field")
-                    .focused($focused)
+                FormField(placeholder: "Server name", text: $name, invalid: problem != nil, id: "server-name-field", focus: $focused)
                     .onSubmit(save)
                 Text("Everyone sees it at once.").type(.xs).foregroundStyle(Theme.textMuted)
             }

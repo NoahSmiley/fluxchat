@@ -22,7 +22,7 @@ struct NotificationsScreen: View {
                         footer: "\(NotificationChoices.explain(settings.defaultChannelSetting)) Channels and categories can override this.") {
                 ForEach(Array(NotificationChoices.levels.enumerated()), id: \.element.value) { index, level in
                     if index > 0 { RowDivider() }
-                    ChoiceRow(label: level.value == "only_mentions" ? "Mentions" : level.label,
+                    ChoiceRow(label: NotificationChoices.serverLabel(level.value),
                               chosen: settings.defaultChannelSetting == level.value, id: "server-level-\(level.value)") {
                         var next = settings
                         next.defaultChannelSetting = level.value

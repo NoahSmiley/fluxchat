@@ -295,15 +295,22 @@ struct FormError: View {
     }
 }
 
-/// A text field in the desktop's input: the field's ground, a hairline, red when it is wrong.
+/// A text field in the desktop's input (Input.css): the field's ground, a hairline, cyan while
+/// typing in it, a faint red when it is wrong.
 struct FormField: View {
     let placeholder: String
     @Binding var text: String
     var invalid = false
     var id: String
+    /// The sheet's own focus, when it puts the cursor here itself.
+    var focus: FocusState<Bool>.Binding?
+    @FocusState private var own: Bool
+
+    private var focused: Bool { focus?.wrappedValue ?? own }
 
     var body: some View {
         TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Theme.textMuted))
+            .focused(focus ?? $own)
             .type(.md)
             .foregroundStyle(Theme.textPrimary)
             .tint(Theme.accent)
@@ -312,7 +319,8 @@ struct FormField: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger.opacity(0.45) : Theme.border))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium)
+                .strokeBorder(invalid ? Theme.danger.opacity(0.45) : focused ? Theme.accent : Theme.border))
             .accessibilityLabel(placeholder)
             .accessibilityIdentifier(id)
     }

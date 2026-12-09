@@ -39,8 +39,7 @@ struct CreateChannelSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Name").type(.label).foregroundStyle(Theme.textMuted)
                 FormField(placeholder: type == .category ? "category-name" : "new-channel", text: $name, invalid: problem != nil,
-                          id: "new-channel-name")
-                    .focused($focused)
+                          id: "new-channel-name", focus: $focused)
                     .submitLabel(.done)
                     .onSubmit(create)
                     .onChange(of: name) { _, typed in
@@ -302,8 +301,7 @@ struct DeleteChannelSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(category ? "Category name" : "Channel name").type(.label).foregroundStyle(Theme.textMuted)
                         FormField(placeholder: "Type the name", text: $typed,
-                                  invalid: !typed.isEmpty && !channel.name.lowercased().hasPrefix(typed.lowercased()), id: "delete-confirm-field")
-                            .focused($focused)
+                                  invalid: !typed.isEmpty && !channel.name.lowercased().hasPrefix(typed.lowercased()), id: "delete-confirm-field", focus: $focused)
                     }
                     .padding(16)
                     FormError(message: problem)

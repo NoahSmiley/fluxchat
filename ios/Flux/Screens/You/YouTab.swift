@@ -60,7 +60,7 @@ struct YouTab: View {
                     }
 
                     FormSection("Settings") {
-                        FormLink(icon: .bell, label: "Notifications", value: NotificationChoices.label(chat.notificationSettings.defaultChannelSetting),
+                        FormLink(icon: .bell, label: "Notifications", value: NotificationChoices.serverLabel(chat.notificationSettings.defaultChannelSetting),
                                  id: "settings-notifications") { NotificationsScreen() }
                         RowDivider(inset: 44)
                         FormLink(icon: .smile, label: "Appearance", id: "settings-appearance") { AppearanceScreen() }

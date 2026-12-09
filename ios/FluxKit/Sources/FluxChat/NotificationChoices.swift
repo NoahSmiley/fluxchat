@@ -29,6 +29,12 @@ public enum NotificationChoices {
         levels.first { $0.value == level }?.label ?? "Default"
     }
 
+    /// The server-wide level's name, as the desktop's Notifications page has it: "Mentions" where
+    /// the channel menu says "Only @mentions".
+    public static func serverLabel(_ level: String) -> String {
+        level == "only_mentions" ? "Mentions" : label(level)
+    }
+
     /// What the server-wide setting does, in the desktop's words.
     public static func explain(_ level: String) -> String {
         switch level {

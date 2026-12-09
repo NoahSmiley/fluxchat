@@ -22,7 +22,7 @@ final class HitchTests: XCTestCase {
 
     func testHomeScrolling() async throws {
         let app = try await launch()
-        XCTAssertTrue(app.buttons["channel-general"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["channel-busy"].waitForExistence(timeout: 20))
         let flick = flicks(app)
         try await measure("home-scroll", app) { flick.up(); flick.down() }
     }
