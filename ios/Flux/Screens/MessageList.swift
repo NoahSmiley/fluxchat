@@ -560,20 +560,21 @@ struct ChannelStart: View {
 }
 
 /// A hairline across the list with the day ("Today", "Monday, November 30"), or where the
-/// messages you haven't read begin: "New", in the danger red as Discord marks it (ListMarkers.tsx).
+/// messages you haven't read begin: "New", in the primary text on a brighter line, as the
+/// desktop's `.msg-divider-unread` (ListMarkers.tsx).
 struct DayDivider: View {
     let label: String
     var unread = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(unread ? Theme.danger.opacity(0.6) : Theme.border).frame(height: 1)
+            Rectangle().fill(unread ? Theme.textPrimary.opacity(0.32) : Theme.border).frame(height: 1)
             Text(label)
                 .type(.xs, unread ? .semibold : .medium)
                 .monospacedDigit()
-                .foregroundStyle(unread ? Theme.danger : Theme.textMuted)
+                .foregroundStyle(unread ? Theme.textPrimary : Theme.textMuted)
                 .fixedSize()
-            Rectangle().fill(unread ? Theme.danger.opacity(0.6) : Theme.border).frame(height: 1)
+            Rectangle().fill(unread ? Theme.textPrimary.opacity(0.32) : Theme.border).frame(height: 1)
         }
         .padding(.horizontal, Metrics.edge)
         .padding(.top, 16)
@@ -612,12 +613,15 @@ struct MessageRowView: View {
                 Group {
                     if model.head {
                         // Its top on the name's cap height, as Discord sets it.
-                        Button { actions.openPerson(model.message.senderId) } label: {
-                            Avatar(name: model.author, url: model.avatar, size: Metrics.messageAvatar)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 3)
-                        .accessibilityLabel("\(model.author)'s profile")
+                        Avatar(name: model.author, url: model.avatar, size: Metrics.messageAvatar)
+                            .contentShape(Circle())
+                            .tapOrHold(tap: { actions.openPerson(model.message.senderId) },
+                                       hold: { if model.interactive { actions.openActions(model.message) } })
+                            .padding(.top, 3)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel("\(model.author)'s profile")
+                            .accessibilityAction { actions.openPerson(model.message.senderId) }
                     } else {
                         Color.clear.frame(height: 1)
                     }
@@ -631,7 +635,8 @@ struct MessageRowView: View {
                                 .type(.lg, .semibold)
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
-                                .onTapGesture { actions.openPerson(model.message.senderId) }
+                                .tapOrHold(tap: { actions.openPerson(model.message.senderId) },
+                                           hold: { if model.interactive { actions.openActions(model.message) } })
                             Text(model.time)
                                 .type(.xs)
                                 .monospacedDigit()
@@ -692,7 +697,7 @@ struct MessageRowView: View {
         .padding(.bottom, 2)
         .background {
             if model.flashed {
-                Theme.accent.opacity(0.12)
+                Theme.accentSoft
             } else if model.mentionsMe {
                 (model.highlighted ? Theme.mention.opacity(0.14) : Theme.mentionSoft)
                     .overlay(alignment: .leading) { Theme.mention.frame(width: 2) }
@@ -752,12 +757,12 @@ struct ThreadNudge: View {
         Button(action: start) {
             HStack(spacing: 6) {
                 IconView(icon: .thread, size: 14)
-                Text("Continue in a thread").type(.compact, .medium)
+                Text("Continue in a thread").type(.compact)
             }
-            .foregroundStyle(Theme.textSecondary)
+            .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 10)
             .frame(minHeight: 30)
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -913,6 +918,33 @@ struct ReplySpine: Shape {
     }
 }
 
+/// A tap does one thing and a press held does another: one gesture for both, the hold first.
+/// Side by side, SwiftUI gives a part's tap the touch until the tap gives up, well past the
+/// hold's 0.35 s; and a small part's tap reaches a little past its edges, so a tap on a name took
+/// a press on the line of text under it from the message's own hold.
+struct TapOrHold: ViewModifier {
+    let tap: () -> Void
+    let hold: () -> Void
+
+    // `Self.Content`: FluxChat has a Content of its own.
+    func body(content: Self.Content) -> some View {
+        content.gesture(
+            LongPressGesture(minimumDuration: 0.35)
+                .onEnded { _ in
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    hold()
+                }
+                .exclusively(before: TapGesture().onEnded { tap() })
+        )
+    }
+}
+
+extension View {
+    func tapOrHold(tap: @escaping () -> Void, hold: @escaping () -> Void) -> some View {
+        modifier(TapOrHold(tap: tap, hold: hold))
+    }
+}
+
 /// Reaction chips under a message: tabular counts, an accent edge on the ones you added. A tap
 /// adds yours or takes it back; a long press says who reacted.
 struct ReactionChips: View {
@@ -939,14 +971,10 @@ struct ReactionChips: View {
                 .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
                 .contentShape(Rectangle())
-                .onTapGesture {
+                .tapOrHold(tap: {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     toggle(group.emoji)
-                }
-                .onLongPressGesture(minimumDuration: 0.35) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    reactors(group.emoji)
-                }
+                }, hold: { reactors(group.emoji) })
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("\(group.emoji), \(group.count) \(group.count == 1 ? "reaction" : "reactions")\(mine ? ", including yours" : "")")
@@ -1012,22 +1040,23 @@ struct JumpToPresent: View {
                         Text("You're viewing older messages")
                     }
                 }
-                .type(.sm, .medium)
+                .type(.sm)
                 .monospacedDigit()
-                .foregroundStyle(Theme.textPrimary)
+                .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
                 Spacer(minLength: 8)
+                // The desktop's ghost button: secondary text, medium.
                 HStack(spacing: 4) {
-                    Text("Jump to present").type(.sm, .semibold)
+                    Text("Jump to present").type(.sm, .medium)
                     IconView(icon: .arrowDown, size: 14)
                 }
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.textSecondary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
-            .background(Capsule().fill(Theme.bgTertiary))
-            .overlay(Capsule().strokeBorder(Theme.border))
-            .contentShape(Capsule())
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusMedium))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Metrics.edge)

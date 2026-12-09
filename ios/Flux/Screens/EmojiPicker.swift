@@ -20,7 +20,7 @@ struct EmojiPicker: View {
             HStack(spacing: 8) {
                 IconView(icon: .search, size: 16).foregroundStyle(Theme.textMuted)
                 TextField("", text: $query, prompt: Text("Search emoji").foregroundStyle(Theme.textMuted))
-                    .type(.lg)
+                    .type(.md)
                     .foregroundStyle(Theme.textPrimary)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -28,8 +28,9 @@ struct EmojiPicker: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+            // The desktop's small Input: radius-sm.
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgInput))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
             .padding(16)
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 2, pinnedViews: [.sectionHeaders]) {
@@ -104,14 +105,15 @@ struct EmojiPicker: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RowButtonStyle())
+        .buttonStyle(RowButtonStyle(radius: Theme.radiusSmall))
         .accessibilityLabel(Self.label(emoji))
     }
 
+    /// The desktop cell's aria-label: the name, sentence case, or a community emoji's own name.
     static func label(_ emoji: EmojiCatalog.Found) -> String {
         switch emoji {
-        case .standard(_, let name, _): name
-        case .custom(let custom): ":\(custom.name):"
+        case .standard(_, let name, _): SuggestionOption.sentenceCase(name)
+        case .custom(let custom): custom.name
         }
     }
 }

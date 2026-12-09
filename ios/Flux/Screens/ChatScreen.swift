@@ -757,7 +757,8 @@ struct ChatScreen: View {
     }
 }
 
-/// "Opening plan.pdf" or "Copied", over the list for a moment.
+/// "Opening plan.pdf" or "Copied", over the list for a moment, as the desktop's chat notice
+/// (pins/ChatNotice.tsx, `.chat-notice-text`).
 private struct Pill: View {
     let text: String
     var spinning = false
@@ -766,15 +767,15 @@ private struct Pill: View {
         HStack(spacing: 8) {
             if spinning { ProgressView().controlSize(.small).tint(Theme.textSecondary) }
             Text(text)
-                .type(.sm, .medium)
+                .type(.sm)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
         .padding(.horizontal, 14)
         .frame(height: 36)
-        .background(Capsule().fill(Theme.bgTertiary))
-        .overlay(Capsule().strokeBorder(Theme.border))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
         .padding(.horizontal, 32)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)

@@ -91,7 +91,7 @@ struct MessageActionsSheet: View {
                     .background(Circle().fill(Theme.bgHover))
                     .overlay(Circle().strokeBorder(Theme.border))
             }
-            .accessibilityLabel("More reactions")
+            .accessibilityLabel("Add reaction")
             .accessibilityIdentifier("more-reactions")
             .frame(maxWidth: .infinity)
         }
@@ -129,7 +129,7 @@ struct MessageActionsSheet: View {
         if caps.hasText { copy.append(Entry(icon: .copy, label: "Copy text", action: .copyText)) }
         if let link = caps.links.first { copy.append(Entry(icon: .link, label: "Copy link", action: .copyLink(link))) }
         if photos > 0 {
-            copy.append(Entry(icon: .download, label: photos == 1 ? "Save image" : "Save \(photos) images", action: .saveImages))
+            copy.append(Entry(icon: .imageDown, label: photos == 1 ? "Save image" : "Save \(photos) images", action: .saveImages))
         }
         var last: [Entry] = []
         if caps.canRemoveEmbeds { last.append(Entry(icon: .close, label: "Remove embeds", action: .removeEmbeds)) }

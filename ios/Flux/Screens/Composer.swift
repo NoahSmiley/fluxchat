@@ -81,7 +81,7 @@ struct Composer: View {
                                 .frame(width: 36, height: Metrics.composerLine)
                                 .contentShape(Rectangle())
                         }
-                        .accessibilityLabel(expressions == nil ? "Emoji" : "Emoji, stickers and GIFs")
+                        .accessibilityLabel("Emoji")
                         .accessibilityIdentifier("expressions")
                     }
                     Button {
@@ -93,7 +93,7 @@ struct Composer: View {
                             .contentShape(Rectangle())
                     }
                     .disabled(!canSend)
-                    .accessibilityLabel(mode.isEditing ? "Save" : "Send")
+                    .accessibilityLabel(mode.isEditing ? "Save" : "Send message")
                     .accessibilityIdentifier("send")
                 }
                 .padding(.horizontal, 2)
@@ -160,13 +160,13 @@ struct Composer: View {
                 Button(action: createPoll) { Label { Text("Create poll") } icon: { Image(Icon.poll.rawValue) } }
             }
         } label: {
-            // The desktop's "+": the field's left edge stays as it is, and the menu has room.
-            IconView(icon: .plus, size: 20)
+            // The desktop's: a "+" where it also creates a poll, else its paperclip.
+            IconView(icon: createPoll == nil ? .attach : .plus, size: 20)
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 44, height: Metrics.composerLine)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel(createPoll == nil ? "Attach" : "Attach or create a poll")
+        .accessibilityLabel(createPoll == nil ? "Attach files" : "Upload a file or create a poll")
         .accessibilityIdentifier("attach")
     }
 
@@ -218,15 +218,18 @@ struct Composer: View {
                 TypingDots()
                 Self.typingText(names)
                     .type(.xs)
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
             }
         }
     }
 
-    /// "maya is typing", "maya and tim are typing", three names, then "Several people are typing".
+    /// "maya is typing", "maya and tim are typing", three names, then "Several people are typing":
+    /// the line muted, the names semibold in the secondary text color (chat-editing.css).
     static func typingText(_ names: [String]) -> Text {
-        func name(_ value: String) -> Text { Text(value).font(Inter.font(12, .semibold)) }
+        func name(_ value: String) -> Text {
+            Text(value).font(Inter.font(TypeStep.xs.size, .semibold)).foregroundStyle(Theme.textSecondary)
+        }
         switch names.count {
         case 1: return Text("\(name(names[0])) is typing")
         case 2: return Text("\(name(names[0])) and \(name(names[1])) are typing")
@@ -247,6 +250,7 @@ struct Composer: View {
                         .lineLimit(1)
                         .fixedSize()
                     Text(Replies.snippet(of: Replies.parse(original.content).body, max: 80))
+                        .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
                 }
                 .type(.sm)
@@ -255,9 +259,11 @@ struct Composer: View {
                 Button {
                     mode = .replying(original, ping: !ping)
                 } label: {
+                    // A toggle that is on: the accent icon on the accent tint (IconButton.css).
                     IconView(icon: .mention, size: 16)
-                        .foregroundStyle(ping ? Theme.accent : Theme.textMuted)
+                        .foregroundStyle(ping ? Theme.accent : Theme.textSecondary)
                         .frame(width: 32, height: 32)
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(ping ? Theme.accentSoft : .clear))
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(ping ? "Mentioning \(author(original))" : "Not mentioning \(author(original))")
@@ -286,7 +292,7 @@ struct Composer: View {
             mode = .writing
         } label: {
             IconView(icon: .close, size: 16)
-                .foregroundStyle(Theme.textMuted)
+                .foregroundStyle(Theme.textSecondary)
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }

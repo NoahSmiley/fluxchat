@@ -82,7 +82,7 @@ struct SearchScreen: View {
                 .accessibilityIdentifier("search-back")
             HStack(spacing: 8) {
                 IconView(icon: .search, size: 16).foregroundStyle(Theme.textMuted)
-                TextField("", text: $query, prompt: Text("Search \(chat.community?.name ?? "messages")").foregroundStyle(Theme.textMuted))
+                TextField("", text: $query, prompt: Text("Search").foregroundStyle(Theme.textMuted))
                     .type(.md)
                     .foregroundStyle(Theme.textPrimary)
                     .tint(Theme.accent)
@@ -106,8 +106,9 @@ struct SearchScreen: View {
             }
             .padding(.leading, 12)
             .frame(minHeight: 36)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(focused ? Theme.accentLine : Theme.border))
+            // The desktop's search field: radius-sm (search-bar.css).
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgInput))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(focused ? Theme.accentLine : Theme.border))
         }
         .padding(.leading, 4)
         .padding(.trailing, 12)
@@ -120,9 +121,10 @@ struct SearchScreen: View {
             HStack(spacing: 6) {
                 ForEach(filters.tags, id: \.key) { tag in
                     Button { filters.remove(tag.key) } label: {
+                        // "from:" in the accent, the value in the text color (search-bar.css `.search-tag`).
                         HStack(spacing: 4) {
-                            Text("\(tag.key.keyword):").type(.sm).foregroundStyle(Theme.textSecondary)
-                            Text(tag.value).type(.sm, .medium).foregroundStyle(Theme.accent)
+                            Text("\(tag.key.keyword):").type(.sm).foregroundStyle(Theme.accent)
+                            Text(tag.value).type(.sm, .medium).foregroundStyle(Theme.textPrimary)
                             IconView(icon: .close, size: 12).foregroundStyle(Theme.textSecondary)
                         }
                         .padding(.horizontal, 10)
@@ -131,7 +133,7 @@ struct SearchScreen: View {
                         .overlay(Capsule().strokeBorder(Theme.accentLine))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Remove \(tag.key.keyword) filter, \(tag.value)")
+                    .accessibilityLabel("Remove \(tag.key.keyword) filter")
                     .accessibilityIdentifier("filter-tag-\(tag.key.keyword)")
                 }
                 ForEach(addable, id: \.self) { key in
@@ -165,21 +167,17 @@ struct SearchScreen: View {
         return keys
     }
 
+    /// The desktop's names for the filters (MODE_LABELS); the three dates share one chip here.
     private func chipLabel(_ key: SearchFilters.Key) -> String {
-        switch key {
-        case .from: "From"
-        case .mentions: "Mentions"
-        case .in: "In"
-        case .has: "Has"
-        case .before, .on, .after: "Date"
-        }
+        key.isDate ? "Date" : key.modeLabel
     }
 
+    /// The desktop's icons for the filters (SearchFilterDropdown.tsx FILTER_OPTIONS).
     private func icon(_ key: SearchFilters.Key) -> Icon {
         switch key {
         case .from: .user
         case .mentions: .mention
-        case .in: .hash
+        case .in: .channelStart
         case .has: .attach
         case .before, .on, .after: .calendar
         }
@@ -189,7 +187,7 @@ struct SearchScreen: View {
     private func suggestions(_ trigger: (key: SearchFilters.Key, partial: String)) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Text(trigger.key.label).type(.label).foregroundStyle(Theme.textMuted).padding(.horizontal, 16).padding(.vertical, 8)
+                Text(trigger.key.modeLabel).type(.label).foregroundStyle(Theme.textMuted).padding(.horizontal, 16).padding(.vertical, 8)
                 switch trigger.key {
                 case .from, .mentions:
                     let people = SearchText.members(matching: trigger.partial, among: Array(chat.members.values))
@@ -204,20 +202,20 @@ struct SearchScreen: View {
                     let channels = chat.channels.filter { $0.type == .text && (trigger.partial.isEmpty || $0.name.lowercased().contains(trigger.partial.lowercased())) }
                     if channels.isEmpty { emptySuggestion("No channels match") }
                     ForEach(channels.prefix(8)) { channel in
-                        suggestionRow(channel.name, leading: AnyView(IconView(icon: .hash, size: 18).foregroundStyle(Theme.textMuted))) {
+                        suggestionRow(channel.name, leading: AnyView(IconView(icon: .channelStart, size: 18).foregroundStyle(Theme.textSecondary))) {
                             filters.place = .init(id: channel.id, name: channel.name)
                             query = SearchText.dropTrigger(query)
                         }
                     }
                 case .has:
                     ForEach(SearchFilters.kinds.filter { trigger.partial.isEmpty || $0.value.hasPrefix(trigger.partial.lowercased()) }, id: \.value) { kind in
-                        suggestionRow(kind.label, detail: "has:\(kind.value)", leading: AnyView(IconView(icon: .attach, size: 18).foregroundStyle(Theme.textMuted))) {
+                        suggestionRow(kind.label, detail: "has:\(kind.value)", leading: AnyView(IconView(icon: SearchFilters.icon(kind: kind.value), size: 18).foregroundStyle(Theme.textSecondary))) {
                             filters.has = kind.value
                             query = SearchText.dropTrigger(query)
                         }
                     }
                 case .before, .on, .after:
-                    suggestionRow("Choose a day", leading: AnyView(IconView(icon: .calendar, size: 18).foregroundStyle(Theme.textMuted))) {
+                    suggestionRow("Choose a day", leading: AnyView(IconView(icon: .calendar, size: 18).foregroundStyle(Theme.textSecondary))) {
                         query = SearchText.dropTrigger(query)
                         choosing = trigger.key
                     }
@@ -233,15 +231,17 @@ struct SearchScreen: View {
         query = SearchText.dropTrigger(query)
     }
 
+    /// search-bar.css `.search-popover-empty`: small and muted.
     private func emptySuggestion(_ text: String) -> some View {
-        Text(text).type(.md).foregroundStyle(Theme.textSecondary).padding(16)
+        Text(text).type(.sm).foregroundStyle(Theme.textMuted).padding(16)
     }
 
+    /// A row as the desktop's suggestions draw one (`.suggest-row`): regular weight.
     private func suggestionRow(_ title: String, detail: String? = nil, leading: AnyView, pick: @escaping () -> Void) -> some View {
         Button(action: pick) {
             HStack(spacing: 12) {
                 leading.frame(width: 24)
-                Text(title).type(.md, .medium).foregroundStyle(Theme.textPrimary)
+                Text(title).type(.md).foregroundStyle(Theme.textPrimary)
                 if let detail { Text(detail).type(.sm).foregroundStyle(Theme.textMuted) }
                 Spacer()
             }
@@ -253,10 +253,11 @@ struct SearchScreen: View {
         .accessibilityIdentifier("search-suggestion-\(title)")
     }
 
-    /// "4 results for from maya, has image", or "No results" once.
+    /// "4 results for from maya, has image", or "No results" once; the words searched for in
+    /// straight quotes, as the desktop's SearchResultsBar has them.
     private var banner: some View {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let what = (words.isEmpty ? [] : ["\u{201C}\(words)\u{201D}"]) + filters.summary
+        let what = (words.isEmpty ? [] : ["\"\(words)\""]) + filters.summary
         return HStack(spacing: 4) {
             Group {
                 if results.isEmpty {
@@ -271,7 +272,7 @@ struct SearchScreen: View {
             if !what.isEmpty {
                 Text("for \(what.joined(separator: ", "))")
                     .type(.sm)
-                    .foregroundStyle(Theme.textMuted)
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -307,7 +308,9 @@ struct SearchScreen: View {
         } else {
             switch phase {
             case .idle:
-                note("Search messages in \(chat.community?.name ?? "this community"). Type a name to see everything from and about that person.")
+                // The desktop's tip (SearchFilterDropdown.tsx), without its "Enter searches.": here
+                // the search runs as you type.
+                note("Type a name to see everything from and about that person.")
             case .searching:
                 DelayedSpinner()
             case .done:
@@ -382,6 +385,35 @@ extension SearchFilters.Key: Identifiable {
     public var id: String { rawValue }
 }
 
+fileprivate extension SearchFilters.Key {
+    /// The desktop's names for a filter being chosen: SearchFilterDropdown.tsx MODE_LABELS, and
+    /// SearchDatePicker.tsx LABELS for the dates.
+    var modeLabel: String {
+        switch self {
+        case .from: "From"
+        case .mentions: "Mentions"
+        case .in: "In channel"
+        case .has: "Has"
+        case .before: "Sent before"
+        case .on: "Sent on"
+        case .after: "Sent after"
+        }
+    }
+}
+
+fileprivate extension SearchFilters {
+    /// The desktop's icon for each `has:` kind (SearchFilterDropdown.tsx HAS_OPTIONS).
+    static func icon(kind: String) -> Icon {
+        switch kind {
+        case "link": .link
+        case "image": .photo
+        case "video": .video
+        case "sound": .voice
+        default: .fileText
+        }
+    }
+}
+
 /// A filter chosen from its chip: a person, a channel, a kind, or a day before, on or after which.
 private struct FilterPicker: View {
     let key: SearchFilters.Key
@@ -395,7 +427,8 @@ private struct FilterPicker: View {
     var body: some View {
         VStack(spacing: 0) {
             if key.isDate {
-                SheetHeader(title: "Date", action: "Apply", actionId: "date-apply") {
+                // Titled as the desktop's calendar is: "Sent before", "Sent on" or "Sent after".
+                SheetHeader(title: dateKey.modeLabel, action: "Apply", actionId: "date-apply") {
                     filters.setDate(dateKey, SearchText.day(date))
                     dismiss()
                 }
@@ -413,7 +446,7 @@ private struct FilterPicker: View {
                 .padding(16)
                 Spacer(minLength: 0)
             } else {
-                SheetHeader(title: key.label)
+                SheetHeader(title: key.modeLabel)
                 if key == .from || key == .mentions {
                     FieldBox(text: $search, prompt: "Find someone", id: "filter-search", icon: .search).padding(16)
                 }
@@ -441,13 +474,13 @@ private struct FilterPicker: View {
             }
         case .in:
             ForEach(chat.channelRows.filter { $0.channel.type == .text }) { row in
-                self.row(row.channel.name) { IconView(icon: .hash, size: 18).foregroundStyle(Theme.textMuted) } pick: {
+                self.row(row.channel.name) { IconView(icon: .channelStart, size: 18).foregroundStyle(Theme.textSecondary) } pick: {
                     filters.place = .init(id: row.channel.id, name: row.channel.name)
                 }
             }
         case .has:
             ForEach(SearchFilters.kinds, id: \.value) { kind in
-                row(kind.label, detail: "has:\(kind.value)") { IconView(icon: .attach, size: 18).foregroundStyle(Theme.textMuted) } pick: {
+                row(kind.label, detail: "has:\(kind.value)") { IconView(icon: SearchFilters.icon(kind: kind.value), size: 18).foregroundStyle(Theme.textSecondary) } pick: {
                     filters.has = kind.value
                 }
             }
@@ -464,7 +497,7 @@ private struct FilterPicker: View {
         } label: {
             HStack(spacing: 12) {
                 leading().frame(width: 28)
-                Text(title).type(.md, .medium).foregroundStyle(Theme.textPrimary)
+                Text(title).type(.md).foregroundStyle(Theme.textPrimary)
                 if let detail { Text(detail).type(.sm).foregroundStyle(Theme.textMuted) }
                 Spacer()
             }

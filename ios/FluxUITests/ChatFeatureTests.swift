@@ -51,7 +51,6 @@ final class ChatFeatureTests: XCTestCase {
         try await maya.react("🔥", to: pinned)
         let chip = app.buttons["reaction-\(pinned.id)-🔥"]
         try require(chip, "maya's reaction arrives", timeout: 10)
-        // Once the row has grown for it: a press as it lands is taken for a tap, which adds yours.
         chip.settle()
         chip.press(forDuration: 0.6)
         // The sheet's tab for the emoji, with who chose it under it.
@@ -136,10 +135,10 @@ final class ChatFeatureTests: XCTestCase {
         // Writing in it followed it; the bell unfollows.
         let bell = app.buttons["follow-thread"]
         try require(bell, timeout: 10)
-        try await waitUntil { bell.label == "Unfollow thread" }
+        try await waitUntil { bell.label == "Unfollow" }
         keep(app, "23 thread followed")
         bell.tap()
-        try await waitUntil { bell.label == "Follow thread" }
+        try await waitUntil { bell.label == "Follow" }
         try await waitUntil { try await mine.thread(id: started.id).thread.following == false }
 
         // Back in the channel, its threads list it.

@@ -36,7 +36,8 @@ struct ChatHeaderExtras: View {
                         }
                 }
                 .buttonStyle(IconButtonStyle())
-                .accessibilityLabel(count > 0 ? "Threads, \(count) active" : "Threads")
+                // The desktop's IconButton with a count: "Threads, 3".
+                .accessibilityLabel(count > 0 ? "Threads, \(count)" : "Threads")
                 .accessibilityIdentifier("threads")
                 Button(action: showPins) { IconView(icon: .pin, size: 20) }
                     .buttonStyle(IconButtonStyle())
@@ -58,7 +59,8 @@ struct ChatHeaderExtras: View {
                 IconView(icon: following ? .bellOff : .bell, size: 20)
             }
             .buttonStyle(IconButtonStyle())
-            .accessibilityLabel(following ? "Unfollow thread" : "Follow thread")
+            // The thread panel's button (ThreadPanel.tsx), whose text the phone's icon stands for.
+            .accessibilityLabel(following ? "Unfollow" : "Follow")
             .accessibilityIdentifier("follow-thread")
             if let thread, chat.mayRename(thread) {
                 Menu {
@@ -74,7 +76,8 @@ struct ChatHeaderExtras: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Thread actions")
+                // The desktop's trigger is More; "Thread actions" names the menu it opens.
+                .accessibilityLabel("More")
                 .accessibilityIdentifier("thread-actions")
             }
         }
@@ -124,16 +127,16 @@ struct ThreadsSheet: View {
                 if threads.isEmpty {
                     Text("No active threads. To start one, press and hold a message and choose Reply in thread.")
                         .type(.md)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(Theme.textMuted)
                         .padding(16)
                 } else {
                     ForEach(threads) { thread in row(thread) }
                 }
                 Button { showingArchived = true } label: {
                     HStack {
-                        Text("Archived threads").type(.md, .medium)
+                        Text("Archived threads").type(.md)
                         Spacer()
-                        IconView(icon: .chevronRight, size: 16)
+                        IconView(icon: .chevronRight, size: 16).foregroundStyle(Theme.textMuted)
                     }
                     .foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 16)
@@ -159,7 +162,7 @@ struct ThreadsSheet: View {
                         if list.items.isEmpty {
                             Text(list.search.isEmpty ? "No archived threads in \(name)." : "No archived threads match.")
                                 .type(.md)
-                                .foregroundStyle(Theme.textSecondary)
+                                .foregroundStyle(Theme.textMuted)
                                 .padding(16)
                         }
                         ForEach(list.items) { thread in row(thread) }
@@ -221,10 +224,12 @@ struct ThreadsSheet: View {
         .accessibilityIdentifier("thread-row-\(thread.name)")
     }
 
-    /// "12 messages · 3:41 PM", "No messages yet".
+    /// "12 messages · 3:41 PM", "No messages yet": the last one's time today, else its day
+    /// ("Yesterday", "Monday, November 30"), as the desktop's formatLastActivity.
     private func meta(_ thread: ChatThread) -> String {
         let count = thread.messageCount == 0 ? "No messages yet" : "\(thread.messageCount) \(thread.messageCount == 1 ? "message" : "messages")"
         guard thread.messageCount > 0, let last = Timestamp.parse(thread.lastMessageAt) else { return count }
-        return "\(count) \u{00B7} \(RecentLine.when(last))"
+        let when = Calendar.current.isDateInToday(last) ? Timeline.clock(last) : Timeline.dayLabel(last)
+        return "\(count) \u{00B7} \(when)"
     }
 }

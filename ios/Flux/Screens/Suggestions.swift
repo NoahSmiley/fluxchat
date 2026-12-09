@@ -36,6 +36,8 @@ struct SuggestionOption: Identifiable {
     let leading: Leading
     let label: String
     let hint: String?
+    /// A nickname's username, after it and a step quieter (chat-editing.css `.suggest-username`).
+    var username: String?
 
     /// The desktop's status hints: online goes without saying.
     static let statusHints = ["idle": "Idle", "dnd": "Do not disturb", "offline": "Offline", "invisible": "Offline"]
@@ -50,8 +52,9 @@ struct SuggestionOption: Identifiable {
                     value: "@\(member.username)",
                     leading: .avatar(name: member.displayName, image: member.image, status: status),
                     // Their nickname here, then the username the mention names.
-                    label: member.nickname.map { "\($0) (\(member.username))" } ?? member.username,
-                    hint: statusHints[status]
+                    label: member.nickname ?? member.username,
+                    hint: statusHints[status],
+                    username: member.nickname == nil ? nil : member.username
                 )
             }
             let special = Suggest.special(trigger.query).map {
@@ -62,13 +65,19 @@ struct SuggestionOption: Identifiable {
             return EmojiCatalog.bundled.search(trigger.query, custom: source.customEmoji, limit: 8).map { found in
                 switch found {
                 case let .standard(id, name, native):
-                    SuggestionOption(id: id, value: native, leading: .emoji(native), label: name, hint: ":\(id):")
+                    SuggestionOption(id: id, value: native, leading: .emoji(native), label: sentenceCase(name), hint: ":\(id):")
                 case .custom(let emoji):
                     SuggestionOption(id: emoji.id, value: ":\(emoji.name):", leading: .custom(source.emojiImages[emoji.name]),
                                      label: emoji.name, hint: ":\(emoji.name):")
                 }
             }
         }
+    }
+
+    /// An emoji's name as the desktop words it (emojiPickerData.ts): emoji-mart's "Grinning Face"
+    /// reads "Grinning face".
+    static func sentenceCase(_ name: String) -> String {
+        name.prefix(1).uppercased() + name.dropFirst().lowercased()
     }
 }
 
@@ -78,8 +87,8 @@ struct SuggestionRow: View {
     var body: some View {
         HStack(spacing: 10) {
             leading.frame(width: 24, height: 24)
-            Text(option.label)
-                .type(.md, .medium)
+            (option.username.map { Text("\(Text(option.label)) \(Text($0).foregroundStyle(Theme.textMuted))") } ?? Text(option.label))
+                .type(.md)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
             Spacer(minLength: 8)

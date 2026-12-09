@@ -124,7 +124,7 @@ final class UploadQueue {
             }
             update(id) { $0.state = .done(file) }
         } catch {
-            fail(id, (error as? APIError)?.message ?? "Upload failed.")
+            fail(id, (error as? APIError)?.message ?? "Upload failed")
         }
     }
 
@@ -304,7 +304,9 @@ struct UploadTray: View {
                 Image(uiImage: thumbnail).resizable().scaledToFill()
             } else {
                 VStack(spacing: 4) {
-                    IconView(icon: .file, size: 18)
+                    // The desktop's upload chip: the file's icon by its name (fileIcon("", name)).
+                    IconView(icon: FileCard.icon(Attachment(id: "", uploaderId: "", filename: item.name, contentType: "", size: 0, createdAt: "")),
+                             size: 18)
                     Text(item.name).type(.xs).lineLimit(1)
                 }
                 .foregroundStyle(Theme.textSecondary)
@@ -356,7 +358,8 @@ struct UploadTray: View {
     static func describe(_ state: UploadQueue.Item.State) -> String {
         switch state {
         case .preparing: "Preparing"
-        case .uploading(let share): "Uploading, \(Int(share * 100)) percent"
+        // The desktop chip's words: "Uploading 42%".
+        case .uploading(let share): "Uploading \(Int(share * 100))%"
         case .done: "Ready"
         case .failed(let message): message
         }

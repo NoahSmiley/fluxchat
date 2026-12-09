@@ -105,11 +105,12 @@ struct ImageViewer: View {
             Spacer()
             if let current, let image = images[current.url] {
                 Button { save(current) } label: {
-                    IconView(icon: .download, size: 20)
+                    IconView(icon: .imageDown, size: 20)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Save to Photos")
+                // The desktop's words for it (messageActions.tsx); the picture goes into Photos.
+                .accessibilityLabel("Save image")
                 .accessibilityIdentifier("viewer-save")
                 ShareLink(item: Image(uiImage: image), preview: SharePreview(current.title, image: Image(uiImage: image))) {
                     IconView(icon: .share, size: 20)

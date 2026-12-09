@@ -80,6 +80,7 @@ enum Icon: String {
     case externalLink = "external-link"
     case forward
     case gif
+    case imageDown = "image-down"
     case jump = "corner-down-right"
     case link
     case pinOff = "pin-off"
@@ -183,7 +184,7 @@ struct Avatar: View {
         }
     }
 
-    /// The desktop's words for a status (MemberList.tsx, STATUS_LABELS).
+    /// The desktop's words for a status (profile/ProfileCard.tsx, STATUS_LABELS).
     nonisolated static func statusLabel(_ status: String?) -> String {
         switch status {
         case "online": "Online"
@@ -400,7 +401,7 @@ struct FluxButtonStyle: ButtonStyle {
                         RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border)
                     }
                 }
-                .opacity(isEnabled ? 1 : 0.45)
+                .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(Rectangle())
         }
 
@@ -415,7 +416,7 @@ struct FluxButtonStyle: ButtonStyle {
         private var background: Color {
             switch variant {
             case .primary: configuration.isPressed ? Theme.accentPressed : Theme.accent
-            case .secondary: configuration.isPressed ? Theme.pressed : Theme.textPrimary.opacity(0.05)
+            case .secondary: configuration.isPressed ? Theme.textPrimary.opacity(0.12) : Theme.textPrimary.opacity(0.05)
             case .ghost: configuration.isPressed ? Theme.pressed : .clear
             }
         }
@@ -423,8 +424,9 @@ struct FluxButtonStyle: ButtonStyle {
 }
 
 /// A spinner that appears only once something has taken a moment (300 ms), so quick loads
-/// flash nothing.
+/// flash nothing. `label` is the desktop Spinner's ("Loading", or what is loading).
 struct DelayedSpinner: View {
+    var label = "Loading"
     @State private var shown = false
 
     var body: some View {
@@ -436,6 +438,6 @@ struct DelayedSpinner: View {
                 try? await Task.sleep(for: .milliseconds(300))
                 shown = true
             }
-            .accessibilityLabel("Loading")
+            .accessibilityLabel(label)
     }
 }

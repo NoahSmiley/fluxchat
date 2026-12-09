@@ -2,7 +2,7 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The conversation's header: the chevron back, the channel's name in bold with a chevron that
+/// The conversation's header: the chevron back, the channel's name in semibold with a chevron that
 /// opens the channel menu (a blue dot beside it while you're mentioned elsewhere), and on the
 /// right the faces of who is on with how many, which open the people sheet. A thread shows its
 /// mark before its name and where it hangs ("in general") after it, as the desktop's does.
@@ -55,7 +55,7 @@ struct ChatHeader: View {
                 IconView(icon: .thread, size: 16).foregroundStyle(Theme.textMuted)
             }
             Text(title)
-                .type(size: 18, leading: 22, .bold)
+                .type(size: 18, leading: 22, .semibold)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)

@@ -83,12 +83,13 @@ private struct LinkConfirmation: ViewModifier {
     func body(content: Self.Content) -> some View {
         content
             .messageLinks(confirm: { asking.wrappedValue = $0 })
-            .alert("Leaving Flux", isPresented: Binding(get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }),
+            .alert("Open link", isPresented: Binding(get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }),
                    presenting: asking.wrappedValue) { url in
                 Button("Cancel", role: .cancel) {}
                 Button("Open") { UIApplication.shared.open(url) }
             } message: { url in
-                Text("This link goes to \(url.host() ?? url.absoluteString):\n\(url.absoluteString)")
+                // The host set apart, then the whole address (MessageGuard.tsx's LinkAddress).
+                Text("\(url.host() ?? url.absoluteString)\n\(url.absoluteString)")
             }
     }
 }
@@ -280,11 +281,13 @@ struct InlineText {
             var piece = AttributedString(string)
             piece.font = font ?? Inter.font(size, style.weight, italic: style.italic)
             let hidden = style.hiddenIn != nil
-            piece.foregroundColor = hidden ? Theme.bgHover : (foreground ?? (style.link == nil ? color : Theme.accent))
+            // As the desktop's `.msg-spoiler`: hidden, clear text on the primary text at 16%;
+            // shown, the hover modifier behind it.
+            piece.foregroundColor = hidden ? .clear : (foreground ?? (style.link == nil ? color : Theme.accent))
             if hidden {
-                piece.backgroundColor = Theme.bgHover
+                piece.backgroundColor = Theme.textPrimary.opacity(0.16)
             } else if style.shownSpoiler {
-                piece.backgroundColor = Theme.pressed
+                piece.backgroundColor = Theme.modifierHover
             } else if let background {
                 piece.backgroundColor = background
             }

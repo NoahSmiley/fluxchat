@@ -25,14 +25,13 @@ struct StickerView: View {
         } else {
             Text("Sticker")
                 .type(.md)
-                .italic()
                 .foregroundStyle(Theme.textMuted)
         }
     }
 }
 
 /// A message passed on from elsewhere, as it was, in the desktop's frame (ForwardFrame.tsx): its
-/// text and files, then who wrote it, where and when ("maya in #general · ...", and "according
+/// text and files, then who wrote it, where and when ("maya in general · ...", and "according
 /// to" the forwarder when the reader can't see the original).
 struct ForwardView: View {
     let forward: Forward
@@ -46,8 +45,7 @@ struct ForwardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Image(systemName: "arrowshape.turn.up.right")
-                    .font(.system(size: 11, weight: .semibold))
+                IconView(icon: .forward, size: 12)
                 Text("Forwarded")
                     .type(.xs, .medium)
             }

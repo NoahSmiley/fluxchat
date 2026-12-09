@@ -38,7 +38,9 @@ struct ExpressionPicker: View {
                             .type(.sm, .medium)
                             .foregroundStyle(tab == option ? Theme.textPrimary : Theme.textSecondary)
                             .frame(maxWidth: .infinity, minHeight: 32)
-                            .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(tab == option ? Theme.bgHover : .clear))
+                            // The small SegmentedControl's raised key: radius-sm less its padding, a hairline round it.
+                            .background(RoundedRectangle(cornerRadius: Theme.radiusXS).fill(tab == option ? Theme.bgHover : .clear))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.radiusXS).strokeBorder(tab == option ? Theme.textPrimary.opacity(0.1) : .clear))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -47,8 +49,8 @@ struct ExpressionPicker: View {
                 }
             }
             .padding(2)
-            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgInput))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
             .padding(.horizontal, 16)
             .padding(.top, 16)
             switch tabs.contains(tab) ? tab : .emoji {
@@ -131,7 +133,7 @@ private struct StickerTab: View {
                                     .frame(maxWidth: .infinity)
                                     .aspectRatio(1, contentMode: .fit)
                                     .padding(6)
-                                    .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
+                                    .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgTertiary))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -210,7 +212,7 @@ private struct GifTab: View {
                         .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
                 }
             } else if !feed.loaded {
-                DelayedSpinner().frame(maxWidth: .infinity, minHeight: 120)
+                DelayedSpinner(label: "Loading GIFs").frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 PickerNote(text: feed.query.isEmpty ? "No GIFs right now" : "No GIFs match")
             }
@@ -225,7 +227,7 @@ private struct GifTab: View {
                     if feed.query.isEmpty { section("Trending") }
                     grid(feed.gifs)
                     if feed.next != nil {
-                        DelayedSpinner()
+                        DelayedSpinner(label: "Loading more GIFs")
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .onAppear { Task { await more() } }
                     }
@@ -249,29 +251,31 @@ private struct GifTab: View {
     private func tile(_ gif: Gif) -> some View {
         let favorite = favorites?.ids.contains(gif.id) ?? false
         let aspect = CGFloat(max(1, gif.preview.width)) / CGFloat(max(1, gif.preview.height))
+        let label = gif.title.isEmpty ? "GIF" : gif.title
         return Button {
             send(gif, feed.query)
             dismiss()
         } label: {
-            Theme.bgTertiary
+            // A quiet tint of its size until it arrives (gifs.css `.xp-gif`).
+            Theme.bgHover
                 .aspectRatio(max(0.4, aspect), contentMode: .fit)
                 .overlay { AnimatedImage(url: session.api.gifMediaURL(gif.preview)) }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMedium))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(gif.title.isEmpty ? "GIF" : gif.title)
+        .accessibilityLabel(label)
         .accessibilityHint("Sends it")
         .accessibilityIdentifier("gif-\(gif.id)")
         .overlay(alignment: .topTrailing) {
             Button { Task { await toggle(gif) } } label: {
                 IconView(icon: .star, size: 14)
-                    .foregroundStyle(favorite ? Theme.accent : Theme.textPrimary)
+                    .foregroundStyle(favorite ? Theme.accent : Theme.textSecondary)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(Theme.bgPrimary.opacity(0.72)))
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgTertiary))
                     .padding(4)
             }
-            .accessibilityLabel(favorite ? "Remove \(gif.title) from favorites" : "Add \(gif.title) to favorites")
+            .accessibilityLabel(favorite ? "Remove \(label) from favorites" : "Add \(label) to favorites")
             .accessibilityIdentifier("gif-star-\(gif.id)")
         }
     }
@@ -327,7 +331,7 @@ private struct PickerSearch: View {
         HStack(spacing: 8) {
             IconView(icon: .search, size: 16).foregroundStyle(Theme.textMuted)
             TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Theme.textMuted))
-                .type(.lg)
+                .type(.md)
                 .foregroundStyle(Theme.textPrimary)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -335,8 +339,9 @@ private struct PickerSearch: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+        // The desktop's small Input: radius-sm.
+        .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgInput))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
         .padding(16)
     }
 }
@@ -345,9 +350,10 @@ private struct PickerNote: View {
     let text: String
 
     var body: some View {
+        // The picker's one-line states (stickers.css `.xp-state`, `.ep-empty`): small and muted.
         Text(text)
-            .type(.md)
-            .foregroundStyle(Theme.textSecondary)
+            .type(.sm)
+            .foregroundStyle(Theme.textMuted)
             .frame(maxWidth: .infinity, minHeight: 120)
     }
 }

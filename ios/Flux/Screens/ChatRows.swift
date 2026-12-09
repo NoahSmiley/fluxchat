@@ -79,12 +79,16 @@ struct RowBuilder {
         )
     }
 
-    /// "maya in #general · Dec 7, 12:00 PM": who wrote a forwarded message, where and when; for one
-    /// the reader can't see, the forwarder's word for it, "according to" them.
+    /// "maya in general · Dec 7, 2026, 12:00 PM": who wrote a forwarded message, where and when
+    /// (ForwardFrame.tsx); for one the reader can't see, the forwarder's word for it, "according
+    /// to" them.
     private func forwardSource(_ forward: Forward, forwarder: String) -> String {
         let author = forward.told?.authorName ?? chat.displayName(of: forward.authorId)
-        let place = forward.told.map { $0.place ?? "a direct message" } ?? chat.channel(forward.channelId).map { "#\($0.name)" }
-        let when = Timestamp.parse(forward.createdAt).map { $0.formatted(date: .abbreviated, time: .shortened) }
+        let place = forward.told.map { $0.place ?? "a direct message" } ?? chat.channel(forward.channelId).map { $0.name }
+        // The desktop's formatShortDateTime: "Dec 3, 2026, 3:41 PM".
+        let when = Timestamp.parse(forward.createdAt).map {
+            "\($0.formatted(.dateTime.month(.abbreviated).day().year())), \($0.formatted(date: .omitted, time: .shortened))"
+        }
         var source = author + (place.map { " in \($0)" } ?? "") + (when.map { " \u{00B7} \($0)" } ?? "")
         if forward.told != nil, forwarder != author { source += " \u{00B7} according to \(forwarder)" }
         return source

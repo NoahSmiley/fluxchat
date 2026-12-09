@@ -79,14 +79,16 @@ struct ForwardSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     preview
-                    FieldBox(text: $filter, prompt: "Find a channel", id: "forward-filter", icon: .search)
+                    FieldBox(text: $filter, prompt: "Search", id: "forward-filter", icon: .search)
                     VStack(spacing: 0) {
                         ForEach(destinations) { destination in
                             Button { chosen = destination.id } label: {
                                 HStack(spacing: 12) {
                                     IconView(icon: .hash, size: 18).foregroundStyle(Theme.textMuted)
                                     VStack(alignment: .leading, spacing: 0) {
-                                        Text(destination.name).type(.md, .medium).foregroundStyle(Theme.textPrimary)
+                                        // forward.css: the secondary text color, the text color once chosen.
+                                        Text(destination.name).type(.md)
+                                            .foregroundStyle(chosen == destination.id ? Theme.textPrimary : Theme.textSecondary)
                                         if let category = destination.category {
                                             Text(category).type(.xs).foregroundStyle(Theme.textMuted)
                                         }
@@ -101,12 +103,12 @@ struct ForwardSheet: View {
                                 .frame(minHeight: 48)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(RowButtonStyle(radius: Theme.radiusSmall))
+                            .buttonStyle(RowButtonStyle(radius: Theme.radiusMedium))
                             .accessibilityAddTraits(chosen == destination.id ? .isSelected : [])
                             .accessibilityIdentifier("forward-to-\(destination.name)")
                         }
                     }
-                    FieldBox(text: $note, prompt: "Add a message (optional)", id: "forward-note")
+                    FieldBox(text: $note, prompt: "Add a message", id: "forward-note")
                     if let problem {
                         Text(problem).type(.sm).foregroundStyle(Theme.danger)
                     }
@@ -138,7 +140,7 @@ struct ForwardSheet: View {
                     if let place { Text("in \(place)").type(.xs).foregroundStyle(Theme.textMuted) }
                 }
                 if !text.isEmpty {
-                    Text(text).type(.md).foregroundStyle(Theme.textSecondary).lineLimit(4)
+                    Text(text).type(.sm).foregroundStyle(Theme.textSecondary).lineLimit(4)
                 }
                 if files > 0 {
                     Text("\(files) \(files == 1 ? "attachment" : "attachments")").type(.xs).foregroundStyle(Theme.textMuted)
@@ -188,7 +190,8 @@ struct FieldBox: View {
         .padding(.vertical, 10)
         .frame(minHeight: 40)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger : Theme.border))
+        // An invalid field takes `--danger-line`, the danger color at 45% (Input.css).
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger.opacity(0.45) : Theme.border))
     }
 }
 
@@ -216,11 +219,12 @@ struct CreatePollSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Question").type(.label).foregroundStyle(Theme.textMuted)
+                        // A dialog field's label (modals-specific.css): small, medium, secondary.
+                        Text("Question").type(.sm, .medium).foregroundStyle(Theme.textSecondary)
                         FieldBox(text: $question, prompt: "What do you want to ask?", id: "poll-question", limit: PollText.maxQuestion, axis: .vertical)
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Answers").type(.label).foregroundStyle(Theme.textMuted)
+                        Text("Answers").type(.sm, .medium).foregroundStyle(Theme.textSecondary)
                         ForEach(answers.indices, id: \.self) { index in
                             HStack(spacing: 8) {
                                 FieldBox(text: $answers[index], prompt: "Answer \(index + 1)", id: "poll-answer-field-\(index)",
@@ -248,12 +252,12 @@ struct CreatePollSheet: View {
                         }
                     }
                     VStack(spacing: 0) {
-                        Toggle(isOn: $multi) { Text("Allow multiple answers").type(.md).foregroundStyle(Theme.textPrimary) }
+                        Toggle(isOn: $multi) { Text("Allow multiple answers").type(.md, .medium).foregroundStyle(Theme.textPrimary) }
                             .tint(Theme.accent)
                             .frame(minHeight: 48)
                         Theme.border.frame(height: 1)
                         HStack {
-                            Text("Duration").type(.md).foregroundStyle(Theme.textPrimary)
+                            Text("Duration").type(.md, .medium).foregroundStyle(Theme.textPrimary)
                             Spacer()
                             Picker("Duration", selection: $duration) {
                                 ForEach(PollText.durations, id: \.hours) { Text($0.label).tag($0.hours) }
@@ -330,7 +334,7 @@ struct PinsSheet: View {
                             .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
                     }
                 } else {
-                    DelayedSpinner()
+                    DelayedSpinner(label: "Loading pins")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -350,7 +354,10 @@ struct PinsSheet: View {
         let parsed = cache.parsed(message, chat.markupContext, me: chat.name(of: chat.me.id))
         let author = chat.displayName(of: message.senderId)
         let files = message.forward?.attachments.map(\.attachment) ?? message.attachments
-        let when = Timestamp.parse(message.createdAt).map { $0.formatted(date: .abbreviated, time: .shortened) } ?? ""
+        // "Dec 9, 2026, 1:07 AM", the desktop's formatShortDateTime.
+        let when = Timestamp.parse(message.createdAt).map {
+            "\($0.formatted(.dateTime.month(.abbreviated).day().year())), \($0.formatted(date: .omitted, time: .shortened))"
+        } ?? ""
         return HStack(alignment: .top, spacing: 12) {
             Avatar(name: author, url: chat.image(of: message.senderId), size: 32)
             VStack(alignment: .leading, spacing: 4) {
@@ -385,7 +392,7 @@ struct PinsSheet: View {
                 }
                 HStack(spacing: 4) {
                     Button { open(message) } label: {
-                        Label { Text("Jump") } icon: { IconView(icon: .jump, size: 14) }
+                        Label { Text("Jump to message") } icon: { IconView(icon: .jump, size: 14) }
                     }
                     .buttonStyle(FluxButtonStyle(variant: .ghost, height: 32, fullWidth: false))
                     .accessibilityLabel("Jump to message")
