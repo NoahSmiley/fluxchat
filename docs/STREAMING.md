@@ -366,9 +366,15 @@ default adapter (the one driving the primary display).
   textures (BT.709 limited range, signalled in the VUI) at `max_size`, letterboxed if the aspect
   differs. Desktop Duplication can only capture monitors on the shared device's GPU, draws the
   cursor in with GDI on a GPU texture, and turns rotated monitors upright. A window that resizes
-  keeps the stream's size; its content is fitted in. Below the display's rate a frame that comes
-  early waits for its slot (replaced if a newer one comes first), so the last change on screen
-  always goes out. A still screen repeats the last frame at 5 Hz.
+  keeps the stream's size; its content is fitted in. Below the display's rate a frame goes out as
+  it comes unless it is too early for the frame rate (a budget of one frame interval, spent per
+  frame, and a frame may go with half of it in hand: `Pacer` in `geometry.rs`); one too early is
+  held a little over a frame and replaced if a newer one comes first, so the last change on
+  screen always goes out. Frames the system already delivers at the frame rate never wait on a
+  timer: Windows ends a timed wait on the process's timer tick (15.6 ms, as Flux never raises its
+  timer resolution), and the earlier fixed schedule with 1 ms of slack made every frame wait for
+  its slot, sending them up to a tick late at uneven times. A still screen repeats the last frame
+  at 5 Hz.
 - Audio: a display share takes everything playing except Flux's process tree (WebView2's
   processes are in that tree); a window share only the shared app's tree.
 - Encoding: `create_encoder` uses NVENC on NVIDIA (falling back to Media Foundation if a session
