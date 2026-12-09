@@ -1,0 +1,210 @@
+// The voice interop test's harness (ios/scripts/voicetest.sh). It makes the people of the test on a
+// private flux-server (test sign-ups) and a voice channel, bundles the desktop-side peers
+// (peer.ts: the desktop's own call encryption and the LiveKit JS client) and runs them in
+// headless Chrome with its sound muted. It is the meeting point of the three sides:
+//
+//   GET  /setup     the people (tokens, ids) and the room, for the page and the UI test
+//   POST /command   {peer, action: join|leave, channelId?}: the page does it; answers once done
+//   POST /report    the page's peers, four times a second
+//   POST /phone     the app's probe (CallProbe.swift), twice a second
+//   GET  /state     {setup, peers, phone}: what each side last said
+//   POST /quit      stops Chrome and the harness
+//
+//   node harness.mjs   (FLUX_SERVER, HARNESS_PORT, FLUX_NODE_MODULES, FLUX_CHROME, OUT from the env)
+import { spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, "../../..");
+const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5270";
+const port = Number(process.env.HARNESS_PORT ?? 5272);
+const nodeModules = process.env.FLUX_NODE_MODULES ?? join(repo, "node_modules");
+const chrome = process.env.FLUX_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const out = process.env.OUT ?? mkdtempSync(join(tmpdir(), "flux-voice-"));
+const site = join(out, "site");
+mkdirSync(site, { recursive: true });
+
+function log(...parts) {
+  console.log(new Date().toISOString().slice(11, 23), ...parts);
+}
+
+async function api(method, path, token, body) {
+  const answer = await fetch(server + path, {
+    method,
+    headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },
+    body: body && JSON.stringify(body),
+  });
+  const text = await answer.text();
+  if (!answer.ok) throw new Error(`${method} ${path}: ${answer.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// The people: dana is the desktop (the first sign-up owns the community), finn a second desktop
+// member, eve in the LiveKit room with keys of her own, mallory in it with no encryption at all.
+// The phone is the app.
+async function makePeople() {
+  const people = {};
+  for (const name of ["dana", "finn", "eve", "mallory", "phone"]) {
+    const signedIn = await api("POST", "/api/auth/test-signup", null, { email: `${name}@flux.local`, username: name });
+    people[name] = { name, token: signedIn.token, userId: signedIn.user.id };
+  }
+  const [community] = await api("GET", "/api/servers", people.dana.token);
+  const lounge = await api("POST", `/api/servers/${community.id}/channels`, people.dana.token, { name: "lounge", type: "voice" });
+  return { people, community, room: { id: lounge.id, name: lounge.name } };
+}
+
+async function bundle() {
+  const require = createRequire(join(nodeModules, "noop.js"));
+  const esbuild = require("esbuild");
+  await esbuild.build({
+    entryPoints: [join(here, "peer.ts")],
+    bundle: true,
+    format: "esm",
+    target: "es2022",
+    outfile: join(site, "peer.js"),
+    alias: { "@": join(repo, "src") },
+    nodePaths: [nodeModules],
+    logLevel: "warning",
+  });
+  // wasm-bindgen's init() fetches the WASM beside the module that asks for it.
+  copyFileSync(join(repo, "src/lib/e2ee/pkg/flux_e2ee_bg.wasm"), join(site, "flux_e2ee_bg.wasm"));
+  copyFileSync(join(nodeModules, "livekit-client/dist/livekit-client.e2ee.worker.mjs"), join(site, "e2ee-worker.js"));
+  writeFileSync(join(site, "peer.html"), `<!doctype html><meta charset="utf-8"><title>peers</title><script type="module" src="/peer.js"></script>`);
+}
+
+const { people, community, room } = await makePeople();
+await bundle();
+const setup = {
+  server,
+  community: community.id,
+  room,
+  people: Object.fromEntries(Object.entries(people).map(([name, p]) => [name, { userId: p.userId }])),
+  phoneToken: people.phone.token,
+  peers: [
+    { ...people.dana, mode: "member", tone: 440 },
+    { ...people.finn, mode: "member", tone: 880 },
+    { ...people.eve, mode: "wrongKey" },
+    // Cleartext, at a tone of its own the phone must never play.
+    { ...people.mallory, mode: "clear", tone: 550 },
+  ],
+};
+
+const state = { peers: {}, phone: null, phoneAt: 0, peersAt: 0 };
+const commands = [];
+const waitingForCommand = [];
+const pending = new Map();
+let nextId = 1;
+
+function hand(command) {
+  const waiter = waitingForCommand.shift();
+  if (waiter) waiter(command);
+  else commands.push(command);
+}
+
+function read(req) {
+  return new Promise((resolve) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => resolve(body));
+  });
+}
+
+const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+
+let browser = null;
+const http = createServer(async (req, res) => {
+  const url = new URL(req.url, `http://127.0.0.1:${port}`);
+  const json = (value, status = 200) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(value));
+  };
+  try {
+    if (req.method === "GET" && ["/peer.html", "/peer.js", "/flux_e2ee_bg.wasm", "/e2ee-worker.js"].includes(url.pathname)) {
+      const file = url.pathname.slice(1);
+      res.writeHead(200, { "content-type": types[file.slice(file.lastIndexOf("."))] });
+      return res.end(readFileSync(join(site, file)));
+    }
+    if (url.pathname === "/setup") return json(setup);
+    if (url.pathname === "/state") return json({ setup, ...state, now: Date.now() });
+    if (url.pathname === "/command" && req.method === "GET") {
+      const command = commands.shift() ?? (await new Promise((resolve) => waitingForCommand.push(resolve)));
+      return json(command);
+    }
+    if (url.pathname === "/command" && req.method === "POST") {
+      const command = { ...JSON.parse(await read(req)), id: nextId++ };
+      log("command", JSON.stringify(command));
+      const done = new Promise((resolve) => {
+        pending.set(command.id, resolve);
+        setTimeout(() => resolve({ error: "the page didn't answer in 30 s" }), 30_000);
+      });
+      hand(command);
+      const result = await done;
+      log("done", command.id, JSON.stringify(result));
+      return json(result, result.error ? 500 : 200);
+    }
+    if (url.pathname === "/done") {
+      const { id, error } = JSON.parse(await read(req));
+      pending.get(id)?.({ error });
+      pending.delete(id);
+      return json({});
+    }
+    if (url.pathname === "/report") {
+      state.peers = JSON.parse(await read(req));
+      state.peersAt = Date.now();
+      return json({});
+    }
+    if (url.pathname === "/phone") {
+      state.phone = JSON.parse(await read(req));
+      state.phoneAt = Date.now();
+      return json({});
+    }
+    if (url.pathname === "/quit") {
+      json({});
+      return quit();
+    }
+    json({ error: "not found" }, 404);
+  } catch (e) {
+    json({ error: String(e) }, 500);
+  }
+});
+
+function quit() {
+  writeFileSync(join(out, "final-state.json"), JSON.stringify(state, null, 2));
+  if (browser) browser.kill("SIGTERM");
+  http.close();
+  setTimeout(() => process.exit(0), 300);
+}
+process.on("SIGTERM", quit);
+process.on("SIGINT", quit);
+
+http.listen(port, "127.0.0.1", () => {
+  log(`harness on http://127.0.0.1:${port}, room ${room.id}`);
+  // Its own profile, deleted after; no sound reaches the speakers (--mute-audio).
+  const profile = join(out, "chrome-profile");
+  browser = spawn(chrome, [
+    "--headless=new",
+    "--mute-audio",
+    "--autoplay-policy=no-user-gesture-required",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-extensions",
+    `--user-data-dir=${profile}`,
+    "--remote-debugging-port=0",
+    `http://127.0.0.1:${port}/peer.html?server=${encodeURIComponent(server)}`,
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  browser.stderr.on("data", (chunk) => {
+    const text = String(chunk);
+    if (/error|exception/i.test(text) && !/GPU|gcm|DEPRECATED_ENDPOINT|Fontconfig/i.test(text)) process.stdout.write(`chrome: ${text}`);
+  });
+  browser.on("exit", (code) => {
+    log("chrome exited", code);
+    rmSync(profile, { recursive: true, force: true });
+  });
+  writeFileSync(join(out, "chrome.pid"), String(browser.pid));
+});

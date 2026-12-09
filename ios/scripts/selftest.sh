@@ -3,12 +3,14 @@
 # (the live ones against a fresh private server), then, in a simulator against that server, the
 # notification extension's tests (inside the app) and the app's end-to-end UI tests, pushes
 # included: the server pushes through the stack's fake Apple service, which hands them to the
-# simulator. Prints failures=0 when all of it passes.
+# simulator. Last, calls with the desktop's encryption (voicetest.sh, its own private LiveKit and
+# server). Prints failures=0 when all of it passes.
 #
 #   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/selftest.sh
 #
 # FLUX_IOS_BUILD   where builds, results and the server's data go (default ios/build)
 # FLUX_SIMULATOR   a simulator to use; without it one is made for the run and deleted after
+# FLUX_NODE_MODULES, FLUX_CHROME  for the calls (voicetest.sh)
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,6 +20,8 @@ build=${FLUX_IOS_BUILD:-$ios/build}
 mkdir -p "$build"
 failures=0
 
+# The call protocol core FluxKit and the app link (crates/flux-e2ee for the phone).
+"$here/build-e2ee.sh" || { echo "the protocol core didn't build"; echo "failures=1"; exit 1; }
 (cd "$ios" && xcodegen generate --quiet) || { echo "xcodegen failed"; echo "failures=1"; exit 1; }
 
 made=""
@@ -79,6 +83,13 @@ else
   failures=$((failures + failed))
   grep -E "error: -\[|error:" "$build/ui.log" | head -10
 fi
+
+# Calls: the same simulator and build, a stack of their own.
+FLUX_SERVER_BIN=$FLUX_SERVER_BIN FLUX_SIMULATOR=$simulator FLUX_IOS_BUILD=$build FLUX_VOICE_NO_GENERATE=1 \
+  "$here/voicetest.sh" >"$build/voicetest.out" 2>&1
+grep -v "^failures=" "$build/voicetest.out"
+voice=$(sed -n 's/^failures=//p' "$build/voicetest.out" | tail -1)
+failures=$((failures + ${voice:-1}))
 
 echo "failures=$failures"
 [ "$failures" -eq 0 ]
