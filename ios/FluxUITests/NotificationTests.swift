@@ -93,7 +93,7 @@ final class NotificationTests: XCTestCase {
         // The system asks once whether Flux may notify: yes.
         let allow = springboard.alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 5) { allow.tap() }
-        try require(app.buttons["channel-general"], timeout: 15)
+        try require(app.buttons["open-channels"], timeout: 15)
         // The server must have this phone before the app leaves: a new simulator is given its
         // push token some seconds after notifications are allowed, and a mention sent before the
         // server has it is pushed nowhere.

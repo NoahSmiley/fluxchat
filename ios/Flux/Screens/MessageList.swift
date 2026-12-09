@@ -291,7 +291,7 @@ struct ChatRowView: View {
                 .type(.sm)
                 .foregroundStyle(Theme.textMuted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Metrics.edge)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         }
@@ -317,7 +317,7 @@ struct ChannelStart: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 40)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Metrics.edge)
         .padding(.bottom, 16)
     }
 }
@@ -335,8 +335,8 @@ struct DayDivider: View {
                 .fixedSize()
             Rectangle().fill(Theme.border).frame(height: 1)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 24)
+        .padding(.horizontal, Metrics.edge)
+        .padding(.top, 16)
         .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
     }
@@ -360,16 +360,17 @@ struct MessageRowView: View {
             if let reply = model.parsed.reply, model.head {
                 ReplyLine(reply: reply, avatar: model.replyAvatar)
             }
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Metrics.avatarGap) {
                 Group {
                     if model.head {
-                        Avatar(name: model.author, url: model.avatar, size: 40)
-                            .padding(.top, 2)
+                        // Its top on the name's cap height, as Discord sets it.
+                        Avatar(name: model.author, url: model.avatar, size: Metrics.messageAvatar)
+                            .padding(.top, 3)
                     } else {
                         Color.clear.frame(height: 1)
                     }
                 }
-                .frame(width: 40)
+                .frame(width: Metrics.messageAvatar)
 
                 VStack(alignment: .leading, spacing: 0) {
                     if model.head {
@@ -424,8 +425,8 @@ struct MessageRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, model.head ? (model.afterDivider ? 4 : 20) : 2)
+        .padding(.horizontal, Metrics.edge)
+        .padding(.top, model.head ? (model.afterDivider ? 4 : Metrics.groupTop) : Metrics.followTop)
         .padding(.bottom, 2)
         .background {
             if model.parsed.mentionsMe {
@@ -441,7 +442,7 @@ struct MessageRowView: View {
         .background(alignment: .topLeading) {
             if model.thread != nil {
                 ThreadSpine(head: model.head, reply: model.head && model.parsed.reply != nil,
-                            top: model.head ? (model.afterDivider ? 4 : 20) : 2)
+                            top: model.head ? (model.afterDivider ? 4 : Metrics.groupTop) : Metrics.followTop)
             }
         }
         .contentShape(Rectangle())
@@ -467,7 +468,7 @@ struct MessageRowView: View {
 struct ThreadCard: View {
     let thread: ThreadCardModel
     let open: () -> Void
-    @Scaled(34) private var height
+    @Scaled(30) private var height
 
     var body: some View {
         Button(action: open) {
@@ -490,7 +491,7 @@ struct ThreadCard: View {
 
     private func line(time: Bool, faces showFaces: Bool) -> some View {
             HStack(spacing: 6) {
-                IconView(icon: .thread, size: 16).foregroundStyle(Theme.textMuted)
+                IconView(icon: .thread, size: 14).foregroundStyle(Theme.textMuted)
                 if let name = thread.name {
                     Text(name)
                         .type(.compact, thread.unread ? .semibold : .medium)
@@ -501,7 +502,7 @@ struct ThreadCard: View {
                 if showFaces, !thread.faces.isEmpty {
                     HStack(spacing: -5) {
                         ForEach(thread.faces.indices, id: \.self) { index in
-                            Avatar(name: thread.faces[index].name, url: thread.faces[index].image, size: 18)
+                            Avatar(name: thread.faces[index].name, url: thread.faces[index].image, size: 16)
                                 .overlay(Circle().strokeBorder(Theme.bgPrimary, lineWidth: 1.5).padding(-1.5))
                                 .zIndex(Double(thread.faces.count - index))
                         }
@@ -538,20 +539,21 @@ struct ThreadSpine: View {
     let reply: Bool
     /// The row's top padding.
     let top: CGFloat
-    @Scaled(34) private var card
+    @Scaled(30) private var card
 
     var body: some View {
         GeometryReader { box in
             Path { path in
-                let x: CGFloat = 16 + 20
-                // The reply line is 18 tall with 2 under it, then the 40-point face (2 down).
-                let start = top + (head ? (reply ? 20 : 0) + 2 + 40 + 4 : 22 + 4)
+                let x = Metrics.edge + Metrics.messageAvatar / 2
+                // The reply line is 18 tall with 2 under it, then the face (3 down); a follow-up
+                // starts under its first line.
+                let start = top + (head ? (reply ? 20 : 0) + 3 + Metrics.messageAvatar + 4 : TypeStep.lg.leading + 4)
                 let end = box.size.height - 2 - card / 2
                 guard end > start + 6 else { return }
                 path.move(to: CGPoint(x: x, y: start))
                 path.addLine(to: CGPoint(x: x, y: end - 6))
                 path.addQuadCurve(to: CGPoint(x: x + 6, y: end), control: CGPoint(x: x, y: end))
-                path.addLine(to: CGPoint(x: 72 - 4, y: end))
+                path.addLine(to: CGPoint(x: Metrics.textColumn - 4, y: end))
             }
             .stroke(Theme.spine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
         }
@@ -570,7 +572,7 @@ struct ReplyLine: View {
             // To the text column, where the quote's face sits (as the desktop's `msg-reply`).
             ReplySpine()
                 .stroke(Theme.spine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .frame(width: 46, height: 18)
+                .frame(width: Metrics.textColumn - Metrics.edge - 10, height: 18)
                 .padding(.trailing, 4)
             Avatar(name: reply.author, url: avatar, size: 16)
             Text(reply.author)
@@ -594,8 +596,8 @@ struct ReplySpine: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let radius: CGFloat = 6
-        // From the middle of the 40-point avatar column.
-        let x = rect.minX + 20
+        // From the middle of the avatar column.
+        let x = rect.minX + Metrics.messageAvatar / 2
         path.move(to: CGPoint(x: x, y: rect.maxY))
         path.addLine(to: CGPoint(x: x, y: rect.midY + radius))
         path.addQuadCurve(to: CGPoint(x: x + radius, y: rect.midY), control: CGPoint(x: x, y: rect.midY))
@@ -618,7 +620,7 @@ struct ReactionChips: View {
                 let mine = group.userIds.contains(me)
                 Button { toggle(group.emoji) } label: {
                     HStack(spacing: 6) {
-                        Text(verbatim: group.emoji).font(.system(size: 16))
+                        Text(verbatim: group.emoji).font(.system(size: 15))
                         Text("\(group.count)")
                             .type(.sm, .medium)
                             .monospacedDigit()
@@ -626,7 +628,7 @@ struct ReactionChips: View {
                     .foregroundStyle(mine ? Theme.accent : Theme.textSecondary)
                     .padding(.leading, 6)
                     .padding(.trailing, 8)
-                    .frame(height: 30)
+                    .frame(height: 28)
                     .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
                     .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
                 }

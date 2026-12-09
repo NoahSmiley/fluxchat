@@ -40,7 +40,7 @@ struct Composer: View {
             // Who is typing: a reserved line between the list and the field, so nothing jumps.
             statusLine
                 .padding(.horizontal, 4)
-                .frame(height: 22, alignment: .leading)
+                .frame(height: 18, alignment: .leading)
             VStack(spacing: 0) {
                 bar
                 if !uploads.isEmpty, !mode.isEditing {
@@ -54,7 +54,7 @@ struct Composer: View {
                         .foregroundStyle(Theme.textPrimary)
                         .tint(Theme.accent)
                         .focused($focused)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, (Metrics.composerLine - TypeStep.lg.leading) / 2)
                         .padding(.leading, mode.isEditing ? 14 : 2)
                         .accessibilityIdentifier("composer")
                     Button {
@@ -62,7 +62,7 @@ struct Composer: View {
                     } label: {
                         IconView(icon: .send, size: 20)
                             .foregroundStyle(canSend ? Theme.accent : Theme.textMuted)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 44, height: Metrics.composerLine)
                             .contentShape(Rectangle())
                     }
                     .disabled(!canSend)
@@ -76,8 +76,8 @@ struct Composer: View {
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(focused ? Theme.accentLine : Theme.border))
             .animation(.easeOut(duration: 0.09), value: focused)
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, Metrics.edge)
+        .padding(.bottom, 6)
         .background(Theme.bgPrimary)
         .task {
             guard focusOnAppear else { return }
@@ -112,7 +112,7 @@ struct Composer: View {
             // The desktop's "+": the field's left edge stays as it is, and the menu has room.
             IconView(icon: .plus, size: 20)
                 .foregroundStyle(Theme.textSecondary)
-                .frame(width: 44, height: 44)
+                .frame(width: 44, height: Metrics.composerLine)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Attach")

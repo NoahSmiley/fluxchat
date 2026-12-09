@@ -2,14 +2,15 @@ import FluxProtocol
 import Observation
 import SwiftUI
 
-/// Where the app is, as Discord's phone app lays it out: one conversation in the middle, the
-/// community's channels in a drawer to its left (swipe right, or the header's menu), its members
-/// to its right (swipe left), and a bar of Home, Mentions and You under the drawer. Search and a
-/// person's card open over all of it.
+/// Where the app is: two screens, each the phone's whole width, side by side as the desktop sets
+/// its chat beside its sidebar and rail. The conversation is first, and the app opens on it. The
+/// channels are to its right (a swipe left, or the header's channels button), with the rail of
+/// people along the very right edge as on the desktop, and the bar of Home, Mentions and You under
+/// them; a swipe right, or a channel, goes back. Search and a person's card open over both.
 @MainActor
 @Observable
 final class Navigator {
-    /// What the middle column shows.
+    /// What the conversation shows.
     enum Place: Equatable {
         /// A channel or a thread (a thread is a channel of its own), by id.
         case channel(String)
@@ -22,11 +23,10 @@ final class Navigator {
         }
     }
 
-    /// Which column is in front: the drawer, the conversation or the members.
+    /// Which screen is in front: the conversation, or the channels with the rail.
     enum Panel {
-        case drawer
         case chat
-        case members
+        case channels
     }
 
     enum Tab {
@@ -35,14 +35,14 @@ final class Navigator {
         case you
     }
 
-    /// The drawer's rail: the community, or direct messages (on the desktop for now).
+    /// The channels screen's rail: the community, or direct messages (on the desktop for now).
     enum Rail {
         case community
         case directMessages
     }
 
     var place: Place?
-    var panel = Panel.drawer
+    var panel = Panel.chat
     var tab = Tab.home
     var rail = Rail.community
     var searching = false
@@ -51,12 +51,10 @@ final class Navigator {
     /// The composer takes the keyboard when the place opens (Reply in thread).
     var focusComposer = false
 
-    /// Opens a channel or thread in the middle, in front.
+    /// Opens a channel or thread in the conversation, and the conversation in front.
     func open(_ channelId: String, focus: Bool = false) {
         place = .channel(channelId)
         focusComposer = focus
-        tab = .home
-        rail = .community
         searching = false
         show(.chat)
         UserDefaults.standard.set(channelId, forKey: Self.lastPlaceKey)
@@ -76,17 +74,18 @@ final class Navigator {
 
     func show(_ panel: Panel) {
         if panel != .chat { dismissKeyboard() }
+        // Back on the channels it is the channels, not the page last left on the bar.
+        if panel == .channels { tab = .home }
         withAnimation(Self.slide) { self.panel = panel }
     }
 
     func select(_ tab: Tab) {
         dismissKeyboard()
         self.tab = tab
-        if tab == .home, panel != .drawer { show(.drawer) }
     }
 
-    /// The columns' slide: quick, settling without a bounce, as a native drawer moves.
-    static let slide = Animation.spring(response: 0.32, dampingFraction: 1)
+    /// The screens' slide: quick, settling without a bounce, as a pushed screen moves.
+    static let slide = Animation.spring(response: 0.34, dampingFraction: 1)
 
     /// The channel or thread opened last, which the app comes back to.
     static let lastPlaceKey = "FluxLastPlace"

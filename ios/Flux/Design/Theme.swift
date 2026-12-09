@@ -56,9 +56,44 @@ enum Theme {
     static let radius: CGFloat = 10
     static let radiusLarge: CGFloat = 14
 
-    /// The header every column starts with: the desktop's 48px, the same on each side so their
-    /// hairlines meet.
-    static let headerHeight: CGFloat = 48
+    /// The header every screen starts with.
+    static var headerHeight: CGFloat { Metrics.headerHeight }
+}
+
+/// The phone's sizes and density, measured in points from screenshots of Discord's iPhone app
+/// (2024 to 2026, standard text size), so Flux sits in the hand as the app its people know does.
+/// The colors, type and shapes stay the desktop's; only scale, density and alignment come from
+/// here. Rows that hold text grow with Dynamic Type (`Scaled`); at the standard size they are these.
+enum Metrics {
+    // The conversation.
+    /// Side padding of the list and the composer (Discord: the avatar 16 from the edge).
+    static let edge: CGFloat = 16
+    /// Discord: 40.
+    static let messageAvatar: CGFloat = 40
+    /// From the avatar's right edge to the text (Discord: 12, text at 68).
+    static let avatarGap: CGFloat = 12
+    /// Where message text starts: the edge, the avatar and the gap.
+    static var textColumn: CGFloat { edge + messageAvatar + avatarGap }
+    /// Above a message that opens a group (Discord's default group spacing, 16) and above each
+    /// follow-up in it (Discord: 5 more than a line).
+    static let groupTop: CGFloat = 16
+    static let followTop: CGFloat = 4
+    /// From the safe area to the header's hairline (Discord: 56).
+    static let headerHeight: CGFloat = 56
+    /// The composer, one line (Discord's 2026 composer: 54 to 58 tall, 16 in from the edges).
+    static let composerLine: CGFloat = 52
+
+    // The channels screen.
+    /// A channel's row (Discord: 36 apart).
+    static let channelRow: CGFloat = 36
+    static let threadRow: CGFloat = 32
+    /// The rail of faces at the right (Discord's 2026 rail: 44 squircles 56 apart, 66 wide).
+    static let railWidth: CGFloat = 66
+    static let railAvatar: CGFloat = 44
+    static let railItem: CGFloat = 44
+    static let railSpacing: CGFloat = 12
+    /// Home, Mentions and You above the home indicator (Discord: 45, 20-point icons).
+    static let tabBar: CGFloat = 46
 }
 
 extension Color {
@@ -132,54 +167,55 @@ enum Inter {
     }
 }
 
-/// The desktop's type steps (DESIGN.md, "Type"), each a point or so larger on the phone, where it
-/// is read at arm's length and touched: the message body at 16 where the desktop has 15, as phone
-/// chat apps set it. The steps keep the desktop's order and weights, and grow with Dynamic Type.
+/// The desktop's type steps (DESIGN.md, "Type") at the phone's sizes, measured against Discord's
+/// iPhone app: its 16-point message text has a 7.7-point x-height and sets "Why does the 'Apply'
+/// button in the paid" 261 points wide; Inter, wider and taller in the x, matches both at 14 (7.6
+/// and 261). Each step is Discord's size by that ratio, so the steps keep the desktop's order and
+/// weights, and grow with Dynamic Type from there.
 enum TypeStep {
-    /// 12/16, uppercase: section labels only (the desktop's 11px label).
+    /// 11/14, uppercase: section labels only (Discord's 12-point category labels).
     case label
-    /// 12/16: timestamps, meta, badges.
+    /// 11/14: timestamps, meta, badges (Discord's 12-point timestamps).
     case xs
-    /// 13/18: the desktop's 13px as it is, for a dense line that must fit the text column (a
-    /// thread's card).
+    /// 12/16: a dense line that must fit the text column (a thread's card).
     case compact
-    /// 14/19: secondary rows, menus' meta, captions (the desktop's 13px).
+    /// 13/18: secondary rows, menus' meta, captions.
     case sm
-    /// 15/20: rows, buttons, inputs (the desktop's 14px).
+    /// 14/20: rows, buttons, inputs (Discord's 16-point channel rows).
     case md
-    /// 16/22: message bodies and names (the desktop's 15px).
+    /// 14/21: message bodies and names (Discord's 16 on a 21-point line).
     case lg
-    /// 19/24: panel titles.
+    /// 16/21: the header's title (Discord's 18).
     case xl
-    /// 22/28: page titles.
+    /// 18/24: page titles and a person's name.
     case xl2
-    /// 28/34: sign-in and the channel start.
+    /// 24/30: sign-in and the channel start.
     case xl3
 
     var size: CGFloat {
         switch self {
-        case .label: 12
-        case .xs: 12
-        case .compact: 13
-        case .sm: 14
-        case .md: 15
-        case .lg: 16
-        case .xl: 19
-        case .xl2: 22
-        case .xl3: 28
+        case .label: 11
+        case .xs: 11
+        case .compact: 12
+        case .sm: 13
+        case .md: 14
+        case .lg: 14
+        case .xl: 16
+        case .xl2: 18
+        case .xl3: 24
         }
     }
 
     var leading: CGFloat {
         switch self {
-        case .label, .xs: 16
-        case .compact: 18
-        case .sm: 19
+        case .label, .xs: 14
+        case .compact: 16
+        case .sm: 18
         case .md: 20
-        case .lg: 22
-        case .xl: 24
-        case .xl2: 28
-        case .xl3: 34
+        case .lg: 21
+        case .xl: 21
+        case .xl2: 24
+        case .xl3: 30
         }
     }
 

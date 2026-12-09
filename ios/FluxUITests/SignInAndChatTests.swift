@@ -31,8 +31,12 @@ final class SignInAndChatTests: XCTestCase {
                                        XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")]),
                       "the system asks to open the sign-in sheet")
 
+        // The app opens on the conversation (the first channel); its channels button shows the rest.
+        let channels = app.buttons["open-channels"]
+        XCTAssertTrue(channels.waitForExistence(timeout: 30), "the sheet closes and the conversation shows once Athion approves")
+        channels.tap()
         let channel = app.buttons["channel-general"]
-        XCTAssertTrue(channel.waitForExistence(timeout: 30), "the sheet closes and the channels show once Athion approves")
+        XCTAssertTrue(channel.waitForExistence(timeout: 10), "the channels show")
         keep(app, "2 channels")
 
         channel.tap()
@@ -163,43 +167,57 @@ final class SignInAndChatTests: XCTestCase {
         keep(app, "8b card")
     }
 
-    /// The columns: a swipe right shows the channels, with Home, Mentions and You under them; a
-    /// swipe left the members. A tap on the conversation beside them comes back to it.
-    func testTheDrawerMembersAndTabs() async throws {
+    /// The two screens: a swipe left from the conversation brings the channels, with the rail of
+    /// people at the right and Home, Mentions and You under them; a tap on a face opens that
+    /// person's card; a swipe right goes back. The header's channels button does what the swipe
+    /// does, and a channel or a mention opens the conversation again.
+    func testTheChannelsRailAndTabs() async throws {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let maya = try await Peer.signIn("maya", server: server)
         defer { maya.gateway.stop() }
         let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag)")
         let general = try await maya.channel(named: "general")
-        try await maya.say("@rae\(tag) the drawer \(tag)", in: general)
+        try await maya.say("@rae\(tag) the channels \(tag)", in: general)
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
                                 "-FluxDevToken", me.token, "-FluxOpen", "general"]
         app.launch()
-        let line = app.staticTexts["@rae\(tag) the drawer \(tag)"]
+        let line = app.staticTexts["@rae\(tag) the channels \(tag)"]
         try require(line, timeout: 15)
 
-        // Right: the channels.
-        line.swipeRight(velocity: .fast)
+        // Left: the channels, the whole screen, the conversation gone from it.
+        line.swipeLeft(velocity: .fast)
         let channel = app.buttons["channel-general"]
-        try await hittable(channel, "a swipe right shows the channels")
-        XCTAssertTrue(app.buttons["tab-mentions"].isHittable, "the bar is under the drawer")
-        keep(app, "14 drawer")
-        // Left, back to the conversation, and on to the members.
-        app.swipeLeft(velocity: .fast)
-        try await hittable(app.buttons["open-members"], "a swipe left comes back")
-        app.swipeLeft(velocity: .fast)
-        try await hittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'maya'")).firstMatch, "a swipe left shows the members")
-        keep(app, "15 members")
-        app.swipeRight(velocity: .fast)
-        try await hittable(app.buttons["open-drawer"], "a swipe right comes back")
+        try await hittable(channel, "a swipe left shows the channels")
+        XCTAssertTrue(app.buttons["tab-mentions"].isHittable, "the bar is under the channels")
+        XCTAssertFalse(app.buttons["open-channels"].isHittable, "nothing of the conversation shows beside them")
+        keep(app, "14 channels")
 
-        // The header's menu opens the drawer too; Mentions lists the message; You has sign-out.
-        app.buttons["open-drawer"].tap()
-        try await hittable(app.buttons["tab-mentions"], "the menu opens the drawer")
+        // A face on the rail opens that person's card.
+        let face = app.buttons["rail-person-maya"]
+        try await hittable(face, "maya is on the rail")
+        face.tap()
+        let card = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Member since'")).firstMatch
+        try require(card, "the card opens", timeout: 5)
+        keep(app, "15 card")
+        // Dragged down by its face, as a thumb closes it (a swipe on the label alone is too short,
+        // and one above the card lands on the dimmed channels, which keep it).
+        let grip = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: -110))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .fast,
+                   thenHoldForDuration: 0)
+        try await hittable(channel, "the card closes")
+
+        // Right: back to the conversation.
+        app.swipeRight(velocity: .fast)
+        try await hittable(app.buttons["open-channels"], "a swipe right comes back")
+        XCTAssertFalse(channel.exists && channel.isHittable, "nothing of the channels shows beside it")
+
+        // The header's channels button does the same; Mentions lists the message; You has sign-out.
+        app.buttons["open-channels"].tap()
+        try await hittable(app.buttons["tab-mentions"], "the channels button opens them")
         app.buttons["tab-mentions"].tap()
-        let mention = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "the drawer \(tag)")).firstMatch
+        let mention = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "the channels \(tag)")).firstMatch
         try require(mention, "Mentions lists it", timeout: 10)
         keep(app, "16 mentions")
         app.buttons["tab-you"].tap()

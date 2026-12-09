@@ -3,78 +3,74 @@ import FluxProtocol
 import SwiftUI
 import UIKit
 
-/// The signed-in app, laid out as Discord's phone app is: the conversation in the middle, which a
-/// swipe right (or the header's menu) slides aside for the drawer of channels, and a swipe left for
-/// the members. Under the drawer, the bar of Home, Mentions and You. The columns are the desktop's
-/// sidebar, chat view and rail, in its colors: graphite steps and hairlines, no shadows.
+/// The signed-in app: two screens, each the phone's whole width, side by side as the desktop sets
+/// its chat beside its sidebar and its rail. The conversation is first; the channels, with the
+/// rail of people along the very right edge and the bar of Home, Mentions and You under them,
+/// slide in over it from the right (a swipe left, or the header's channels button) and back out
+/// (a swipe right, or a channel). Both are the desktop's surfaces: graphite steps and hairlines,
+/// no shadows.
 struct HomeShell: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var nav = Navigator()
-    /// A swipe's travel so far, added to where the columns rest.
+    /// A swipe's travel so far, added to where the channels rest.
     @State private var drag: CGFloat = 0
-    /// The column under the conversation: the drawer or the members, whichever was last shown.
-    @State private var beneath = Navigator.Panel.drawer
-    /// Whether the column beneath shows at all. While the conversation covers it, it isn't drawn,
-    /// so nothing of it is read out or found under the conversation.
+    /// Whether the channels show at all. While the conversation is in front they aren't drawn, so
+    /// nothing of them is read out or found beside it.
     @State private var uncovered = false
     @State private var placed = false
 
-    /// How much of the conversation shows beside an open drawer or members column: enough to
-    /// see it is there, and to tap back to it.
-    static let peek: CGFloat = 56
-
     var body: some View {
         GeometryReader { geometry in
-            let side = max(260, geometry.size.width - Self.peek)
-            let offset = offset(side)
-            ZStack(alignment: .bottom) {
-                columns(width: geometry.size.width, side: side, offset: offset)
-                    .gesture(SwipeBetweenColumns(
-                        allows: { velocity in allows(velocity) },
-                        changed: { translation in
-                            drag = translation
-                            let moved = self.offset(side)
-                            if moved != 0 {
-                                beneath = moved > 0 ? .drawer : .members
-                                uncovered = true
-                            }
-                        },
-                        ended: { translation, velocity in settle(side: side, translation: translation, velocity: velocity) }
-                    ))
-                if nav.tab != .home {
-                    tabScreen
-                        .transition(.opacity)
+            let width = geometry.size.width
+            let left = channelsLeft(width)
+            // How far in the channels are: 0 with the conversation in front, 1 with them.
+            let progress = 1 - left / width
+            ZStack(alignment: .topLeading) {
+                center
+                    .frame(width: width)
+                    .background(Theme.bgPrimary)
+                    .accessibilityHidden(nav.panel != .chat)
+                    // A third of the way along, as a screen under a pushed one moves.
+                    .offset(x: reduceMotion ? 0 : -width * 0.3 * progress)
+                if uncovered || nav.panel == .channels {
+                    channels
+                        .frame(width: width)
+                        // The edge it slides in by, where it meets the conversation.
+                        .overlay(alignment: .leading) {
+                            if left > 0 { Theme.border.frame(width: 1).ignoresSafeArea() }
+                        }
+                        .offset(x: left)
                 }
-                TabBar(nav: nav)
-                    .offset(y: tabBarDrop(side: side, offset: offset))
-                    .ignoresSafeArea(.keyboard)
+            }
+            .frame(width: width, alignment: .leading)
+            .gesture(SwipeBetweenColumns(
+                allows: { velocity in allows(velocity) },
+                changed: { translation in
+                    drag = translation
+                    if translation != 0 { uncovered = true }
+                },
+                ended: { translation, velocity in settle(width: width, translation: translation, velocity: velocity) }
+            ))
+            .overlay {
                 if nav.searching {
                     SearchScreen()
                         .transition(.move(edge: .trailing))
-                        .zIndex(2)
                 }
             }
         }
-        .background(Theme.bgSecondary)
+        .background(Theme.bgPrimary)
         .environment(nav)
         .sheet(item: Binding(get: { nav.person.map(PersonID.init) }, set: { nav.person = $0?.id })) { person in
             PersonCard(userId: person.id)
         }
         .onChange(of: chat.channels.count, initial: true) { placeOnce() }
         .onChange(of: nav.panel, initial: true) { _, panel in
-            if panel != .chat {
-                beneath = panel
-                uncovered = true
-            }
+            if panel == .channels { uncovered = true }
         }
-        // Covered again once the conversation has slid back over it.
-        .task(id: nav.panel) {
-            guard nav.panel == .chat else { return }
-            try? await Task.sleep(for: .milliseconds(500))
-            if nav.panel == .chat, drag == 0 { uncovered = false }
-        }
+        // Not drawn again once the conversation has slid back over them.
+        .task(id: nav.panel) { await coverAfterSlide() }
         // A tapped notification opens its channel, over whatever was open.
         .onChange(of: PushCenter.shared.requested, initial: true) { _, requested in
             guard let requested else { return }
@@ -84,41 +80,23 @@ struct HomeShell: View {
         }
     }
 
-    // MARK: The columns
+    // MARK: The screens
 
-    private func columns(width: CGFloat, side: CGFloat, offset: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
-            if uncovered, beneath == .drawer {
-                Drawer()
-                    .frame(width: side)
-            }
-            if uncovered, beneath == .members {
-                MembersPanel()
-                    .frame(width: side)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            center
-                .accessibilityHidden(nav.panel != .chat)
-                .frame(width: width)
-                .background(Theme.bgPrimary)
-                // The edge it slid from, where it meets the column beside it.
-                .overlay(alignment: beneath == .drawer ? .leading : .trailing) {
-                    if offset != 0 { Theme.border.frame(width: 1).ignoresSafeArea() }
+    /// The channels screen: the channels (or Mentions, or You) above the bar.
+    private var channels: some View {
+        ZStack(alignment: .bottom) {
+            Group {
+                switch nav.tab {
+                case .home: ChannelsScreen()
+                case .mentions: MentionsScreen()
+                case .you: YouScreen()
                 }
-                .overlay {
-                    if nav.panel != .chat {
-                        // Beside an open column, the conversation is one tap back to.
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { nav.show(.chat) }
-                            .accessibilityElement()
-                            .accessibilityLabel("Back to the conversation")
-                            .accessibilityAddTraits(.isButton)
-                    }
-                }
-                .offset(x: offset)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TabBar(nav: nav)
+                .ignoresSafeArea(.keyboard)
         }
-        .frame(width: width, alignment: .leading)
+        .background(Theme.bgSecondary)
     }
 
     @ViewBuilder
@@ -150,86 +128,59 @@ struct HomeShell: View {
         }
     }
 
-    @ViewBuilder
-    private var tabScreen: some View {
-        switch nav.tab {
-        case .mentions: MentionsScreen()
-        case .you: YouScreen()
-        case .home: EmptyView()
-        }
-    }
-
     // MARK: Swiping
 
-    /// Where the conversation rests for the column in front, plus the swipe, kept between the
-    /// columns that swipe can reach.
-    private func offset(_ side: CGFloat) -> CGFloat {
+    /// Where the channels' left edge is: the screen's width while the conversation is in front, 0
+    /// with them in front, the swipe in between.
+    private func channelsLeft(_ width: CGFloat) -> CGFloat {
         switch nav.panel {
-        case .drawer: min(side, max(0, side + drag))
-        case .chat: min(side, max(-side, drag))
-        case .members: min(0, max(-side, -side + drag))
+        case .chat: min(width, max(0, width + drag))
+        case .channels: min(width, max(0, drag))
         }
     }
 
-    /// A sideways swipe moves the columns only toward one that is there to show.
+    /// A swipe left brings the channels; a swipe right takes them back to the conversation.
     private func allows(_ velocity: CGFloat) -> Bool {
-        guard nav.tab == .home, !nav.searching else { return false }
+        guard !nav.searching else { return false }
         switch nav.panel {
-        case .drawer: return velocity < 0
-        case .members: return velocity > 0
-        case .chat: return true
+        case .chat: return velocity < 0
+        case .channels: return velocity > 0 && nav.place != nil
         }
     }
 
-    /// Where a swipe lands: a flick goes the way it was flicked, a slow drag to the nearer column.
-    private func settle(side: CGFloat, translation: CGFloat, velocity: CGFloat) {
-        let resting: CGFloat = switch nav.panel {
-        case .drawer: side
-        case .chat: 0
-        case .members: -side
-        }
-        let at = resting + translation
+    /// Where a swipe lands: a flick goes the way it was flicked, a slow drag to the nearer screen.
+    private func settle(width: CGFloat, translation: CGFloat, velocity: CGFloat) {
+        let left = channelsLeft(width)
         let fast = abs(velocity) > 500
         var target = nav.panel
         switch nav.panel {
-        case .drawer:
-            if (fast && velocity < 0) || at < side / 2 { target = .chat }
-        case .members:
-            if (fast && velocity > 0) || at > -side / 2 { target = .chat }
         case .chat:
-            if fast {
-                target = velocity > 0 && at > 0 ? .drawer : velocity < 0 && at < 0 ? .members : .chat
-            } else if at > side / 2 {
-                target = .drawer
-            } else if at < -side / 2 {
-                target = .members
-            }
+            if (fast && velocity < 0) || left < width / 2 { target = .channels }
+        case .channels:
+            if (fast && velocity > 0) || left > width / 2 { target = .chat }
         }
-        if target != .chat { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        if target == .channels {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            if nav.panel != .channels { nav.tab = .home }
+        }
         withAnimation(reduceMotion ? .easeOut(duration: 0.09) : Navigator.slide) {
             nav.panel = target
             drag = 0
         }
-        if target == .chat {
-            // A swipe that came back to the conversation covers the column again.
-            Task {
-                try? await Task.sleep(for: .milliseconds(500))
-                if nav.panel == .chat, drag == 0 { uncovered = false }
-            }
-        }
+        // A swipe that came back to where it was moves no panel: the cover is decided here too.
+        if target == .chat { Task { await coverAfterSlide() } }
     }
 
-    /// The bar rises with the drawer and leaves with it; on Mentions and You it stays.
-    private func tabBarDrop(side: CGFloat, offset: CGFloat) -> CGFloat {
-        guard nav.tab == .home, !nav.searching else { return nav.searching ? 200 : 0 }
-        let shown = max(0, min(1, offset / side))
-        return (1 - shown) * 140
+    private func coverAfterSlide() async {
+        guard nav.panel == .chat else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        if nav.panel == .chat, drag == 0 { uncovered = false }
     }
 
     // MARK: Where it opens
 
-    /// Once the channels are in: the channel or thread opened last, else the first channel, with
-    /// the drawer in front the first time so the channels are there to pick from.
+    /// Once the channels are in: the conversation, on the channel or thread opened last, else the
+    /// first channel.
     private func placeOnce() {
         guard !placed, chat.state == .loaded, !chat.channels.isEmpty else { return }
         placed = true
@@ -238,18 +189,17 @@ struct HomeShell: View {
         if let last = UserDefaults.standard.string(forKey: Navigator.lastPlaceKey),
            chat.channel(last) != nil || chat.thread(last) != nil {
             nav.place = .channel(last)
-            nav.panel = .chat
         } else if let first = rows.first {
             nav.place = .channel(first.channel.id)
-            nav.panel = .drawer
         }
+        nav.panel = .chat
         #if DEBUG
         debugOpen()
         #endif
     }
 
     #if DEBUG
-    /// For looking at screens: `-FluxOpen <channel or thread>`, `-FluxPanel drawer|members`,
+    /// For looking at screens: `-FluxOpen <channel or thread>`, `-FluxPanel channels|chat`,
     /// `-FluxTab mentions|you`, `-FluxSearch <text>`, `-FluxPerson <name>` (their card).
     private func debugOpen() {
         let defaults = UserDefaults.standard
@@ -263,14 +213,17 @@ struct HomeShell: View {
             }
         }
         switch defaults.string(forKey: "FluxPanel") {
-        case "drawer": nav.panel = .drawer
-        case "members": nav.panel = .members
+        case "channels": nav.panel = .channels
         case "chat": nav.panel = .chat
         default: break
         }
         switch defaults.string(forKey: "FluxTab") {
-        case "mentions": nav.tab = .mentions
-        case "you": nav.tab = .you
+        case "mentions":
+            nav.panel = .channels
+            nav.tab = .mentions
+        case "you":
+            nav.panel = .channels
+            nav.tab = .you
         default: break
         }
         if defaults.string(forKey: "FluxSearch") != nil { nav.searching = true }
@@ -285,8 +238,8 @@ private struct PersonID: Identifiable {
     let id: String
 }
 
-/// A sideways pan over the columns. Vertical lists wait to see whether a swipe is one (it fails at
-/// once when it isn't), so a column never scrolls while it slides; a list that scrolls sideways
+/// A sideways pan between the screens. Vertical lists wait to see whether a swipe is one (it fails
+/// at once when it isn't), so a list never scrolls while it slides; a list that scrolls sideways
 /// (code, a gallery) keeps its own swipes.
 struct SwipeBetweenColumns: UIGestureRecognizerRepresentable {
     /// Whether a swipe with this horizontal velocity may start.

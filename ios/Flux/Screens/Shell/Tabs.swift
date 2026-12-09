@@ -2,7 +2,7 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The bar under the drawer: Home (the drawer and the conversation), Mentions, and You.
+/// The bar under the channels screen: Home (the channels), Mentions, and You.
 struct TabBar: View {
     let nav: Navigator
     @Environment(ChatStore.self) private var chat
@@ -11,17 +11,17 @@ struct TabBar: View {
     var body: some View {
         HStack(spacing: 0) {
             item(.home, "Home") {
-                FluxMark(size: 24)
+                FluxMark(size: 21)
             }
             item(.mentions, "Mentions", count: mentions) {
-                IconView(icon: .mention, size: 22)
+                IconView(icon: .mention, size: 20)
             }
             item(.you, "You") {
-                Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 24,
+                Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 22,
                        status: chat.myStatus == "invisible" ? nil : chat.myStatus, surface: Theme.bgSecondary)
             }
         }
-        .frame(height: 54)
+        .frame(height: Metrics.tabBar)
         .background(Theme.bgSecondary.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Theme.border.frame(height: 1) }
     }
@@ -36,16 +36,19 @@ struct TabBar: View {
         return Button { nav.select(tab) } label: {
             VStack(spacing: 3) {
                 mark()
-                    .frame(height: 26)
+                    .frame(height: 22)
                     .overlay(alignment: .topTrailing) {
                         if count > 0 { Badge(count: count, tone: .mention).offset(x: 16, y: -6) }
                     }
                 Text(label)
-                    .font(Inter.font(11, .medium))
+                    .font(Inter.font(10, .medium))
             }
             .foregroundStyle(active ? Theme.textPrimary : Theme.textMuted)
             .opacity(active ? 1 : 0.85)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // As Discord's bar sets them: the mark 10 under the hairline, the name's baseline on
+            // the home indicator's area.
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -65,7 +68,7 @@ struct PageHeader: View {
             .foregroundStyle(Theme.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .frame(height: 56)
+            .frame(height: Metrics.headerHeight)
             .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
             .accessibilityAddTraits(.isHeader)
     }
@@ -214,7 +217,7 @@ struct YouScreen: View {
                         }
                         .foregroundStyle(Theme.danger)
                         .padding(.horizontal, 16)
-                        .frame(minHeight: 52)
+                        .frame(minHeight: 46)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(RowButtonStyle())
@@ -326,7 +329,7 @@ struct SettingRow<Control: View, Leading: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .frame(minHeight: 52)
+        .frame(minHeight: 46)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) { Theme.border.frame(height: 1).padding(.leading, 16) }
     }

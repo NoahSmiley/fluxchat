@@ -205,8 +205,8 @@ struct ResultRow: View {
             if let reply {
                 ReplyLine(reply: reply, avatar: chat.members.values.first { $0.username == reply.author }?.image)
             }
-        HStack(alignment: .top, spacing: 16) {
-            Avatar(name: author, url: chat.image(of: message.senderId), size: 40)
+        HStack(alignment: .top, spacing: Metrics.avatarGap) {
+            Avatar(name: author, url: chat.image(of: message.senderId), size: Metrics.messageAvatar)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {

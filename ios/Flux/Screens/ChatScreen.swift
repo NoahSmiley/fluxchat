@@ -335,8 +335,8 @@ struct RowBuilder {
         let parsed = cache.parsed(message, context, me: me)
         let time = Timestamp.parse(message.createdAt).map { Timeline.clock($0) } ?? ""
         let replyAuthor = parsed.reply.flatMap { reply in chat.members.values.first { $0.username == reply.author } }
-        // The row's gutter: 16 each side, the 40-point avatar and 16 beside it.
-        let media = RowMedia(api: session.api, previews: session.previews, width: max(200, width - 88))
+        // The row's gutter: the text column on the left, the edge on the right.
+        let media = RowMedia(api: session.api, previews: session.previews, width: max(200, width - Metrics.textColumn - Metrics.edge))
         return MessageRowModel(
             message: message,
             head: head,

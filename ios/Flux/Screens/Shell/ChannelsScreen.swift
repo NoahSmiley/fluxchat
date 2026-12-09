@@ -2,19 +2,16 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The drawer: the desktop's rail beside its sidebar. The rail has the community (the Flux mark),
-/// direct messages, and everyone in it, online first; the sidebar the community's channels under
-/// their categories, each channel's active threads under it, and the rooms with who is in them.
-struct Drawer: View {
+/// The channels screen: the desktop's sidebar with its rail along the very right edge, as the
+/// desktop places it. The sidebar has the community's channels under their categories, each
+/// channel's active threads under it, and the rooms with who is in them; the rail the community
+/// (the Flux mark), direct messages, and everyone in it, online first, a tap opening their card.
+struct ChannelsScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
 
     var body: some View {
         HStack(spacing: 0) {
-            Rail()
-                .frame(width: 64)
-                .background(Theme.bgSecondary)
-                .overlay(alignment: .trailing) { Theme.border.frame(width: 1).ignoresSafeArea() }
             Group {
                 switch nav.rail {
                 case .community: ChannelColumn()
@@ -22,6 +19,10 @@ struct Drawer: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            Rail()
+                .frame(width: Metrics.railWidth)
+                .background(Theme.bgSecondary)
+                .overlay(alignment: .leading) { Theme.border.frame(width: 1).ignoresSafeArea() }
         }
         .background(Theme.bgSecondary)
     }
@@ -36,7 +37,7 @@ private struct Rail: View {
     @Environment(Navigator.self) private var nav
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Metrics.railSpacing) {
             item(label: chat.community?.name ?? "Flux", active: nav.rail == .community) {
                 FluxMark(size: 26)
             } action: {
@@ -50,18 +51,21 @@ private struct Rail: View {
             }
             .accessibilityIdentifier("rail-dms")
             Theme.border.frame(width: 24, height: 1)
+            // Everyone, with who is online first: a tap opens their card.
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 4) {
-                    ForEach(people, id: \.member.userId) { person in
-                        Button { nav.person = person.member.userId } label: {
-                            Avatar(name: person.member.username, url: person.member.image, size: 36,
-                                   status: person.online ? person.status : nil, surface: Theme.bgSecondary)
+                VStack(spacing: Metrics.railSpacing) {
+                    ForEach(MemberEntry.all(chat)) { person in
+                        Button { nav.person = person.id } label: {
+                            Avatar(name: person.member.username, url: person.member.image, size: Metrics.railAvatar,
+                                   status: person.online && person.status != "invisible" ? person.status : nil,
+                                   surface: Theme.bgSecondary)
                                 .opacity(person.online ? 1 : 0.4)
-                                .frame(width: 44, height: 44)
+                                .frame(width: Metrics.railItem, height: Metrics.railItem)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(RowButtonStyle(radius: Theme.radiusMedium))
-                        .accessibilityLabel("\(person.member.username), \(person.detail)")
+                        .accessibilityLabel("\(person.member.username)\(person.isMe ? " (you)" : ""), \(person.detail)")
+                        .accessibilityIdentifier("rail-person-\(person.member.username)")
                     }
                 }
                 .padding(.vertical, 2)
@@ -72,43 +76,22 @@ private struct Rail: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private struct Person {
-        let member: Member
-        let status: String
-        let online: Bool
-        let detail: String
-    }
-
-    /// You first, then who is online, then who isn't, each by name.
-    private var people: [Person] {
-        let rooms = chat.roomNames
-        let all = chat.members.values.map { member -> Person in
-            let status = member.userId == chat.me.id ? chat.myStatus : (chat.presence[member.userId] ?? "offline")
-            let online = ["online", "idle", "dnd"].contains(status) || member.userId == chat.me.id
-            let detail = rooms[member.userId].map { "In \($0)" } ?? Avatar.statusLabel(online ? status : "offline")
-            return Person(member: member, status: status == "invisible" ? "offline" : status, online: online, detail: detail)
-        }
-        let byName = { (a: Person, b: Person) in a.member.username.localizedCaseInsensitiveCompare(b.member.username) == .orderedAscending }
-        return all.filter { $0.member.userId == chat.me.id }
-            + all.filter { $0.member.userId != chat.me.id && $0.online }.sorted(by: byName)
-            + all.filter { !$0.online }.sorted(by: byName)
-    }
-
     /// A destination: a square with the active tint and the accent at the rail's edge when open.
     private func item<Label: View>(label: String, active: Bool, @ViewBuilder content: () -> Label,
                                    action: @escaping () -> Void) -> some View {
         Button(action: action) {
             content()
                 .foregroundStyle(active ? Theme.textPrimary : Theme.textSecondary)
-                .frame(width: 44, height: 44)
+                .frame(width: Metrics.railItem, height: Metrics.railItem)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(active ? Theme.modifierActive : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle(radius: Theme.radiusMedium))
         .frame(maxWidth: .infinity)
-        .overlay(alignment: .leading) {
+        // On the rail's outer edge, the screen's right, as the desktop's right rail marks it.
+        .overlay(alignment: .trailing) {
             if active {
-                UnevenRoundedRectangle(bottomTrailingRadius: 2, topTrailingRadius: 2)
+                UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
                     .fill(Theme.accent)
                     .frame(width: 2, height: 20)
             }
@@ -144,7 +127,7 @@ private struct ChannelColumn: View {
                 Button { nav.searching = true } label: { IconView(icon: .search, size: 20) }
                     .buttonStyle(IconButtonStyle())
                     .accessibilityLabel("Search")
-                    .accessibilityIdentifier("drawer-search")
+                    .accessibilityIdentifier("channels-search")
             }
             switch chat.state {
             case .loading where chat.channels.isEmpty:
@@ -243,7 +226,7 @@ struct ColumnHeader<Actions: View>: View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .type(.lg, .semibold)
+                    .type(.xl, .semibold)
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 if let subtitle {
@@ -273,7 +256,7 @@ struct SectionLabel: View {
         Text(title)
             .type(.label)
             .foregroundStyle(Theme.textMuted)
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .padding(.horizontal, 16)
             .accessibilityAddTraits(.isHeader)
     }
@@ -290,7 +273,8 @@ private struct ChannelRowLabel: View {
     var unread = false
     var mentions = 0
     var muted = false
-    @Scaled(40) private var height
+    /// The row, 2 under it to the next.
+    @Scaled(Metrics.channelRow - 2) private var height
 
     var body: some View {
         HStack(spacing: 8) {
@@ -366,12 +350,12 @@ private struct CategoryRow: View {
             .foregroundStyle(Theme.textMuted)
             .padding(.leading, 4 + CGFloat(row.depth) * 12)
             .padding(.trailing, 8)
-            .frame(height: 36)
+            .frame(height: 30)
             .contentShape(Rectangle())
             .padding(.horizontal, 8)
         }
         .buttonStyle(.plain)
-        .padding(.top, 10)
+        .padding(.top, 14)
         .accessibilityLabel(row.channel.name)
         .accessibilityValue(collapsed ? "collapsed" : "expanded")
         .accessibilityAddTraits(.isHeader)
@@ -386,7 +370,7 @@ private struct ThreadRow: View {
     let muted: Bool
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
-    @Scaled(34) private var height
+    @Scaled(Metrics.threadRow - 2) private var height
 
     var body: some View {
         let state = chat.readState(thread.id)

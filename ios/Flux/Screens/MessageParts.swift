@@ -161,7 +161,7 @@ struct PollView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
             .background(alignment: .leading) {
                 GeometryReader { box in
                     Rectangle()
@@ -192,7 +192,7 @@ struct PollView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusXS).strokeBorder(checked ? Theme.accentLine : Theme.border))
                 .contentShape(Rectangle())
             }
