@@ -14,7 +14,7 @@ import { openVault, sealVault } from "@/lib/password/vault.js";
 import { ApiError } from "@/lib/api/base.js";
 import { forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
 import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
-import { passwordErrorText, passwordKeys, pinKdf, vaultKey, type PasswordKeys } from "./password.js";
+import { forgetKdfPins, passwordErrorText, passwordKeys, pinKdf, vaultKey, type PasswordKeys } from "./password.js";
 
 /** A key change confirmed in the app with the password (docs/E2EE.md, "A fresh sign-in"). */
 type KeyChangeWhat = { kind: "remove"; deviceId: string; deviceName: string } | { kind: "start-over" };
@@ -211,47 +211,54 @@ async function setUpKeys(keys: PasswordKeys, binding: api.KeyChange, run: (vault
 
 /**
  * Puts `next` in the account's vault, sealed with the password's unlockKey: in place of the vault
- * as it is (`vault`), or as its first where there is none. Nothing to do if it holds `next`
- * already (a change tried again). The vault as it is now, and whether this replaced one.
+ * as the confirmation read it (`vault`), or as its first where there is none; nothing to do if it
+ * holds `next` already. If another computer changed the vault meanwhile, `next` goes in only while
+ * the account's latest version is sealed with it (this change is the newest). The vault's epoch.
  */
-async function putVault(keys: PasswordKeys, vault: api.DmVault, next: string): Promise<{ now: api.DmVault; replaced: boolean }> {
-  const dmVault = await sealVault(next, keys.unlockKey);
-  if (!vault.dmVault) return { now: { dmVault, epoch: (await api.passwordVault({ authKey: keys.authKey, dmVault, epoch: vault.epoch })).epoch }, replaced: false };
-  if ((await openVault(vault.dmVault, keys.unlockKey).catch(() => null)) === next) return { now: vault, replaced: false };
-  const { epoch } = await api.passwordVaultReplace({ authKey: keys.authKey, dmVault, current: vault.dmVault });
-  return { now: { dmVault, epoch }, replaced: true };
+async function putVault(a: DMKeyAccount, keys: PasswordKeys, read: api.DmVault, next: string): Promise<number> {
+  let vault = read;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const dmVault = await sealVault(next, keys.unlockKey);
+    try {
+      if (!vault.dmVault) return (await api.passwordVault({ authKey: keys.authKey, dmVault, epoch: vault.epoch })).epoch;
+      if ((await openVault(vault.dmVault, keys.unlockKey).catch(() => null)) === next) return vault.epoch;
+      return (await api.passwordVaultReplace({ authKey: keys.authKey, dmVault, current: vault.dmVault })).epoch;
+    } catch (e) {
+      if (statusOf(e) !== 409 || !(await a.sealedWith(next))) throw e;
+      vault = (await api.passwordConfirm({ authKey: keys.authKey })).vault;
+    }
+  }
+  throw new Error("Your vault kept changing. Enter your password in Settings, Privacy to finish.");
 }
 
 /**
- * A key change (removing a computer, starting over), which makes a new vault key with the new
- * account key (prepareKeyChange): the grant for it, the new vault key put in the vault in place of
- * the old one (which a password that got out, or anyone who once had the vault, would go on
- * opening), then the change, sealed with it. If the change fails after the vault was replaced
- * (and didn't land after all), the old vault goes back, so the vault opens the account's latest
- * version as before; if even that fails, this computer moves its keys to the new one. The
- * vault's epoch.
+ * A key change (removing a computer, starting over, a new account key after a password changed or
+ * reset), which makes a new vault key with its new account key (prepareKeyChange): the grant for
+ * it, the change, sealed with the new vault key, and then the new vault key put in the vault in
+ * place of the old one (which a password that got out, or anyone who once had the vault, would go
+ * on opening). In that order a failed change leaves nothing to undo, and no vault key is ever kept
+ * on a disk. If the vault can't be put after the change (the app quit, say), the vault Athion
+ * holds opens nothing new; the next time the password is entered on a computer that has the keys,
+ * that computer sees so and makes a new one (finishKeys). The vault's epoch.
  */
 async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyChange, run: (grant: string) => Promise<string>): Promise<number> {
   const next = a.preparedVaultKey;
   if (!next) throw new Error("Something went wrong. Try again.");
-  let epoch = 0;
-  let undo: { was: string; now: string } | null = null;
+  let read: api.DmVault | null = null;
+  await withGrant(keys, binding, async (grant, vault) => {
+    read = vault;
+    await run(grant);
+  });
+  const confirmed = read as api.DmVault | null;
+  if (!confirmed) throw new Error("Something went wrong. Try again.");
   try {
-    await withGrant(keys, binding, async (grant, vault) => {
-      const put = await putVault(keys, vault, next);
-      epoch = put.now.epoch;
-      if (put.replaced) undo = { was: vault.dmVault!, now: put.now.dmVault! };
-      await run(grant);
-    });
+    return await putVault(a, keys, confirmed, next);
   } catch (e) {
-    const replaced = undo as { was: string; now: string } | null;
-    if (replaced && !(await a.sealedWith(next).catch(() => false))) {
-      const back = await api.passwordVaultReplace({ authKey: keys.authKey, dmVault: replaced.was, current: replaced.now }).then(() => true, () => false);
-      if (!back) await a.anchor(next).catch((err) => dbg("crypto", "Moving the keys to the new vault failed:", err));
-    }
-    throw e;
+    // The change stands; the vault catches up the next time the password is entered on a computer
+    // that has the keys (or stays another computer's, whose change is the newest).
+    dbg("crypto", "Putting the new vault key in the vault failed:", e);
+    return confirmed.epoch;
   }
-  return epoch;
 }
 
 /**
@@ -259,9 +266,14 @@ async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyC
  * - unset: sets the account up, its backup sealed with V (from the vault, or a new vault).
  * - locked: opens the vault and unlocks with V. "stuck" with no vault, or one whose V doesn't
  *   open the latest backup (a 0.7 recovery key no computer has moved yet; a reset by email).
- * - ready: seals the backup with V where it isn't yet (moving from a recovery key, or after a
- *   reset by email), silently. A newer version this computer couldn't trust (another computer
- *   started over) is taken in first, if V opens it.
+ * - ready: where the vault's V seals the latest version, nothing to do but take in a newer
+ *   version it didn't (another computer started over, or rotated). Still on a 0.7 recovery key:
+ *   the keys move to V (a new vault where there is none), the account key kept. Otherwise the
+ *   vault doesn't open the latest: dropped by a password changed or reset, an old vault served
+ *   again, or a change cut short. Then a new account key and vault key (rotate), confirmed with
+ *   the password: whoever had the old password, an old vault, or a copy of the keys made with
+ *   them, reads nothing sent from now on (review 8, R8-1 and R8-2). V from the vault is never used
+ *   to seal anything then.
  */
 async function finishKeys(a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVault, again = false): Promise<"done" | "stuck"> {
   if (a.mode === "unset") {
@@ -280,9 +292,17 @@ async function finishKeys(a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVaul
     return result.ok ? "done" : "stuck";
   }
   if (a.mode === "ready") {
-    const v = await vaultKey(keys, vault);
-    if (a.alert === "untrusted-backup" && (await a.unlock(v)).ok) return "done";
-    await a.anchor(v);
+    const v = vault.dmVault ? await openVault(vault.dmVault, keys.unlockKey) : null;
+    if (v && a.alert === "untrusted-backup" && (await a.unlock(v)).ok) return "done";
+    if (v && (await a.sealedWith(v))) {
+      await a.anchor(v);
+      return "done";
+    }
+    if (a.onRecoveryKey) {
+      await a.anchor(v ?? (await vaultKey(keys, vault)));
+      return "done";
+    }
+    await changeKeys(a, keys, { action: "rotate", keyId: await a.prepareKeyChange() }, (grant) => a.rotateKey(grant));
   }
   return "done";
 }
@@ -348,6 +368,8 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     }
     if (a.mode !== "ready") return;
     if (account !== a || !Number.isSafeInteger(epoch)) return;
+    // A password changed or reset: the Argon2 cost kept for this login starts over with it.
+    if (epoch > vaultEpochSeen(a.userId) && epoch > athionEpoch) forgetKdfPins();
     athionEpoch = Math.max(athionEpoch, epoch);
     reckonReset(a);
   };

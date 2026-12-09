@@ -3,7 +3,7 @@
 // by email replaced; a new computer opens the backup with the vault key alone.
 import { describe, expect, it } from "vitest";
 import { newVaultKey } from "@/lib/password/vault.js";
-import { DECRYPTION_FAILED } from "../account.js";
+import { ApprovalNeeded, DECRYPTION_FAILED } from "../account.js";
 import { aad, hkdfAesKey, open, randomBytes, seal, utf8 } from "../primitives.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
@@ -121,6 +121,65 @@ describe("the vault key", () => {
     expect(await desk.account.unlock(third)).toEqual({ ok: true });
     await server.settle();
     expect(await desk.read(early, "bob")).toBe("before the reset");
+  });
+
+  it("an old vault served again is never sealed with: not by a computer that saw it replaced, nor by one the server still lists it to", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const V1 = newVaultKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(V1);
+    await laptop.signIn("alice");
+    expect(await laptop.account.unlock(V1)).toEqual({ ok: true });
+    await server.settle();
+    await mac.signIn("alice");
+    const V2 = await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
+    await server.settle();
+    // A computer that joins after the removal never had V1's versions as its own.
+    const desk = new Computer(server, "Desk");
+    await desk.signIn("alice");
+    expect(await desk.account.unlock(V2)).toEqual({ ok: true });
+    await server.settle();
+    const versions = server.user("alice").backups.length;
+    expect(await mac.account.anchor(V1)).toBe(false);
+    expect(await desk.account.anchor(V1)).toBe(false);
+    expect(server.user("alice").backups.length).toBe(versions);
+    expect(await mac.account.sealedWith(V2)).toBe(true);
+  });
+
+  it("a rotation gives the account a new key and vault key, every computer kept: what the old ones open stops there", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const V1 = newVaultKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(V1);
+    await laptop.signIn("alice");
+    expect(await laptop.account.unlock(V1)).toEqual({ ok: true });
+    await pc.signIn("bob");
+    await pc.account.setUp(newVaultKey());
+    await server.settle();
+    const before = await pc.send(DM, "alice", "before the password changed");
+    const keyBefore = server.user("alice").current;
+
+    // Without an approval for exactly that, nothing changes.
+    await mac.account.prepareKeyChange();
+    await expect(mac.account.rotateKey()).rejects.toBeInstanceOf(ApprovalNeeded);
+    const V2 = await mac.account.rotateKey(server.approve("alice"));
+    await server.settle();
+    expect(server.user("alice").current).not.toBe(keyBefore);
+    expect(await mac.account.sealedWith(V2)).toBe(true);
+    expect(await mac.account.sealedWith(V1)).toBe(false);
+    // The laptop is still in, with the new key; both still read what came before.
+    await laptop.signIn("alice");
+    await server.settle();
+    expect(laptop.account.ring?.current).toBe(mac.account.ring?.current);
+    expect(await laptop.read(before, "bob")).toBe("before the password changed");
+    expect(await mac.read(before, "bob")).toBe("before the password changed");
+    // Bob is told, accepts, and what he sends then is sealed to the new key.
+    expect(pc.account.notices.get("alice")?.kind).toBe("changed");
   });
 
   it("with no computer holding the keys, a new computer can only start over: what came before is lost there", async () => {

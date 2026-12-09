@@ -78,10 +78,11 @@ export const putKeyBackup = (write: KeyBackupWrite, grant?: string) =>
 
 /**
  * A key change, named before it is confirmed with the password (passwordConfirm): setting up,
- * starting over or removing which computer, and the new key's id. Its grant allows that change only.
+ * starting over, removing which computer, or a new key for every computer (rotate, after a password
+ * changed or reset), and the new key's id. Its grant allows that change only.
  */
 export interface KeyChange {
-  action: "setup" | "start-over" | "remove";
+  action: "setup" | "start-over" | "remove" | "rotate";
   deviceId?: string;
   keyId: string;
 }

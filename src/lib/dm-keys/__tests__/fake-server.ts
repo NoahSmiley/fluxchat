@@ -358,11 +358,16 @@ export class FakeServer {
         // Once set up, a new key needs a fresh approval, used up by the change.
         const changesKey = (latest === 0 && this.requireSetupApproval) || (latest > 0 && user.current !== null && user.current !== write.publicKey);
         const given = grant ? this.grants.get(grant) : undefined;
+        // As keys.rs infers it: start over signs the others out; a rotation removes nobody.
         const wanted: KeyChange = latest === 0
           ? { action: "setup", keyId: newKeyId }
-          : write.signOutOthers || write.removeDevices?.length !== 1
+          : write.signOutOthers
             ? { action: "start-over", keyId: newKeyId }
-            : { action: "remove", deviceId: write.removeDevices[0], keyId: newKeyId };
+            : !write.removeDevices?.length
+              ? { action: "rotate", keyId: newKeyId }
+              : write.removeDevices.length === 1
+                ? { action: "remove", deviceId: write.removeDevices[0], keyId: newKeyId }
+                : { action: "start-over", keyId: newKeyId };
         const allowed = !given?.change || JSON.stringify(given.change) === JSON.stringify(wanted);
         const approved = changesKey && given?.userId === userId && allowed;
         // Once set up, only a computer of the account writes, as itself, holding the latest

@@ -65,6 +65,8 @@ beforeEach(async () => {
   vi.spyOn(DMKeyAccount.prototype, "setUp").mockResolvedValue();
   for (const step of ["removeDevice", "startOver"] as const) vi.spyOn(DMKeyAccount.prototype, step).mockResolvedValue(NEXT_V);
   vi.spyOn(DMKeyAccount.prototype, "preparedVaultKey", "get").mockReturnValue(NEXT_V);
+  vi.spyOn(DMKeyAccount.prototype, "rotateKey").mockResolvedValue(NEXT_V);
+  vi.spyOn(DMKeyAccount.prototype, "sealedWith").mockResolvedValue(true);
   vi.spyOn(DMKeyAccount.prototype, "unlock").mockResolvedValue({ ok: true });
   vi.spyOn(DMKeyAccount.prototype, "anchor").mockResolvedValue(true);
   vi.spyOn(DMKeyAccount.prototype, "prepareSetup").mockResolvedValue("n".repeat(43));

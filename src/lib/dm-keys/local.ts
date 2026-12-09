@@ -83,6 +83,13 @@ export interface LocalAccount {
    * computer only.
    */
   previousBackupKeys?: string[];
+  /**
+   * The sealed keys (each the backup key sealed with a vault key) of the versions this computer
+   * moved on from, newest last, at most 16 (account.ts adoptVersion): a vault key that opens one of
+   * them but not the latest version is an old vault served again, which this computer never seals
+   * the account's keys with (account.ts anchor).
+   */
+  retiredSeals?: string[];
   /** Computers announced as joined (account.ts joined), until the person dismisses them. */
   announced?: JoinedDevice[];
   /** The backup alert (account.ts alert), until the person dismisses it. */

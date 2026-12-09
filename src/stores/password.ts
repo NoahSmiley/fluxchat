@@ -2,7 +2,7 @@
 // salt and cost Athion keeps for the account, the account's vault key V from its vault, and what
 // to tell the person when a step fails. Nothing here keeps a key: callers hold them for one flow.
 import * as api from "@/lib/api/index.js";
-import { acceptableKdf, derivePasswordKeys, WeakKdf, type Kdf, type PasswordKeys } from "@/lib/password/derive.js";
+import { acceptableKdf, derivePasswordKeys, ISSUED_KDF, WeakKdf, type Kdf, type PasswordKeys } from "@/lib/password/derive.js";
 import { newVaultKey, openVault, sealVault, VaultMismatch } from "@/lib/password/vault.js";
 
 export type { PasswordKeys };
@@ -34,14 +34,31 @@ function pinnedKdf(login: string): Kdf | null {
   }
 }
 
-/** Athion took keys derived with `kdf` for `login`: a lower cost is refused from now on. */
+/**
+ * Athion took keys derived with `kdf` for `login`: a lower cost is refused from now on. Pinned no
+ * higher than the cost this app issues, so a server's made-up success can't pin a cost that locks
+ * this computer out.
+ */
 export function pinKdf(login: string, kdf: Kdf): void {
+  const capped = { alg: kdf.alg, m: Math.min(kdf.m, ISSUED_KDF.m), t: Math.min(kdf.t, ISSUED_KDF.t), p: Math.min(kdf.p, ISSUED_KDF.p) };
   const pinned = pinnedKdf(login);
-  const higher = !pinned || kdf.m >= pinned.m && kdf.t >= pinned.t && kdf.p >= pinned.p;
+  const higher = !pinned || capped.m >= pinned.m && capped.t >= pinned.t && capped.p >= pinned.p;
   try {
-    if (higher) localStorage.setItem(loginKey(login), JSON.stringify({ alg: kdf.alg, m: kdf.m, t: kdf.t, p: kdf.p }));
+    if (higher) localStorage.setItem(loginKey(login), JSON.stringify(capped));
   } catch {
     // Not kept: the floor still holds.
+  }
+}
+
+/** A password changed or reset (the vault's epoch moved on): the kept costs start over. */
+export function forgetKdfPins(): void {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(KDF_PIN)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Nothing kept.
   }
 }
 

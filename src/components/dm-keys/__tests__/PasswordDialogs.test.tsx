@@ -261,6 +261,8 @@ describe("the new password, after a reset by email", () => {
   it("opens by itself on a computer that has the messages, says why, and moves the keys to the new vault with it", async () => {
     mode = "ready";
     const anchor = vi.spyOn(DMKeyAccount.prototype, "anchor").mockResolvedValue(true);
+    // Another computer of the account already moved the keys to the new vault: this one takes it in.
+    vi.spyOn(DMKeyAccount.prototype, "sealedWith").mockResolvedValue(true);
     vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: true });
     render(<ResetPasswordDialog />);
     await act(async () => useCryptoStore.getState().initialize());

@@ -339,6 +339,8 @@ const listsItsSeals = (ring: Ring, backup: KeyBackup) => Object.keys(backup.devi
 
 /** Backup keys a computer keeps from before its current one (local.ts previousBackupKeys). */
 const KEPT_BACKUP_KEYS = 8;
+/** Seals of versions a computer moved on from that it keeps (local.ts retiredSeals). */
+const RETIRED_SEALS = 16;
 
 /** A public key's id, as the server hands it out; null if it isn't one. */
 async function wireKeyId(wire: string): Promise<string | null> {
@@ -1102,6 +1104,12 @@ export class DMKeyAccount {
       local.previousBackupKeys = [...(local.previousBackupKeys ?? []).filter((k) => k !== backupKey && k !== local.backupKey), local.backupKey].slice(-KEPT_BACKUP_KEYS);
     }
     local.backupKey = backupKey;
+    // The seal it moves on from is kept: a vault key that opens it but not the latest is an old
+    // vault (anchor refuses it). One that comes back (Put mine back) is current again.
+    if (local.sealedKey && local.sealedKey !== trusted.sealedKey) {
+      local.retiredSeals = [...(local.retiredSeals ?? []).filter((s) => s !== local.sealedKey), local.sealedKey].slice(-RETIRED_SEALS);
+    }
+    if (local.retiredSeals?.includes(trusted.sealedKey)) local.retiredSeals = local.retiredSeals.filter((s) => s !== trusted.sealedKey);
     local.sealedKey = trusted.sealedKey;
     local.version = trusted.version;
     local.versionData = trusted.data ? await dataHash(trusted.data) : undefined;
@@ -2017,10 +2025,48 @@ export class DMKeyAccount {
     return this.pendingVault;
   }
 
-  /** Whether the server's latest version is sealed with `vaultKey` (a change whose answer was lost landed). */
+  /** Whether the server's latest version is sealed with `vaultKey`. */
   async sealedWith(vaultKey: string): Promise<boolean> {
     const latest = (await this.api.getKeyBackup()).backup;
     return !!latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false));
+  }
+
+  /**
+   * Whether `vaultKey` opens a seal this computer had or moved on from, or a version the server
+   * still lists: an old vault, unless it seals the latest. (A computer that never saw the old one
+   * and whose server hides it can't tell; the app never seals with a vault that doesn't open the
+   * latest version anyway, but for moving from a recovery key: src/stores/crypto.ts finishKeys.)
+   */
+  private async oldVault(vaultKey: string): Promise<boolean> {
+    const local = this.local;
+    const opens = (seal: string | null | undefined) =>
+      !!seal && isVaultSeal(seal) && openBackupKey(seal, vaultKey, this.userId).then(() => true, () => false);
+    for (const seal of [local?.sealedKey, ...(local?.retiredSeals ?? [])]) if (await opens(seal)) return true;
+    const { versions } = await this.api.listKeyBackups().catch(() => ({ versions: [] as { sealedKey: string }[] }));
+    for (const v of versions) if (await opens(v.sealedKey)) return true;
+    return false;
+  }
+
+  /**
+   * A new account key, backup key and vault key (the prepared ones), every computer kept: after a
+   * password changed or reset, so whoever had the old password, or a copy of the account's keys
+   * made with it, reads nothing sent from now on. Needs an approval for the new key, as any key
+   * change. The vault key the new backup key is sealed with.
+   */
+  rotateKey(grant?: string): Promise<string> {
+    return this.serial(async () => {
+      const account = this.pendingKey ?? (await newStoredKey());
+      const vaultKey = (this.pendingVault ??= newVaultKey());
+      const backupKey = randomBytes(32);
+      const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
+      await this.write(async (base) => {
+        const ring = await addKeys(await this.mergeLocal(base.ring), [account]);
+        return { ring: { ...ring, current: await storedKeyId(account) }, backupKey, sealedKey };
+      }, { grant });
+      this.pendingKey = null;
+      this.pendingVault = null;
+      return vaultKey;
+    });
   }
 
   /**
@@ -2252,6 +2298,10 @@ export class DMKeyAccount {
         if (!joined.ok) throw new Error("This computer couldn't bring its keys into your account's newest backup.");
         return true;
       }
+      // A vault key that opens a version this computer moved on from, but not the latest, is an
+      // old vault served again (by a server that kept it, or wrote it back): sealing the account's
+      // keys with it would hand them to whoever had it (a removed computer, an old password).
+      if (await this.oldVault(vaultKey)) return false;
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       await this.write(async (base) => ({ ring: await this.mergeLocal(base.ring), backupKey, sealedKey }));
