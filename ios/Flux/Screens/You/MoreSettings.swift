@@ -1,4 +1,5 @@
 import FluxChat
+import FluxDM
 import FluxProtocol
 import SwiftUI
 
@@ -49,17 +50,32 @@ struct AppearanceScreen: View {
 struct PrivacyScreen: View {
     @Environment(Session.self) private var session
     @State private var devices: [DeviceSeen]?
+    /// Once this phone holds the keys, the computers as the key backup names them.
+    @State private var named: [AccountDevice] = []
     @State private var failed = false
+
+    private var keysFooter: String {
+        switch session.keys.mode {
+        case .ready: "Only your computers and this phone hold the keys to your direct messages."
+        case .locked: "Only your computers hold the keys to your direct messages. Enter your Athion password in Messages to read them on this phone too."
+        default: "Only your computers hold the keys to your direct messages."
+        }
+    }
 
     var body: some View {
         FormPage("Privacy") {
-            FormSection("Direct messages",
-                        footer: "Only your computers hold the keys to your direct messages. This phone doesn't have them yet, so your conversations stay on your computers.") {
+            FormSection("Direct messages", footer: keysFooter) {
                 FormRow(icon: .lock, "End-to-end encrypted", detail: "Nobody else can read them, the server included.")
             }
             FormSection("Computers that can read them",
                         footer: "Their names are sealed in your key backup. To remove one, or change your password, use Flux on a computer: Settings, Privacy.") {
-                if let devices {
+                if !named.isEmpty {
+                    ForEach(Array(named.enumerated()), id: \.element.id) { index, device in
+                        if index > 0 { RowDivider(inset: 44) }
+                        FormRow(icon: .file, device.current ? "\(device.device.name) (this phone)" : device.device.name,
+                                detail: device.lastSeen.map { Self.seen(DeviceSeen(id: device.id, createdAt: "", lastSeen: $0)) } ?? device.device.platform)
+                    }
+                } else if let devices {
                     if devices.isEmpty {
                         FormRow(icon: nil, "None yet", detail: "A computer can read them once you sign in on it with your password.")
                     }
@@ -82,6 +98,7 @@ struct PrivacyScreen: View {
 
     private func load() async {
         failed = false
+        if session.keys.mode == .ready { named = await session.keys.devices() }
         do {
             devices = try await session.api.dmDevices()
         } catch {

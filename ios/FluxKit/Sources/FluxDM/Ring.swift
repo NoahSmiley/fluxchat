@@ -68,7 +68,9 @@ public struct RingDevice: Codable, Equatable, Sendable {
         signingKey = try c.decodeIfPresent(JWK.self, forKey: .signingKey)
         addedAt = try? c.decodeIfPresent(String.self, forKey: .addedAt)
         proof = try c.decodeIfPresent(String.self, forKey: .proof)
-        guard publicKey.x != nil, publicKey.y != nil, signingKey.map({ $0.x != nil && $0.y != nil }) ?? true else {
+        // ring.ts wellFormed: present means a key, a string; null is neither.
+        let nulled = try [CodingKeys.signingKey, .proof].contains { try c.contains($0) && c.decodeNil(forKey: $0) }
+        guard !nulled, publicKey.x != nil, publicKey.y != nil, signingKey.map({ $0.x != nil && $0.y != nil }) ?? true else {
             throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "not a computer"))
         }
     }
@@ -134,9 +136,25 @@ public struct ContactKey: Codable, Equatable, Sendable {
         opened = try c.decodeIfPresent([String].self, forKey: .opened)
         by = try? c.decodeIfPresent(String.self, forKey: .by)
         sig = try? c.decodeIfPresent(String.self, forKey: .sig)
-        if let opened, opened.count > Ring.maxOpened {
-            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "too many opened keys"))
+        let nulled = try [CodingKeys.seen, .opened].contains { try c.contains($0) && c.decodeNil(forKey: $0) }
+        if nulled || (opened?.count ?? 0) > Ring.maxOpened {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "not someone's keys"))
         }
+    }
+
+    /// Code unit for code unit, as JavaScript compares the entries' strings.
+    public static func == (a: ContactKey, b: ContactKey) -> Bool {
+        same(a.keyId, b.keyId) && same(a.publicKey, b.publicKey) && a.setUp == b.setUp && same(a.seenAt, b.seenAt)
+            && a.verified == b.verified && same(a.by, b.by) && same(a.sig, b.sig)
+            && sameList(a.seen, b.seen) && sameList(a.opened, b.opened)
+    }
+}
+
+func sameList(_ a: [String]?, _ b: [String]?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): true
+    case let (a?, b?): a.count == b.count && zip(a, b).allSatisfy { same($0, $1) }
+    default: false
     }
 }
 
@@ -304,11 +322,11 @@ enum Rings {
     }
 
     /// A time for a new sighting of someone: now, or just after `known`'s, so it always replaces it.
-    static func after(_ known: ContactKey?) -> String {
+    static func after(_ known: ContactKey?) throws -> String {
         let now = nowIso()
         guard let known, !JS.less(known.seenAt, now) else { return now }
         // Date.parse of a time that isn't one is NaN, and toISOString of NaN throws.
-        guard let at = JS.parseDate(known.seenAt) else { return now }
+        guard let at = JS.parseDate(known.seenAt) else { throw DMKeyError.message("Invalid time value") }
         return JS.isoString(ms: at + 1)
     }
 
@@ -352,7 +370,8 @@ enum Rings {
     /// or it isn't a ring.
     static func openRing(_ data: String, _ backupKey: Data, _ userId: String, _ version: Int, _ currentKeyId: String) throws -> Ring {
         let plain = try Seal.open(SymmetricKey(data: backupKey), data, Bytes.aad(backupLabel, userId, String(version), currentKeyId))
-        guard let ring = try? JSONDecoder().decode(Ring.self, from: Data(Bytes.text(plain).utf8)),
+        // Read as JSON.parse reads it, so a ring holds the same on the phone as on the desktop.
+        guard let json = try? JSJSON.data(Bytes.text(plain)), let ring = try? JSONDecoder().decode(Ring.self, from: json),
               ring.v == 1, ring.userId == userId, ring.current == currentKeyId else { throw DMCryptoError.notOpened }
         return ring
     }
@@ -386,6 +405,12 @@ enum Rings {
 func unique<T: Hashable>(_ items: [T]) -> [T] {
     var seen = Set<T>()
     return items.filter { seen.insert($0).inserted }
+}
+
+/// Strings as a JavaScript Set keeps them: by code unit, not by Swift's canonical equivalence.
+func unique(_ items: [String]) -> [String] {
+    var seen = Set<[UInt8]>()
+    return items.filter { seen.insert(Array($0.utf8)).inserted }
 }
 
 /// A value shared across tasks behind a lock.

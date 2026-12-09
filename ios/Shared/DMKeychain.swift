@@ -57,8 +57,11 @@ final class KeychainDMKeyStore: DMKeyStore, @unchecked Sendable {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    func load(_ userId: String) -> LocalAccount? {
-        lock.withLock { Self.read(userId).flatMap { try? JSONDecoder().decode(LocalAccount.self, from: $0) } }
+    func load(_ userId: String) throws -> LocalAccount? {
+        try lock.withLock {
+            guard let data = Self.read(userId) else { return nil }
+            return try JSONDecoder().decode(LocalAccount.self, from: data)
+        }
     }
 
     func save(_ account: LocalAccount) throws {

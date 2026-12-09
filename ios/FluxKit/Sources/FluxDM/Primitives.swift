@@ -1,4 +1,5 @@
 import CryptoKit
+import FluxProtocol
 import Foundation
 
 // Building blocks of DM key backups and re-sharing (src/lib/dm-keys/primitives.ts, with
@@ -60,6 +61,16 @@ public enum Base64 {
             .replacingOccurrences(of: "=", with: "")
     }
 
+    /// base64url as WebCrypto's JWK import reads it: only [A-Za-z0-9_-], no padding, a length
+    /// base64 can have; nil for anything else.
+    static func strictURL(_ text: String) -> Data? {
+        let units = Array(text.utf8)
+        guard units.count % 4 != 1, units.allSatisfy({ c in
+            (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0x30 && c <= 0x39) || c == 0x2D || c == 0x5F
+        }) else { return nil }
+        return try? fromURL(text)
+    }
+
     /// primitives.ts fromBase64Url: the URL alphabet put back, padded, then atob.
     public static func fromURL(_ text: String) throws -> Data {
         let b64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -68,6 +79,185 @@ public enum Base64 {
 }
 
 // MARK: - Text as JavaScript makes it
+
+/// `a === b` on two strings as JavaScript compares them: code unit for code unit. Swift's `==`
+/// takes canonically equivalent strings ("K" and the Kelvin sign) for equal; an id or key that
+/// came from elsewhere is compared with this.
+func same(_ a: String?, _ b: String?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): true
+    case let (a?, b?): a.utf8.elementsEqual(b.utf8)
+    default: false
+    }
+}
+
+extension String {
+    /// Only ASCII: every id and key this code makes is, so one that isn't is nobody's.
+    var isASCII: Bool { utf8.allSatisfy { $0 < 0x80 } }
+}
+
+/// JSON read as JSON.parse reads it, for what comes from another app or the server and is then
+/// read on both the phone and the desktop (a wire key, a backup's ring, a re-share): a member given
+/// twice is its last value, in its first place; a lone surrogate is kept (as U+FFFD, the one thing
+/// a Swift string can't hold); whitespace is JSON's four. Foundation's readers differ on each.
+enum JSJSON {
+    indirect enum Value {
+        case object([(String, Value)])
+        case array([Value])
+        case string(String)
+        /// The number as written.
+        case number(String)
+        case bool(Bool)
+        case null
+
+        /// Canonical JSON text of the value, for Foundation's decoders.
+        var text: String {
+            switch self {
+            case .object(let members): return "{" + members.map { JSText.quote($0.0) + ":" + $0.1.text }.joined(separator: ",") + "}"
+            case .array(let items): return "[" + items.map(\.text).joined(separator: ",") + "]"
+            case .string(let s): return JSText.quote(s)
+            case .number(let n): return n
+            case .bool(let b): return b ? "true" : "false"
+            case .null: return "null"
+            }
+        }
+    }
+
+    struct Malformed: Error {}
+
+    static func parse(_ text: String) throws -> Value {
+        var reader = Reader(units: Array(text.utf16))
+        reader.space()
+        let value = try reader.value(depth: 0)
+        reader.space()
+        guard reader.i == reader.units.count else { throw Malformed() }
+        return value
+    }
+
+    /// The text as canonical JSON (each member once, as JSON.parse keeps it), for JSONDecoder.
+    static func data(_ text: String) throws -> Data {
+        Data(try parse(text).text.utf8)
+    }
+
+    private struct Reader {
+        let units: [UInt16]
+        var i = 0
+
+        mutating func space() {
+            while i < units.count, [0x20, 0x09, 0x0A, 0x0D].contains(units[i]) { i += 1 }
+        }
+
+        mutating func expect(_ unit: UInt16) throws {
+            guard i < units.count, units[i] == unit else { throw Malformed() }
+            i += 1
+        }
+
+        mutating func literal(_ word: String) throws {
+            for unit in word.utf16 { try expect(unit) }
+        }
+
+        mutating func value(depth: Int) throws -> Value {
+            guard depth < 512, i < units.count else { throw Malformed() }
+            switch units[i] {
+            case 0x7B:
+                i += 1
+                var members: [(String, Value)] = []
+                space()
+                if i < units.count, units[i] == 0x7D { i += 1; return .object(members) }
+                while true {
+                    space()
+                    let key = try string()
+                    space()
+                    try expect(0x3A)
+                    space()
+                    let item = try value(depth: depth + 1)
+                    // Given again: its last value, where it first came.
+                    if let at = members.firstIndex(where: { same($0.0, key) }) { members[at].1 = item } else { members.append((key, item)) }
+                    space()
+                    guard i < units.count else { throw Malformed() }
+                    if units[i] == 0x2C { i += 1; continue }
+                    try expect(0x7D)
+                    return .object(members)
+                }
+            case 0x5B:
+                i += 1
+                var items: [Value] = []
+                space()
+                if i < units.count, units[i] == 0x5D { i += 1; return .array(items) }
+                while true {
+                    space()
+                    items.append(try value(depth: depth + 1))
+                    space()
+                    guard i < units.count else { throw Malformed() }
+                    if units[i] == 0x2C { i += 1; continue }
+                    try expect(0x5D)
+                    return .array(items)
+                }
+            case 0x22: return .string(try string())
+            case 0x74: try literal("true"); return .bool(true)
+            case 0x66: try literal("false"); return .bool(false)
+            case 0x6E: try literal("null"); return .null
+            default: return .number(try number())
+            }
+        }
+
+        mutating func number() throws -> String {
+            let start = i
+            func digits() -> Int {
+                let from = i
+                while i < units.count, units[i] >= 0x30, units[i] <= 0x39 { i += 1 }
+                return i - from
+            }
+            if i < units.count, units[i] == 0x2D { i += 1 }
+            guard i < units.count else { throw Malformed() }
+            if units[i] == 0x30 { i += 1 } else if digits() == 0 { throw Malformed() }
+            if i < units.count, units[i] == 0x2E {
+                i += 1
+                guard digits() > 0 else { throw Malformed() }
+            }
+            if i < units.count, units[i] == 0x65 || units[i] == 0x45 {
+                i += 1
+                if i < units.count, units[i] == 0x2B || units[i] == 0x2D { i += 1 }
+                guard digits() > 0 else { throw Malformed() }
+            }
+            return String(decoding: units[start..<i], as: UTF16.self)
+        }
+
+        mutating func string() throws -> String {
+            try expect(0x22)
+            var out: [UInt16] = []
+            while true {
+                guard i < units.count else { throw Malformed() }
+                let u = units[i]
+                i += 1
+                switch u {
+                case 0x22: return String(decoding: out, as: UTF16.self)
+                case 0x00..<0x20: throw Malformed()
+                case 0x5C:
+                    guard i < units.count else { throw Malformed() }
+                    let e = units[i]
+                    i += 1
+                    switch e {
+                    case 0x22, 0x5C, 0x2F: out.append(e)
+                    case 0x62: out.append(0x08)
+                    case 0x66: out.append(0x0C)
+                    case 0x6E: out.append(0x0A)
+                    case 0x72: out.append(0x0D)
+                    case 0x74: out.append(0x09)
+                    case 0x75:
+                        let hex = i + 4 <= units.count ? units[i..<(i + 4)] : []
+                        guard hex.count == 4, hex.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x46) || ($0 >= 0x61 && $0 <= 0x66) }),
+                              let code = UInt16(String(decoding: hex, as: UTF16.self), radix: 16) else { throw Malformed() }
+                        out.append(code)
+                        i += 4
+                    default: throw Malformed()
+                    }
+                default: out.append(u)
+                }
+            }
+        }
+    }
+}
 
 public enum JS {
     /// `a < b` on two strings as JavaScript compares them: by UTF-16 code unit.
@@ -126,6 +316,17 @@ public enum JS {
             ms -= Double(TimeZone.current.secondsFromGMT(for: base)) * 1000
         }
         return ms
+    }
+
+    /// String.prototype.trim: JavaScript's white space and line terminators off both ends (which
+    /// aren't Foundation's: U+FEFF is one, U+0085 isn't).
+    public static func trim(_ text: String) -> String {
+        let space: Set<UInt32> = [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+                                  0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]
+        var scalars = Substring(text).unicodeScalars[...]
+        while let first = scalars.first, space.contains(first.value) { scalars = scalars.dropFirst() }
+        while let last = scalars.last, space.contains(last.value) { scalars = scalars.dropLast() }
+        return String(String.UnicodeScalarView(scalars))
     }
 
     /// Milliseconds since 1970, as `Date.now()`.
@@ -261,7 +462,17 @@ public struct JWK: Codable, Equatable, Hashable, Sendable {
         self.y = y
     }
 
-    /// Lenient: a field of another type counts as absent (only x, y and d are ever checked).
+    /// What WebCrypto's import would refuse in the JWK as it came, besides its coordinates: an `ext`
+    /// JavaScript reads as false, a `key_ops` that isn't a list of strings, a `use` that isn't a
+    /// string. Not written back.
+    var refusedOnImport = false
+
+    enum CodingKeys: String, CodingKey {
+        case crv, d, ext, key_ops, kty, use, x, y
+    }
+
+    /// Lenient as the desktop's checks are (only x, y and d are ever checked for type): a field of
+    /// another type counts as absent, and what WebCrypto would make of it is kept for importing.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         crv = try? c.decodeIfPresent(String.self, forKey: .crv)
@@ -272,6 +483,28 @@ public struct JWK: Codable, Equatable, Hashable, Sendable {
         use = try? c.decodeIfPresent(String.self, forKey: .use)
         x = try? c.decodeIfPresent(String.self, forKey: .x)
         y = try? c.decodeIfPresent(String.self, forKey: .y)
+        // WebIDL's conversions: `ext` by ToBoolean (false, 0, "" and null are false), `key_ops` a
+        // sequence of strings, `use` a string.
+        if c.contains(.ext), ext == nil {
+            let raw = try? c.decode(JSONValue.self, forKey: .ext)
+            switch raw {
+            case .number(let n)?: refusedOnImport = n == 0 || n.isNaN
+            case .string(let s)?: refusedOnImport = s.isEmpty
+            case .null?, nil: refusedOnImport = true
+            default: break
+            }
+        }
+        if c.contains(.key_ops), key_ops == nil { refusedOnImport = true }
+        if c.contains(.use), use == nil { refusedOnImport = true }
+    }
+
+    public static func == (a: JWK, b: JWK) -> Bool {
+        same(a.crv, b.crv) && same(a.d, b.d) && a.ext == b.ext && a.key_ops == b.key_ops && same(a.kty, b.kty) && same(a.use, b.use)
+            && same(a.x, b.x) && same(a.y, b.y)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        for part in [crv, d, kty, use, x, y] { hasher.combine(part.map { Array($0.utf8) }) }
     }
 
     /// Only {kty, crv, x, y}: what importPublic and toWireKey keep of a key.
@@ -320,11 +553,11 @@ enum Keys {
         JWK(crv: "P-256", ext: true, key_ops: ops, kty: "EC", x: Base64.url(point[1..<33]), y: Base64.url(point[33..<65]))
     }
 
-    /// 0x04 || x || y from a JWK's coordinates.
+    /// 0x04 || x || y from a JWK's coordinates, read as WebCrypto's JWK import reads them: strict
+    /// base64url (no padding, nothing outside its alphabet), exactly 32 bytes each.
     static func point(_ jwk: JWK) throws -> Data {
-        guard jwk.kty == "EC", jwk.crv == "P-256", let xs = jwk.x, let ys = jwk.y else { throw DMCryptoError.badKey }
-        let x = try Base64.fromURL(xs)
-        let y = try Base64.fromURL(ys)
+        guard same(jwk.kty, "EC"), same(jwk.crv, "P-256"), let xs = jwk.x, let ys = jwk.y,
+              let x = Base64.strictURL(xs), let y = Base64.strictURL(ys) else { throw DMCryptoError.badKey }
         guard x.count == 32, y.count == 32 else { throw DMCryptoError.badKey }
         return Data([4]) + x + y
     }
@@ -343,10 +576,10 @@ enum Keys {
     /// nothing in it that WebCrypto would refuse (`ext` false, `key_ops` without both derive
     /// usages, a `use` other than "enc").
     static func importPrivate(_ jwk: JWK) throws -> P256.KeyAgreement.PrivateKey {
-        if jwk.ext == false { throw DMCryptoError.badKey }
-        if let ops = jwk.key_ops, !(ops.contains("deriveKey") && ops.contains("deriveBits")) { throw DMCryptoError.badKey }
-        if let use = jwk.use, use != "enc" { throw DMCryptoError.badKey }
-        guard let ds = jwk.d, let d = try? Base64.fromURL(ds), d.count == 32,
+        if jwk.ext == false || jwk.refusedOnImport { throw DMCryptoError.badKey }
+        if let ops = jwk.key_ops, !(ops.contains { same($0, "deriveKey") } && ops.contains { same($0, "deriveBits") }) { throw DMCryptoError.badKey }
+        if let use = jwk.use, !same(use, "enc") { throw DMCryptoError.badKey }
+        guard let ds = jwk.d, let d = Base64.strictURL(ds), d.count == 32,
               let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: d) else { throw DMCryptoError.badKey }
         guard key.publicKey.x963Representation == (try point(jwk)) else { throw DMCryptoError.badKey }
         return key
@@ -372,14 +605,19 @@ enum Keys {
         Base64.encode(jwk.wireText.utf8)
     }
 
-    /// The JWK in a key as the server hands it out, if it is an EC P-256 key with coordinates.
+    /// The JWK in a key as the server hands it out, if it is an EC P-256 key with coordinates. Read
+    /// as JSON.parse reads it (a member given twice is its last), so the phone and the desktop
+    /// always see the same key in the same text.
     static func parseWire(_ wire: String) -> JWK? {
         guard let json = try? Base64.decode(wire),
               // atob gives one character per byte; JSON.parse reads them as Latin-1 text.
               let text = String(data: json, encoding: .isoLatin1),
-              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
-        guard object["kty"] as? String == "EC", object["crv"] as? String == "P-256",
-              let x = object["x"] as? String, let y = object["y"] as? String else { return nil }
+              case .object(let members)? = try? JSJSON.parse(text) else { return nil }
+        func member(_ name: String) -> String? {
+            if case .string(let value)? = members.last(where: { same($0.0, name) })?.1 { return value }
+            return nil
+        }
+        guard same(member("kty"), "EC"), same(member("crv"), "P-256"), let x = member("x"), let y = member("y") else { return nil }
         return JWK(crv: "P-256", kty: "EC", x: x, y: y)
     }
 

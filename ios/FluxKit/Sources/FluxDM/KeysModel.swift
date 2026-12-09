@@ -230,7 +230,7 @@ public final class DMKeysModel {
     /// The password's keys for the account, with the cost they took. The password isn't sent.
     func passwordKeys(_ password: String) async throws -> (keys: Password.Keys, kdf: Password.Kdf) {
         guard let login else { throw DMKeyError.message("You're not signed in.") }
-        let prelogin = try await api.passwordPrelogin(login.trimmingCharacters(in: .whitespacesAndNewlines))
+        let prelogin = try await api.passwordPrelogin(JS.trim(login))
         let pinned = memory.pinnedKdf(login)
         guard let kdf = prelogin.kdf, kdf.acceptable else { throw Password.WeakKdf() }
         if let pinned, kdf.m < pinned.m || kdf.t < pinned.t || kdf.p < pinned.p { throw Password.WeakKdf() }
@@ -446,13 +446,17 @@ public final class DMKeysModel {
             let keyId = await account.prepareKeyChange()
             switch dialog.what {
             case let .remove(deviceId, _):
-                entered(try await changeKeys(keys, KeyChange(action: .remove, deviceId: deviceId, keyId: keyId)) { grant in
+                let epoch = try await changeKeys(keys, KeyChange(action: .remove, deviceId: deviceId, keyId: keyId)) { grant in
                     try await self.account.removeDevice(deviceId, grant: grant)
-                })
+                }
+                await sync()
+                entered(epoch)
             case .startOver:
-                entered(try await changeKeys(keys, KeyChange(action: .startOver, keyId: keyId)) { grant in
+                let epoch = try await changeKeys(keys, KeyChange(action: .startOver, keyId: keyId)) { grant in
                     try await self.account.startOver(grant: grant)
-                })
+                }
+                await sync()
+                entered(epoch)
                 stuck = false
             }
             memory.pinKdf(login, kdf)
@@ -483,7 +487,9 @@ public final class DMKeysModel {
     }
 
     /// Puts the keys back; with the password when the dialog asked for it.
-    public func restoreServer(password: String?) async {
+    public func restoreServer(password given: String?) async {
+        // An empty password is none, as the desktop's `!password`.
+        let password = given?.isEmpty == false ? given : nil
         guard let dialog = restore, dialog.step == .ask else { return }
         restoreAttempt += 1
         let attempt = restoreAttempt
@@ -513,7 +519,8 @@ public final class DMKeysModel {
 
     /// Accepts `keyId` for them; `verified` when the codes were compared and matched.
     public func acknowledge(_ userId: String, keyId: String, verified: Bool = false) async -> Bool {
-        let accepted = await account.acknowledge(userId, keyId: keyId, verified: verified)
+        // Failing (a record that couldn't be saved), nothing was accepted.
+        let accepted = (try? await account.acknowledge(userId, keyId: keyId, verified: verified)) ?? false
         await sync()
         return accepted
     }

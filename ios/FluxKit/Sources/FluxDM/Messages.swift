@@ -71,11 +71,17 @@ public enum DMMessageCrypto {
 
     /// A v2 message's header; nil for a v1 message, or anything that isn't one.
     public static func header(_ sealed: String) -> MessageHeader? {
-        let parts = sealed.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 6, parts[0] == "v2", !parts[5].isEmpty, matches(messageId, parts[1]),
+        // Split on the colon itself, as JavaScript's split does (Swift's would keep a colon a
+        // combining mark follows inside one character).
+        let parts = parts(sealed)
+        guard parts.count == 6, same(parts[0], "v2"), !parts[5].isEmpty, matches(messageId, parts[1]),
               matches(keyIdPattern, parts[2]), matches(keyIdPattern, parts[3]) else { return nil }
-        guard parts[4] == "0" || parts[4] == "1" else { return nil }
-        return MessageHeader(id: parts[1], from: parts[2], to: parts[3], setUp: parts[4] == "1")
+        guard same(parts[4], "0") || same(parts[4], "1") else { return nil }
+        return MessageHeader(id: parts[1], from: parts[2], to: parts[3], setUp: same(parts[4], "1"))
+    }
+
+    static func parts(_ sealed: String) -> [String] {
+        sealed.utf8.split(separator: UInt8(ascii: ":"), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// label 0 conversation 0 sender 0 from 0 to 0 id 0 set up 0, as UTF-8.
@@ -90,8 +96,7 @@ public enum DMMessageCrypto {
 
     /// v2. Throws unless `key` sealed it for `context` under the header it carries.
     static func decryptV2(_ sealed: String, _ key: SymmetricKey, _ context: MessageContext) throws -> String {
-        guard let header = header(sealed), let last = sealed.lastIndex(of: ":") else { throw DMCryptoError.notOpened }
-        let body = String(sealed[sealed.index(after: last)...])
+        guard let header = header(sealed), let body = parts(sealed).last else { throw DMCryptoError.notOpened }
         return Bytes.text(try Seal.open(key, body, associatedData(context, header)))
     }
 }

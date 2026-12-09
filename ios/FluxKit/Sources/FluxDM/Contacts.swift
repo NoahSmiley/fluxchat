@@ -40,27 +40,30 @@ enum Contacts {
                                    seen: uniqueSeen(s.historyIds + [s.currentId])))
         }
         let seen = trusted ?? known.seen ?? [known.keyId]
+        let isSeen = { (id: String) in seen.contains { same($0, id) } }
         if known.setUp {
-            if s.currentId == known.keyId { return .same }
+            if same(s.currentId, known.keyId) { return .same }
             // An older key of theirs named again, or one this computer saw them move on from: not a change.
-            if seen.contains(s.currentId) || movedOn?.contains(s.currentId) == true { return .same }
+            if isSeen(s.currentId) || movedOn?.contains(where: { same($0, s.currentId) }) == true { return .same }
             return .changed(ContactKey(keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at,
                                        seen: uniqueSeen(seen + [known.keyId]), opened: known.opened))
         }
         // Setting up under a key never seen for them: worth a warning like any change of a set-up key.
-        if s.setUp, !seen.contains(s.currentId), s.currentId != known.keyId {
+        if s.setUp, !isSeen(s.currentId), !same(s.currentId, known.keyId) {
             return .changed(ContactKey(keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at,
                                        seen: uniqueSeen(seen + [known.keyId]), opened: known.opened))
         }
         let merged = uniqueSeen(seen + s.historyIds + [s.currentId])
-        if known.keyId == s.currentId, known.setUp == s.setUp, merged.count == seen.count { return .same }
+        if same(known.keyId, s.currentId), known.setUp == s.setUp, merged.count == seen.count { return .same }
         return .pin(ContactKey(keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at, seen: merged, opened: known.opened))
     }
 
-    /// Ids of the keys of theirs that may open messages here.
+    /// Ids of the keys of theirs that may open messages here. Only ASCII ones: every key id is
+    /// base64url, so one that isn't matches no key on the desktop either, and a Swift set would
+    /// take it for an ASCII one canonically equal to it.
     static func trustedIds(_ contact: ContactKey?) -> Set<String>? {
         guard let contact else { return nil }
-        return Set((contact.seen ?? []) + [contact.keyId])
+        return Set(((contact.seen ?? []) + [contact.keyId]).filter(\.isASCII))
     }
 }
 

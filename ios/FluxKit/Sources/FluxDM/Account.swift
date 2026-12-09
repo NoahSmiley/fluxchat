@@ -124,7 +124,7 @@ public actor DMKeyAccount {
 
     /// The record this phone keeps, made on first use (loadAccount).
     func loadAccount() throws -> LocalAccount {
-        if let stored = store.load(userId) { return stored }
+        if let stored = try store.load(userId) { return stored }
         let fresh = LocalAccount.fresh(userId)
         if !readOnly { try store.save(fresh) }
         return fresh
@@ -134,16 +134,17 @@ public actor DMKeyAccount {
 
     /// On every gateway connection: works out the mode from the server and this phone.
     public func start() async throws {
+        if readOnly { throw DMKeyError.message("This reader doesn't start from the server") }
         try await serial { try await self.startNow() }
     }
 
     /// The notification extension's start: what the app keeps, without asking the server anything.
     /// A phone that trusts a ring reads with it, else with its own keys only (as locked).
     public func startOffline() async {
-        guard let stored = store.load(userId) else { return }
+        guard let stored = try? store.load(userId) else { return }
         local = stored
         joined = stored.announced ?? []
-        await carryOn()
+        try? await carryOn()
     }
 
     func startNow() async throws {
@@ -165,26 +166,26 @@ public actor DMKeyAccount {
             latest = try await api.getKeyBackup(version: nil)
         } catch {
             if statusOf(error) == 404 { return try await startOnOldServer() }
-            return await carryOn()
+            return try await carryOn()
         }
         serverCurrent = latest.flatMap { Keys.wireKeyId($0.publicKey) }
-        sealedHere = latest.map { $0.deviceKeys[state.deviceId] != nil } ?? true
+        sealedHere = latest.map { present($0.deviceKeys[state.deviceId]) } ?? true
         if latest == nil, state.ring != nil, state.backupKey != nil {
             serverBehind = true
             alert = .serverBehind
             changed()
-            return await carryOn()
+            return try await carryOn()
         }
         guard let latest else {
-            return state.ring != nil ? await carryOn() : try await startUnset()
+            return state.ring != nil ? try await carryOn() : try await startUnset()
         }
         _ = try claimInstallKey(make: false)
-        guard let from = try await trustedVersion() else { return await lock() }
+        guard let from = try await trustedVersion() else { return try await lock() }
         let diverged = try await self.diverged(latest, from)
         serverBehind = diverged && goneBack(from.ring, serverCurrent)
         let deviceId = state.deviceId
         let listed = { (ring: Ring) in ring.devices.contains { $0.id == deviceId } || self.exposure(ring.current) != nil }
-        if !listed(from.ring) { return await lock() }
+        if !listed(from.ring) { return try await lock() }
         if diverged {
             let exposed = serverBehind ? exposure(from.ring.current) : nil
             if let exposed {
@@ -204,11 +205,11 @@ public actor DMKeyAccount {
         if caught.state == .excluded {
             keysReplaced(caught.walk.replaced)
             try? save()
-            return await lock()
+            return try await lock()
         }
         noteWalk(caught.walk)
         let trusted = caught.trusted.version > start.version ? try await adoptVersion(caught.trusted) : caught.trusted
-        if !listed(trusted.ring) { return await lock() }
+        if !listed(trusted.ring) { return try await lock() }
         if caught.state != .current {
             raise(.untrustedBackup)
         } else if alert == .untrustedBackup, latest.version <= (state.untrustedSince ?? -1) {
@@ -307,14 +308,12 @@ public actor DMKeyAccount {
     }
 
     /// Carries on with what this phone has: the ring if it trusts one, else its own key.
-    func carryOn() async {
+    func carryOn() async throws {
+        try requireStarted()
         guard let local else { return }
-        if let ring = local.ring, local.backupKey != nil {
-            try? await useRing(withPending(ring), .ready)
-            return
-        }
-        if local.ring != nil { return await lock() }
-        if let install = local.installKey { useKeys([install], send: install, .unset) }
+        if let ring = local.ring, local.backupKey != nil { return try await useRing(withPending(ring), .ready) }
+        if local.ring != nil { return try await lock() }
+        if let install = local.installKey { try useKeys([install], send: install, .unset) }
     }
 
     /// The key backup route is a 404.
@@ -341,13 +340,13 @@ public actor DMKeyAccount {
             pair = made
         }
         let key = StoredKey(publicKey: pair!.publicKey, privateKey: pair!.privateKey, addedAt: Rings.nowIso())
-        useKeys([key], send: key, .legacy)
+        try useKeys([key], send: key, .legacy)
         try? await api.setPublicKey(Keys.toWire(key.publicKey))
     }
 
     func startUnset() async throws {
         let install = try claimInstallKey(make: true)!
-        useKeys([install] + (state.ring?.keys ?? []), send: install, .unset)
+        try useKeys([install] + (state.ring?.keys ?? []), send: install, .unset)
         do {
             try await api.setPublicKey(Keys.toWire(install.publicKey))
         } catch {
@@ -376,10 +375,11 @@ public actor DMKeyAccount {
         return key
     }
 
-    func lock() async {
+    func lock() async throws {
+        try requireStarted()
         guard let local else { return }
         ring = local.ring
-        useKeys((local.ring?.keys ?? []) + (local.installKey.map { [$0] } ?? []), send: nil, .locked)
+        try useKeys((local.ring?.keys ?? []) + (local.installKey.map { [$0] } ?? []), send: nil, .locked)
     }
 
     /// A removed phone comes back as a new one; its old id stays among the removals it knows.
@@ -454,8 +454,8 @@ public actor DMKeyAccount {
     func trustedVersion() async throws -> Trusted? {
         guard let ring = state.ring, let backupKey = state.backupKey else { return nil }
         if state.sealedKey == nil { state.sealedKey = (try? await fetchVersion(state.version))?.sealedKey }
-        guard let sealedKey = state.sealedKey, let key = try? Base64.decode(backupKey) else { return nil }
-        return Trusted(ring: ring, backupKey: key, sealedKey: sealedKey, version: state.version, createdAt: state.versionAt)
+        guard let sealedKey = state.sealedKey else { return nil }
+        return Trusted(ring: ring, backupKey: try Base64.decode(backupKey), sealedKey: sealedKey, version: state.version, createdAt: state.versionAt)
     }
 
     /// A version's ring with `backupKey`, if that opens it and it is sound.
@@ -472,7 +472,7 @@ public actor DMKeyAccount {
               let signingKey = writer.signingKey, signedBy(backup, signingKey) else { return .untrusted(leftOut: false) }
         let deviceId = state.deviceId
         let member = memberIn && trusted.ring.devices.contains { $0.id == deviceId }
-        if member, let sealed = backup.deviceKeys[deviceId] {
+        if member, let sealed = backup.deviceKeys[deviceId], !sealed.isEmpty {
             if let devicePrivate = try? state.deviceKey.agreement,
                let backupKey = try? Rings.openForDevice(sealed, devicePrivate, userId, deviceId, backup.version),
                let ring = openWith(backup, backupKey) {
@@ -511,7 +511,7 @@ public actor DMKeyAccount {
                 previousSeals: (() async -> [String: String]?)? = nil) async -> (ring: Ring, unverified: [String]) {
         var devices: [RingDevice] = []
         var unverified: [String] = []
-        let sealed = { (id: String) in backup.deviceKeys[id] != nil }
+        let sealed = { (id: String) in present(backup.deviceKeys[id]) }
         let changesKey = previous == nil || ring.current != previous!.current
         let newKey = previous != nil ? changesKey : !(state.ring.map { holdsKey($0, ring.current) } ?? false)
         let dropped = { (id: String) in
@@ -556,8 +556,8 @@ public actor DMKeyAccount {
                 continue
             }
             var wroteItself = backup.writer == d.id && d.signingKey != nil && selfSigned(d) && signedBy(backup, d.signingKey!)
-            if !wroteItself, let wroteItselfIn, backup.deviceKeys[d.id] != nil { wroteItself = await wroteItselfIn(d) }
-            let sealedOnFirstLook = firstLook && backup.deviceKeys[d.id] != nil && (d.proof == nil || selfSigned(d))
+            if !wroteItself, let wroteItselfIn, present(backup.deviceKeys[d.id]) { wroteItself = await wroteItselfIn(d) }
+            let sealedOnFirstLook = firstLook && present(backup.deviceKeys[d.id]) && (d.proof == nil || selfSigned(d))
             if !wroteItself && !sealedOnFirstLook {
                 unverified.append(d.id)
                 continue
@@ -618,7 +618,7 @@ public actor DMKeyAccount {
     /// Records when the account's keys were replaced (the earliest time seen for each).
     func keysReplaced(_ replaced: [String: String]) {
         var kept = state.replacedKeys ?? [:]
-        for (id, at) in replaced where kept[id] == nil || JS.less(at, kept[id]!) { kept[id] = at }
+        for (id, at) in replaced where !present(kept[id]) || JS.less(at, kept[id]!) { kept[id] = at }
         state.replacedKeys = kept
     }
 
@@ -721,7 +721,7 @@ public actor DMKeyAccount {
     func adoptVersion(_ trustedIn: Trusted) async throws -> Trusted {
         var trusted = trustedIn
         let kept = Rings.addKeys(trusted.ring, (state.ring?.keys ?? []) + (ring?.keys ?? []))
-        trusted.ring = await checkRing(kept)
+        trusted.ring = try await checkRing(kept)
         state.ring = trusted.ring
         let backupKey = Base64.encode(trusted.backupKey)
         if let previous = state.backupKey, previous != backupKey {

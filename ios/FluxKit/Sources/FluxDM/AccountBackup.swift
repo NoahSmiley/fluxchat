@@ -78,7 +78,7 @@ extension DMKeyAccount {
     }
 
     /// A ring this phone goes on with, as it knows the account (account.ts checkRing).
-    func checkRing(_ ring: Ring) async -> Ring {
+    func checkRing(_ ring: Ring) async throws -> Ring {
         let first = (state.knownDevices ?? [:]).isEmpty
         var known = knownHere()
         let removed = unique(removedHere() + ring.removedDevices)
@@ -118,9 +118,9 @@ extension DMKeyAccount {
         let removedSet = Set(removed)
         for id in unique(ring.contacts.keys.sorted(by: JS.less) + before.keys.sorted(by: JS.less)) {
             var mine = had[id]
-            if let m = mine, let by = m.by, by != state.deviceId, removedSet.contains(by) { mine = try? signedContact(id, m) }
+            if let m = mine, let by = m.by, !by.isEmpty, !same(by, state.deviceId), removedSet.contains(by) { mine = try signedContact(id, m) }
             guard let offered = ring.contacts[id] ?? mine else { continue }
-            let differs = mine == nil || offered.keyId != mine!.keyId || offered.setUp != mine!.setUp
+            let differs = mine == nil || !same(offered.keyId, mine!.keyId) || offered.setUp != mine!.setUp
             // The desktop tells an entry it already keeps by its object; here by its value, which takes
             // nothing a different one would (taking an equal entry changes nothing).
             let takeable: Bool
@@ -143,7 +143,7 @@ extension DMKeyAccount {
                 mine = nil
             } else if takeable, Rings.fromTheFuture(offered) {
                 taken = mine
-            } else if takeable, let m = mine, offered.keyId != m.keyId, m.setUp || offered.setUp {
+            } else if takeable, let m = mine, !same(offered.keyId, m.keyId), m.setUp || offered.setUp {
                 taken = mine
                 if JS.less(m.seenAt, offered.seenAt) { refresh.append(id) }
             }
@@ -173,12 +173,12 @@ extension DMKeyAccount {
 
     /// Whether another computer's entry may be taken here: vouched for, and naming a key the server lists.
     func takeable(_ contactId: String, _ c: ContactKey, _ removed: Set<String>, _ listed: ServerListing) async -> Bool {
-        guard vouched(contactId, c, removed) else { return false }
+        guard vouched(contactId, c, removed), c.keyId.isASCII else { return false }
         return await listed(contactId)?.ids.contains(c.keyId) ?? false
     }
 
     func ownIfCurrent(_ contactId: String, _ c: ContactKey, _ listed: ServerListing) async -> ContactKey? {
-        guard await listed(contactId)?.current == c.keyId else { return nil }
+        guard same(await listed(contactId)?.current, c.keyId) else { return nil }
         return try? signedContact(contactId, c)
     }
 
@@ -190,9 +190,9 @@ extension DMKeyAccount {
         var kept: [String: ContactKey] = [:]
         for (id, c) in ring.contacts {
             let entry: ContactKey?
-            if c.by != deviceId {
+            if !same(c.by, deviceId) {
                 entry = c
-            } else if held[id]?.keyId == c.keyId {
+            } else if same(held[id]?.keyId, c.keyId) {
                 entry = try? signedContact(id, c)
             } else {
                 entry = await ownIfCurrent(id, c, listed)
@@ -227,7 +227,8 @@ extension DMKeyAccount {
     /// The ids of their keys that count here: the ones this phone took for them, and the one accepted.
     func counted(_ userId: String, _ contact: ContactKey?) -> Set<String>? {
         guard let contact else { return nil }
-        if let counted = local?.contactKeys?[userId] { return Set(counted + [contact.keyId]) }
+        // Only ASCII ids, as Contacts.trustedIds: none other is any key's.
+        if let counted = local?.contactKeys?[userId] { return Set((counted + [contact.keyId]).filter(\.isASCII)) }
         return Contacts.trustedIds(contact)
     }
 
@@ -274,13 +275,13 @@ extension DMKeyAccount {
     /// Writes the next backup version on the newest one this phone trusts (account.ts write).
     func write(_ build: (Trusted, KeyBackup) async throws -> Written, grant: String? = nil, removeDevices: [String]? = nil,
                skipIfSame: Bool = false) async throws {
-        guard !readOnly else { return }
+        if readOnly { throw DMKeyError.message("This reader writes nothing") }
         for _ in 0..<Self.writeAttempts {
             let latest = try await api.getKeyBackup(version: nil)
             let from = try await trustedVersion()
             if latest == nil, from != nil { throw DMKeyError.serverBehind }
             guard let latest, let from else { throw DMKeyError.locked }
-            sealedHere = latest.deviceKeys[state.deviceId] != nil
+            sealedHere = present(latest.deviceKeys[state.deviceId])
             if try await diverged(latest, from) {
                 throw goneBack(from.ring, Keys.wireKeyId(latest.publicKey)) ? DMKeyError.serverBehind : DMKeyError.backupUntrusted
             }
@@ -298,7 +299,7 @@ extension DMKeyAccount {
                 await noteLostRemoval(latest, adopted, checked: caught.state == .current)
                 throw DMKeyError.removalLost
             }
-            let base = await checkRing(adopted.ring)
+            let base = try await checkRing(adopted.ring)
             var buildFrom = caught.trusted
             buildFrom.ring = base
             let next = try await build(buildFrom, latest)
@@ -317,7 +318,7 @@ extension DMKeyAccount {
             let dropped = servedKeys.map { keys in
                 next.ring.keys.contains { key in (try? Rings.storedKeyId(key)).map { !keys.contains($0) } ?? true }
             } ?? false
-            let sealedNow = latest.deviceKeys[state.deviceId] != nil
+            let sealedNow = present(latest.deviceKeys[state.deviceId])
             var compared = caught.trusted.ring
             compared.contacts = quiet
             if skipIfSame, caught.state == .current, !caught.walk.tampered, !stale, !dropped, sealedNow, next.ring.json == compared.json {
@@ -326,7 +327,7 @@ extension DMKeyAccount {
             }
             let latestSeals = latest.deviceKeys
             var options = WriteOptions(grant: grant, removeDevices: removeDevices, replacing: caught.trusted.backupKey)
-            options.sealFor = { latestSeals[$0.id] != nil }
+            options.sealFor = { present(latestSeals[$0.id]) }
             if try await put(latest.version, next, options) { return }
         }
         throw DMKeyError.message("Your key backup kept changing. Try again.")
@@ -334,7 +335,7 @@ extension DMKeyAccount {
 
     /// Like write(), for a ring that replaces whatever the latest version holds (setting up, starting over).
     func writeOver(_ build: (KeyBackup?) async throws -> Written, grant: String?, signOutOthers: Bool = false) async throws {
-        guard !readOnly else { return }
+        if readOnly { throw DMKeyError.message("This reader writes nothing") }
         for _ in 0..<Self.writeAttempts {
             let latest = try await api.getKeyBackup(version: nil)
             var options = WriteOptions(grant: grant)
@@ -386,7 +387,7 @@ extension DMKeyAccount {
         let adopted = try await adoptVersion(Trusted(ring: next.ring, backupKey: next.backupKey, sealedKey: next.sealedKey, version: version,
                                                      data: data, createdAt: createdAt))
         serverCurrent = next.ring.current
-        sealedHere = deviceKeys[state.deviceId] != nil
+        sealedHere = present(deviceKeys[state.deviceId])
         try await useRing(withPending(adopted.ring), .ready)
         return true
     }
@@ -488,8 +489,8 @@ extension DMKeyAccount {
     }
 
     func unlockWith(_ vaultKey: String, rotating: String?) async throws -> UnlockResult {
-        try requireStarted()
         guard DMMessageCrypto.matches(try! NSRegularExpression(pattern: "^[A-Za-z0-9_-]{43}\\z"), vaultKey) else { return .failed(.format, replacedAt: nil) }
+        try requireStarted()
         guard let latest = try await api.getKeyBackup(version: nil) else { return .failed(.mismatch, replacedAt: nil) }
         let versions = try await api.listKeyBackups()
         for v in versions {
@@ -531,14 +532,20 @@ extension DMKeyAccount {
         let backupKey = Bytes.random(32)
         let sealedKey = try VaultSeal.seal(backupKey, vaultKey, userId)
         firstLook = caught.walk.firstLook
-        let base = await checkRing(trusted.ring)
-        firstLook = false
+        let base: Ring
+        do {
+            base = try await checkRing(trusted.ring)
+            firstLook = false
+        } catch {
+            firstLook = false
+            throw error
+        }
         var merged = Rings.addKeys(mergeLocal(base, [ring, local?.ring, trusted.ring]), [account])
         merged.current = try Rings.storedKeyId(account)
         let next = try await withThisDevice(merged)
         let latestSeals = caught.latest.deviceKeys
         var options = WriteOptions(grant: grant, replacing: trusted.backupKey)
-        options.sealFor = { latestSeals[$0.id] != nil }
+        options.sealFor = { present(latestSeals[$0.id]) }
         guard try await put(caught.latest.version, Written(ring: next, backupKey: backupKey, sealedKey: sealedKey), options) else {
             throw DMKeyError.rejoinRaced
         }
@@ -607,6 +614,7 @@ extension DMKeyAccount {
     }
 
     private func rotateNow(_ grant: String?) async throws -> String {
+        try requireStarted()
         let account = pendingKey ?? Rings.newStoredKey()
         if pendingVault == nil { pendingVault = newVaultKey() }
         let vaultKey = pendingVault!
@@ -654,13 +662,14 @@ extension DMKeyAccount {
     func cantOpenServer() async throws -> Bool {
         guard let latest = try await api.getKeyBackup(version: nil) else { return false }
         for key in [state.backupKey] + (state.previousBackupKeys ?? []).map(Optional.some) {
-            if let key, let bytes = try? Base64.decode(key), openWith(latest, bytes) != nil { return false }
+            if let key, openWith(latest, try Base64.decode(key)) != nil { return false }
         }
         return true
     }
 
     /// What putting this phone's version back on a server gone behind needs approved: nil when none.
     public func restoreChange() async throws -> KeyChange? {
+        try requireStarted()
         let latest = try await api.getKeyBackup(version: nil)
         let from = try await trustedVersion()
         if let from, exposure(from.ring.current) != nil { return nil }
@@ -686,7 +695,7 @@ extension DMKeyAccount {
 
     /// Computers `ring` removed that the server's `latest` version still seals for.
     func lostRemovals(_ latest: KeyBackup, _ ring: Ring) -> [String] {
-        unique(ring.removedDevices + removedHere()).filter { latest.deviceKeys[$0] != nil }
+        unique(ring.removedDevices + removedHere()).filter { present(latest.deviceKeys[$0]) }
     }
 
     /// Puts the version this phone trusts back on a server that has gone behind.
@@ -696,6 +705,7 @@ extension DMKeyAccount {
 
     /// restoreServer's work; with `removal`, the version goes back without that computer.
     func putBack(_ grant: String?, _ removal: Removal?) async throws -> RingDevice? {
+        try requireStarted()
         let latest = try await api.getKeyBackup(version: nil)
         guard let from = try await trustedVersion() else { throw DMKeyError.locked }
         if removal == nil, let exposed = exposure(from.ring.current) {
@@ -706,7 +716,7 @@ extension DMKeyAccount {
         }
         guard let latest else {
             if removal != nil { throw DMKeyError.serverBehind }
-            let ring = try await withThisDevice(mergeLocal(await checkRing(from.ring)))
+            let ring = try await withThisDevice(mergeLocal(try await checkRing(from.ring)))
             guard try await put(0, Written(ring: ring, backupKey: from.backupKey, sealedKey: from.sealedKey), WriteOptions(grant: grant)) else {
                 throw DMKeyError.message("Your key backup changed meanwhile. Try again.")
             }
@@ -726,17 +736,17 @@ extension DMKeyAccount {
         if !goneBack(from.ring, serverKey) { throw DMKeyError.cantPutBack }
         let sameKey = serverKey == from.ring.current
         let removing = removal.map { [$0.deviceId] } ?? (sameKey ? [] : Array(lostRemovals(latest, from.ring).prefix(1)))
-        let base = await checkRing(from.ring)
+        let base = try await checkRing(from.ring)
         var listed = base.devices
         let latestSeals = latest.deviceKeys
         let deviceId = state.deviceId
         var handed: Data?
-        if let sealed = latest.deviceKeys[deviceId], let devicePrivate = try? state.deviceKey.agreement {
+        if let sealed = latest.deviceKeys[deviceId], !sealed.isEmpty, let devicePrivate = try? state.deviceKey.agreement {
             handed = try? Rings.openForDevice(sealed, devicePrivate, userId, deviceId, latest.version)
         }
         var held: Data?
         var theirs: Ring?
-        let candidates = [from.backupKey] + (state.previousBackupKeys ?? []).reversed().compactMap { try? Base64.decode($0) } + (handed.map { [$0] } ?? [])
+        let candidates = [from.backupKey] + (try (state.previousBackupKeys ?? []).reversed().map { try Base64.decode($0) }) + (handed.map { [$0] } ?? [])
         for key in candidates {
             theirs = openWith(latest, key)
             if theirs != nil {
@@ -749,7 +759,7 @@ extension DMKeyAccount {
             let wroteItselfIn = ownVersionFinder()
             let removed = removedHere()
             for d in theirs.devices {
-                if latest.deviceKeys[d.id] == nil || listed.contains(where: { $0.id == d.id }) || removed.contains(d.id) || d.id == removal?.deviceId { continue }
+                if !present(latest.deviceKeys[d.id]) || listed.contains(where: { $0.id == d.id }) || removed.contains(d.id) || d.id == removal?.deviceId { continue }
                 if !(await wroteItselfIn(d)) { continue }
                 listed.append(d)
                 takeIn(d)
@@ -779,7 +789,7 @@ extension DMKeyAccount {
         }
         var options = WriteOptions(grant: grant, removeDevices: removing, replacing: held ?? from.backupKey)
         options.signOutOthers = !sameKey && removing.isEmpty
-        options.sealFor = { latestSeals[$0.id] != nil }
+        options.sealFor = { present(latestSeals[$0.id]) }
         guard try await put(latest.version, next, options) else { throw DMKeyError.message("Your key backup changed meanwhile. Try again.") }
         serverBehind = false
         if alert == .serverBehind || (removal != nil && alert == .removalLost) { alert = nil }

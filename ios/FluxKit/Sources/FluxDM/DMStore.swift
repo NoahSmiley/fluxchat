@@ -232,8 +232,9 @@ public final class DMStore {
     /// Seals and sends `text` to the conversation. False when it wasn't sent (the reason in `errors`).
     @discardableResult
     public func send(_ text: String, to dmChannelId: String) async -> Bool {
-        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty, let dm = conversation(dmChannelId) else { return false }
+        // Sealed as typed, as the desktop seals it; only nothing but whitespace isn't sent.
+        let content = text
+        guard !JS.trim(content).isEmpty, let dm = conversation(dmChannelId) else { return false }
         guard keys.mode != .starting else {
             errors[dmChannelId] = "Encryption keys not available. Try again in a moment."
             return false
@@ -242,11 +243,15 @@ public final class DMStore {
         let ciphertext: String
         do {
             ciphertext = try await keys.encrypt(dmChannelId, dm.otherUser.id, content)
-        } catch let error as DMKeyError {
-            errors[dmChannelId] = error.localizedDescription
-            return false
         } catch {
-            errors[dmChannelId] = "Failed to encrypt message. Try again."
+            // The account's own refusals say why; anything else, as the desktop, says it failed.
+            let plain: Set<DMKeyError> = [.locked, .sendHeld, .keyOutOfDate, .serverTooOld, .removalLost, .notesNeedKeys, .serverBehind,
+                                          .notSealed(serverBehind: true), .notSealed(serverBehind: false)]
+            if let refusal = error as? DMKeyError, plain.contains(refusal) {
+                errors[dmChannelId] = refusal.localizedDescription
+            } else {
+                errors[dmChannelId] = "Failed to encrypt message. Try again."
+            }
             return false
         }
         errors[dmChannelId] = nil

@@ -53,7 +53,7 @@ enum VaultSeal {
 
     /// Whether `sealedKey` is a vault seal (not a 0.7 recovery key's).
     static func isVaultSeal(_ sealedKey: String) -> Bool {
-        sealedKey.hasPrefix(prefix)
+        sealedKey.utf8.starts(with: prefix.utf8)
     }
 
     private static let vaultKeyPattern = try! NSRegularExpression(pattern: "^[A-Za-z0-9_-]{43}\\z")
@@ -73,7 +73,8 @@ enum VaultSeal {
     static func open(_ sealedKey: String, _ vaultKey: String, _ userId: String) throws -> Data {
         guard isVaultSeal(sealedKey) else { throw DMKeyError.vaultKeyMismatch }
         do {
-            return try Seal.open(try wrappingKey(vaultKey, userId), String(sealedKey.dropFirst(prefix.count)), Bytes.aad(label, userId))
+            let body = String(decoding: Array(sealedKey.utf8).dropFirst(prefix.utf8.count), as: UTF8.self)
+            return try Seal.open(try wrappingKey(vaultKey, userId), body, Bytes.aad(label, userId))
         } catch {
             throw DMKeyError.vaultKeyMismatch
         }
@@ -117,15 +118,16 @@ enum Shares {
 
     /// The keys in an opened share, or nil when it isn't a share this app takes.
     static func sharedKeys(_ plain: Data) -> [String]? {
-        // TextDecoder with fatal: malformed UTF-8 is no share (a leading BOM is dropped).
+        // TextDecoder with fatal: malformed UTF-8 is no share, one leading BOM is dropped (and a
+        // second is JSON.parse's to refuse).
         let body = plain.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(plain.dropFirst(3)) : plain
-        guard let text = String(data: body, encoding: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]),
-              let object = parsed as? [String: Any], let keys = object["keys"] as? [Any] else { return nil }
+        guard let text = String(validating: body, as: UTF8.self),
+              case .object(let members)? = try? JSJSON.parse(text),
+              case .array(let keys)? = members.first(where: { same($0.0, "keys") })?.1 else { return nil }
         guard keys.count <= maxSharedKeys else { return nil }
         var out: [String] = []
         for key in keys {
-            guard let s = key as? String, Rings.isConversationKey(s) else { return nil }
+            guard case .string(let s) = key, Rings.isConversationKey(s) else { return nil }
             out.append(s)
         }
         return out

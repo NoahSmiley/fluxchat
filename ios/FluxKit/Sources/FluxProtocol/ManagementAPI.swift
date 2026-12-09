@@ -73,14 +73,6 @@ public struct ReorderItem: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// One of your computers that can read your direct messages: when it first and last started. Its
-/// name is sealed in your key backup, which only your computers open.
-public struct DeviceSeen: Decodable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let createdAt: String
-    public let lastSeen: String
-}
-
 /// A page of the audit log, newest first (routes/audit_log.rs).
 public struct AuditLogPage: Decodable, Sendable, Equatable {
     public let items: [AuditEntry]

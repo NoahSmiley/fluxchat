@@ -76,7 +76,7 @@ public enum DMText {
 /// What the account refuses, in the desktop's words, with "computer" said as "phone" where it means
 /// this one, and the password where the desktop's leftover text still says recovery key (0.7's,
 /// which is gone: the password is the way in now).
-public enum DMKeyError: Error, Equatable, Sendable, LocalizedError {
+public enum DMKeyError: Error, Hashable, Sendable, LocalizedError {
     case alreadySetUp
     case locked
     case approvalNeeded
@@ -119,6 +119,11 @@ public enum DMKeyError: Error, Equatable, Sendable, LocalizedError {
         case .message(let text): text
         }
     }
+}
+
+/// JavaScript's truthiness of an optional string: nil and "" are nothing.
+func present(_ value: String?) -> Bool {
+    !(value ?? "").isEmpty
 }
 
 func statusOf(_ error: Error) -> Int? {

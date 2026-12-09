@@ -136,8 +136,9 @@ public struct DeviceClaim: Codable, Sendable, Equatable {
     }
 }
 
-/// `GET /api/users/me/dm-devices`: when each computer last started.
-public struct DeviceSeen: Codable, Sendable, Equatable {
+/// `GET /api/users/me/dm-devices`: when each of your computers first and last started (its name is
+/// sealed in your key backup, which only your computers open).
+public struct DeviceSeen: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var createdAt: String
     public var lastSeen: String

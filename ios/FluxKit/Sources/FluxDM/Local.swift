@@ -137,7 +137,9 @@ public struct LocalAccount: Codable, Equatable, Sendable {
 /// identity (`flux-crypto`) the desktop may have never exists on a phone, but the slot is kept so
 /// a server from before key backups is met exactly as the desktop meets one.
 public protocol DMKeyStore: Sendable {
-    func load(_ userId: String) -> LocalAccount?
+    /// The account's record; nil when there is none. One that is there but can't be read throws:
+    /// it is never replaced by a new one (that would lose the keys).
+    func load(_ userId: String) throws -> LocalAccount?
     func save(_ account: LocalAccount) throws
     /// The install's 0.6-style identity, if one was made here (only against a server from before key backups).
     func legacyIdentity() -> KeyPairJWK?
@@ -155,7 +157,7 @@ public final class MemoryDMKeyStore: DMKeyStore, @unchecked Sendable {
 
     public init() {}
 
-    public func load(_ userId: String) -> LocalAccount? { lock.withLock { accounts[userId] } }
+    public func load(_ userId: String) throws -> LocalAccount? { lock.withLock { accounts[userId] } }
     public func save(_ account: LocalAccount) throws { lock.withLock { accounts[account.userId] = account } }
     public func legacyIdentity() -> KeyPairJWK? { lock.withLock { legacy } }
     public func saveLegacyIdentity(_ pair: KeyPairJWK) throws { lock.withLock { legacy = pair } }

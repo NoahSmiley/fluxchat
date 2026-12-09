@@ -56,17 +56,16 @@ public enum SetUpMark {
 extension DMKeyAccount {
     // MARK: Keys in use
 
-    func useKeys(_ keys: [StoredKey], send: StoredKey?, _ mode: DMKeyMode) {
-        var seen = Set<String>()
+    func useKeys(_ keys: [StoredKey], send: StoredKey?, _ mode: DMKeyMode) throws {
+        var seen = Set<[UInt8]>()
         var made: [Mine] = []
         let legacy = local?.legacyKey
         for stored in (send.map { [$0] } ?? []) + keys + (legacy.map { [$0] } ?? []) {
-            // A key that can't be imported breaks the desktop's useKeys as a whole; here it is passed
-            // over (a sound ring has none).
-            guard let id = try? Rings.storedKeyId(stored), !seen.contains(id),
-                  let privateKey = try? Keys.importPrivate(stored.privateKey), let publicKey = try? Keys.importPublic(stored.publicKey) else { continue }
-            seen.insert(id)
-            made.append(Mine(id: id, stored: stored, privateKey: privateKey, publicKey: publicKey))
+            // A key that can't be imported fails the whole, as on the desktop: the send key is never
+            // another than the one asked for.
+            let id = try Rings.storedKeyId(stored)
+            if !seen.insert(Array(id.utf8)).inserted { continue }
+            made.append(Mine(id: id, stored: stored, privateKey: try Keys.importPrivate(stored.privateKey), publicKey: try Keys.importPublic(stored.publicKey)))
         }
         mine = made
         sendKey = send != nil ? made.first : nil
@@ -76,14 +75,14 @@ extension DMKeyAccount {
     }
 
     func useRing(_ ringIn: Ring, _ mode: DMKeyMode) async throws {
-        let checked = await checkRing(ringIn)
+        let checked = try await checkRing(ringIn)
         ring = checked
         if let exposed = exposure(checked.current), alert != .untrustedBackup {
             lostRemoval = exposed
             alert = .removalLost
         }
         let install = local?.installKey
-        useKeys(checked.keys + (install.map { [$0] } ?? []), send: try findKey(checked, checked.current), mode)
+        try useKeys(checked.keys + (install.map { [$0] } ?? []), send: try findKey(checked, checked.current), mode)
     }
 
     /// `ring` with what this phone knows that no version holds yet.
@@ -96,7 +95,7 @@ extension DMKeyAccount {
     }
 
     func findKey(_ ring: Ring, _ id: String) throws -> StoredKey {
-        for key in ring.keys where (try? Rings.storedKeyId(key)) == id { return key }
+        for key in ring.keys where same(try Rings.storedKeyId(key), id) { return key }
         throw DMKeyError.message("the ring has no current key")
     }
 
@@ -148,7 +147,7 @@ extension DMKeyAccount {
         }
         let current = history.current.flatMap { wire in keys.first { $0.wire == wire } }
         let info = Theirs(current: current, setUp: history.setUp, keys: keys, fetchedAt: JS.now())
-        await observe(userId, info)
+        try await observe(userId, info)
         return info
     }
 
@@ -234,14 +233,18 @@ extension DMKeyAccount {
         if message.fromOldApp { return DMText.fromOldApp }
         // Sealed with a key of this account's after another replaced it.
         let replaced = mineUsed.flatMap { local?.replacedKeys?[$0] }
-        let vouched = header != nil || message.senderId == userId || (contacts()[otherUserId]?.setUp ?? false)
-        if let replaced, JS.less(replaced, message.createdAt), vouched { return DMText.afterReplaced }
+        let vouched = header != nil || same(message.senderId, userId) || (contacts()[otherUserId]?.setUp ?? false)
+        if let replaced, !replaced.isEmpty, JS.less(replaced, message.createdAt), vouched { return DMText.afterReplaced }
         try? await keepOpened(dmChannelId, otherUserId)
         let mark = header != nil ? (text: text, marked: false) : SetUpMark.read(text, senderId: message.senderId)
-        if message.senderId == otherUserId, header?.setUp == true || mark.marked {
+        if same(message.senderId, otherUserId), header?.setUp == true || mark.marked {
             var sealedWith = header?.from
-            if header == nil { sealedWith = try? await conversation(dmChannelId, otherUserId).openedWith() }
-            if let sealedWith { await setUpSeen(otherUserId, sealedWith) }
+            if header == nil {
+                // Failing here, the desktop's decrypt fails as a whole: nothing is shown.
+                guard let conv = try? await conversation(dmChannelId, otherUserId) else { return DMText.keyUnavailable }
+                sealedWith = conv.openedWith()
+            }
+            if let sealedWith { try? await setUpSeen(otherUserId, sealedWith) }
         }
         return mark.text
     }
@@ -266,7 +269,7 @@ extension DMKeyAccount {
         let sealed = v2
             ? try DMMessageCrypto.encryptV2(text, key, MessageContext(dmChannelId: dmChannelId, senderId: userId), header)
             : try DMMessageCrypto.encrypt(mode == .ready ? SetUpMark.mark(userId) + text : text, key)
-        await keep(otherUserId, target.wire)
+        try await keep(otherUserId, target.wire)
         return sealed
     }
 
@@ -289,13 +292,13 @@ extension DMKeyAccount {
     /// A note to yourself, as only this account writes one: v2, from this account, sealed with one
     /// of its keys to that same key.
     func readNote(_ dmChannelId: String, _ message: SealedMessage) async -> String {
-        guard let header = DMMessageCrypto.header(message.ciphertext), message.senderId == userId, header.from == header.to else {
+        guard let header = DMMessageCrypto.header(message.ciphertext), same(message.senderId, userId), same(header.from, header.to) else {
             return message.fromOldApp ? DMText.fromOldApp : DMText.decryptionFailed
         }
         guard let conv = try? await noteConversation(dmChannelId), conv.holds(header.from) else { return DMText.keyUnavailable }
         let text = conv.open(message.ciphertext, Reading(messageId: message.id, senderId: userId, me: userId))
         guard let text, !message.fromOldApp else { return message.fromOldApp ? DMText.fromOldApp : DMText.decryptionFailed }
-        if let replaced = local?.replacedKeys?[header.from], JS.less(replaced, message.createdAt) { return DMText.afterReplaced }
+        if let replaced = local?.replacedKeys?[header.from], !replaced.isEmpty, JS.less(replaced, message.createdAt) { return DMText.afterReplaced }
         return text
     }
 
@@ -318,13 +321,17 @@ extension DMKeyAccount {
     func sendTarget(_ userId: String, _ info: Theirs) -> TheirCurrent? {
         guard let current = info.current else { return nil }
         if !wentBack(userId, info) { return current }
-        guard let known = contacts()[userId], let jwk = Keys.parseWire(known.publicKey), let publicKey = try? Keys.importPublic(jwk) else { return nil }
+        // The key kept for them is sealed to only if its text is the key its id names. (The desktop
+        // takes the two as they are kept; a server can't make them differ here, as both apps read a
+        // key's text alike, but a phone never seals to a key other than the one it names.)
+        guard let known = contacts()[userId], let jwk = Keys.parseWire(known.publicKey), same(try? Keys.keyId(jwk), known.keyId),
+              let publicKey = try? Keys.importPublic(jwk) else { return nil }
         return TheirCurrent(id: known.keyId, wire: known.publicKey, publicKey: publicKey)
     }
 
     func wentBack(_ userId: String, _ info: Theirs?) -> Bool {
-        guard let known = contacts()[userId], known.setUp, let current = info?.current, current.id != known.keyId else { return false }
-        return (counted(userId, known)?.contains(current.id) ?? false) || (local?.movedOn?[userId]?.contains(current.id) ?? false)
+        guard let known = contacts()[userId], known.setUp, let current = info?.current, !same(current.id, known.keyId) else { return false }
+        return (counted(userId, known)?.contains(current.id) ?? false) || (local?.movedOn?[userId]?.contains { same($0, current.id) } ?? false)
     }
 
     /// The keys kept for someone, as candidates: accepted, opened, and (set up) seen in their history.
@@ -332,7 +339,7 @@ extension DMKeyAccount {
         guard let known = contacts()[userId] else { return [] }
         let info = try? await their(userId)
         let countedIds = counted(userId, known) ?? []
-        let ids = known.setUp ? countedIds : [known.keyId]
+        let ids = known.setUp ? countedIds : Set([known.keyId].filter(\.isASCII))
         var out = (info?.keys ?? []).filter { ids.contains($0.id) }.map(\.key)
         for wire in [known.publicKey] + (known.opened ?? []) {
             guard let jwk = Keys.parseWire(wire), let id = try? Keys.keyId(jwk), countedIds.contains(id), !out.contains(where: { $0.id == id }),
@@ -343,29 +350,29 @@ extension DMKeyAccount {
     }
 
     /// A message of theirs that a key kept for them opened says they set up.
-    func setUpSeen(_ userId: String, _ keyId: String) async {
+    func setUpSeen(_ userId: String, _ keyId: String) async throws {
         guard let known = contacts()[userId], !known.setUp else { return }
         let info = try? await their(userId)
-        guard let wire = info?.keys.first(where: { $0.id == keyId })?.wire ?? keptWire(known, keyId) else { return }
+        guard let wire = info?.keys.first(where: { same($0.id, keyId) })?.wire ?? keptWire(known, keyId) else { return }
         let seen = unique((known.seen ?? []) + [known.keyId, keyId])
         var pinned = known
         pinned.keyId = keyId
         pinned.publicKey = wire
         pinned.setUp = true
-        pinned.seenAt = Rings.after(known)
+        pinned.seenAt = try Rings.after(known)
         pinned.seen = seen
-        await remember(userId, pinned)
-        if let current = info?.current, current.id != keyId {
+        try await remember(userId, pinned)
+        if let current = info?.current, !same(current.id, keyId) {
             notices[userId] = KeyNotice(userId: userId, kind: .changed,
-                                        contact: ContactKey(keyId: current.id, publicKey: current.wire, setUp: true, seenAt: Rings.after(pinned),
+                                        contact: ContactKey(keyId: current.id, publicKey: current.wire, setUp: true, seenAt: try Rings.after(pinned),
                                                             seen: seen, opened: known.opened))
         }
         changed()
     }
 
     func keptWire(_ known: ContactKey, _ keyId: String) -> String? {
-        if known.keyId == keyId { return known.publicKey }
-        return (known.opened ?? []).first { Keys.wireKeyId($0) == keyId }
+        if same(known.keyId, keyId) { return known.publicKey }
+        return (known.opened ?? []).first { same(Keys.wireKeyId($0), keyId) }
     }
 
     /// Keeps the key of theirs that opened the conversation's last message with them.
@@ -373,17 +380,17 @@ extension DMKeyAccount {
         guard let id = try await conversation(dmChannelId, otherUserId).openedWith() else { return }
         let known = contacts()[otherUserId]
         let info: Theirs? = if let cached = theirsCache[otherUserId] { try? await cached.value } else { nil }
-        let wire = info?.keys.first(where: { $0.id == id })?.wire ?? (id == known?.keyId ? known?.publicKey : nil)
-        if let wire { await keep(otherUserId, wire) }
+        let wire = info?.keys.first(where: { same($0.id, id) })?.wire ?? (same(id, known?.keyId) ? known?.publicKey : nil)
+        if let wire { try await keep(otherUserId, wire) }
     }
 
     /// Adds one of their keys to the ones kept for them (`opened`), if it isn't there yet.
-    func keep(_ userId: String, _ wire: String) async {
-        guard let known = contacts()[userId], !(known.opened ?? []).contains(wire) else { return }
+    func keep(_ userId: String, _ wire: String) async throws {
+        guard let known = contacts()[userId], !(known.opened ?? []).contains(where: { same($0, wire) }) else { return }
         var next = known
         next.opened = Array(((known.opened ?? []) + [wire]).suffix(Ring.maxOpened))
-        next.seenAt = Rings.after(known)
-        await remember(userId, next, sync: false)
+        next.seenAt = try Rings.after(known)
+        try await remember(userId, next, sync: false)
     }
 
     /// A set-up person's current key isn't the one accepted here: their change waits for the person.
@@ -391,6 +398,6 @@ extension DMKeyAccount {
         let known = contacts()[userId]
         if notices[userId]?.kind == .changed { return true }
         guard let known, known.setUp, let current = info?.current else { return false }
-        return current.id != known.keyId && !wentBack(userId, info)
+        return !same(current.id, known.keyId) && !wentBack(userId, info)
     }
 }
