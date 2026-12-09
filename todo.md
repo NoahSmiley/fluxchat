@@ -9,6 +9,10 @@
   real input with SendInput, but a person holding a key on a real PC, in a game and with an elevated
   window in front, hasn't tried it yet. "Copy diagnostics" (Voice & Audio, Push to talk) says what
   the hook heard if it still does nothing somewhere.
+- Server mute and deafen (`crates/server/src/voice_moderation.rs`) are tested against a stand-in for
+  LiveKit's API, and the engine's side (publishing again once allowed, subscribing again once
+  undeafened, `crates/flux-voice/src/client.rs`, `on_server_permission`) only in unit tests: try a
+  mute, a deafen and lifting each in a real call between two desktop apps before a release.
 - Push-to-talk in other apps on macOS (`src-tauri/src/global_keys_mac.rs`) is unit-tested and
   compiled, but the tap itself has not run with Input Monitoring granted: try it on a Mac before a
   release.
