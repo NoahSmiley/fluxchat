@@ -41,7 +41,7 @@ final class Session {
         let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
         let chat = ChatStore(me: signedIn.user, service: api, gateway: gateway)
         let call = CallController(me: signedIn.user, api: api, chat: chat, gateway: gateway,
-                                  knownKeysFile: Self.knownKeysFile(signedIn.user.id))
+                                  knownKeysFile: Self.knownKeysFile)
         self.gateway = gateway
         self.chat = chat
         self.call = call
@@ -72,10 +72,9 @@ final class Session {
         }
     }
 
-    /// The device keys seen in calls, the account's own (deleted with it at sign-out).
-    private static func knownKeysFile(_ userId: String) -> URL {
-        URL.applicationSupportDirectory.appending(path: "call-known-keys-\(userId).json")
-    }
+    /// The device keys seen in calls: the device's record, as the desktop's, kept across
+    /// sign-outs so a server that ends a session can't wipe it (docs/E2EE.md, "Identity").
+    private static let knownKeysFile = URL.applicationSupportDirectory.appending(path: "call-known-keys.json")
 
     func start() {
         // What was there last time shows at once, even offline; the server's answers replace it.
@@ -111,8 +110,8 @@ final class Session {
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
         SharedDirectory.clear()
-        CallIdentity.forget(me.id)
-        try? FileManager.default.removeItem(at: Self.knownKeysFile(me.id))
+        // The call identity and the device keys seen in calls stay, as on the desktop: this runs
+        // when the server says the session is over, too.
     }
 
     func end() {

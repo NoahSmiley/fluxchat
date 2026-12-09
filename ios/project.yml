@@ -83,6 +83,8 @@ targets:
           NSAllowsLocalNetworking: true
         FluxServerURL: "$(FLUX_SERVER_URL)"
         FluxKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux"
+        # The call identity's group: the app's alone, not the extension's.
+        FluxCallKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux.calls"
         # Export compliance: the owner's answer (docs/ARCHITECTURE.md, "TestFlight") goes here once
         # given, so uploads stop asking. For build 1, which uses only Apple's HTTPS, it would be:
         # ITSAppUsesNonExemptEncryption: false

@@ -19,7 +19,12 @@ struct CallBar: View {
         case .knocking:
             placed(knocking)
         case .idle:
-            if let problem = call.problem { placed(notice(problem)) }
+            if let problem = call.problem {
+                placed(notice(problem))
+            } else if !call.newDeviceKeys.isEmpty {
+                // A new device key someone hasn't acknowledged outlives the call it showed up in.
+                placed(newKeys)
+            }
         }
     }
 
@@ -117,18 +122,25 @@ struct CallBar: View {
     /// failed group, a new device, someone who can't be heard.
     private var noticeLine: String? {
         if call.encryption?.state == .failed { return "Not encrypted, so you can't hear or be heard." }
-        if !call.hiddenHolders.isEmpty {
-            return "Someone not shown in the call holds its keys. Tap the room's name to see who."
+        if call.security.hasProblem {
+            return "Something about who holds this call's keys needs checking. Tap the room's name."
+        }
+        if call.phase == .connected, call.encryption?.canSend == false, call.encryption?.state != .failed,
+           call.encryption?.epoch != nil {
+            return "Securing the call: you can't be heard for a moment."
         }
         if call.serverDeafened { return "A moderator deafened you." }
         if call.serverMuted { return "A moderator muted you." }
         if !call.micAllowed { return "Listening only: allow the microphone in Settings to talk." }
         if let problem = call.problem { return problem }
+        if let id = call.unreadableHolders.first {
+            return "\(call.displayName(of: id))'s audio can't be decrypted right now."
+        }
         if let unheard = call.faces.first(where: { call.unheard.contains($0.id) }) {
             return "\(unheard.name)'s audio isn't encrypted for this call, so it isn't played."
         }
-        if let fresh = call.newDeviceKeys.last, let face = call.faces.first(where: { $0.id == fresh.userId }) {
-            return "\(face.name) is on a device you haven't seen them use before."
+        if let fresh = call.newDeviceKeys.last {
+            return "\(call.displayName(of: fresh.userId)) is on a device key you haven't seen for them before. Tap the room's name."
         }
         return nil
     }
@@ -153,7 +165,7 @@ struct CallBar: View {
     }
 
     private var statusColor: Color {
-        if !call.hiddenHolders.isEmpty { return Theme.danger }
+        if call.security.hasProblem { return Theme.danger }
         return switch call.encryption?.state {
         case .encrypted: Theme.statusOnline
         case .failed: Theme.danger
@@ -162,7 +174,7 @@ struct CallBar: View {
     }
 
     private var statusLabel: String {
-        if !call.hiddenHolders.isEmpty { return "End-to-end encrypted, with a problem" }
+        if call.security.hasProblem { return "End-to-end encrypted, with a problem" }
         return switch call.encryption?.state {
         case .encrypted: "End-to-end encrypted"
         case .failed: "Not encrypted"
@@ -199,6 +211,26 @@ struct CallBar: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusLarge).strokeBorder(Theme.border, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-knocking")
+    }
+
+    /// Device keys seen for the first time that nobody has acknowledged, after the call.
+    private var newKeys: some View {
+        let names = call.newDeviceKeys.map { call.displayName(of: $0.userId) }
+        return HStack(spacing: 12) {
+            Text("\(names.joined(separator: " and ")) \(names.count == 1 ? "was" : "were") on a device key you hadn't seen for them before. If you didn't expect that, ask them.")
+                .font(Inter.font(13))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Got it") { call.dismissNewDeviceKeys() }
+                .font(Inter.font(13, .semibold))
+                .foregroundStyle(Theme.accent)
+                .accessibilityIdentifier("call-keys-seen")
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: Theme.radiusLarge).fill(Theme.bgTertiary))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("call-new-keys")
     }
 
     private func notice(_ problem: String) -> some View {

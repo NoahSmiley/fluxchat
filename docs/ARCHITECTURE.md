@@ -1070,8 +1070,10 @@ encrypted as on the desktop); DMs come later.
     The member is `crates/flux-e2ee` itself, built for the phone (`ios/scripts/build-e2ee.sh`, an
     XCFramework that isn't committed) behind `crates/flux-e2ee-ffi`'s C interface, and `CallE2EE`
     is `src/lib/e2ee/call.ts` ported rule for rule. docs/E2EE.md has the frame keys.
-  - LiveKit's Swift SDK, pinned to an exact release in `project.yml`: plain Opus, never RED, at the
-    channel's bitrate held to 96 kbps, DTX on, a peer connection each way, no auto-subscribe.
+  - LiveKit's Swift SDK 2.20.1, vendored with Flux's patches to its frame encryption
+    (`third_party/client-sdk-swift/README.md`): plain Opus, never RED, at the channel's bitrate held
+    to 96 kbps, DTX on, a peer connection each way, no auto-subscribe. The microphone reaches the
+    encoder, and a remote microphone the speaker, only as docs/E2EE.md ("Frame keys") says.
   - Mute, deafen (silences everyone, holds the microphone back and says so in the participant's
     metadata, as the desktop does) and leave, and a moderator's mute and deafen from the gateway's
     occupants. An admin's move joins the room moved to.
@@ -1150,10 +1152,13 @@ encrypted as on the desktop); DMs come later.
   Last, `ios/scripts/voicetest.sh` runs a call: the app in the simulator, through a private LiveKit
   and flux-server (ports 5270, 5272, 7895), with the desktop's side in headless Chrome (the
   desktop's own `CallE2EE` and `FluxKeyProvider` over the WASM core, with the LiveKit JS client;
-  `ios/scripts/voice-interop`). Each side sends a tone and measures what it decodes from whom: the
+  `ios/scripts/voice-interop`). Each side sends a tone and measures what it decodes from whom, and
+  the phone what reaches its speaker (the mix after each track's volume) and its encoder: the
   phone and the desktop must hear each other through every change of keys, people in the LiveKit
-  room without the call's keys must hear nothing, and the phone must never play a microphone sent
-  in clear. Mute, Deafen, Leave and rejoining are tapped on the call bar. In the test the app's call
+  room without the call's keys must hear nothing, and nothing but the group's decrypted audio may
+  reach the phone's speaker, even when the harness, playing a server that turns, pushes it a
+  microphone marked unencrypted and a stream from a publisher it hides, or a former member goes on
+  sending with an old key. Mute, Deafen, Leave and rejoining are tapped on the call bar. In the test the app's call
   has no audio device at all (LiveKit's manual rendering, `-FluxCallProbe`), so it opens no
   microphone and plays nothing; Chrome runs with `--mute-audio`.
   Tests make no sound: the simulator's keyboard clicks and lock sound are off, the app runs with

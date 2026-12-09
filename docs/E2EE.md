@@ -27,6 +27,12 @@ from Discord.
   before they joined.
 - The server can't quietly add a listener: it would show up in "Who can hear this call", and
   the call code would differ between the people it split.
+- Replay is not prevented. LiveKit's frame encryption (libwebrtc's frame cryptor, and
+  livekit-client's) keeps no replay window: a frame recorded from the call (by the server, or
+  anyone on the path) can be sent again, and it decrypts as long as its key is in the ring, that
+  is until 16 more epochs have passed. It can't be read, only repeated: audio the people in the
+  call already heard, heard again. Closing it would take a counter in each frame checked against
+  a window, in every client's cryptor.
 
 Chat messages are not covered by this part; direct messages have their own scheme ("Direct
 messages", below).
@@ -44,9 +50,14 @@ messages", below).
 ## Identity
 
 - Each device has an Ed25519 signing key, made on first use and kept on the device (IndexedDB
-  in the app's webview; on the iPhone the Keychain, this device only, readable after the first
-  unlock, never synced, one per account and deleted at sign-out). It never leaves the device.
+  in the app's webview; on the iPhone the Keychain, in an access group of the app's own, this
+  device only, readable after the first unlock, never synced, one per account). It never leaves
+  the device. Like the desktop's, it is kept across sign-outs, so a server that ends a session
+  can't make the device a new one to everyone; a reinstall (or cleared data) is a new device.
   Calls need nothing else: not the Athion password, not the DM vault.
+- The fingerprints seen per user (below) are the device's, kept across sign-outs, and a notice of
+  a new one stays until the person acknowledges it (on the iPhone, across calls and launches, with
+  a notification when the app is off screen).
 - In the call's MLS group, a member's credential is a BasicCredential whose identity is the
   user id (the same string as their LiveKit identity), signed with that device key.
 - The key's fingerprint (first 16 bytes of SHA-256 of the public key, shown as hex in groups)
@@ -85,12 +96,25 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
 - A sender with no key sends nothing that can be heard (LiveKit drops the frame). Calls fail
   closed.
 - The iPhone sets the same keys through LiveKit's Swift SDK (`BaseKeyProvider`, per-participant
-  keys, raw bytes, PBKDF2 with the default salt, AES-128, a ring of 16, no ratcheting). Its own new
-  key goes in, and becomes the sender's key index, only at `e2ee_execute`; before its first key the
-  sender's index has no key, so libwebrtc drops every frame. It keeps trying a sender's keys however
-  many frames failed (a negative failure tolerance), where the desktop's native engine counts to 10
-  and re-arms. It subscribes only to microphones LiveKit marks encrypted, never plays one sent in
-  clear, and checks the server took its own microphone as encrypted.
+  keys, raw bytes, PBKDF2 with the default salt, AES-128, a ring of 16, no ratcheting, a failure
+  tolerance of 10 with the desktop's once-a-second re-arm). Its own new key goes in, and becomes
+  the sender's key index, only at `e2ee_execute`; before its first key the sender's index has no
+  key, so libwebrtc drops every frame. The SDK is vendored and patched
+  (`third_party/client-sdk-swift/README.md`): an encryptor on its microphone as the sender is made,
+  and a decryptor on every remote track, whatever the server's `TrackInfo` says; every remote
+  audio track starts at volume 0, including streams it can't map to a participant.
+- On top of that the phone holds two gates of its own (`ios/Flux/Call/VoiceRoom.swift`):
+  - The microphone's source (before the encoder) is silent unless its current publication is
+    marked encrypted, its encryptor has reported in, and the phone sends with a key of the group
+    it is in. A full reconnect closes it until the republished microphone is checked.
+  - A remote microphone plays only once a frame of it has decrypted and its sender is in the
+    group now; anyone else (marked unencrypted, a former member still sending, a stream nobody
+    can map) stays at volume 0 and is let go.
+- The phone stops sending (its sending key replaced with random bytes, the source silent) on a
+  reset, when the group fails, when it leaves, and when `e2ee_execute` doesn't come within 5
+  seconds of `e2ee_ready`; someone who leaves the group has every key of theirs, at every index,
+  replaced. Who is talking comes from the decrypted audio of the people in the group, not the
+  server's list of speakers.
 
 ## Call code
 

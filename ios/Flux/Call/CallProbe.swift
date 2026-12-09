@@ -7,10 +7,12 @@ import LiveKit
 /// The voice interop test's view into a call (ios/scripts/voicetest.sh), in debug builds started
 /// with `-FluxCallProbe <address>`: the call runs with no audio device at all (LiveKit's manual
 /// rendering), so nothing plays and no microphone opens. What it sends is a steady tone
-/// (`-FluxCallTone <hertz>`, 660 by default); what it hears is each remote microphone as LiveKit
-/// decoded it, measured for the tones the test's other members send. Twice a second it posts what
-/// it sees to the address: the call's encryption, its members and fingerprints, the call code and
-/// what each sender sounds like.
+/// (`-FluxCallTone <hertz>`, 660 by default). It measures three things for the tones the test's
+/// members send: each remote microphone as LiveKit decoded it (before its volume), the mix of all
+/// of them as it goes to the speaker (after each one's volume: what would be heard), and what goes
+/// to the encoder (after the microphone's source gate). Twice a second it posts what it sees to the
+/// address: the call's encryption, its members and fingerprints, the call code, the gates, and the
+/// three measurements.
 @MainActor
 final class CallProbe {
     private let report: URL
@@ -18,6 +20,10 @@ final class CallProbe {
     private weak var controller: CallController?
     private weak var voice: VoiceRoom?
     private var meters: [String: ToneMeter] = [:]
+    /// The speaker's mix, and the encoder's input, for the whole session.
+    private let output = ToneMeter(frequencies: [440, 550, 660, 770, 880])
+    private let capture = ToneMeter(frequencies: [440, 550, 660, 770, 880])
+    private var tapped = false
     private var generator: ToneGenerator?
     private var timer: Timer?
 
@@ -36,10 +42,15 @@ final class CallProbe {
     func attach(_ voice: VoiceRoom, controller: CallController) {
         self.voice = voice
         self.controller = controller
+        if !tapped {
+            tapped = true
+            AudioManager.shared.add(remoteAudioRenderer: output)
+            AudioManager.shared.add(localAudioRenderer: capture)
+        }
         meters = [:]
         voice.onRemoteAudio = { [weak self] identity, track in
             guard let self else { return }
-            let meter = self.meters[identity] ?? ToneMeter(frequencies: [440, 550, 660, 880])
+            let meter = self.meters[identity] ?? ToneMeter(frequencies: [440, 550, 660, 770, 880])
             self.meters[identity] = meter
             track.add(audioRenderer: meter)
         }
@@ -79,6 +90,19 @@ final class CallProbe {
             "callCode": status?.callCode ?? NSNull(),
             "roster": status?.roster.map { ["userId": $0.userId, "fingerprint": $0.fingerprint] } ?? [],
             "heard": heard,
+            "output": output.reading(),
+            "capture": capture.reading(),
+            "micSourceOpen": voice?.micSourceOpen ?? false,
+            "canSend": status?.canSend ?? false,
+            "group": Array(voice?.group ?? []),
+            "playing": (voice?.remote ?? [:]).filter(\.value.playing).map(\.key),
+            "speaking": Array(voice?.speaking ?? []),
+            "security": [
+                "hidden": controller.security.hidden, "duplicated": controller.security.duplicated,
+                "otherOwnDevices": controller.security.otherOwnDevices,
+            ],
+            "unreadable": controller.unreadableHolders,
+            "newKeys": controller.newDeviceKeys.map(\.userId),
             "unheard": Array(controller.unheard),
             "faces": controller.faces.map { ["id": $0.id, "talking": $0.talking, "muted": $0.muted, "deafened": $0.deafened] },
             "localEncrypted": voice?.localEncrypted ?? NSNull(),

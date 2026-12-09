@@ -4,9 +4,12 @@ import XCTest
 /// (ios/scripts/voicetest.sh runs it, with its harness; without one it is skipped). The desktop's
 /// side is the desktop app's own call encryption with the LiveKit JS client, in headless Chrome:
 /// dana and finn are in the call, eve is in the LiveKit room with keys of her own, mallory with
-/// none. Each sends a tone of its own (dana 440 Hz, mallory 550, the phone 660, finn 880), and
-/// each side reports what it decodes from whom. Nothing plays: the app's call has no audio device
-/// (CallProbe.swift) and Chrome is muted.
+/// none, and a ghost the server hides from everyone. Each sends a tone of its own (dana 440 Hz,
+/// mallory 550, the phone 660, the ghost 770, finn 880), and each side reports what it decodes
+/// from whom; the phone also reports what reaches its speaker (the mix after each track's volume)
+/// and its encoder. The harness also plays a server that turns on the call: it subscribes the
+/// phone to mallory's and the ghost's microphones. Nothing plays: the app's call has no audio
+/// device (CallProbe.swift) and Chrome is muted.
 @MainActor
 final class VoiceCallTests: XCTestCase {
     private var harness: Harness!
@@ -34,6 +37,12 @@ final class VoiceCallTests: XCTestCase {
         join.tap()
         try require(app.buttons["call-leave"], "the call bar shows", timeout: 10)
         try await until("the phone's call is encrypted on its own") { $0.phone?.e2ee == "encrypted" && $0.phone?.epoch == 0 }
+        // Its microphone reaches the encoder only once its publication is checked encrypted and it
+        // has a key of the group.
+        try await until("the microphone's source opens, and the tone goes to the encoder") { s in
+            guard let p = s.phone else { return false }
+            return p.micSourceOpen && p.canSend && Harness.Side.has(p.capture, 660)
+        }
         keep(app, "1 alone in the call")
 
         // dana, the desktop, joins: the phone commits her add and welcomes her.
@@ -43,8 +52,8 @@ final class VoiceCallTests: XCTestCase {
             return p.e2ee == "encrypted" && d.e2ee == "encrypted" && p.epoch == 1 && d.epoch == 1 && p.callCode != nil && p.callCode == d.callCode
         }
         try await expectRosters(["phone", "dana"])
-        try await until("each hears the other's tone") { s in
-            s.phone?.hears(dana, 440) == true && s.peer("dana")?.hears(phone, 660) == true
+        try await until("each hears the other's tone, dana's at the phone's speaker") { s in
+            s.phone?.hears(dana, 440) == true && s.phone?.speaker(440) == true && s.peer("dana")?.hears(phone, 660) == true
         }
         try require(app.descendants(matching: .any)["call-face-\(dana)"], "dana's face is on the bar", timeout: 10)
         XCTAssertTrue(app.otherElements["live-\(setup.roomName)"].exists || app.buttons["live-\(setup.roomName)"].exists,
@@ -73,26 +82,37 @@ final class VoiceCallTests: XCTestCase {
         try require(app.buttons["live-\(setup.roomName)"], "back on Home", timeout: 10)
 
         // In the LiveKit room without the call's keys: eve with keys of her own, mallory with none,
-        // sending in clear.
+        // sending in clear, and the ghost, hidden by the server, sending in clear.
         try await harness.command("eve", "join", room)
         try await harness.command("mallory", "join", room)
+        try await harness.command("ghost", "join", room)
         try await until("the eavesdroppers have the call's audio arriving", timeout: 15) { s in
             guard let e = s.peer("eve"), let m = s.peer("mallory") else { return false }
             return e.heard[phone] != nil && e.heard[dana] != nil && m.heard[phone] != nil && m.heard[dana] != nil
         }
-        try await Task.sleep(for: .seconds(4))
+        try await Task.sleep(for: .seconds(3))
         var state = try await harness.state()
         for (name, peer) in [("eve", state.peer("eve")!), ("mallory", state.peer("mallory")!)] {
             XCTAssertFalse(peer.hasTone(phone, 660), "\(name) can't hear the phone: \(peer.heard[phone] ?? [:])")
             XCTAssertFalse(peer.hasTone(dana, 440), "\(name) can't hear dana: \(peer.heard[dana] ?? [:])")
         }
-        XCTAssertFalse(state.phone!.hasTone(mallory, 550), "the phone never plays a microphone sent in clear")
-        XCTAssertNil(state.phone!.heard[mallory], "the phone doesn't even take mallory's microphone")
+        XCTAssertNil(state.phone!.heard[mallory], "the phone doesn't take mallory's microphone of its own accord")
         XCTAssertTrue(state.phone!.unheard.contains(mallory), "the phone knows mallory can't be heard")
         XCTAssertFalse(state.phone!.unheard.contains(dana))
-        XCTAssertEqual(state.phone!.epoch, 1, "nobody joined the call's group")
-        XCTAssertTrue(state.phone!.hears(dana, 440) && state.peer("dana")!.hears(phone, 660), "the call still sounds")
-        keep(app, "3 eavesdroppers")
+
+        // The server turns: it sends the phone mallory's microphone (marked unencrypted) and the
+        // ghost's (a stream the phone's SDK can't map to anyone), whatever the phone asked for.
+        try await harness.command("dana", "inject", room)
+        try await Task.sleep(for: .seconds(5))
+        state = try await harness.state()
+        let p = state.phone!
+        XCTAssertFalse(p.speakerHasAny(550), "mallory's clear microphone never reaches the speaker: \(p.output)")
+        XCTAssertFalse(p.speakerHasAny(770), "nor the ghost's stream nobody can map: \(p.output)")
+        XCTAssertTrue(p.speaker(440), "dana is still heard: \(p.output)")
+        XCTAssertFalse(p.playing.contains(mallory), "mallory isn't played")
+        XCTAssertEqual(p.epoch, 1, "nobody joined the call's group")
+        XCTAssertTrue(state.peer("dana")!.hears(phone, 660), "and dana still hears the phone")
+        keep(app, "3 eavesdroppers and injection")
 
         // finn joins, then leaves: the keys change twice, and the call keeps sounding through both.
         try await harness.command("finn", "join", room)
@@ -102,19 +122,26 @@ final class VoiceCallTests: XCTestCase {
                 && p.callCode == d.callCode && d.callCode == f.callCode
         }
         try await expectRosters(["phone", "dana", "finn"])
-        try await until("everyone hears everyone after the keys changed") { s in
+        try await until("everyone hears everyone after the keys changed, at the phone's speaker too") { s in
             guard let p = s.phone, let d = s.peer("dana"), let f = s.peer("finn") else { return false }
-            return p.hears(dana, 440) && p.hears(finn, 880) && d.hears(phone, 660) && f.hears(phone, 660)
+            return p.hears(dana, 440) && p.hears(finn, 880) && p.speaker(440) && p.speaker(880)
+                && d.hears(phone, 660) && f.hears(phone, 660)
         }
-        try await harness.command("finn", "leave", nil)
+        // finn leaves the group but stays in the LiveKit room, sending with the last key he had:
+        // a former member, who must not be heard from now on.
+        try await harness.command("finn", "leaveGroup", nil)
         try await until("finn's leave changes the keys again") { s in
             s.phone?.epoch == 3 && s.peer("dana")?.epoch == 3 && s.phone?.callCode == s.peer("dana")?.callCode
         }
-        try await until("the phone and dana hear each other at the new epoch") { s in
-            s.phone?.hears(dana, 440) == true && s.peer("dana")?.hears(phone, 660) == true
+        try await until("the phone no longer plays finn, and still hears dana") { s in
+            guard let p = s.phone else { return false }
+            return !p.speakerHasAny(880) && p.speaker(440) && !p.playing.contains(finn) && s.peer("dana")?.hears(phone, 660) == true
         }
+        try await Task.sleep(for: .seconds(2))
         state = try await harness.state()
+        XCTAssertFalse(state.phone!.speakerHasAny(880), "finn, still sending, stays unheard: \(state.phone!.output)")
         XCTAssertFalse(state.peer("eve")!.hasTone(phone, 660), "eve still hears nothing")
+        try await harness.command("finn", "leave", nil)
 
         // Mute and unmute from the bar.
         app.buttons["call-mute"].tap()
@@ -126,17 +153,20 @@ final class VoiceCallTests: XCTestCase {
         app.buttons["call-mute"].tap()
         try await until("unmuted, dana hears it again") { $0.peer("dana")?.hears(phone, 660) == true }
 
-        // Deafen: the phone says so in its metadata, and holds its microphone back.
+        // Deafen: nothing reaches the phone's speaker, it says so in its metadata, and holds its
+        // microphone back.
         app.buttons["call-deafen"].tap()
-        try await until("dana sees the phone deafened, and silent") { s in
-            guard let d = s.peer("dana") else { return false }
+        try await until("dana sees the phone deafened, and silent; the phone's speaker silent") { s in
+            guard let d = s.peer("dana"), let p = s.phone else { return false }
             return (d.others[phone]?["metadata"] as? String)?.contains(#""deafened":true"#) == true && !d.hasTone(phone, 660)
+                && !p.speakerHasAny(440)
         }
         keep(app, "4 deafened")
         app.buttons["call-deafen"].tap()
         try await until("undeafened, heard again") { s in
             guard let d = s.peer("dana") else { return false }
             return (d.others[phone]?["metadata"] as? String)?.contains(#""deafened":false"#) == true && d.hears(phone, 660)
+                && s.phone?.speaker(440) == true
         }
 
         // Leave: out of the gateway's call and LiveKit's room.
@@ -156,7 +186,7 @@ final class VoiceCallTests: XCTestCase {
             return p.e2ee == "encrypted" && d.e2ee == "encrypted" && p.epoch == d.epoch && p.callCode == d.callCode && (p.epoch ?? 0) > 3
         }
         try await until("and each hears the other") { s in
-            s.phone?.hears(dana, 440) == true && s.peer("dana")?.hears(phone, 660) == true
+            s.phone?.hears(dana, 440) == true && s.phone?.speaker(440) == true && s.peer("dana")?.hears(phone, 660) == true
         }
         keep(app, "5 back in")
         app.buttons["call-leave"].tap()
@@ -174,7 +204,7 @@ final class VoiceCallTests: XCTestCase {
         try await until("let in, the phone joins dana's call") { s in
             guard let p = s.phone, let d = s.peer("dana") else { return false }
             return p.e2ee == "encrypted" && p.epoch == d.epoch && p.callCode == d.callCode
-                && p.hears(dana, 440) && d.hears(phone, 660)
+                && p.speaker(440) && d.hears(phone, 660)
         }
         app.buttons["call-leave"].tap()
         for peer in ["dana", "eve", "mallory"] { try await harness.command(peer, "leave", nil) }
@@ -256,6 +286,13 @@ struct Harness {
         let occupants: [String]
         let knocks: [String]
         let unheard: [String]
+        /// The phone's: the mix to the speaker, the encoder's input, the source gate, sending,
+        /// whose microphones play.
+        let output: [String: Any]
+        let capture: [String: Any]
+        let micSourceOpen: Bool
+        let canSend: Bool
+        let playing: [String]
 
         init(_ json: [String: Any]) {
             userId = json["userId"] as? String ?? ""
@@ -273,6 +310,11 @@ struct Harness {
             others = json["others"] as? [String: [String: Any]] ?? [:]
             occupants = json["occupants"] as? [String] ?? []
             knocks = json["knocks"] as? [String] ?? []
+            output = json["output"] as? [String: Any] ?? [:]
+            capture = json["capture"] as? [String: Any] ?? [:]
+            micSourceOpen = json["micSourceOpen"] as? Bool ?? false
+            canSend = json["canSend"] as? Bool ?? false
+            playing = json["playing"] as? [String] ?? []
             unheard = json["unheard"] as? [String] ?? []
         }
 
@@ -294,9 +336,26 @@ struct Harness {
             return rms > 0.01 && share > 0.4
         }
 
+        /// A measurement holds `hertz` clearly. In a mix of two or three tones each one's share is
+        /// about 0.7 or 0.58, so the bar is lower than for one track.
+        static func has(_ reading: [String: Any], _ hertz: Int) -> Bool {
+            let tones = reading["tones"] as? [String: Double] ?? [:]
+            return (reading["rms"] as? Double ?? 0) > 0.05 && (tones[String(hertz)] ?? 0) > 0.4
+        }
+
+        /// The phone's speaker plays `hertz` clearly.
+        func speaker(_ hertz: Int) -> Bool { Self.has(output, hertz) }
+
+        /// Any of `hertz` at the phone's speaker at all.
+        func speakerHasAny(_ hertz: Int) -> Bool {
+            let tones = output["tones"] as? [String: Double] ?? [:]
+            return (output["rms"] as? Double ?? 0) > 0.005 && (tones[String(hertz)] ?? 0) > 0.2
+        }
+
         var summary: String {
             let sounds = heard.map { identity, entry in "\(identity.prefix(8)): \(entry["rms"] ?? 0) \(entry["tones"] ?? [:])" }
             return "e2ee \(e2ee ?? "-") epoch \(epoch.map(String.init) ?? "-") code \(callCode ?? "-") heard [\(sounds.joined(separator: "; "))]"
+                + (output.isEmpty ? "" : " speaker \(output["rms"] ?? 0) \(output["tones"] ?? [:]) source \(micSourceOpen) send \(canSend)")
         }
     }
 

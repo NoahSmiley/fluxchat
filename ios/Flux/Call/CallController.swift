@@ -5,6 +5,8 @@ import FluxChat
 import FluxProtocol
 import Foundation
 import LiveKit
+import UIKit
+import UserNotifications
 
 /// Someone in the call, as the call bar shows them.
 struct CallFace: Identifiable, Equatable {
@@ -54,18 +56,21 @@ final class CallController: ObservableObject {
     @Published private(set) var micAllowed = true
     @Published private(set) var encryption: CallE2EE.Status?
     @Published private(set) var faces: [CallFace] = []
-    /// People whose device key this phone hasn't seen for them before.
+    /// Device keys this phone hadn't seen for their people, not yet acknowledged (they stay across
+    /// calls and launches until "Got it").
     @Published private(set) var newDeviceKeys: [KnownKeys.NewKey] = []
     /// People this phone can't hear: their microphone isn't encrypted, or doesn't decrypt.
     @Published private(set) var unheard: Set<String> = []
-    /// Hold the call's keys but aren't among the people the call shows, for 4 seconds straight:
-    /// the server added a listener (the desktop's CallSecurity.tsx).
-    @Published private(set) var hiddenHolders: [String] = []
-    /// Key holders whose audio doesn't decrypt here.
-    var unreadableHolders: [String] {
-        let holders = Set(encryption?.roster.map(\.userId) ?? [])
-        return unheard.filter { holders.contains($0) && $0 != me.id }.sorted()
-    }
+    /// What the call's group says that people need to know, each finding there for 4 seconds
+    /// straight (group changes trail the occupants by a moment): key holders the call doesn't
+    /// show, two devices for one person, other devices of this account.
+    @Published private(set) var security = CallSecurityAssessment()
+    /// Key holders the call doesn't show: the server added a listener (CallSecurity.tsx).
+    var hiddenHolders: [String] { security.hidden }
+    /// Key holders whose audio hasn't decrypted here for a while.
+    @Published private(set) var unreadableHolders: [String] = []
+    /// The microphone reaches the encoder (the room's source gate is open).
+    @Published private(set) var micSourceOpen = false
     /// What went wrong, in a sentence, until the next join or dismissal.
     @Published var problem: String?
 
@@ -88,7 +93,9 @@ final class CallController: ObservableObject {
         chat.displayName(of: userId)
     }
 
+    /// The person has seen the new device keys: they're kept as seen.
     func dismissNewDeviceKeys() {
+        knownKeys.acknowledge()
         newDeviceKeys = []
     }
 
@@ -106,10 +113,12 @@ final class CallController: ObservableObject {
     /// This person showed up in the room's occupants since the join was said.
     private var seenInRoom = false
     private var mutedBeforeDeafen = false
-    /// When each key holder not shown in the call was first seen so.
-    private var hiddenSince: [String: Date] = [:]
-    private var hiddenRecheck: Task<Void, Never>?
-    private static let hiddenGrace: TimeInterval = 4
+    /// When each finding of the security check was first seen.
+    private var findingSince: [String: Date] = [:]
+    private var securityRecheck: Task<Void, Never>?
+    private static let findingGrace: TimeInterval = 4
+    /// This device's fingerprint in the call (its identity's).
+    private var ownFingerprint = ""
     private var interruption: AnyCancellable?
     private var chatWatch: AnyCancellable?
     #if DEBUG
@@ -122,6 +131,7 @@ final class CallController: ObservableObject {
         self.chat = chat
         self.gateway = gateway
         knownKeys = KnownKeys(file: knownKeysFile)
+        newDeviceKeys = knownKeys.pending
         interruption = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .sink { [weak self] note in
                 let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
@@ -296,21 +306,26 @@ final class CallController: ObservableObject {
         e2ee?.dispose()
         e2ee = nil
         encryption = CallE2EE.Status(state: .securing, epoch: nil, callCode: nil, roster: [])
+        // Until the new group forms, nobody is heard and nothing goes out.
+        voice?.group = []
+        voice?.canSend = false
         // Occupants from before this join (a reconnect's greeting, sent before the server has
         // it) don't list this phone yet; that isn't being taken out.
         seenInRoom = false
         announced = gateway.send(.voiceJoin(channelId: roomId))
         guard announced, let voice else { return }
-        let identity: Data
+        let member: CallMember
         do {
-            identity = try CallIdentity.load(for: me.id)
+            // The seed is wiped once the member is made from it.
+            member = try CallIdentity.withSeed(for: me.id) { try CallMember(identity: $0, userId: me.id) }
         } catch {
             encryption = CallE2EE.Status(state: .failed, epoch: nil, callCode: nil, roster: [])
             problem = "This phone has no call key, so the call can't be encrypted."
             return
         }
+        ownFingerprint = member.fingerprint
         let gateway = gateway
-        let call = CallE2EE(channelId: roomId, selfUserId: me.id, identity: identity, keys: voice.keys) { event in
+        let call = CallE2EE(channelId: roomId, member: member, keys: voice.keys) { event in
             gateway.send(event)
         }
         #if DEBUG
@@ -322,11 +337,28 @@ final class CallController: ObservableObject {
 
     private func encryptionChanged(_ status: CallE2EE.Status) {
         encryption = status
+        // Only the people holding the keys now are heard, and the microphone goes out only with a
+        // key of the group.
+        voice?.group = Set(status.roster.map(\.userId)).subtracting([me.id])
+        voice?.canSend = status.canSend
         refreshSecurity()
         let fresh = knownKeys.observe(status.roster.filter { $0.userId != me.id })
         if !fresh.isEmpty {
-            newDeviceKeys = newDeviceKeys.filter { old in !fresh.contains { $0.userId == old.userId } } + fresh
+            newDeviceKeys = knownKeys.pending
+            notifyOffScreen(fresh)
         }
+    }
+
+    /// A new device key while the app is off screen (a call goes on with the phone locked): a
+    /// notification says so, as the bar would.
+    private func notifyOffScreen(_ fresh: [KnownKeys.NewKey]) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let names = fresh.map { chat.displayName(of: $0.userId) }
+        let content = UNMutableNotificationContent()
+        content.title = "Compare this call's code"
+        content.body = "\(names.joined(separator: " and ")) \(names.count == 1 ? "is" : "are") on a device key you haven't seen for them before."
+        content.threadIdentifier = "call-keys"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "call-key-\(UUID().uuidString)", content: content, trigger: nil))
     }
 
     private func knock(_ room: Channel) {
@@ -363,7 +395,8 @@ final class CallController: ObservableObject {
 
     // MARK: The microphone and the speaker
 
-    /// Sent = allowed, not muted, not deafened, not muted or deafened by a moderator.
+    /// What the person and the moderators allow: allowed, not muted, not deafened, not muted or
+    /// deafened by a moderator. Whether it reaches the encoder is the room's source gate too.
     private var sending: Bool { micAllowed && !isMuted && !isDeafened && !serverMuted && !serverDeafened }
 
     private func applyMicrophone() {
@@ -386,8 +419,9 @@ final class CallController: ObservableObject {
 
     private func applyDeafen(announce: Bool) {
         guard let voice else { return }
-        let silent = isDeafened || serverDeafened
-        Task { await voice.setDeafened(silent, announce: announce) }
+        voice.deafened = isDeafened || serverDeafened
+        let mine = isDeafened
+        if announce { Task { await voice.announceDeafen(mine) } }
     }
 
     private func setModeration(muted: Bool, deafened: Bool) {
@@ -437,9 +471,10 @@ final class CallController: ObservableObject {
         encryption = nil
         faces = []
         unheard = []
-        newDeviceKeys = []
-        hiddenHolders = []
-        hiddenSince = [:]
+        security = CallSecurityAssessment()
+        unreadableHolders = []
+        micSourceOpen = false
+        findingSince = [:]
         if wasInCall, !silentCall { CallAudio.stop() }
         if wasInCall { onEnded?() }
     }
@@ -459,6 +494,8 @@ final class CallController: ObservableObject {
         }
         let speaking = voice?.speaking ?? []
         let remote = voice?.remote ?? [:]
+        micSourceOpen = voice?.micSourceOpen ?? false
+        let sent = sending && micSourceOpen
         faces = occupants.map { person in
             let isMe = person.userId == me.id
             let live = remote[person.userId]
@@ -466,35 +503,44 @@ final class CallController: ObservableObject {
                 id: person.userId,
                 name: chat.displayName(of: person.userId),
                 image: chat.image(of: person.userId),
-                // The server's speaker list lags a moment behind a mute: our own ring goes with it.
-                talking: speaking.contains(person.userId) && (!isMe || sending),
-                muted: isMe ? !sending : (person.serverMuted || person.serverDeafened || !(live?.micLive ?? false)),
+                // From the decrypted audio of those heard, and our own as it goes out (VoiceRoom).
+                talking: speaking.contains(person.userId) && (!isMe || sent),
+                muted: isMe ? !sent : (person.serverMuted || person.serverDeafened || !(live?.micLive ?? false)),
                 deafened: isMe ? (isDeafened || serverDeafened) : (person.serverDeafened || (live?.deafened ?? false))
             )
         }
         unheard = Set(remote.filter { $0.value.unencrypted || $0.value.unreadable }.keys)
+        let holders = Set(encryption?.roster.map(\.userId) ?? [])
+        let unreadable = remote.filter { $0.value.unreadable && holders.contains($0.key) }.map(\.key).sorted()
+        if unreadable != unreadableHolders { unreadableHolders = unreadable }
         refreshSecurity()
     }
 
-    /// Who holds the call's keys without being shown in it. Group changes trail the occupants by
-    /// a moment (a leaver is out of the call before the group drops them), so it takes 4 seconds
-    /// straight to count.
+    /// The roster against who the call shows (CallSecurity). Group changes trail the occupants by
+    /// a moment (a leaver is out of the call before the group drops them), so each finding takes 4
+    /// seconds straight to count.
     private func refreshSecurity() {
         guard let status = encryption, status.epoch != nil, inCall else {
-            hiddenSince = [:]
-            if !hiddenHolders.isEmpty { hiddenHolders = [] }
+            findingSince = [:]
+            if security != CallSecurityAssessment() { security = CallSecurityAssessment() }
             return
         }
-        let shown = Set(faces.map(\.id))
+        let found = CallSecurity.assess(roster: status.roster, shown: Set(faces.map(\.id)), selfId: me.id, ownFingerprint: ownFingerprint)
         let now = Date()
-        let hidden = status.roster.map(\.userId).filter { !shown.contains($0) && $0 != me.id }
-        hiddenSince = Dictionary(uniqueKeysWithValues: hidden.map { ($0, hiddenSince[$0] ?? now) })
-        let lasting = hidden.filter { now.timeIntervalSince(hiddenSince[$0]!) >= Self.hiddenGrace }.sorted()
-        if lasting != hiddenHolders { hiddenHolders = lasting }
-        if lasting.count < hidden.count, hiddenRecheck == nil {
-            hiddenRecheck = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Self.hiddenGrace))
-                self?.hiddenRecheck = nil
+        let keys = found.hidden.map { "hidden:\($0)" } + found.duplicated.map { "duplicated:\($0)" }
+            + found.otherOwnDevices.map { "own:\($0)" }
+        findingSince = Dictionary(uniqueKeysWithValues: keys.map { ($0, findingSince[$0] ?? now) })
+        let lasting = { (key: String) in now.timeIntervalSince(self.findingSince[key] ?? now) >= Self.findingGrace }
+        var shown = found
+        shown.hidden = found.hidden.filter { lasting("hidden:\($0)") }
+        shown.duplicated = found.duplicated.filter { lasting("duplicated:\($0)") }
+        shown.otherOwnDevices = found.otherOwnDevices.filter { lasting("own:\($0)") }
+        if shown != security { security = shown }
+        let waiting = shown.hidden.count + shown.duplicated.count + shown.otherOwnDevices.count < keys.count
+        if waiting, securityRecheck == nil {
+            securityRecheck = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.findingGrace))
+                self?.securityRecheck = nil
                 self?.refreshSecurity()
             }
         }

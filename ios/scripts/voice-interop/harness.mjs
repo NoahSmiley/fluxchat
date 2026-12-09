@@ -11,8 +11,14 @@
 //   GET  /state     {setup, peers, phone}: what each side last said
 //   POST /quit      stops Chrome and the harness
 //
+// It also plays a server that turns on the call, with LiveKit's own admin API and keys (as the
+// homelab's server holds them): `inject` subscribes the phone to mallory's microphone, which
+// LiveKit marks unencrypted, and to the ghost's, a hidden publisher the phone's SDK can't map to
+// anyone. Neither may ever reach the phone's speaker.
+//
 //   node harness.mjs   (FLUX_SERVER, HARNESS_PORT, FLUX_NODE_MODULES, FLUX_CHROME, OUT from the env)
 import { spawn } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -24,6 +30,40 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../../..");
 const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5270";
 const port = Number(process.env.HARNESS_PORT ?? 5272);
+const livekitHttp = process.env.LIVEKIT_HTTP ?? "http://127.0.0.1:7895";
+const livekitKey = process.env.LIVEKIT_API_KEY ?? "fluxdevkey";
+const livekitSecret = process.env.LIVEKIT_API_SECRET ?? "fluxdevsecret_that_is_at_least_32chars_long";
+
+/** A LiveKit access token signed with the server's own key (HS256), for whatever `claims` say. */
+function livekitToken(claims) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${part({ alg: "HS256", typ: "JWT" })}.${part({ iss: livekitKey, nbf: now - 10, exp: now + 3600, ...claims })}`;
+  return `${body}.${createHmac("sha256", livekitSecret).update(body).digest("base64url")}`;
+}
+
+/** LiveKit's RoomService (Twirp, JSON), as an admin of `room`. */
+async function roomService(method, room, body) {
+  const answer = await fetch(`${livekitHttp}/twirp/livekit.RoomService/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${livekitToken({ video: { roomAdmin: true, room } })}` },
+    body: JSON.stringify(body),
+  });
+  const text = await answer.text();
+  if (!answer.ok) throw new Error(`RoomService ${method}: ${answer.status} ${text}`);
+  return JSON.parse(text || "{}");
+}
+
+/** Subscribes `identity` to every track `publishers` publish in `room`, whatever its client chose. */
+async function forceSubscribe(room, identity, publishers) {
+  const { participants = [] } = await roomService("ListParticipants", room, { room });
+  const sids = participants
+    .filter((p) => publishers.includes(p.identity))
+    .flatMap((p) => (p.tracks ?? []).map((t) => t.sid));
+  if (sids.length < publishers.length) throw new Error(`tracks to inject: found ${sids.length} for ${publishers.join(", ")}`);
+  await roomService("UpdateSubscriptions", room, { room, identity, trackSids: sids, subscribe: true });
+  return sids;
+}
 const nodeModules = process.env.FLUX_NODE_MODULES ?? join(repo, "node_modules");
 const chrome = process.env.FLUX_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const out = process.env.OUT ?? mkdtempSync(join(tmpdir(), "flux-voice-"));
@@ -83,6 +123,7 @@ async function bundle() {
 }
 
 const { people, community, room } = await makePeople();
+const ghostIdentity = `ghost-${randomBytes(4).toString("hex")}`;
 await bundle();
 const setup = {
   server,
@@ -96,6 +137,13 @@ const setup = {
     { ...people.eve, mode: "wrongKey" },
     // Cleartext, at a tone of its own the phone must never play.
     { ...people.mallory, mode: "clear", tone: 550 },
+    // Not a member at all: a publisher the server hides from everyone (so no client can map its
+    // stream to a participant), sending in clear.
+    {
+      name: "ghost", userId: ghostIdentity, mode: "clear", tone: 770,
+      livekitUrl: livekitHttp.replace(/^http/, "ws"),
+      livekit: livekitToken({ sub: ghostIdentity, name: "ghost", video: { roomJoin: true, room: room.id, hidden: true, canPublish: true, canSubscribe: false } }),
+    },
   ],
 };
 
@@ -147,6 +195,11 @@ const http = createServer(async (req, res) => {
       const who = people[command.peer];
       if (command.action === "lock" && who) {
         await api("PATCH", `/api/servers/${community.id}/channels/${command.channelId}`, who.token, { isLocked: true });
+        return json({ error: null });
+      }
+      if (command.action === "inject") {
+        const sids = await forceSubscribe(room.id, people.phone.userId, [people.mallory.userId, ghostIdentity]);
+        log("injected", sids.join(", "));
         return json({ error: null });
       }
       if (command.action === "accept" && who) {

@@ -88,7 +88,7 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
-FLUX_SERVER=http://127.0.0.1:$flux_port HARNESS_PORT=$harness_port OUT="$dir" \
+FLUX_SERVER=http://127.0.0.1:$flux_port HARNESS_PORT=$harness_port OUT="$dir" LIVEKIT_HTTP=http://127.0.0.1:$lk_port \
   FLUX_NODE_MODULES=${FLUX_NODE_MODULES:-$root/node_modules} \
   node "$here/voice-interop/harness.mjs" >"$dir/harness.log" 2>&1 &
 pids="$pids $!"

@@ -53,11 +53,12 @@ struct CallDetails: View {
                 }
                 if !status.roster.isEmpty {
                     section("Who can hear this call") {
-                        ForEach(roster(status), id: \.userId) { member in
+                        // By leaf: one person can hold the keys twice, and both must show.
+                        ForEach(Array(roster(status).enumerated()), id: \.offset) { _, member in
                             HStack(alignment: .firstTextBaseline) {
                                 Text(call.displayName(of: member.userId) + (member.userId == call.selfId ? " (you)" : ""))
                                     .font(Inter.font(14, .semibold))
-                                    .foregroundStyle(call.hiddenHolders.contains(member.userId) ? Theme.danger : Theme.textPrimary)
+                                    .foregroundStyle(flagged(member) ? Theme.danger : Theme.textPrimary)
                                 Spacer(minLength: 8)
                                 Text(Self.grouped(member.fingerprint))
                                     .font(.system(size: 11, design: .monospaced))
@@ -87,7 +88,14 @@ struct CallDetails: View {
         .accessibilityIdentifier("call-details")
     }
 
-    private var problem: Bool { !call.hiddenHolders.isEmpty || !call.unreadableHolders.isEmpty }
+    private var problem: Bool { call.security.hasProblem || !call.unreadableHolders.isEmpty }
+
+    /// A leaf the warnings are about.
+    private func flagged(_ member: CallRosterEntry) -> Bool {
+        let found = call.security
+        return found.hidden.contains(member.userId) || found.duplicated.contains(member.userId)
+            || (member.userId == call.selfId && found.otherOwnDevices.contains(member.fingerprint))
+    }
 
     private var headline: String {
         switch call.encryption?.state {
@@ -118,6 +126,14 @@ struct CallDetails: View {
         let hidden = call.hiddenHolders
         if !hidden.isEmpty {
             out.append("\(names(hidden)) \(hidden.count == 1 ? "holds" : "hold") this call's keys but \(hidden.count == 1 ? "isn't" : "aren't") shown in the call. Someone may be listening in.")
+        }
+        let duplicated = call.security.duplicated
+        if !duplicated.isEmpty {
+            out.append("\(names(duplicated)) \(duplicated.count == 1 ? "holds" : "hold") this call's keys on two devices at once. If that isn't them, someone may be listening in.")
+        }
+        let own = call.security.otherOwnDevices
+        if !own.isEmpty {
+            out.append("Another device of yours holds this call's keys (\(own.map(Self.grouped).joined(separator: ", "))). If it isn't yours, someone may be listening in.")
         }
         if !call.unreadableHolders.isEmpty {
             out.append("\(names(call.unreadableHolders)): audio can't be decrypted right now.")

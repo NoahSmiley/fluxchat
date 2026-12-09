@@ -28,6 +28,9 @@ interface PeerSpec {
   mode: Mode;
   /** The tone it sends, if any. */
   tone?: number;
+  /** A LiveKit token (and the address) of the harness's own, in place of the server's. */
+  livekit?: string;
+  livekitUrl?: string;
 }
 
 const audio = new AudioContext({ sampleRate: 48000 });
@@ -115,13 +118,19 @@ class Peer {
 
   async join(channelId: string) {
     this.channelId = channelId;
-    const answer = await fetch(`${SERVER}/api/voice/token`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.spec.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ channelId }),
-    });
-    if (!answer.ok) throw new Error(`voice token: ${answer.status} ${await answer.text()}`);
-    const { url, token } = (await answer.json()) as { url: string; token: string };
+    let url: string;
+    let token: string;
+    if (this.spec.livekit && this.spec.livekitUrl) {
+      ({ url, token } = { url: this.spec.livekitUrl, token: this.spec.livekit });
+    } else {
+      const answer = await fetch(`${SERVER}/api/voice/token`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.spec.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ channelId }),
+      });
+      if (!answer.ok) throw new Error(`voice token: ${answer.status} ${await answer.text()}`);
+      ({ url, token } = (await answer.json()) as { url: string; token: string });
+    }
 
     const encrypted = this.spec.mode !== "clear";
     if (encrypted) {
@@ -214,6 +223,18 @@ class Peer {
     this.note(`sending ${frequency} Hz`);
   }
 
+  /** Out of the call's group (the gateway hears a leave), but still in the LiveKit room, sending
+   * with the last key it had: a former member the others must not hear any more. */
+  leaveGroup() {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "voice_state_update", channelId: this.channelId, action: "leave" }));
+    }
+    // The member goes, the key provider (with our last own key) stays.
+    this.e2ee?.dispose();
+    this.e2ee = null;
+    this.note("left the group, still sending");
+  }
+
   async leave() {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "voice_state_update", channelId: this.channelId, action: "leave" }));
@@ -276,6 +297,7 @@ async function main() {
     try {
       if (peer && command.action === "join" && command.channelId) await peer.join(command.channelId);
       if (peer && command.action === "leave") await peer.leave();
+      if (peer && command.action === "leaveGroup") peer.leaveGroup();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
