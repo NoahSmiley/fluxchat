@@ -2,7 +2,9 @@ import { create } from "zustand";
 import type { DMChannel, DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { messageHeader } from "@/lib/crypto.js";
-import { DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, NotSealed, RemovalLost, SendHeld, ServerTooOld } from "@/lib/dm-keys/account.js";
+import {
+  DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, NotesNeedKeys, NotSealed, RemovalLost, SendHeld, ServerBehind, ServerTooOld,
+} from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/store.js";
@@ -48,6 +50,14 @@ export const dmSnapshots = new Map<string, Pick<DMState, "dmMessages" | "dmHasMo
 
 function snapshotDM(dmChannelId: string, { dmMessages, dmHasMore, dmCursor }: DMState) {
   dmSnapshots.set(dmChannelId, { dmMessages, dmHasMore, dmCursor });
+}
+
+/**
+ * Whether `dm` is the signed-in person's notes to themselves: the DM whose two people are both
+ * them, sealed with their account's key to itself (docs/E2EE.md, "Notes to yourself").
+ */
+export function isNotes(dm: Pick<DMChannel, "otherUser"> | undefined, selfId: string | undefined): boolean {
+  return !!dm && !!selfId && dm.otherUser.id === selfId;
 }
 
 /** A message's text, tried with every key that might open it; a placeholder when none does. */
@@ -173,7 +183,7 @@ export const useDMStore = create<DMState>((set, get) => ({
     } catch (e) {
       dbg("chat", "DM encryption failed:", e);
       const plain = e instanceof DMKeysLocked || e instanceof SendHeld || e instanceof KeyOutOfDate || e instanceof ServerTooOld || e instanceof RemovalLost
-        || e instanceof NotSealed;
+        || e instanceof NotSealed || e instanceof NotesNeedKeys || e instanceof ServerBehind;
       set({ dmError: plain ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
       return;
     }

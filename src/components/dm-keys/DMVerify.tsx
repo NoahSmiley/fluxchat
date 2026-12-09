@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { DMChannel } from "@/types/shared.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Tooltip } from "@/components/ui/index.js";
 import { SafetyCodeDialog } from "./SafetyCodeDialog.js";
@@ -14,8 +15,10 @@ import "./dm-keys.css";
 export function DMVerify({ dm }: { dm: DMChannel | undefined }) {
   const available = useCryptoStore((s) => s.mode === "ready" || s.mode === "unset");
   const changed = useCryptoStore((s) => (dm ? !!s.notices[dm.otherUser.id] : false));
+  const selfId = useAuthStore((s) => s.user?.id);
   const [open, setOpen] = useState(false);
-  if (!dm || !available) return null;
+  // Notes to yourself have nobody to compare a code with.
+  if (!dm || !available || dm.otherUser.id === selfId) return null;
   const name = dm.otherUser.username;
   return (
     <>

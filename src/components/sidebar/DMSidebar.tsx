@@ -2,17 +2,25 @@ import { useShallow } from "zustand/react/shallow";
 import { Lock } from "lucide-react";
 import type { PresenceStatus } from "@/types/shared.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useDMStore } from "@/stores/dm/index.js";
+import { isNotes, useDMStore } from "@/stores/dm/index.js";
 import { SectionHeader } from "./SectionHeader.js";
 
-/** Your direct message conversations, in the sidebar column while the DM view is open. */
+/**
+ * Your direct message conversations, in the sidebar column while the DM view is open. Your notes
+ * to yourself come first, always there: your name with a quiet "You", opening the conversation
+ * (and making it, the first time).
+ */
 export function DMSidebar() {
-  const { dmChannels, activeDMChannelId, selectDM } = useDMStore(useShallow((s) => ({
-    dmChannels: s.dmChannels, activeDMChannelId: s.activeDMChannelId, selectDM: s.selectDM,
+  const { dmChannels, activeDMChannelId, selectDM, openDM } = useDMStore(useShallow((s) => ({
+    dmChannels: s.dmChannels, activeDMChannelId: s.activeDMChannelId, selectDM: s.selectDM, openDM: s.openDM,
   })));
   const { userStatuses, onlineUsers } = useChatStore(useShallow((s) => ({ userStatuses: s.userStatuses, onlineUsers: s.onlineUsers })));
-  const conversations = [...dmChannels].sort((a, b) => a.otherUser.username.localeCompare(b.otherUser.username));
+  const self = useAuthStore((s) => s.user);
+  const notes = dmChannels.find((d) => isNotes(d, self?.id));
+  const conversations = dmChannels.filter((d) => d !== notes).sort((a, b) => a.otherUser.username.localeCompare(b.otherUser.username));
+  const notesActive = !!notes && notes.id === activeDMChannelId;
 
   // No header, like the channel view: the list starts at the same height in both, and the lock
   // on the section label says the conversations are end-to-end encrypted.
@@ -29,6 +37,21 @@ export function DMSidebar() {
                 </Tooltip>
               )}
             />
+            {self && (
+              <div className="dm-row" data-active={notesActive || undefined} data-notes="">
+                <button
+                  type="button"
+                  className="dm-row-main"
+                  aria-current={notesActive ? "page" : undefined}
+                  aria-label={`${self.username}, notes to yourself`}
+                  onClick={() => (notes ? selectDM(notes.id) : openDM(self.id))}
+                >
+                  <Avatar name={self.username} src={self.image} size={24} decorative />
+                  <span className="dm-row-name truncate">{self.username}</span>
+                  <span className="dm-row-you" aria-hidden="true">You</span>
+                </button>
+              </div>
+            )}
             {conversations.length === 0 && (
               <p className="sidebar-empty">No conversations yet. Click someone on the rail to message them.</p>
             )}

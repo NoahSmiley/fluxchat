@@ -19,6 +19,7 @@ import { gateway } from "@/lib/ws.js";
 import { RemovalLost, SendHeld } from "@/lib/dm-keys/account.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { useChatNotice } from "@/stores/chat/notice.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { ForwardDialog, openForward, openForwardFromDm } from "@/components/chat/forward/ForwardDialog.js";
 import { forwardText } from "@/components/chat/forward/forwardText.js";
@@ -89,6 +90,19 @@ describe("forwarding out of a direct message", () => {
 
     expect(encryptDM).toHaveBeenCalledWith("dm-noah", "u1", forwarded);
     expect(sent()).toEqual([expect.objectContaining({ type: "send_dm", dmChannelId: "dm-noah", ciphertext: "v2:sealed-for-maya" })]);
+  });
+
+  it("into your notes stays sealed, the notes marked as yours, and says it went to your notes", async () => {
+    useDMStore.setState((s) => ({ dmChannels: [...s.dmChannels, { id: "dm-tim", otherUser: { id: "u2", username: "tim", image: null }, createdAt: "" }] }));
+    await act(async () => openForwardFromDm({ ...fromMaya, id: "d3" }, "keep this"));
+    const yours = [...dialog().querySelectorAll(".fwd-destination")].find((l) => l.querySelector(".fwd-destination-name")!.textContent === "tim")!;
+    expect(yours.querySelector(".fwd-destination-category")?.textContent).toBe("You");
+    await act(async () => choose("tim"));
+    await act(async () => button("Forward").click());
+
+    expect(encryptDM).toHaveBeenCalledWith("dm-tim", "u2", expect.stringContaining("keep this"));
+    expect(sent()).toEqual([expect.objectContaining({ type: "send_dm", dmChannelId: "dm-tim" })]);
+    expect(useChatNotice.getState().notice?.text).toBe("Forwarded to your notes.");
   });
 });
 

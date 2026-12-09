@@ -151,3 +151,8 @@
 .user-card-section + .user-card-actions {
   padding-top: 0;
 }
+/* Your own card: Message yourself (your notes), then Edit profile. */
+.user-card-actions-pair {
+  display: grid;
+  gap: var(--space-2);
+}

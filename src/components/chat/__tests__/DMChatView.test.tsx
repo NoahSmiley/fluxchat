@@ -14,6 +14,7 @@ vi.mock("@/lib/ws.js", () => ({
 
 import * as api from "@/lib/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
+import { useCryptoStore } from "@/stores/crypto.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { DMChatView } from "@/components/chat/DMChatView.js";
 import { container, render, setupRender } from "@/test/render.js";
@@ -58,5 +59,42 @@ describe("DMChatView", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("shows your notes to yourself as yours: no presence, no code to compare, a composer for a note", async () => {
+    useCryptoStore.setState({ mode: "ready" });
+    const note = { id: "n1", dmChannelId: "dm-aa", senderId: "alice", ciphertext: "v2:sealed", mlsEpoch: 1, createdAt: "2026-12-07T09:00:00Z" } as DMMessage;
+    useDMStore.setState({
+      showingDMs: true,
+      dmChannels: [{ id: "dm-aa", otherUser: { id: "alice", username: "alice", image: null }, createdAt: "2026-01-01" }],
+      activeDMChannelId: "dm-aa",
+      dmMessages: [note],
+      dmHasMore: false,
+      decrypted: { n1: "call the dentist" },
+    });
+    render(<DMChatView />);
+    await act(async () => {});
+
+    expect(container.querySelector(".conv-header-topic")?.textContent).toBe("Notes to yourself");
+    expect(container.querySelector('[aria-label^="Verify encryption"]')).toBeNull();
+    expect(container.querySelector('[role="list"]')?.getAttribute("aria-label")).toBe("Notes to yourself");
+    expect(container.querySelector(".msg-start")?.textContent).toContain("Only your computers can read them");
+    expect(container.querySelector('[data-message-id="n1"] .msg-body')?.textContent).toContain("call the dentist");
+    expect(container.querySelector(".composer-placeholder")?.textContent).toBe("Note to yourself");
+  });
+
+  it("offers Verify in a conversation with someone else", async () => {
+    useCryptoStore.setState({ mode: "ready" });
+    useDMStore.setState({
+      showingDMs: true,
+      dmChannels: [{ id: "dm-ab", otherUser: { id: "bob", username: "bob", image: null }, createdAt: "2026-01-01" }],
+      activeDMChannelId: "dm-ab",
+      dmMessages: [],
+      dmHasMore: false,
+      decrypted: {},
+    });
+    render(<DMChatView />);
+    await act(async () => {});
+    expect(container.querySelector('[aria-label="Verify encryption with bob"]')).not.toBeNull();
   });
 });

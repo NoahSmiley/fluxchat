@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Lock, Search, TriangleAlert, X } from "lucide-react";
 import type { DMMessage, ForwardedMessage } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useDMStore } from "@/stores/dm/index.js";
+import { isNotes, useDMStore } from "@/stores/dm/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -125,6 +125,8 @@ export function DMChatView() {
 
   const dm = dmChannels.find((d) => d.id === activeDMChannelId);
   const other = dm?.otherUser;
+  // Your notes to yourself (docs/E2EE.md, "Notes to yourself"): no presence, no code to compare.
+  const notes = isNotes(dm, self?.id);
   const otherStatus = (other && (userStatuses[other.id] ?? (onlineUsers.has(other.id) ? "online" : "offline"))) || "offline";
   const searching = dmSearchResults !== null;
   const list = dmSearchResults ?? dmMessages;
@@ -211,9 +213,9 @@ export function DMChatView() {
   return (
     <div className="chat-view">
       <ConversationHeader
-        icon={other ? <Avatar name={other.username} src={other.image} size={24} status={otherStatus as AvatarStatus} decorative /> : null}
+        icon={other ? <Avatar name={other.username} src={other.image} size={24} status={notes ? null : otherStatus as AvatarStatus} decorative /> : null}
         title={<span>{other?.username}</span>}
-        topic={STATUS_LABELS[otherStatus]}
+        topic={notes ? "Notes to yourself" : STATUS_LABELS[otherStatus]}
         actions={<><DMVerify dm={dm} /><DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} /></>}
       />
       {searching && (
@@ -226,7 +228,7 @@ export function DMChatView() {
           className="msg-scroll"
           data-highlight-own={highlightOwnMessages || undefined}
           role="list"
-          aria-label={other ? `Messages with ${other.username}` : "Messages"}
+          aria-label={notes ? "Notes to yourself" : other ? `Messages with ${other.username}` : "Messages"}
           onScroll={() => {
             anchor.onScroll();
             const el = scrollRef.current;
@@ -238,7 +240,11 @@ export function DMChatView() {
               <ChannelStart
                 icon={<Avatar name={other.username} src={other.image} size={64} decorative />}
                 title={other.username}
-                description={(
+                description={notes ? (
+                  <>Your notes to yourself. Only your computers can read them, on every computer you sign in on.
+                    <span className="msg-start-note"><Lock aria-hidden="true" /> End-to-end encrypted</span>
+                  </>
+                ) : (
                   <>This is the beginning of your direct messages with {other.username}.
                     <span className="msg-start-note"><Lock aria-hidden="true" /> End-to-end encrypted</span>
                   </>
@@ -304,7 +310,7 @@ export function DMChatView() {
       <DMKeysGate dm={dm}>
         <Composer
           draftKey={activeDMChannelId}
-          placeholder={other ? `Message @${other.username}` : "Message"}
+          placeholder={notes ? "Note to yourself" : other ? `Message @${other.username}` : "Message"}
           onSend={async (text) => {
             await sendDM(text);
             if (useDMStore.getState().dmError) return false;

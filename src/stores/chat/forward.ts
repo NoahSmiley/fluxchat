@@ -55,8 +55,9 @@ export async function forwardToDm(text: string, dmChannelId: string, note: strin
     return error;
   }
   if (note.trim()) await dms.sendDM(note, dmChannelId);
-  const other = dms.dmChannels.find((d) => d.id === dmChannelId)?.otherUser.username;
-  if (other && (dms.activeDMChannelId !== dmChannelId || !dms.showingDMs)) notify(`Forwarded to ${other}.`);
+  const other = dms.dmChannels.find((d) => d.id === dmChannelId)?.otherUser;
+  const where = other?.id === useAuthStore.getState().user?.id ? "your notes" : other?.username;
+  if (where && (dms.activeDMChannelId !== dmChannelId || !dms.showingDMs)) notify(`Forwarded to ${where}.`);
   return null;
 }
 

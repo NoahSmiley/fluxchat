@@ -7,7 +7,7 @@ import { buildTree, type TreeNode } from "@/lib/channel-tree.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { forwardDmToChannel, forwardMessage, forwardToDm } from "@/stores/chat/forward.js";
-import { useDMStore } from "@/stores/dm/index.js";
+import { isNotes, useDMStore } from "@/stores/dm/index.js";
 import { Avatar, Button, Dialog, Input } from "@/components/ui/index.js";
 import { MessageAttachments } from "../MessageAttachments.js";
 import { snippetOf } from "../renderMessage.js";
@@ -36,7 +36,8 @@ const close = () => useForwardTarget.setState({ source: null });
 
 type Destination =
   | { kind: "channel"; id: string; name: string; category: string | null }
-  | { kind: "dm"; id: string; name: string; image: string | null };
+  /** `you`: your notes to yourself, marked as the sidebar marks them. */
+  | { kind: "dm"; id: string; name: string; image: string | null; you?: boolean };
 
 const keyOf = (d: Destination) => `${d.kind}:${d.id}`;
 
@@ -108,6 +109,7 @@ function useOriginal(source: ForwardSource | null): Original | null {
 function useDestinations(source: ForwardSource | null): Destination[] {
   const { channels, servers } = useChatStore.getState();
   const dmChannels = useDMStore((s) => s.dmChannels);
+  const selfId = useAuthStore((s) => s.user?.id);
   const [fetched, setFetched] = useState<Channel[]>([]);
   const away = source?.kind === "dm" && channels.length === 0;
   useEffect(() => {
@@ -124,8 +126,10 @@ function useDestinations(source: ForwardSource | null): Destination[] {
   }, [source, away, servers]);
   return useMemo(() => [
     ...channelsOf(away ? fetched : channels),
-    ...dmChannels.map((d: DMChannel): Destination => ({ kind: "dm", id: d.id, name: d.otherUser.username, image: d.otherUser.image })),
-  ], [away, fetched, channels, dmChannels]);
+    ...dmChannels.map((d: DMChannel): Destination => ({
+      kind: "dm", id: d.id, name: d.otherUser.username, image: d.otherUser.image, ...(isNotes(d, selfId) && { you: true }),
+    })),
+  ], [away, fetched, channels, dmChannels, selfId]);
 }
 
 /**
@@ -267,6 +271,7 @@ function Destinations({ destinations, chosen, textless, onChoose }: {
         : <Avatar name={d.name} src={d.image} size={20} decorative />}
       <span className="fwd-destination-name">{d.name}</span>
       {d.kind === "channel" && d.category && <span className="fwd-destination-category">{d.category}</span>}
+      {d.kind === "dm" && d.you && <span className="fwd-destination-category">You</span>}
       <input
         type="radio"
         name="forward-destination"

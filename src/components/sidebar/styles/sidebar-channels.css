@@ -154,4 +154,14 @@
   color: var(--text-primary);
   background: var(--bg-modifier-active);
 }
+/* Your notes to yourself: your name, then a quiet "You" right after it. */
+.dm-row[data-notes] .dm-row-name {
+  flex: 0 1 auto;
+}
+.dm-row-you {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
 
