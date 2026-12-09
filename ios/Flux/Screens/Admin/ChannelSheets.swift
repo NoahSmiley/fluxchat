@@ -229,6 +229,7 @@ struct ChannelSettingsSheet: View {
     private func roomSettings(_ room: Channel) -> some View {
         FormSection("Room", footer: "Only the people you let in can join a locked room.") {
             FormToggle(icon: .lock, label: "Locked", isOn: Binding(get: { room.isLocked }, set: { on in
+                Sounds.shared.play(on ? .lock : .unlock)
                 run { try await manage.setLocked(room.id, on) }
             }), id: "room-locked")
             RowDivider()

@@ -982,7 +982,7 @@ struct ReactionChips: View {
                 .foregroundStyle(mine ? Theme.accent : Theme.textSecondary)
                 .padding(.leading, 6)
                 .padding(.trailing, 8)
-                .frame(minHeight: 28)
+                .frame(minHeight: 26)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
                 .contentShape(Rectangle())

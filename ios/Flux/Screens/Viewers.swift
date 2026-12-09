@@ -78,7 +78,7 @@ struct ImageViewer: View {
             ZoomingImage(image: image, pulled: { pulled = $0 }, close: { dismiss() })
                 .accessibilityLabel(item.title)
         } else if failed.contains(item.url) {
-            Text("Couldn't load this picture.")
+            Text("Image unavailable")
                 .type(.md)
                 .foregroundStyle(Theme.textSecondary)
         } else {

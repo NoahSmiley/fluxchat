@@ -19,10 +19,10 @@ struct NotificationsScreen: View {
         let settings = chat.notificationSettings
         FormPage("Notifications") {
             FormSection("Server messages",
-                        footer: "\(NotificationChoices.explain(settings.defaultChannelSetting)) Channels and categories can have their own, below.") {
+                        footer: "\(NotificationChoices.explain(settings.defaultChannelSetting)) Channels and categories can override this.") {
                 ForEach(Array(NotificationChoices.levels.enumerated()), id: \.element.value) { index, level in
                     if index > 0 { RowDivider() }
-                    ChoiceRow(label: level.value == "only_mentions" ? "Only @mentions" : level.label,
+                    ChoiceRow(label: level.value == "only_mentions" ? "Mentions" : level.label,
                               chosen: settings.defaultChannelSetting == level.value, id: "server-level-\(level.value)") {
                         var next = settings
                         next.defaultChannelSetting = level.value
@@ -105,7 +105,8 @@ struct ChannelNotificationsSheet: View {
                 : (channel.parentId.flatMap { settings.categorySettings[$0] }.flatMap { $0 == "default" ? nil : $0 } ?? settings.defaultChannelSetting)
             SheetPage(title: channel.type == .category ? channel.name : "#\(channel.name)", cancel: "Done") {
                 FormSection("Notify me about") {
-                    ChoiceRow(label: "Use default", detail: "\(channel.type == .category || channel.parentId == nil ? "The server's" : "Its category's"): \(NotificationChoices.label(followed))",
+                    ChoiceRow(label: channel.type == .category || channel.parentId == nil ? "Default (server)" : "Default (category)",
+                              detail: NotificationChoices.label(followed),
                               chosen: own == nil, id: "level-default") { save(settings.setting(target, level: nil)) }
                     ForEach(NotificationChoices.levels, id: \.value) { level in
                         RowDivider()
@@ -114,7 +115,7 @@ struct ChannelNotificationsSheet: View {
                         }
                     }
                 }
-                FormSection("Mute", footer: "A muted \(channel.type == .category ? "category's channels don't" : "channel doesn't") notify you or show as unread.") {
+                FormSection(channel.type == .category ? "Mute category" : "Mute channel", footer: "A muted \(channel.type == .category ? "category's channels don't" : "channel doesn't") notify you or show as unread.") {
                     if let until = settings.mutedUntil(target) {
                         FormRow(icon: .bellOff, NotificationChoices.summary(target, parent: channel.parentId, in: settings)) {
                             Button("Unmute") { save(settings.muting(target, until: nil)) }
@@ -125,7 +126,7 @@ struct ChannelNotificationsSheet: View {
                     } else {
                         ForEach(Array(NotificationChoices.durations.enumerated()), id: \.element.minutes) { index, duration in
                             if index > 0 { RowDivider() }
-                            ChoiceRow(label: duration.minutes < 0 ? duration.label : "For \(duration.label)", chosen: false,
+                            ChoiceRow(label: duration.label, chosen: false,
                                       id: "mute-\(duration.minutes)") {
                                 save(settings.muting(target, until: NotificationChoices.until(duration.minutes)))
                             }

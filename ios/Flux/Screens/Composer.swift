@@ -90,7 +90,9 @@ struct Composer: View {
                     Button {
                         if send() { text = "" }
                     } label: {
-                        IconView(icon: .send, size: 20)
+                        // The desktop's is 16 in a 28 point button (IconButton.css, size sm); here
+                        // the button is 32, and the icon keeps the proportion.
+                        IconView(icon: .send, size: 18)
                     }
                     .buttonStyle(SendButtonStyle(ready: canSend))
                     .disabled(!canSend)
@@ -169,7 +171,7 @@ struct Composer: View {
             }
         } label: {
             // The desktop's: a "+" where it also creates a poll, else its paperclip.
-            IconView(icon: createPoll == nil ? .attach : .plus, size: 20)
+            IconView(icon: createPoll == nil ? .attach : .plus, size: 18)
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 44, height: Metrics.composerLine)
                 .contentShape(Rectangle())

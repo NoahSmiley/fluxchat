@@ -17,7 +17,7 @@ struct CallDetails: View {
                     IconView(icon: status.state == .failed ? .alert : .lock, size: 16)
                         .foregroundStyle(headlineColor)
                     Text(headline)
-                        .font(Inter.font(17, .bold))
+                        .font(Inter.font(17, .semibold))
                         .foregroundStyle(Theme.textPrimary)
                     Spacer(minLength: 8)
                     Button("Done") { dismiss() }

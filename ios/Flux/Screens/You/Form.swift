@@ -88,10 +88,9 @@ struct FormSection<Content: View>: View {
                     .accessibilityAddTraits(.isHeader)
             }
             VStack(spacing: 0) { content() }
-                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-                .padding(.horizontal, 12)
+                // As the desktop's settings (settings-layout.css): rows on hairlines, no card.
+                .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+                .padding(.horizontal, 2)
             if let footer {
                 Text(footer)
                     .type(.sm)
@@ -169,7 +168,7 @@ struct FormRow<Trailing: View>: View {
             if let detail {
                 Text(detail)
                     .type(.sm)
-                    .foregroundStyle(Theme.textMuted)
+                    .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -313,7 +312,7 @@ struct FormField: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger : Theme.border))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger.opacity(0.45) : Theme.border))
             .accessibilityLabel(placeholder)
             .accessibilityIdentifier(id)
     }
@@ -344,7 +343,7 @@ struct DangerButtonStyle: ButtonStyle {
                 .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusMedium)
                     .fill(Theme.danger.opacity(configuration.isPressed ? 0.24 : 0.14)))
-                .opacity(isEnabled ? 1 : 0.45)
+                .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(Rectangle())
         }
     }
@@ -418,6 +417,7 @@ struct SearchField: View {
         .padding(.leading, 12)
         .padding(.trailing, query.isEmpty ? 12 : 6)
         .frame(minHeight: 40)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
     }
 }

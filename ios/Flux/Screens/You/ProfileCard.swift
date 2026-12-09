@@ -95,7 +95,7 @@ struct ProfileCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(person.name)
-                    .type(.xl2, .semibold)
+                    .type(size: 18, leading: 24, .semibold)
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(dynamicType.isAccessibilitySize ? 3 : 2)
                     .accessibilityIdentifier("profile-name")
@@ -117,7 +117,7 @@ struct ProfileCard: View {
                     Circle().fill(Theme.textMuted).frame(width: 8, height: 8)
                 }
                 Text(Avatar.statusLabel(person.status))
-                    .type(.xs)
+                    .type(size: 12, leading: 16)
                     .foregroundStyle(Theme.textSecondary)
             }
             .padding(.top, 8)

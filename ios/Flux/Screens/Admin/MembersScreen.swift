@@ -42,7 +42,7 @@ struct MembersScreen: View {
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.immediately)
             .overlay {
-                if shown.isEmpty { Text("Nobody is called that.").type(.md).foregroundStyle(Theme.textMuted) }
+                if shown.isEmpty { Text("Nobody matches").type(.md).foregroundStyle(Theme.textMuted) }
             }
         }
         .background(Theme.bgPrimary)
@@ -58,7 +58,7 @@ struct MembersScreen: View {
         let entry = MemberEntry.of(member.userId, in: chat)
         return Button { opened = member.userId } label: {
             HStack(spacing: 12) {
-                Avatar(name: member.displayName, url: member.image, size: 36, status: entry?.dot)
+                Avatar(name: member.displayName, url: member.image, size: 32, status: entry?.dot)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(member.displayName).type(.md, .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
@@ -69,7 +69,7 @@ struct MembersScreen: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Text(MemberRules.roleLabel(member.role)).type(.sm).foregroundStyle(member.role == "member" ? Theme.textMuted : Theme.textSecondary)
+                Text(MemberRules.roleLabel(member.role)).type(.sm).foregroundStyle(Theme.textSecondary)
             }
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .contentShape(Rectangle())

@@ -66,7 +66,7 @@ struct RoomGlyph: View {
 
     var body: some View {
         IconView(icon: .voice, size: size)
-            .foregroundStyle(Theme.statusOnline)
+            .foregroundStyle(Theme.textMuted)
     }
 }
 
@@ -88,7 +88,7 @@ struct JoinButton: View {
     private var button: some View {
         Button { nav.joining = room } label: {
             Text("Join")
-                .type(size: solid ? 13 : 12.5, leading: 16, solid ? .bold : .semibold)
+                .type(size: solid ? 13 : 12.5, leading: 16, .semibold)
                 .foregroundStyle(solid ? Color(hex: 0x04140C) : Theme.accent)
                 .padding(.horizontal, solid ? 14 : 12)
                 .frame(height: solid ? 32 : 30)
@@ -125,10 +125,10 @@ struct PeopleSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(on) on in \(chat.community?.name ?? "Flux")")
-                        .type(size: 17, leading: 22, .bold)
+                        .type(size: 17, leading: 22, .semibold)
                         .foregroundStyle(Theme.textPrimary)
                     Spacer(minLength: 8)
-                    Text("Tap someone for their card")
+                    Text("Tap someone for their profile")
                         .type(size: 12.5, leading: 16)
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -262,9 +262,9 @@ struct RoomSheet: View {
                     .background(RoundedRectangle(cornerRadius: 12).fill(Theme.statusOnline.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(room?.name ?? "Room")
-                        .type(size: 17, leading: 22, .bold)
+                        .type(size: 17, leading: 22, .semibold)
                         .foregroundStyle(Theme.textPrimary)
-                    Text(people.isEmpty ? "Nobody's here now" : "\(people.count) here")
+                    Text(people.isEmpty ? "No one is here yet" : people.count == 1 ? "1 person is here" : "\(people.count) people are here")
                         .type(size: 13, leading: 17)
                         .foregroundStyle(Theme.textMuted)
                 }

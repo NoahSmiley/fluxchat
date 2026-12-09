@@ -26,6 +26,9 @@ enum Icon: String {
     case fileText = "file-text"
     case fileVideo = "file-video"
     case folder
+    case forward
+    case messageSquare = "message-square"
+    case userPen = "user-pen"
     case hash
     case home = "house"
     case lock
@@ -172,8 +175,9 @@ struct Avatar: View {
         .overlay(Circle().strokeBorder(Theme.textPrimary.opacity(0.08), lineWidth: 1))
         .overlay(alignment: .bottomTrailing) {
             if let color = Self.statusColor(status) {
-                let dot = min(max(10, size * 0.3), 18)
                 let cut = min(max(2, size * 0.06), 3)
+                // The desktop's dot box holds its cut-out ring (Avatar.css): the colour is the box less the ring.
+                let dot = min(max(10, size * 0.3), 18) - 2 * cut
                 Circle()
                     .fill(color)
                     .frame(width: dot, height: dot)
@@ -235,18 +239,18 @@ struct Badge: View {
     var body: some View {
         if let count {
             Text(count > 99 ? "99+" : "\(count)")
-                .font(Inter.font(12, .semibold))
+                .font(Inter.font(11, .semibold))
                 .monospacedDigit()
                 .foregroundStyle(on)
-                .padding(.horizontal, 5)
-                .frame(minWidth: 20, minHeight: 20)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 16, minHeight: 16)
                 .background(Capsule().fill(color))
         } else if let label {
             Text(label)
-                .type(.xs, .medium)
+                .type(size: 12, leading: 16, .medium)
                 .foregroundStyle(tone == .neutral ? Theme.textSecondary : color)
                 .padding(.horizontal, 6)
-                .frame(minHeight: 20)
+                .frame(minHeight: 18)
                 .background(RoundedRectangle(cornerRadius: Theme.radiusXS).fill(tone == .neutral ? Theme.modifierActive : color.opacity(0.14)))
         }
     }
@@ -273,7 +277,7 @@ struct Badge: View {
 /// The desktop's IconButton at a touch's size: the icon in the secondary text color on nothing,
 /// the active tint under it while pressed.
 struct IconButtonStyle: ButtonStyle {
-    var size: CGFloat = 40
+    var size: CGFloat = 44
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -290,7 +294,7 @@ struct RowButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(RoundedRectangle(cornerRadius: radius).fill(configuration.isPressed ? Theme.pressed : .clear))
+            .background(RoundedRectangle(cornerRadius: radius).fill(configuration.isPressed ? Theme.modifierHover : .clear))
     }
 }
 

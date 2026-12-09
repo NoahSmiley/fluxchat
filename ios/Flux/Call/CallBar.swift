@@ -13,26 +13,31 @@ struct CallBar: View {
     var edge: VerticalEdge = .top
 
     var body: some View {
-        switch call.phase {
-        case .connecting, .connected:
-            placed(inCall)
-        case .knocking:
-            placed(knocking)
-        case .idle:
-            if let problem = call.problem {
-                placed(notice(problem))
-            } else if !call.newDeviceKeys.isEmpty {
-                // A new device key someone hasn't acknowledged outlives the call it showed up in.
-                placed(newKeys)
+        // The panel arrives and leaves on the desktop's handoff (Design/Glide.swift).
+        VStack(spacing: 0) {
+            switch call.phase {
+            case .connecting, .connected:
+                placed(inCall)
+            case .knocking:
+                placed(knocking)
+            case .idle:
+                if let problem = call.problem {
+                    placed(notice(problem))
+                } else if !call.newDeviceKeys.isEmpty {
+                    // A new device key someone hasn't acknowledged outlives the call it showed up in.
+                    placed(newKeys)
+                }
             }
         }
+        .animation(Glide.handoff, value: call.phase)
+        .animation(Glide.handoff, value: call.problem)
     }
 
     private func placed(_ card: some View) -> some View {
         card
             .padding(.horizontal, 12)
             .padding(edge == .top ? .top : .bottom, 8)
-            .transition(.opacity)
+            .transition(Glide.panel(edge == .top ? .top : .bottom))
     }
 
     // MARK: In a call
@@ -44,9 +49,9 @@ struct CallBar: View {
                 // hear it), as the desktop's lock does.
                 Button { details = true } label: {
                     HStack(spacing: 8) {
-                        Circle().fill(statusColor).frame(width: 8, height: 8)
+                        statusMark
                         Text(call.roomName)
-                            .font(Inter.font(14, .semibold))
+                            .font(Inter.font(13, .semibold))
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
                         elapsed
@@ -70,14 +75,16 @@ struct CallBar: View {
             }
             HStack(spacing: 8) {
                 control(call.isMuted || call.serverMuted ? .micOff : .mic,
-                        call.isMuted ? "Unmute" : "Mute", id: "call-mute", disabled: call.serverMuted || call.serverDeafened) {
+                        call.isMuted ? "Unmute" : "Mute", id: "call-mute", disabled: call.serverMuted || call.serverDeafened, on: call.isMuted || call.serverMuted,
+                        spoken: call.serverDeafened ? "Deafened by a moderator" : call.serverMuted ? "Muted by a moderator" : nil) {
                     call.toggleMute()
                 }
                 control(call.isDeafened || call.serverDeafened ? .headphonesOff : .headphones,
-                        call.isDeafened ? "Undeafen" : "Deafen", id: "call-deafen", disabled: call.serverDeafened) {
+                        call.isDeafened ? "Undeafen" : "Deafen", id: "call-deafen", disabled: call.serverDeafened, on: call.isDeafened || call.serverDeafened,
+                        spoken: call.serverDeafened ? "Deafened by a moderator" : nil) {
                     call.toggleDeafen()
                 }
-                control(.leaveCall, "Leave", id: "call-leave", leave: true) {
+                control(.leaveCall, "Disconnect", id: "call-leave", leave: true) {
                     call.leave()
                 }
             }
@@ -131,8 +138,8 @@ struct CallBar: View {
            call.encryption?.epoch != nil {
             return "Securing the call: you can't be heard for a moment."
         }
-        if call.serverDeafened { return "A moderator deafened you." }
-        if call.serverMuted { return "A moderator muted you." }
+        if call.serverDeafened { return "A moderator deafened you in this server." }
+        if call.serverMuted { return "A moderator muted you in this server." }
         if !call.micAllowed { return "Listening only: allow the microphone in Settings to talk." }
         if let problem = call.problem { return problem }
         if let id = call.unreadableHolders.first {
@@ -147,23 +154,36 @@ struct CallBar: View {
         return nil
     }
 
-    private func control(_ icon: Icon, _ label: String, id: String, disabled: Bool = false, leave: Bool = false,
-                         action: @escaping () -> Void) -> some View {
+    /// `spoken`: what VoiceOver says instead of the label, as the desktop's tooltip says it
+    /// ("Muted by a moderator").
+    private func control(_ icon: Icon, _ label: String, id: String, disabled: Bool = false, leave: Bool = false, on: Bool = false,
+                         spoken: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 IconView(icon: icon, size: 18)
                 Text(label).font(Inter.font(12.5, .semibold))
             }
-            .foregroundStyle(leave ? CallColors.onLeave : Theme.textPrimary)
+            .foregroundStyle(leave || on ? Theme.danger : Theme.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 12).fill(leave ? Theme.danger : CallColors.control))
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(on ? Theme.dangerSoft : CallColors.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .opacity(disabled ? 0.5 : 1)
-        .accessibilityLabel(label)
+        .opacity(disabled ? 0.4 : 1)
+        .accessibilityLabel(spoken ?? label)
         .accessibilityIdentifier(id)
+    }
+
+    /// The desktop's lock once the call is end-to-end encrypted (voice-sidebar.css), red with a
+    /// problem; until then the dot says how far it has got.
+    @ViewBuilder
+    private var statusMark: some View {
+        if call.encryption?.state == .encrypted {
+            IconView(icon: .lock, size: 11).foregroundStyle(call.security.hasProblem ? Theme.danger : Theme.textMuted)
+        } else {
+            Circle().fill(statusColor).frame(width: 8, height: 8)
+        }
     }
 
     private var statusColor: Color {
@@ -267,7 +287,7 @@ private struct CallFaceView: View {
             .opacity(unheard ? 0.5 : 1)
             .overlay {
                 if face.talking {
-                    Circle().strokeBorder(Theme.statusOnline, lineWidth: 2).padding(-4)
+                    Circle().strokeBorder(Theme.accent, lineWidth: 2).padding(-4)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -295,9 +315,9 @@ private struct CallFaceView: View {
 
 /// The call card's own greens (the reference's K2 card), from the presence green over the page.
 enum CallColors {
-    static let card = Color(hex: 0x0C1713)
-    static let cardLine = Color(hex: 0x16352A)
-    static let control = Color(hex: 0x151E1A)
+    static let card = Theme.bgSecondary
+    static let cardLine = Theme.border
+    static let control = Theme.modifierHover
     /// Text on the red Leave button.
     static let onLeave = Color(hex: 0x1D0A0B)
 }

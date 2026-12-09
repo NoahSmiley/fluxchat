@@ -38,7 +38,7 @@ struct ProfileSheet: View {
                 nav.room = nil
                 Task { await messagePerson(userId, session: session, chat: chat, nav: nav) }
             } label: {
-                Label { Text(userId == chat.me.id ? "Message yourself" : "Message") } icon: { IconView(icon: .directMessages, size: 16) }
+                Label { Text(userId == chat.me.id ? "Message yourself" : "Message") } icon: { IconView(icon: .messageSquare, size: 16) }
             }
             .buttonStyle(FluxButtonStyle(variant: .secondary, height: 40))
             .accessibilityIdentifier("profile-message")
@@ -49,7 +49,7 @@ struct ProfileSheet: View {
                     nav?.path = [.you]
                     YouRoute.shared.editing = true
                 } label: {
-                    Label { Text("Edit profile") } icon: { IconView(icon: .edit, size: 16) }
+                    Label { Text("Edit profile") } icon: { IconView(icon: .userPen, size: 16) }
                 }
                 .buttonStyle(FluxButtonStyle(variant: .secondary, height: 40))
                 .accessibilityIdentifier("profile-edit")
@@ -85,7 +85,7 @@ struct PersonActionRows: View {
                         if allowed.nickname { RowDivider() }
                         Button { actions.run { try await manage.setRole(userId, to: role) } } label: {
                             FormRow(icon: .settings, role == "admin" ? "Make admin" : "Remove admin",
-                                    detail: role == "admin" ? "Admins manage channels, members, emoji and stickers." : "They become a member again.")
+                                    detail: role == "admin" ? "Admins manage channels, members, emojis and stickers." : "They become a member again.")
                         }
                         .buttonStyle(RowButtonStyle())
                         .accessibilityIdentifier("action-role")
@@ -204,7 +204,7 @@ struct StatusSheet: View {
     static let statuses: [(value: String, label: String, detail: String?)] = [
         ("online", "Online", nil),
         ("idle", "Idle", nil),
-        ("dnd", "Do not disturb", "Nothing is pushed to this phone"),
+        ("dnd", "Do not disturb", "Mutes notifications"),
         ("invisible", "Invisible", "You appear offline"),
     ]
 

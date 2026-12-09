@@ -38,13 +38,13 @@ struct EditProfileScreen: View {
                 .padding(.top, 12)
 
             FormSection("Pictures") {
-                FormRow(icon: .photo, "Avatar", detail: "A square picture. GIFs keep their animation.") {
+                FormRow(icon: .photo, "Avatar", detail: "A square image. GIFs keep their animation.") {
                     pictureButtons(pick: $avatarPick, has: (me?.image ?? chat.me.image) != nil, saving: savingAvatar, id: "avatar",
                                    remove: { save(ProfileUpdate(image: .remove), place: .avatar) })
                 }
                 if problem?.place == .avatar { FormError(message: problem?.message).padding(.bottom, 10) }
                 RowDivider()
-                FormRow(icon: .photo, "Header", detail: "A wide picture across the top of your card, cropped to 3:1.") {
+                FormRow(icon: .photo, "Header", detail: "A wide image across the top of your profile, cropped to 3:1.") {
                     pictureButtons(pick: $bannerPick, has: (me?.bannerCss ?? chat.me.bannerCss) != nil, saving: savingBanner, id: "header",
                                    remove: { save(ProfileUpdate(banner: .remove), place: .banner) })
                 }
@@ -56,7 +56,7 @@ struct EditProfileScreen: View {
                     Button { nicknaming = true } label: {
                         FormRow(icon: .edit, "Nickname",
                                 detail: me?.nickname.map { "\(community.name) shows you as \($0)." } ?? "What \(community.name) calls you instead of your username.") {
-                            RowChevron(value: me?.nickname == nil ? "Set" : "Change")
+                            RowChevron(value: me?.nickname == nil ? "Set nickname" : "Change")
                         }
                     }
                     .buttonStyle(RowButtonStyle())
@@ -122,7 +122,7 @@ struct EditProfileScreen: View {
                         .accessibilityIdentifier("\(id)-remove")
                 }
                 PhotosPicker(selection: pick, matching: .images, photoLibrary: .shared()) {
-                    Text(has ? "Change" : "Upload")
+                    Text(id == "avatar" ? "Upload avatar" : "Upload header")
                 }
                 .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
                 .accessibilityIdentifier("\(id)-change")
@@ -135,7 +135,7 @@ struct EditProfileScreen: View {
         Task {
             defer { if shape.round { avatarPick = nil } else { bannerPick = nil } }
             guard let data = try? await item.loadTransferable(type: Data.self) else {
-                problem = (shape.round ? .avatar : .banner, "Couldn't read that picture.")
+                problem = (shape.round ? .avatar : .banner, "Failed to read image.")
                 return
             }
             if shape.round, PickedImage.isGIF(data) {
@@ -144,7 +144,7 @@ struct EditProfileScreen: View {
                 return
             }
             guard let image = PickedImage.load(data) else {
-                problem = (shape.round ? .avatar : .banner, "Couldn't read that picture.")
+                problem = (shape.round ? .avatar : .banner, "Failed to read image.")
                 return
             }
             cropping = Cropping(image: image, shape: shape)
@@ -158,10 +158,14 @@ struct EditProfileScreen: View {
             defer {
                 if place == .avatar { savingAvatar = false } else { savingBanner = false }
             }
+            // What didn't happen, as the desktop's Profile page says it.
+            let removing = update.image == .remove || update.banner == .remove
+            let fallback = place == .avatar ? (removing ? "Failed to remove image." : "Failed to upload image.")
+                : (removing ? "Failed to remove header." : "Failed to upload header.")
             do {
-                try await Management(chat: chat, service: session.api).updateProfile(update)
+                try await Management(chat: chat, service: session.api).updateProfile(update, fallback: fallback)
             } catch {
-                problem = (place, (error as? ManagementError)?.message ?? "Couldn't save your picture.")
+                problem = (place, (error as? ManagementError)?.message ?? fallback)
             }
             // What shows now is the server's.
             if place == .avatar { pendingAvatar = nil } else { pendingBanner = nil }
@@ -177,9 +181,9 @@ struct EditProfileScreen: View {
             defer { savingName = false }
             do {
                 try await Management(chat: chat, service: session.api).updateProfile(ProfileUpdate(username: typed),
-                                                                                    fallback: "Couldn't change your username.")
+                                                                                    fallback: "Failed to update username.")
             } catch {
-                problem = (.username, (error as? ManagementError)?.message ?? "Couldn't change your username.")
+                problem = (.username, (error as? ManagementError)?.message ?? "Failed to update username.")
             }
         }
     }

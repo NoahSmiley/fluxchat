@@ -55,7 +55,7 @@ struct ChatHeader: View {
                 IconView(icon: .thread, size: 16).foregroundStyle(Theme.textMuted)
             }
             Text(title)
-                .type(size: 18, leading: 22, .semibold)
+                .type(size: 15, leading: 22, .semibold)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)

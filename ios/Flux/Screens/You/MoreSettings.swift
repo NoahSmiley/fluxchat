@@ -68,7 +68,7 @@ struct PrivacyScreen: View {
             FormSection("Direct messages", footer: keysFooter) {
                 FormRow(icon: .lock, "End-to-end encrypted", detail: "Nobody else can read them, the server included.")
             }
-            FormSection("Computers that can read them",
+            FormSection("Computers",
                         footer: "Their names are sealed in your key backup. To remove one, or change your password, use Flux on a computer: Settings, Privacy.") {
                 if !named.isEmpty {
                     ForEach(Array(named.enumerated()), id: \.element.id) { index, device in
@@ -110,11 +110,11 @@ struct PrivacyScreen: View {
         }
     }
 
-    /// "Last used today at 3:40 PM", "Last used Dec 3".
+    /// "Last seen today at 3:40 PM", "Last seen December 3", as the desktop's Privacy page says it.
     static func seen(_ device: DeviceSeen) -> String {
         guard let when = Timestamp.parse(device.lastSeen) else { return "Not seen yet" }
-        if Calendar.current.isDateInToday(when) { return "Last used today at \(when.formatted(date: .omitted, time: .shortened))" }
-        return "Last used \(when.formatted(.dateTime.month(.abbreviated).day()))"
+        if Calendar.current.isDateInToday(when) { return "Last seen today at \(when.formatted(date: .omitted, time: .shortened))" }
+        return "Last seen \(when.formatted(.dateTime.month(.wide).day()))"
     }
 }
 
@@ -149,6 +149,29 @@ struct AboutScreen: View {
                 .foregroundStyle(Theme.textMuted)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
+            // Their licences, as each asks to be credited (the files ship in the app).
+            FormSection("Licences") {
+                ForEach(["Lucide-LICENSE", "Inter-LICENSE"], id: \.self) { name in
+                    if let url = Bundle.main.url(forResource: name, withExtension: "txt"),
+                       let text = try? String(contentsOf: url, encoding: .utf8) {
+                        DisclosureGroup {
+                            Text(text)
+                                .type(.xs)
+                                .foregroundStyle(Theme.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 6)
+                        } label: {
+                            Text(name == "Lucide-LICENSE" ? "Lucide (ISC)" : "Inter (SIL Open Font License)")
+                                .type(.md, .medium)
+                                .foregroundStyle(Theme.textPrimary)
+                        }
+                        .tint(Theme.textMuted)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .accessibilityIdentifier("licence-\(name)")
+                    }
+                }
+            }
         }
     }
 }

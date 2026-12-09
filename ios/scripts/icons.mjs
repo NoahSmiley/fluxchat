@@ -29,6 +29,8 @@ const names = [
   // The message menu's Save image, and the emoji picker's jump bar (Recently used, Favorites'
   // remove, the categories), as the desktop's (messageActions.tsx, emojiPickerData.ts).
   "image-down", "clock", "star-off", "leaf", "apple", "volleyball", "car", "lightbulb", "heart", "flag",
+  // The desktop's marks for a message and editing your profile (ProfileCard.tsx).
+  "message-square", "user-pen",
 ];
 
 mkdirSync(out, { recursive: true });

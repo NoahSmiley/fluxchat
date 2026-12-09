@@ -28,10 +28,10 @@ struct ChannelMenu: View {
                 Task { await chat.setNotificationSettings(next) }
             }
         )) {
-            Text("Use default").tag("default")
+            Text(channel.parentId == nil ? "Default (server)" : "Default (category)").tag("default")
             ForEach(Self.levels, id: \.value) { Text($0.label).tag($0.value) }
         } label: {
-            Label { Text("Notifications") } icon: { Image(Icon.bell.rawValue) }
+            Label { Text("Notification settings") } icon: { Image(Icon.bell.rawValue) }
         }
         .pickerStyle(.menu)
         // Edit and delete, for those who may.

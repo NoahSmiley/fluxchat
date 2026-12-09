@@ -218,7 +218,7 @@ struct EmbedCard: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 8)
-            .accessibilityLabel("Play \(label)")
+            .accessibilityLabel("Play")
         } else {
             EmbedPicture(picture: thumbnail, size: size, api: media.api, label: label) {
                 actions.view(.image(media.api.embedMediaURL(thumbnail), title: label))
@@ -261,7 +261,7 @@ struct EmbedCard: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Play \(label)")
+                        .accessibilityLabel("Play")
                     }
                 }
                 if let strip {

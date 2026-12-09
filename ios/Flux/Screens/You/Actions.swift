@@ -161,7 +161,7 @@ struct PersonMenu: View {
         Button {
             showMessages()
         } label: {
-            Label { Text(userId == chat.me.id ? "Message yourself" : "Message") } icon: { Image(Icon.directMessages.rawValue) }
+            Label { Text(userId == chat.me.id ? "Message yourself" : "Message") } icon: { Image(Icon.messageSquare.rawValue) }
         }
         if let member = chat.members[userId] {
             let flags = chat.voiceFlags(of: userId)
@@ -225,6 +225,8 @@ struct ChannelManageItems: View {
                     Label { Text("Room settings") } icon: { Image(Icon.settings.rawValue) }
                 }
                 Button {
+                    // The lock's sound as you turn it, as the desktop's toggleRoomLock.
+                    Sounds.shared.play(channel.isLocked ? .unlock : .lock)
                     actions?.run { try await Management(chat: chat, service: session.api).setLocked(channel.id, !channel.isLocked) }
                 } label: {
                     Label { Text(channel.isLocked ? "Unlock room" : "Lock room") } icon: { Image(Icon.lock.rawValue) }
@@ -265,7 +267,7 @@ struct MuteMenu: View {
         let noun = channel.type == .category ? "category" : "channel"
         if settings.mutedUntil(target) != nil {
             Button { save(settings.muting(target, until: nil)) } label: {
-                Label { Text("Unmute \(noun)") } icon: { Image(Icon.bell.rawValue) }
+                Label { Text("Unmute") } icon: { Image(Icon.bell.rawValue) }
             }
         } else {
             Menu {
@@ -308,10 +310,10 @@ struct CategoryMenu: View {
                 actions?.run { try await Management(chat: chat, service: session.api).saveNotifications(next) }
             }
         )) {
-            Text("Use default").tag("default")
+            Text("Default (server)").tag("default")
             ForEach(NotificationChoices.levels, id: \.value) { Text($0.label).tag($0.value) }
         } label: {
-            Label { Text("Notifications") } icon: { Image(Icon.bell.rawValue) }
+            Label { Text("Notification settings") } icon: { Image(Icon.bell.rawValue) }
         }
         .pickerStyle(.menu)
         ChannelManageItems(channel: category)

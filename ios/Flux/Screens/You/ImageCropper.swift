@@ -109,8 +109,8 @@ struct ImageCropper: View {
                     .onEnded { _ in pinchStart = nil })
         )
         .accessibilityElement()
-        .accessibilityLabel("The picture, framed")
-        .accessibilityHint("Drag to move it, pinch to zoom")
+        .accessibilityLabel("The image, framed")
+        .accessibilityHint("Drag to move the image. Pinch or use the slider to zoom.")
         .accessibilityIdentifier("crop-frame")
     }
 

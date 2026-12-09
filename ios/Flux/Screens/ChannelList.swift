@@ -33,7 +33,8 @@ struct ChannelFind: View {
         .padding(.leading, 12)
         .padding(.trailing, query.isEmpty ? 12 : 6)
         .frame(height: 40)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
+        .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
         .padding(.horizontal, inset)
     }
 }
@@ -55,6 +56,7 @@ struct ChannelList: View {
     var leaving: () -> Void = {}
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
+    @Environment(Session.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     /// The second edge: a mark's width and the gap after it.
@@ -62,7 +64,8 @@ struct ChannelList: View {
 
     var body: some View {
         let sections = self.sections
-        let rooms = chat.rooms.filter { matches($0.name) }
+        // As the desktop lists them: the rooms someone is in, and yours. An empty room is closing.
+        let rooms = chat.visibleRooms(connectedRoom: session.call.connectedRoom).filter { matches($0.name) }
         VStack(alignment: .leading, spacing: 0) {
             // Rooms, and Create room at their foot (not while finding a channel by name).
             if !rooms.isEmpty || !searching {
@@ -82,13 +85,15 @@ struct ChannelList: View {
                 }
             }
             if sections.isEmpty, rooms.isEmpty {
-                Text("No channel is called that.")
+                Text("No channels match")
                     .type(size: 14, leading: 18)
                     .foregroundStyle(Theme.textMuted)
                     .padding(.horizontal, 16)
                     .padding(.top, 14)
             }
         }
+        // No glide here: the menu's rows animating while the rooms change had SwiftUI lay this
+        // list out off the main actor (CreateRoom.swift).
     }
 
     // MARK: What it lists
@@ -137,14 +142,25 @@ struct ChannelList: View {
     private let channelHeight: CGFloat = 40
     private let threadHeight: CGFloat = 36
 
-    /// A row's shape: a tinted rounded row 6 in from the card.
-    private func row<Content: View>(on: Bool, height: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+    /// A row's shape: a tinted rounded row 6 in from the card, marked as the desktop's sidebar marks
+    /// them (sidebar-items.css): the open one with a 2 point accent bar on the edge, one with
+    /// something new with a white pill there.
+    private func row<Content: View>(on: Bool, unread: Bool = false, bar: Bool = false, height: CGFloat,
+                                    @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 0) { content() }
             .padding(.horizontal, 10)
             .frame(height: (height * max(1, Inter.scale(dynamicType))).rounded())
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(on ? Theme.modifierActive : .clear))
             .contentShape(Rectangle())
             .padding(.horizontal, 6)
+            .overlay(alignment: .leading) {
+                if (on && bar) || unread {
+                    UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+                        .fill(on ? Theme.accent : Theme.textPrimary)
+                        .frame(width: on ? 2 : 4, height: on ? nil : 8)
+                        .padding(.vertical, on ? 6 : 0)
+                }
+            }
     }
 
     private func channelRow(_ channel: Channel) -> some View {
@@ -153,11 +169,13 @@ struct ChannelList: View {
         let on = channel.id == current
         let unread = !muted && !on && (state.unread || state.mentions > 0)
         return Button { pick(channel.id) } label: {
-            row(on: on, height: channelHeight) {
+            row(on: on, unread: unread, bar: true, height: channelHeight) {
                 Text(channel.name)
-                    .type(size: 14, leading: 18, unread ? .semibold : on ? .medium : .regular)
+                    .type(size: 13, leading: 18, unread ? .semibold : on ? .medium : .regular)
                     .foregroundStyle(on || unread ? Theme.textPrimary : muted ? Theme.textMuted : Theme.textSecondary)
                     .lineLimit(1)
+                    // Inside a category, 12 in, as the desktop indents them.
+                    .padding(.leading, channel.parentId == nil ? 0 : 12)
                 Spacer(minLength: 8)
                 marker(on: on, mentions: muted ? 0 : state.mentions, unread: unread, muted: muted)
             }
@@ -177,12 +195,12 @@ struct ChannelList: View {
         let on = thread.id == current
         let unread = !muted && !on && (state.unread || state.mentions > 0)
         return Button { pick(thread.id) } label: {
-            row(on: on, height: threadHeight) {
+            row(on: on, unread: unread, height: threadHeight) {
                 IconView(icon: .thread, size: 14)
                     .foregroundStyle(unread || on ? Theme.textSecondary : Theme.textMuted)
                     .frame(width: markColumn, alignment: .leading)
                 Text(thread.name)
-                    .type(.sm, unread ? .semibold : on ? .medium : .regular)
+                    .type(.compact, unread ? .semibold : on ? .medium : .regular)
                     .foregroundStyle(on || unread ? Theme.textPrimary : Theme.textMuted)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -191,7 +209,7 @@ struct ChannelList: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Thread: \(thread.name), in \(channel.name)")
+        .accessibilityLabel("Thread \(thread.name), in \(channel.name)")
         .accessibilityValue(value(on: on, mentions: muted ? 0 : state.mentions, unread: unread, muted: false))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("menu-thread-\(thread.name)")
@@ -219,8 +237,8 @@ struct ChannelList: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(people.isEmpty ? "\(room.name), empty"
-                                : "\(room.name): \(people.map { chat.displayName(of: $0.userId) }.joined(separator: ", "))")
+            .accessibilityLabel("\(room.name), \(people.count) \(people.count == 1 ? "person" : "people")\(room.isLocked ? ", locked" : "")")
+            .accessibilityValue(people.map { chat.displayName(of: $0.userId) }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("menu-room-\(room.name)")
             JoinButton(room: room.id)
@@ -231,16 +249,12 @@ struct ChannelList: View {
         .padding(.horizontal, 6)
     }
 
-    /// What is waiting at a row's right end: the check on the open one, the mentions, a dot for
-    /// the rest of what is new, the bell-off of a muted channel.
+    /// What is waiting at a row's right end, as on the desktop: the mentions, and the bell-off of a
+    /// muted channel. (The open one and what is new are marked on the edge.)
     @ViewBuilder
     private func marker(on: Bool, mentions: Int, unread: Bool, muted: Bool) -> some View {
-        if on {
-            IconView(icon: .check, size: 16).foregroundStyle(Theme.accent)
-        } else if mentions > 0 {
+        if mentions > 0 {
             Badge(count: mentions, tone: .mention)
-        } else if unread {
-            Circle().fill(Theme.textPrimary).frame(width: 8, height: 8)
         } else if muted {
             IconView(icon: .bellOff, size: 14).foregroundStyle(Theme.textMuted)
         }
@@ -255,7 +269,7 @@ struct ChannelList: View {
 
     private func label(_ title: String) -> some View {
         Text(title)
-            .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
+            .type(size: 11, leading: 16, .semibold, tracking: 0.06, uppercase: true)
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 16)
             .padding(.bottom, 6)

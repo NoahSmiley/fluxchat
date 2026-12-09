@@ -72,13 +72,13 @@ enum Metrics {
     /// Discord: 40.
     static let messageAvatar: CGFloat = 40
     /// From the avatar's right edge to the text (Discord: 12, text at 68).
-    static let avatarGap: CGFloat = 12
+    static let avatarGap: CGFloat = 16
     /// Where message text starts: the edge, the avatar and the gap.
     static var textColumn: CGFloat { edge + messageAvatar + avatarGap }
     /// Above a message that opens a group (Discord's default group spacing, 16) and above each
     /// follow-up in it (Discord: 5 more than a line).
-    static let groupTop: CGFloat = 16
-    static let followTop: CGFloat = 4
+    static let groupTop: CGFloat = 20
+    static let followTop: CGFloat = 2
     /// From the safe area to the header's hairline (Discord: 56).
     static let headerHeight: CGFloat = 56
     /// The composer, one line (Discord's 2026 composer: 54 to 58 tall, 16 in from the edges).
@@ -184,12 +184,12 @@ enum TypeStep {
     var size: CGFloat {
         switch self {
         case .label: 11
-        case .xs: 11
+        case .xs: 12
         case .compact: 12
         case .sm: 13
         case .md: 14
-        case .lg: 14
-        case .xl: 16
+        case .lg: 15
+        case .xl: 15
         case .xl2: 18
         case .xl3: 24
         }
@@ -197,12 +197,12 @@ enum TypeStep {
 
     var leading: CGFloat {
         switch self {
-        case .label, .xs: 14
+        case .label, .xs: 16
         case .compact: 16
         case .sm: 18
         case .md: 20
-        case .lg: 21
-        case .xl: 21
+        case .lg: 22
+        case .xl: 22
         case .xl2: 24
         case .xl3: 30
         }

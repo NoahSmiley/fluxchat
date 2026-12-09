@@ -20,7 +20,7 @@ enum RoomOpening {
                 let room = try await Management(chat: chat, service: session.api).openRoom(connectedRoom: call.connectedRoom)
                 nav.joining = room.id
             } catch {
-                call.problem = (error as? ManagementError)?.message ?? "Couldn't open a room."
+                call.problem = (error as? ManagementError)?.message ?? "Couldn't create the room."
             }
         }
     }
@@ -62,9 +62,9 @@ struct CreateRoomRow: View {
                         leaving()
                         RoomOpening.open(chat: chat, session: session, nav: nav)
                     } label: { row }
-                    .buttonStyle(.plain)
+                    .buttonStyle(CreateRoomPress())
                     .accessibilityLabel("Create room")
-                    .accessibilityHint("Opens a room and joins its call")
+                    .accessibilityHint("Creates a room and joins its call")
                     .accessibilityIdentifier("menu-create-room")
                 }
             }
@@ -73,19 +73,26 @@ struct CreateRoomRow: View {
             // changing, calling ChannelList's ForEach off the main actor (a crash in Swift 6).
         }
 
-        /// As a channel's row in the menu: the plus where a room's mark is, then the words.
+        /// The desktop's `.room-create` (voice-rooms.css): the plus and "Create room" together in
+        /// the middle, in the accent, 13/18 medium, its tint while pressed; as tall as a touch needs.
         private var row: some View {
-            HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 IconView(icon: .plus, size: 16)
-                    .frame(width: 22, alignment: .leading)
-                Text("Create room").type(size: 14, leading: 18, .medium)
-                Spacer(minLength: 0)
+                Text("Create room").type(size: 13, leading: 18, .medium)
             }
-            .foregroundStyle(Theme.textSecondary)
-            .padding(.horizontal, 10)
-            .frame(height: (40 * max(1, Inter.scale(dynamicType))).rounded())
+            .foregroundStyle(Theme.accent)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: (44 * max(1, Inter.scale(dynamicType))).rounded())
             .contentShape(Rectangle())
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
         }
+    }
+}
+
+/// The accent's tint under Create room while it is pressed, as the desktop tints it under the pointer.
+private struct CreateRoomPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(configuration.isPressed ? Theme.accentSoft : .clear).padding(.horizontal, 8))
     }
 }

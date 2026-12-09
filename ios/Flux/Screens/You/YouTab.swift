@@ -38,7 +38,7 @@ struct YouTab: View {
                         .padding(.horizontal, 12)
                         .padding(.top, 12)
                     NavigationLink { EditProfileScreen() } label: {
-                        Label { Text("Edit profile") } icon: { IconView(icon: .edit, size: 16) }
+                        Label { Text("Edit profile") } icon: { IconView(icon: .userPen, size: 16) }
                     }
                     .buttonStyle(FluxButtonStyle(variant: .secondary, height: 40))
                     .padding(.horizontal, 12)
@@ -71,7 +71,7 @@ struct YouTab: View {
                     if let community = chat.community {
                         FormSection(community.name) {
                             FormLink(icon: .settings, label: "Server settings",
-                                     detail: chat.powers.isAdmin ? "Channels, members, emoji, stickers and the audit log" : "Members, emoji and stickers",
+                                     detail: chat.powers.isAdmin ? "Channels, members, emojis, stickers and the audit log" : "Members, emojis and stickers",
                                      id: "server-settings") { ServerSettingsScreen() }
                         }
                     }

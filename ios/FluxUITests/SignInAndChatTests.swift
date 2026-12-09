@@ -213,7 +213,7 @@ final class SignInAndChatTests: XCTestCase {
         let chip = app.buttons["live-Den \(tag)"]
         try require(chip, "the room maya is in is live on the channel bar", timeout: 10)
         chip.tap()
-        let here = app.staticTexts["1 here"]
+        let here = app.staticTexts["1 person is here"]
         try require(here, "the room's sheet opens", timeout: 5)
         keep(app, "16 room")
         close(sheetHolding: here)

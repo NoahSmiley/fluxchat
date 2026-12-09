@@ -36,7 +36,7 @@ enum UploadPicture {
         if let kind = kind(data), data.count <= 256 * 1024 {
             return Ready(data: data, contentType: kind.type, ext: kind.ext, preview: preview)
         }
-        if kind(data)?.type == "image/gif" { throw Refused(message: "Animated emoji must be 256 KB or smaller.") }
+        if kind(data)?.type == "image/gif" { throw Refused(message: "File must be 256 KB or smaller.") }
         return try redrawn(data, sides: [128, 96], limit: 256 * 1024)
     }
 
@@ -48,7 +48,7 @@ enum UploadPicture {
         if let kind, kind.type != "image/jpeg", data.count <= 512 * 1024, size.width <= 1024, size.height <= 1024 {
             return Ready(data: data, contentType: kind.type, ext: kind.ext, preview: preview)
         }
-        if kind?.type == "image/gif" { throw Refused(message: "Animated stickers must be 512 KB or smaller and at most 1024 pixels on a side.") }
+        if kind?.type == "image/gif" { throw Refused(message: "Stickers are 512 KB or smaller and at most 1024 pixels on a side.") }
         return try redrawn(data, sides: [512, 384, 256], limit: 512 * 1024)
     }
 
@@ -100,13 +100,13 @@ struct EmojiScreen: View {
     @State private var deleting: CustomEmoji?
 
     var body: some View {
-        FormPage("Emoji") {
+        FormPage("Emojis") {
             if chat.powers.emoji {
                 FormSection("Add emoji", footer: "PNG, GIF or WebP, up to 256 KB. Names are 1 to 32 letters, numbers and underscores.") {
                     HStack(spacing: 10) {
                         let preview = ready?.preview
                         PhotosPicker(selection: $pick, matching: .images) { PickTile(preview: preview) }
-                        .accessibilityLabel(ready == nil ? "Choose a picture" : "Change the picture")
+                        .accessibilityLabel(ready == nil ? "Choose image" : "Change image")
                         .accessibilityIdentifier("emoji-pick")
                         FormField(placeholder: "emoji_name", text: $name, id: "emoji-name")
                         Button(progress == nil ? "Upload" : "Uploading", action: upload)
@@ -119,9 +119,9 @@ struct EmojiScreen: View {
                 }
                 FormError(message: problem)
             }
-            FormSection("\(chat.customEmojis.count) \(chat.customEmojis.count == 1 ? "emoji" : "emoji")") {
+            FormSection("\(chat.customEmojis.count) \(chat.customEmojis.count == 1 ? "emoji" : "emojis")") {
                 if chat.customEmojis.isEmpty {
-                    FormRow(icon: nil, "No custom emoji yet.")
+                    FormRow(icon: nil, "No custom emojis yet.")
                 }
                 ForEach(Array(chat.customEmojis.enumerated()), id: \.element.id) { index, emoji in
                     if index > 0 { RowDivider(inset: 58) }
@@ -159,7 +159,7 @@ struct EmojiScreen: View {
             Task {
                 defer { pick = nil }
                 problem = nil
-                guard let data = try? await item.loadTransferable(type: Data.self) else { return problem = "Couldn't read that picture." }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { return problem = "Failed to read image." }
                 do {
                     ready = try UploadPicture.emoji(data)
                 } catch {
@@ -198,7 +198,7 @@ struct EmojiScreen: View {
                 self.ready = nil
                 name = ""
             } catch {
-                problem = ManagementError.from(error, fallback: "Couldn't upload the emoji.").message
+                problem = ManagementError.from(error, fallback: "Upload failed.").message
             }
         }
     }
@@ -226,7 +226,7 @@ struct StickersScreen: View {
                     HStack(spacing: 10) {
                         let preview = ready?.preview
                         PhotosPicker(selection: $pick, matching: .images) { PickTile(preview: preview) }
-                        .accessibilityLabel(ready == nil ? "Choose a picture" : "Change the picture")
+                        .accessibilityLabel(ready == nil ? "Choose image" : "Change image")
                         .accessibilityIdentifier("sticker-pick")
                         FormField(placeholder: "Sticker name", text: $name, id: "sticker-name")
                         Button(progress == nil ? "Upload" : "Uploading", action: upload)
@@ -258,7 +258,7 @@ struct StickersScreen: View {
             Task {
                 defer { pick = nil }
                 problem = nil
-                guard let data = try? await item.loadTransferable(type: Data.self) else { return problem = "Couldn't read that picture." }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { return problem = "Failed to read image." }
                 do {
                     ready = try UploadPicture.sticker(data)
                 } catch {
@@ -340,7 +340,7 @@ struct StickersScreen: View {
                 self.ready = nil
                 name = ""
             } catch {
-                problem = ManagementError.from(error, fallback: "Couldn't upload the sticker.").message
+                problem = ManagementError.from(error, fallback: "Upload failed.").message
             }
         }
     }

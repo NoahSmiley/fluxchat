@@ -329,7 +329,7 @@ struct SearchScreen: View {
             case .failed:
                 VStack(spacing: 12) {
                     note("Search didn't work. Check your connection and try again.")
-                    Button("Try again") { Task { await search(waiting: false) } }
+                    Button("Retry") { Task { await search(waiting: false) } }
                         .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
                 }
             }

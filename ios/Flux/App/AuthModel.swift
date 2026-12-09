@@ -139,7 +139,7 @@ final class AuthModel {
             return
         }
         guard let url = URL(string: login.loginUrl) else {
-            error = "Failed to start login"
+            error = "Couldn't start signing in. Try again."
             return
         }
         let sheet = WebSignIn()
@@ -156,14 +156,14 @@ final class AuthModel {
                 begin(signedIn)
                 return
             case .expired?:
-                error = "Login expired. Please try again."
+                error = "The sign-in expired. Try again."
                 return
             default:
                 // Still waiting, or one poll failed: the next one asks again.
                 continue
             }
         }
-        error = "Login timed out. Please try again."
+        error = "The sign-in timed out. Try again."
     }
 
     #if DEBUG

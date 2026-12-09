@@ -44,7 +44,7 @@ struct ServerSettingsScreen: View {
                     }
                     FormLink(icon: .members, label: "Members", value: "\(chat.members.count)", id: "manage-members") { MembersScreen() }
                     RowDivider(inset: 44)
-                    FormLink(icon: .smile, label: "Emoji", value: "\(chat.customEmojis.count)", id: "manage-emoji") { EmojiScreen() }
+                    FormLink(icon: .smile, label: "Emojis", value: "\(chat.customEmojis.count)", id: "manage-emoji") { EmojiScreen() }
                     RowDivider(inset: 44)
                     FormLink(icon: .photo, label: "Stickers", value: "\(chat.stickers.count)", id: "manage-stickers") { StickersScreen() }
                     if powers.auditLog {
@@ -78,7 +78,7 @@ struct ServerSettingsScreen: View {
         .sheet(isPresented: $renaming) { RenameServerSheet() }
         .alert("Leave \(chat.community?.name ?? "the server")", isPresented: $leaving) {
             Button("Cancel", role: .cancel) {}
-            Button("Leave", role: .destructive) {
+            Button("Leave server", role: .destructive) {
                 Task {
                     do {
                         try await manage.leaveServer()
@@ -157,7 +157,7 @@ struct ChannelsAdminScreen: View {
 
     var body: some View {
         let rows = chat.channelRows
-        let rooms = chat.rooms.filter { chat.powers.manages(room: $0, myId: chat.me.id) }
+        let rooms = chat.visibleRooms(connectedRoom: nil).filter { chat.powers.manages(room: $0, myId: chat.me.id) }
         VStack(spacing: 0) {
             FormHeader(title: "Channels", back: { dismiss() }) {
                 if chat.powers.channels {
@@ -229,7 +229,7 @@ struct ChannelsAdminScreen: View {
             .environment(\.editMode, $editMode)
             .overlay {
                 if rows.isEmpty {
-                    Text("No channels yet. Make one with +.").type(.md).foregroundStyle(Theme.textMuted)
+                    Text("No channels yet. Create one with the plus above.").type(.md).foregroundStyle(Theme.textMuted)
                 }
             }
         }
