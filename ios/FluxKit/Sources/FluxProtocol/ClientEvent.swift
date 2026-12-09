@@ -34,15 +34,24 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
     case e2eeReset(channelId: String, keyPackage: String)
     /// Plays a soundboard sound for everyone in the room this person is in.
     case playSound(channelId: String, soundId: String)
+    /// Subscribes to a DM's messages, as joinChannel does to a channel's.
+    case joinDM(dmChannelId: String)
+    case leaveDM(dmChannelId: String)
+    /// A DM sealed on this phone (docs/E2EE.md, "Sending"). `id`: the one its encryption names,
+    /// which the server stores it under and names in an `error` refusing it; apps from before chose none.
+    case sendDM(dmChannelId: String, ciphertext: String, id: String?)
     case ping
 
     private enum Key: String, CodingKey {
         case type, channelId, messageId, content, attachmentIds, emoji, status, answers, nonce
         case action, e2ee, resume, keyPackage, epoch, commit, welcome, soundId
+        case dmChannelId, ciphertext, mlsEpoch, id
     }
 
     /// The call protocol this app speaks (crates/server/src/e2ee.rs, `PROTOCOL`).
     public static let callProtocol = 1
+    /// Every DM's `mlsEpoch`, as the desktop sends it (a leftover name; nothing else uses it).
+    static let dmEpoch = 1
 
     public var type: String {
         switch self {
@@ -65,6 +74,9 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case .e2eeReady: "e2ee_ready"
         case .e2eeReset: "e2ee_reset"
         case .playSound: "play_sound"
+        case .joinDM: "join_dm"
+        case .leaveDM: "leave_dm"
+        case .sendDM: "send_dm"
         case .ping: "ping"
         }
     }
@@ -121,6 +133,13 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case let .playSound(channelId, soundId):
             try c.encode(channelId, forKey: .channelId)
             try c.encode(soundId, forKey: .soundId)
+        case let .joinDM(dmChannelId), let .leaveDM(dmChannelId):
+            try c.encode(dmChannelId, forKey: .dmChannelId)
+        case let .sendDM(dmChannelId, ciphertext, id):
+            try c.encode(dmChannelId, forKey: .dmChannelId)
+            try c.encode(ciphertext, forKey: .ciphertext)
+            try c.encode(Self.dmEpoch, forKey: .mlsEpoch)
+            try c.encodeIfPresent(id, forKey: .id)
         case .ping:
             break
         }

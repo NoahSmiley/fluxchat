@@ -622,6 +622,7 @@ public final class ChatStore {
             if case let .lockToggled(channelId, isLocked) = event, let index = channels.firstIndex(where: { $0.id == channelId }) {
                 channels[index].isLocked = isLocked
             }
+        case .dm: break
         case .room, .other:
             // A room's music and soundboard are the call's (Call/RoomMedia.swift).
             break

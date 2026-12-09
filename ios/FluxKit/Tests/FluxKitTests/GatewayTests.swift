@@ -27,6 +27,31 @@ import Testing
         gateway.stop()
     }
 
+    /// Every error frame is also heard with its nonce (the DM send it refuses), after its event.
+    @Test func anErrorIsHeardWithItsNonce() async throws {
+        let transport = FakeTransport()
+        let gateway = Gateway(url: url, token: "t", transport: transport, backoff: fast)
+        var heard: [String] = []
+        var errors: [(String, String?)] = []
+        gateway.onEvent = { if case .error(let message) = $0 { heard.append(message) } }
+        gateway.onError = { message, nonce in
+            // The event came first.
+            #expect(heard.last == message)
+            errors.append((message, nonce))
+        }
+        gateway.start()
+        transport.connections[0].deliver(hello)
+        #expect(await eventually { gateway.isConnected })
+        transport.connections[0].deliver(try fixtureText("contract/gateway-error-nonce.json"))
+        transport.connections[0].deliver(#"{"type":"dm_key_share","dmChannelId":"d"}"#)
+        transport.connections[0].deliver(try fixtureText("contract/gateway-error.json"))
+        #expect(await eventually { errors.count == 2 })
+        #expect(errors.map(\.0) == ["Message too long", "Message too long"])
+        #expect(errors.map(\.1) == ["send-2", nil])
+        #expect(heard.count == 2)
+        gateway.stop()
+    }
+
     @Test func eventsGoOutInOrder() async {
         let transport = FakeTransport()
         let gateway = Gateway(url: url, token: "t", transport: transport, backoff: fast)

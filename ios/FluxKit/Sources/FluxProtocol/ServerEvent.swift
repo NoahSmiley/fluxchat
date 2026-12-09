@@ -46,6 +46,8 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     case voice(VoiceEvent)
     /// A room's music and soundboard (RoomMusic.swift).
     case room(RoomEvent)
+    /// Direct messages, and their keys changing (DMEvent.swift).
+    case dm(DMEvent)
     case other(type: String)
 
     private enum Key: String, CodingKey {
@@ -205,10 +207,23 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
                 self = .voice(voice)
             } else if let room = try RoomEvent.decode(type, from: decoder) {
                 self = .room(room)
+            } else if let dm = try DMEvent.decode(type, from: decoder) {
+                self = .dm(dm)
             } else {
                 self = .other(type: type)
             }
         }
+    }
+
+    /// The nonce an `error` frame carries: the id of the send it refuses (a DM's own id), when it
+    /// answers one. `.error` keeps only the message; Gateway.onError hears both.
+    static func errorNonce(_ text: String) -> String? {
+        struct Frame: Decodable {
+            let type: String
+            let nonce: String?
+        }
+        guard let frame = try? JSONDecoder().decode(Frame.self, from: Data(text.utf8)), frame.type == "error" else { return nil }
+        return frame.nonce
     }
 
     /// Decodes one gateway frame. A frame this app can't read becomes `.other` rather than an

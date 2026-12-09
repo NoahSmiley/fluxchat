@@ -27,6 +27,8 @@ import Testing
         "room_knock_accepted", "room_force_move", "room_lock_toggled",
         // You and server settings: nicknames.
         "member_nickname_updated",
+        // Direct messages, and their keys changing (the key events have no fixtures yet).
+        "dm_message", "dm_key_changed", "dm_key_backup_changed", "dm_key_share",
     ]
 
     @Test func everyGatewayEventReads() throws {
@@ -126,6 +128,60 @@ import Testing
             == #"{"channelId":"c","commit":"Yw==","epoch":3,"type":"e2ee_commit","welcome":"dw=="}"#)
         #expect(try ClientEvent.e2eeReady(channelId: "c", epoch: 4).json() == #"{"channelId":"c","epoch":4,"type":"e2ee_ready"}"#)
         #expect(try ClientEvent.e2eeReset(channelId: "c", keyPackage: "a2s=").json() == #"{"channelId":"c","keyPackage":"a2s=","type":"e2ee_reset"}"#)
+    }
+
+    /// A DM as the server sends and lists it, read with what the phone needs: whether an old app
+    /// sent it (absent means not), a page's cursor, and when the conversation began.
+    @Test func theDMAnswersCarryWhatThePhoneNeeds() throws {
+        guard case .dm(.message(let message)) = ServerEvent.decode(String(decoding: try Self.data("gateway-dm_message"), as: UTF8.self)) else {
+            Issue.record("not a DM"); return
+        }
+        #expect(message == DirectMessage(id: "00000000-0000-4000-8000-000000000020", dmChannelId: "00000000-0000-4000-8000-000000000019",
+                                         senderId: "00000000-0000-4000-8000-000000000002", ciphertext: "c2VhbGVkIGZvciB0aW0=", mlsEpoch: 1,
+                                         createdAt: "2026-12-07T12:00:15.000000+00:00"))
+        #expect(!message.fromOldApp)
+        let decoder = JSONDecoder()
+        let conversations = try decoder.decode([DirectConversation].self, from: Self.data("rest-dms"))
+        #expect(conversations.first?.id == message.dmChannelId && conversations.first?.createdAt == "2026-12-07T12:00:14.000000+00:00")
+        let page = try decoder.decode(DirectMessagesPage.self, from: Self.data("rest-dm-messages"))
+        #expect(page.items == [message] && page.cursor == message.createdAt && !page.hasMore)
+        let push = try #require(PushPayload(json: Self.data("push-dm")))
+        #expect(push.kind == .dm && push.channelId == message.dmChannelId && push.messageId != nil)
+        // The server sends `fromOldApp` only when true.
+        let old = #"{"type":"dm_message","message":{"id":"m","dmChannelId":"d","senderId":"s","ciphertext":"c","mlsEpoch":1,"createdAt":"t","fromOldApp":true}}"#
+        guard case .dm(.message(let fromOld)) = ServerEvent.decode(old) else { Issue.record("not a DM"); return }
+        #expect(fromOld.fromOldApp)
+    }
+
+    /// The key events as crates/server/src/ws/events.rs makes them (no fixtures record them yet).
+    @Test func theDMKeyEventsRead() {
+        #expect(ServerEvent.decode(#"{"type":"dm_key_changed","userId":"u2"}"#) == .dm(.keyChanged(userId: "u2")))
+        #expect(ServerEvent.decode(#"{"type":"dm_key_backup_changed","version":7}"#) == .dm(.keyBackupChanged(version: 7)))
+        #expect(ServerEvent.decode(#"{"type":"dm_key_share","dmChannelId":"dm1"}"#) == .dm(.keyShare(dmChannelId: "dm1")))
+        // One missing what it needs is unreadable, not a key event with a blank in it.
+        #expect(ServerEvent.decode(#"{"type":"dm_key_changed"}"#) == .other(type: "dm_key_changed"))
+        #expect(ServerEvent.decode(#"{"type":"dm_key_backup_changed","version":"7"}"#) == .other(type: "dm_key_backup_changed"))
+    }
+
+    /// What the phone sends for DMs, as the desktop sends it (src/stores/dm/store.ts) and the server
+    /// reads it: `mlsEpoch` always 1, the id left out when there is none.
+    @Test func theDMMessagesAreTheServers() throws {
+        #expect(try ClientEvent.joinDM(dmChannelId: "d").json() == #"{"dmChannelId":"d","type":"join_dm"}"#)
+        #expect(try ClientEvent.leaveDM(dmChannelId: "d").json() == #"{"dmChannelId":"d","type":"leave_dm"}"#)
+        #expect(try ClientEvent.sendDM(dmChannelId: "d", ciphertext: "djI6eA==", id: "m1").json()
+            == #"{"ciphertext":"djI6eA==","dmChannelId":"d","id":"m1","mlsEpoch":1,"type":"send_dm"}"#)
+        #expect(try ClientEvent.sendDM(dmChannelId: "d", ciphertext: "djI6eA==", id: nil).json()
+            == #"{"ciphertext":"djI6eA==","dmChannelId":"d","mlsEpoch":1,"type":"send_dm"}"#)
+    }
+
+    /// A refused send's `error` names its nonce: still `.error` with the message, and the nonce
+    /// for Gateway.onError.
+    @Test func anErrorNamesTheSendItRefuses() throws {
+        let text = String(decoding: try Self.data("gateway-error-nonce"), as: UTF8.self)
+        #expect(ServerEvent.decode(text) == .error("Message too long"))
+        #expect(ServerEvent.errorNonce(text) == "send-2")
+        #expect(ServerEvent.errorNonce(String(decoding: try Self.data("gateway-error"), as: UTF8.self)) == nil)
+        #expect(ServerEvent.errorNonce(#"{"type":"message","nonce":"n"}"#) == nil)
     }
 
     private struct Unread: Error {}

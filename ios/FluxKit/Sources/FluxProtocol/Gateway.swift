@@ -65,6 +65,9 @@ public final class Gateway {
     /// A socket closed before the server said anything, which is how a bad or expired token looks
     /// (the server takes the upgrade, then closes it). A network failure looks the same.
     public var onRefused: (() -> Void)?
+    /// Every `error` frame, after its `.error` event, with the nonce it carries: the id of the
+    /// send it refuses, when it answers one (the desktop says which DM wasn't sent by it).
+    public var onError: (@MainActor (_ message: String, _ nonce: String?) -> Void)?
 
     public var isConnected: Bool { state == .connected }
 
@@ -165,7 +168,11 @@ public final class Gateway {
                 tasks.append(Task { [weak self] in await self?.keepAlive(connection, id: id) })
                 onConnected?()
             }
-            onEvent?(ServerEvent.decode(text))
+            let event = ServerEvent.decode(text)
+            onEvent?(event)
+            if case .error(let message) = event, id == generation, let onError {
+                onError(message, ServerEvent.errorNonce(text))
+            }
         }
     }
 
