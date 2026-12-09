@@ -150,6 +150,7 @@ class Peer {
       this.note(`subscribed to ${participant.identity}`);
     });
     room.on(RoomEvent.EncryptionError, (error) => this.note(`encryption error: ${error.message}`));
+    room.on(RoomEvent.Disconnected, (reason) => this.note(`disconnected from LiveKit (${reason})`));
     room.on(RoomEvent.ParticipantEncryptionStatusChanged, (enabled, participant) =>
       this.note(`encryption ${enabled ? "on" : "off"} for ${participant?.identity ?? "?"}`));
     room.on(RoomEvent.ParticipantConnected, (participant) => {
@@ -223,16 +224,38 @@ class Peer {
     this.note(`sending ${frequency} Hz`);
   }
 
-  /** Out of the call's group (the gateway hears a leave), but still in the LiveKit room, sending
-   * with the last key it had: a former member the others must not hear any more. */
-  leaveGroup() {
+  /** Out of the call's group (the gateway hears a leave, and flux-server takes this peer out of
+   * LiveKit), then back in LiveKit's room alone, with a fresh token (as anyone may ask for one),
+   * sending with the last key it had: a former member the others must not hear any more. */
+  async leaveGroupKeepSending() {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "voice_state_update", channelId: this.channelId, action: "leave" }));
     }
-    // The member goes, the key provider (with our last own key) stays.
+    // The member goes; the key provider, with our last own key, stays.
     this.e2ee?.dispose();
     this.e2ee = null;
-    this.note("left the group, still sending");
+    const previous = this.room;
+    this.room = null;
+    this.oscillator?.stop();
+    for (const meter of this.meters.values()) meter.stop();
+    this.meters.clear();
+    // Taken out by the server, or let go here if it hasn't been yet.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await previous?.disconnect();
+    const answer = await fetch(`${SERVER}/api/voice/token`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.spec.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ channelId: this.channelId }),
+    });
+    if (!answer.ok) throw new Error(`voice token: ${answer.status} ${await answer.text()}`);
+    const { url, token } = (await answer.json()) as { url: string; token: string };
+    const room = new Room({ adaptiveStream: false, dynacast: false, e2ee: { keyProvider: this.keys!, worker: this.worker! } });
+    this.room = room;
+    room.on(RoomEvent.Disconnected, (reason) => this.note(`disconnected from LiveKit (${reason})`));
+    await room.setE2EEEnabled(true);
+    await room.connect(url, token, { autoSubscribe: false });
+    if (this.spec.tone) await this.sendTone(this.spec.tone);
+    this.note("left the group, back in LiveKit, still sending with the old key");
   }
 
   async leave() {
@@ -269,6 +292,7 @@ class Peer {
       mode: this.spec.mode,
       fingerprint: this.fingerprint,
       inRoom: !!this.room,
+      connected: this.room?.state === "connected",
       e2ee: this.status?.state ?? null,
       epoch: this.status?.epoch ?? null,
       callCode: this.status?.callCode ?? null,
@@ -297,7 +321,7 @@ async function main() {
     try {
       if (peer && command.action === "join" && command.channelId) await peer.join(command.channelId);
       if (peer && command.action === "leave") await peer.leave();
-      if (peer && command.action === "leaveGroup") peer.leaveGroup();
+      if (peer && command.action === "leaveGroupKeepSending") await peer.leaveGroupKeepSending();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }

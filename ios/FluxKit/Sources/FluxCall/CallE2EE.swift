@@ -15,9 +15,10 @@ public protocol FrameKeySink: AnyObject, Sendable {
     func setRemoteKey(_ purpose: FramePurpose, identity: String, index: Int32, key: Data) async
     /// The key this device sends with. Sending switches to it as soon as it is set.
     func setOwnKey(_ purpose: FramePurpose, index: Int32, key: Data)
-    /// `identity` left the call's group: every key this device holds for them, at every index of
-    /// the ring, is replaced with random bytes, so nothing they send from now on decrypts here.
-    func forgetKeys(identity: String)
+    /// The keys this device holds for `identity` at `indices` of the ring are replaced with
+    /// random bytes: keys nobody in the group may use any more (all sixteen of someone who left,
+    /// and a member's older than the epoch before), so nothing sent under them decrypts here.
+    func retireKeys(identity: String, indices: [Int32])
     /// This device's sending key no longer belongs to a group it is in (a reset, the group
     /// failed, `e2ee_execute` never came, the call ended): the key it sends with is replaced with
     /// random bytes, so whatever still goes out can't be decrypted by anyone, former members
@@ -37,11 +38,16 @@ public protocol FrameKeySink: AnyObject, Sendable {
 /// - A commit or welcome this device can't process sends `e2ee_reset` with a fresh KeyPackage;
 ///   the server takes it out and adds it back. Three in a row without reaching a working epoch
 ///   and the call is "failed": it can neither hear nor be heard.
-/// - Phone: the key it sends with must belong to the group it is in (`Status.canSend`). On a
-///   reset, a failure or the end, and when `e2ee_execute` doesn't come within `executeDeadline`
-///   of `e2ee_ready` (the server sends it within 1.5 s), sending stops (`FrameKeySink.stopSending`)
-///   until a key of the current group is in.
-/// - Phone: someone who leaves the group has every key of theirs replaced (`forgetKeys`).
+/// - The key it sends with must belong to the group it is in (`Status.canSend`): on a reset, a
+///   failure or the end, sending stops (`FrameKeySink.stopSending`) until a key of the current
+///   group is in.
+/// - An `e2ee_execute` that doesn't come within `executeDeadline` (5 s) of entering the epoch is
+///   taken as given: the epoch's own key goes in anyway. The server executes once everyone is
+///   ready or 1.5 s after the commit; past that the group has moved on whatever the server says,
+///   and the old key is one a member who just left still has. An `e2ee_execute` for an epoch this
+///   device never entered means it missed a commit: it resets.
+/// - Keys nobody in the group may use any more are destroyed (`retireKeys`): all of a member's
+///   who left, and a member's older than the epoch before.
 /// - Phone: frame secrets are wiped from this side's memory once handed over.
 @MainActor
 public final class CallE2EE {
@@ -93,8 +99,9 @@ public final class CallE2EE {
     /// This device's keys for an epoch whose `e2ee_execute` hasn't come yet.
     private var heldOwnKeys: (epoch: UInt64, keys: [(FramePurpose, Data)])?
     private var executeTimer: Task<Void, Never>?
-    /// Who held keys at the last epoch this device was in.
+    /// Who held keys at the last epoch this device was in, and that epoch.
     private var lastRoster: Set<String> = []
+    private var lastEpoch: UInt64?
     private var resetsInARow = 0
     private static let maxResetsInARow = 3
 
@@ -170,7 +177,7 @@ public final class CallE2EE {
         case let .e2eeWelcome(_, epoch, welcome):
             await onWelcome(member, epoch: epoch, welcome: welcome)
         case let .e2eeExecute(_, epoch):
-            onExecute(epoch)
+            onExecute(member, epoch)
         default:
             break
         }
@@ -237,7 +244,15 @@ public final class CallE2EE {
         await enterEpoch(member, joined, holdOwn: true)
     }
 
-    private func onExecute(_ epoch: UInt64) {
+    private func onExecute(_ member: CallMember, _ epoch: UInt64) {
+        // The group executed an epoch this device never entered: it missed a commit, and its own
+        // key is one the group has moved on from.
+        if let at = member.epoch, epoch > at { return reset(member, "e2ee_execute for epoch \(epoch) at \(at)") }
+        execute(epoch)
+    }
+
+    /// Starts sending with the held keys of `epoch` (its `e2ee_execute`, or the deadline for it).
+    private func execute(_ epoch: UInt64) {
         guard var held = heldOwnKeys, held.epoch == epoch else { return }
         heldOwnKeys = nil
         executeTimer?.cancel()
@@ -270,10 +285,27 @@ public final class CallE2EE {
         }
         resetsInARow = 0
         let code = try? member.callCode()
-        // Whoever left the group since this device's last epoch: their keys go, at every index.
+        // Keys nobody in the group may use any more: all of whoever left since this device's last
+        // epoch, and, of those who stay, any older than the epoch before this one.
         let holders = Set(roster.map(\.userId))
-        for gone in lastRoster.subtracting(holders) where gone != selfUserId { keys.forgetKeys(identity: gone) }
+        let ring = (0..<Int32(frameKeyRingSize))
+        for gone in lastRoster.subtracting(holders) where gone != selfUserId {
+            keys.retireKeys(identity: gone, indices: Array(ring))
+        }
+        let keep: Set<Int32> = epoch > 0 ? [index, frameKeyIndex(epoch - 1)] : [index]
+        for staying in lastRoster.intersection(holders) where staying != selfUserId {
+            // One epoch on: the one key that fell out of use. Further (back in after a reset):
+            // all but the last two.
+            let stale: [Int32]
+            if let last = lastEpoch, epoch == last + 1 {
+                stale = epoch >= 2 ? [frameKeyIndex(epoch - 2)] : []
+            } else {
+                stale = ring.filter { !keep.contains($0) }
+            }
+            if !stale.isEmpty { keys.retireKeys(identity: staying, indices: stale) }
+        }
         lastRoster = holders
+        lastEpoch = epoch
         // A failed install shows up as frames that don't decrypt; it must not hold up the group.
         let sink = keys
         await withTaskGroup(of: Void.self) { group in
@@ -304,17 +336,19 @@ public final class CallE2EE {
         }
     }
 
-    /// `e2ee_execute` for `epoch` must come within the deadline; if it doesn't, this device stops
-    /// sending under the last epoch's key, which members who left at this epoch still hold.
+    /// `e2ee_execute` for `epoch` is taken as given if it doesn't come within the deadline: this
+    /// device sends with the epoch's key rather than go on under the last one, which a member who
+    /// left at this epoch still holds. In the queue, as the events are.
     private func startExecuteDeadline(_ epoch: UInt64) {
         executeTimer?.cancel()
         let deadline = executeDeadline
         executeTimer = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: deadline)) != nil, let self, !self.disposed,
-                  self.heldOwnKeys?.epoch == epoch else { return }
-            self.log("no e2ee_execute for epoch \(epoch) in time: sending stops until it comes")
-            self.stopSending()
-            self.status.state = .securing
+            guard (try? await Task.sleep(for: deadline)) != nil, let self else { return }
+            self.enqueue { [weak self] in
+                guard let self, !self.disposed, self.heldOwnKeys?.epoch == epoch else { return }
+                self.log("no e2ee_execute for epoch \(epoch) in time: sending with its key")
+                self.execute(epoch)
+            }
         }
     }
 

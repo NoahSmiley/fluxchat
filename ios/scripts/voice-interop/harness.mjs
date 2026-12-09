@@ -14,10 +14,17 @@
 // It also plays a server that turns on the call, with LiveKit's own admin API and keys (as the
 // homelab's server holds them): `inject` subscribes the phone to mallory's microphone, which
 // LiveKit marks unencrypted, and to the ghost's, a hidden publisher the phone's SDK can't map to
-// anyone. Neither may ever reach the phone's speaker.
+// anyone. Neither may ever reach the phone's speaker. `remove` takes someone out of LiveKit's room
+// as flux-server does when they leave (crates/server/src/voice_access.rs).
+//
+// It runs LiveKit itself (LIVEKIT_CONFIG), so `restart-livekit` can restart it in the middle of a
+// call: everyone reconnects in full, with whatever token their SDK holds by then.
+//
+// FLUX_VOICE_PHASE (default, fast) is in /setup, for the UI test to know which server it has.
 //
 //   node harness.mjs   (FLUX_SERVER, HARNESS_PORT, FLUX_NODE_MODULES, FLUX_CHROME, OUT from the env)
 import { spawn } from "node:child_process";
+import { openSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -31,6 +38,8 @@ const repo = join(here, "../../..");
 const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5270";
 const port = Number(process.env.HARNESS_PORT ?? 5272);
 const livekitHttp = process.env.LIVEKIT_HTTP ?? "http://127.0.0.1:7895";
+const livekitConfig = process.env.LIVEKIT_CONFIG;
+const phase = process.env.FLUX_VOICE_PHASE ?? "default";
 const livekitKey = process.env.LIVEKIT_API_KEY ?? "fluxdevkey";
 const livekitSecret = process.env.LIVEKIT_API_SECRET ?? "fluxdevsecret_that_is_at_least_32chars_long";
 
@@ -122,10 +131,39 @@ async function bundle() {
   writeFileSync(join(site, "peer.html"), `<!doctype html><meta charset="utf-8"><title>peers</title><script type="module" src="/peer.js"></script>`);
 }
 
+// LiveKit, the harness's own child, logging to OUT/livekit.log; its PID in OUT/livekit.pid, so
+// voicetest.sh can stop it too.
+let livekit = null;
+async function startLivekit() {
+  if (!livekitConfig) return;
+  const logs = openSync(join(out, "livekit.log"), "a");
+  livekit = spawn("livekit-server", ["--config", livekitConfig, "--bind", "127.0.0.1"], { stdio: ["ignore", logs, logs] });
+  writeFileSync(join(out, "livekit.pid"), String(livekit.pid));
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(livekitHttp).then((r) => r.ok, () => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("LiveKit didn't start");
+}
+
+async function stopLivekit() {
+  const child = livekit;
+  livekit = null;
+  if (!child || child.exitCode !== null) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  // LiveKit drains on a TERM, waiting for its rooms to empty: 3 seconds, then it goes.
+  const timer = setTimeout(() => child.kill("SIGKILL"), 3000);
+  await exited;
+  clearTimeout(timer);
+}
+
+await startLivekit();
 const { people, community, room } = await makePeople();
 const ghostIdentity = `ghost-${randomBytes(4).toString("hex")}`;
 await bundle();
 const setup = {
+  phase,
   server,
   community: community.id,
   room,
@@ -202,6 +240,17 @@ const http = createServer(async (req, res) => {
         log("injected", sids.join(", "));
         return json({ error: null });
       }
+      if (command.action === "remove") {
+        await roomService("RemoveParticipant", room.id, { room: room.id, identity: command.userId });
+        log("removed", command.userId);
+        return json({ error: null });
+      }
+      if (command.action === "restart-livekit") {
+        await stopLivekit();
+        await startLivekit();
+        log("LiveKit restarted");
+        return json({ error: null });
+      }
       if (command.action === "accept" && who) {
         await api("POST", `/api/servers/${community.id}/rooms/${command.channelId}/accept-knock`, who.token, { userId: command.userId });
         return json({ error: null });
@@ -245,7 +294,7 @@ function quit() {
   writeFileSync(join(out, "final-state.json"), JSON.stringify(state, null, 2));
   if (browser) browser.kill("SIGTERM");
   http.close();
-  setTimeout(() => process.exit(0), 300);
+  void stopLivekit().finally(() => setTimeout(() => process.exit(0), 300));
 }
 process.on("SIGTERM", quit);
 process.on("SIGINT", quit);

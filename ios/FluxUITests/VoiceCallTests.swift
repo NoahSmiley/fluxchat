@@ -22,6 +22,7 @@ final class VoiceCallTests: XCTestCase {
         let server = environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5270"
         harness = Harness(url: url)
         let setup = try await harness.setup()
+        guard setup.phase == "default" else { throw XCTSkip("for the server with its own settings (voicetest.sh's first phase)") }
         let room = setup.roomId
         let (phone, dana, finn, mallory) = (setup.ids["phone"]!, setup.ids["dana"]!, setup.ids["finn"]!, setup.ids["mallory"]!)
 
@@ -127,9 +128,10 @@ final class VoiceCallTests: XCTestCase {
             return p.hears(dana, 440) && p.hears(finn, 880) && p.speaker(440) && p.speaker(880)
                 && d.hears(phone, 660) && f.hears(phone, 660)
         }
-        // finn leaves the group but stays in the LiveKit room, sending with the last key he had:
-        // a former member, who must not be heard from now on.
-        try await harness.command("finn", "leaveGroup", nil)
+        // finn leaves the group (and the server takes him out of LiveKit), then comes back into
+        // LiveKit's room alone with a fresh token, sending with the last key he had: a former
+        // member, who must not be heard from now on.
+        try await harness.command("finn", "leaveGroupKeepSending", nil)
         try await until("finn's leave changes the keys again") { s in
             s.phone?.epoch == 3 && s.peer("dana")?.epoch == 3 && s.phone?.callCode == s.peer("dana")?.callCode
         }
@@ -210,6 +212,88 @@ final class VoiceCallTests: XCTestCase {
         for peer in ["dana", "eve", "mallory"] { try await harness.command(peer, "leave", nil) }
     }
 
+    /// Against a server whose tokens last 20 s and whose sweep runs every 3 s from the start
+    /// (voicetest.sh's second phase): the call outlives the token it was joined with, the app
+    /// going to the background, and LiveKit restarting (everyone reconnects in full with the token
+    /// LiveKit refreshed during the call); the sweep takes out whoever only holds an expired token
+    /// (eve) and leaves the phone alone; and the server taking the phone out of LiveKit ends its
+    /// call, for good.
+    func testALongCallOutlivesItsTokenAndTheSweep() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let address = environment["FLUX_VOICE_HARNESS"], let url = URL(string: address) else {
+            throw XCTSkip("needs the voice harness: ios/scripts/voicetest.sh")
+        }
+        let server = environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5270"
+        harness = Harness(url: url)
+        let setup = try await harness.setup()
+        guard setup.phase == "fast" else { throw XCTSkip("for the server with 20 s tokens (voicetest.sh's second phase)") }
+        let room = setup.roomId
+        let phone = setup.ids["phone"]!
+        let tokenLife: TimeInterval = 20
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server,
+                                "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
+                                "-FluxCallTone", "660", "-FluxRoom", setup.roomName]
+        app.launch()
+        let join = app.buttons["join-\(room)"]
+        try require(join, "the room's sheet offers Join", timeout: 20)
+        join.tap()
+        let joinedAt = Date()
+        try await harness.command("dana", "join", room)
+        try await until("the phone and dana in one call, heard both ways") { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.e2ee == "encrypted" && p.callCode == d.callCode && p.speaker(440) && d.hears(phone, 660)
+        }
+        // eve: in LiveKit's room on a token only, never in the call.
+        try await harness.command("eve", "join", room)
+        try await until("eve is in LiveKit's room") { $0.peer("eve")?.connected == true }
+
+        // Off screen for 8 s (less than the 15 s a dropped seat is held), while the sweep runs.
+        XCUIDevice.shared.press(.home)
+        try await Task.sleep(for: .seconds(8))
+        app.activate()
+        try await until("back on screen, still in the call and heard both ways", timeout: 40) { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.phase == "connected" && p.speaker(440) && d.hears(phone, 660)
+        }
+
+        // Past the token's life: the sweep takes eve out (her token expired, she never joined the
+        // call), which shows it runs; the phone, in the call, stays.
+        try await until("the sweep takes out eve, whose only claim was an expired token", timeout: 60) { s in
+            s.peer("eve")?.connected == false
+        }
+        var state = try await harness.state()
+        XCTAssertEqual(state.phone?.phase, "connected", "the sweep leaves the phone in its call")
+        XCTAssertTrue(state.peer("dana")?.hears(phone, 660) == true)
+
+        // LiveKit restarts, past the life of the token the phone joined with: it reconnects in full
+        // with the one LiveKit refreshed during the call, and the call goes on, encrypted.
+        let waited = Date().timeIntervalSince(joinedAt)
+        if waited < tokenLife + 5 { try await Task.sleep(for: .seconds(tokenLife + 5 - waited)) }
+        try await harness.command("dana", "restart-livekit", nil)
+        try await until("after LiveKit's restart, the call goes on both ways", timeout: 90) { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.phase == "connected" && p.micSourceOpen && p.speaker(440) && d.hears(phone, 660)
+        }
+        keep(app, "7 after LiveKit restarted")
+
+        // The server takes the phone out of LiveKit (as it does when someone leaves, is moved or
+        // removed): the call ends, the gateway hears the phone leave, and it doesn't come back.
+        try await harness.command("dana", "remove", nil, userId: phone)
+        try await until("the phone's call ends, and the gateway hears it leave") { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.phase == "idle" && p.problem == "You're no longer in the call." && !d.occupants.contains(phone)
+        }
+        try await Task.sleep(for: .seconds(5))
+        state = try await harness.state()
+        XCTAssertNil(state.peer("dana")?.others[phone], "the phone doesn't reconnect to LiveKit by itself")
+        XCTAssertEqual(state.phone?.phase, "idle")
+        XCTAssertTrue(app.descendants(matching: .any)["call-problem"].waitForExistence(timeout: 5), "the bar says why")
+        keep(app, "8 taken out")
+        try await harness.command("dana", "leave", nil)
+    }
+
     // MARK: Helpers
 
     /// Everyone named agrees on who holds the call's keys, each with the device key they report.
@@ -265,6 +349,8 @@ struct Harness {
     let url: URL
 
     struct Setup {
+        /// Which server voicetest.sh started: "default", or "fast" (20 s tokens, sweeps every 3 s).
+        let phase: String
         let roomId: String
         let roomName: String
         let phoneToken: String
@@ -276,6 +362,9 @@ struct Harness {
         let userId: String
         let fingerprint: String
         let phase: String?
+        /// The phone's last problem line, a page peer's connection to LiveKit.
+        let problem: String?
+        let connected: Bool
         let e2ee: String?
         let epoch: Int?
         let callCode: String?
@@ -298,6 +387,8 @@ struct Harness {
             userId = json["userId"] as? String ?? ""
             fingerprint = json["fingerprint"] as? String ?? ""
             phase = json["phase"] as? String
+            problem = json["problem"] as? String
+            connected = json["connected"] as? Bool ?? false
             e2ee = json["e2ee"] as? String
             epoch = json["epoch"] as? Int
             callCode = json["callCode"] as? String
@@ -376,7 +467,7 @@ struct Harness {
         let json = try await get("setup")
         let room = json["room"] as? [String: Any] ?? [:]
         let people = json["people"] as? [String: [String: Any]] ?? [:]
-        return Setup(roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
+        return Setup(phase: json["phase"] as? String ?? "default", roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
                      phoneToken: json["phoneToken"] as? String ?? "", ids: people.compactMapValues { $0["userId"] as? String })
     }
 
@@ -385,7 +476,7 @@ struct Harness {
         let setupJSON = json["setup"] as? [String: Any] ?? [:]
         let room = setupJSON["room"] as? [String: Any] ?? [:]
         let people = setupJSON["people"] as? [String: [String: Any]] ?? [:]
-        let setup = Setup(roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
+        let setup = Setup(phase: setupJSON["phase"] as? String ?? "default", roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
                           phoneToken: setupJSON["phoneToken"] as? String ?? "", ids: people.compactMapValues { $0["userId"] as? String })
         // The phone's report says nothing of who it is; the setup does.
         var phone = (json["phone"] as? [String: Any]).map { report -> Side in

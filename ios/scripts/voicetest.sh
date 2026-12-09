@@ -4,8 +4,11 @@
 # LiveKit and flux-server on this Mac. Each side must hear the other's tone, through every change
 # of the call's keys, and the ones without the call's keys (in the LiveKit room on a token, with
 # keys of their own or none) must hear nothing of it; a microphone sent in clear is never played.
-# Mute, deafen, leave and joining again are checked from the app's call bar. Prints failures=0
-# when all of it passes.
+# Mute, deafen, leave and joining again are checked from the app's call bar. A second phase runs
+# a server whose tokens last 20 s and whose sweep runs every 3 s: the call must outlive its token,
+# the app going to the background and LiveKit restarting, the sweeps must leave the phone alone,
+# and the server taking the phone out of LiveKit must end its call. Prints failures=0 when all of
+# it passes.
 #
 #   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/voicetest.sh
 #   FLUX_SERVER_BIN=... ios/scripts/voicetest.sh stack    # the stack alone, until interrupted
@@ -48,14 +51,17 @@ if [ -z "${FLUX_VOICE_NO_GENERATE:-}" ]; then
 fi
 
 rm -rf "$dir"
-mkdir -p "$dir/uploads"
+mkdir -p "$dir"
 pids=""
 made=""
-cleanup() {
+# Only what this script started, by PID. LiveKit drains on a TERM, waiting for its rooms to
+# empty; whatever is still up after 5 seconds is stopped, so the ports are free for the next run.
+stop_all() {
   curl -fsS -X POST "http://127.0.0.1:$harness_port/quit" >/dev/null 2>&1
   sleep 0.5
-  # Only what this script started, by PID. LiveKit drains on a TERM, waiting for its rooms to
-  # empty; whatever is still up after 5 seconds is stopped, so the ports are free for the next run.
+  for file in "$dir"/*/livekit.pid "$dir"/*/chrome.pid; do
+    [ -f "$file" ] && pids="$pids $(cat "$file")" && rm -f "$file"
+  done
   for pid in $pids; do kill "$pid" 2>/dev/null; done
   alive=$pids
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -66,6 +72,10 @@ cleanup() {
     sleep 0.5
   done
   for pid in $alive; do kill -9 "$pid" 2>/dev/null; done
+  pids=""
+}
+cleanup() {
+  stop_all
   if [ -n "$made" ]; then
     xcrun simctl shutdown "$made" 2>/dev/null
     xcrun simctl delete "$made"
@@ -75,6 +85,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 # LiveKit as the repo runs it (the same codecs: plain Opus, no audio/red), on this run's ports.
+# The harness runs it, so it can restart it in the middle of a call.
 sed -e "s/^port: 7880/port: $lk_port/" \
   -e "s/port_range_start: 50000/port_range_start: 50200/" \
   -e "s/port_range_end: 50060/port_range_end: 50260/" \
@@ -82,40 +93,42 @@ sed -e "s/^port: 7880/port: $lk_port/" \
   -e "s/use_external_ip: true/use_external_ip: false\\
   node_ip: 127.0.0.1/" \
   "$root/livekit-server/livekit.yaml" >"$dir/livekit.yaml"
-livekit-server --config "$dir/livekit.yaml" --bind 127.0.0.1 >"$dir/livekit.log" 2>&1 &
-pids="$pids $!"
 
-env HOST=127.0.0.1 PORT=$flux_port PUBLIC_URL=http://127.0.0.1:$flux_port \
-  DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
-  BETTER_AUTH_SECRET=test-ios-voice ATHION_URL=http://127.0.0.1:5271 \
-  LIVEKIT_URL=ws://127.0.0.1:$lk_port LIVEKIT_API_KEY=fluxdevkey \
-  LIVEKIT_API_SECRET=fluxdevsecret_that_is_at_least_32chars_long \
-  CORS_ORIGINS=http://127.0.0.1:$harness_port \
-  RUST_LOG=${RUST_LOG:-info} "$FLUX_SERVER_BIN" >"$dir/server.log" 2>&1 &
-pids="$pids $!"
-for _ in $(seq 1 50); do
-  curl -fsS "http://127.0.0.1:$flux_port/api/auth/get-session" >/dev/null 2>&1 && break
-  sleep 0.2
-done
-
-FLUX_SERVER=http://127.0.0.1:$flux_port HARNESS_PORT=$harness_port OUT="$dir" LIVEKIT_HTTP=http://127.0.0.1:$lk_port \
-  FLUX_NODE_MODULES=${FLUX_NODE_MODULES:-$root/node_modules} \
-  node "$here/voice-interop/harness.mjs" >"$dir/harness.log" 2>&1 &
-pids="$pids $!"
-for _ in $(seq 1 100); do
-  curl -fsS "http://127.0.0.1:$harness_port/setup" >/dev/null 2>&1 && break
-  sleep 0.2
-done
-if ! curl -fsS "http://127.0.0.1:$harness_port/setup" >/dev/null 2>&1; then
-  echo "the harness didn't start; see $dir/harness.log"
-  tail -5 "$dir/harness.log"
-  echo "failures=1"
-  exit 1
-fi
-# The chrome the harness started, so it goes too if the harness doesn't stop it.
-[ -f "$dir/chrome.pid" ] && pids="$pids $(cat "$dir/chrome.pid")"
+# One stack: a fresh flux-server (with `$@` in its environment), its own data, and the harness
+# with LiveKit and Chrome. Its files in $dir/<phase>.
+start_stack() {
+  phase=$1
+  shift
+  data="$dir/$phase"
+  mkdir -p "$data/uploads"
+  env HOST=127.0.0.1 PORT=$flux_port PUBLIC_URL=http://127.0.0.1:$flux_port \
+    DATABASE_PATH="$data/flux.db" UPLOAD_DIR="$data/uploads" \
+    BETTER_AUTH_SECRET=test-ios-voice ATHION_URL=http://127.0.0.1:5271 \
+    LIVEKIT_URL=ws://127.0.0.1:$lk_port LIVEKIT_API_KEY=fluxdevkey \
+    LIVEKIT_API_SECRET=fluxdevsecret_that_is_at_least_32chars_long \
+    CORS_ORIGINS=http://127.0.0.1:$harness_port \
+    RUST_LOG=${RUST_LOG:-info} "$@" "$FLUX_SERVER_BIN" >"$data/server.log" 2>&1 &
+  pids="$pids $!"
+  for _ in $(seq 1 50); do
+    curl -fsS "http://127.0.0.1:$flux_port/api/auth/get-session" >/dev/null 2>&1 && break
+    sleep 0.2
+  done
+  FLUX_SERVER=http://127.0.0.1:$flux_port HARNESS_PORT=$harness_port OUT="$data" LIVEKIT_HTTP=http://127.0.0.1:$lk_port \
+    LIVEKIT_CONFIG="$dir/livekit.yaml" FLUX_VOICE_PHASE=$phase \
+    FLUX_NODE_MODULES=${FLUX_NODE_MODULES:-$root/node_modules} \
+    node "$here/voice-interop/harness.mjs" >"$data/harness.log" 2>&1 &
+  pids="$pids $!"
+  for _ in $(seq 1 100); do
+    curl -fsS "http://127.0.0.1:$harness_port/setup" >/dev/null 2>&1 && return 0
+    sleep 0.2
+  done
+  echo "the harness didn't start; see $data/harness.log"
+  tail -5 "$data/harness.log"
+  return 1
+}
 
 if [ "$mode" = stack ]; then
+  start_stack default || { echo "failures=1"; exit 1; }
   echo "flux-server http://127.0.0.1:$flux_port, harness http://127.0.0.1:$harness_port, LiveKit ws://127.0.0.1:$lk_port (data in $dir)"
   while :; do sleep 3600; done
 fi
@@ -131,21 +144,38 @@ xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock
 # The call asks for the microphone once; the test's call never opens it (no audio device).
 xcrun simctl privacy "$simulator" grant microphone me.athion.flux 2>/dev/null || true
 
-echo "== Voice calls with the desktop's encryption"
-rm -rf "$build/voice.xcresult"
-TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:$flux_port TEST_RUNNER_FLUX_VOICE_HARNESS=http://127.0.0.1:$harness_port \
-  xcodebuild -project "$ios/Flux.xcodeproj" -scheme Flux -destination "id=$simulator" \
-  -derivedDataPath "$build/DerivedData" -resultBundlePath "$build/voice.xcresult" \
-  -only-testing:FluxUITests/VoiceCallTests COMPILER_INDEX_STORE_ENABLE=NO test >"$build/voice.log" 2>&1
-passed=$(grep -c "^Test Case .* passed" "$build/voice.log")
-failed=$(grep -c "^Test Case .* failed" "$build/voice.log")
-echo "$passed passed, $failed failed"
-if grep -q "TEST SUCCEEDED" "$build/voice.log" && [ "$passed" -gt 0 ] && [ "$failed" -eq 0 ]; then
-  failures=0
-else
-  [ "$failed" -gt 0 ] || failed=1
-  failures=$failed
-  grep -E "error: -\[|error:" "$build/voice.log" | head -10
-fi
+failures=0
+# One phase: a stack, then the UI test that is the phase's.
+run_phase() {
+  phase=$1
+  test=$2
+  shift 2
+  echo "== Voice calls with the desktop's encryption ($phase)"
+  if ! start_stack "$phase" "$@"; then
+    failures=$((failures + 1))
+    return
+  fi
+  rm -rf "$build/voice-$phase.xcresult"
+  TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:$flux_port TEST_RUNNER_FLUX_VOICE_HARNESS=http://127.0.0.1:$harness_port \
+    xcodebuild -project "$ios/Flux.xcodeproj" -scheme Flux -destination "id=$simulator" \
+    -derivedDataPath "$build/DerivedData" -resultBundlePath "$build/voice-$phase.xcresult" \
+    -only-testing:FluxUITests/VoiceCallTests/$test COMPILER_INDEX_STORE_ENABLE=NO test >"$build/voice-$phase.log" 2>&1
+  passed=$(grep -c "^Test Case .* passed" "$build/voice-$phase.log")
+  failed=$(grep -c "^Test Case .* failed" "$build/voice-$phase.log")
+  echo "$passed passed, $failed failed"
+  if ! grep -q "TEST SUCCEEDED" "$build/voice-$phase.log" || [ "$passed" -eq 0 ] || [ "$failed" -gt 0 ]; then
+    [ "$failed" -gt 0 ] || failed=1
+    failures=$((failures + failed))
+    grep -E "error: -\[|error:" "$build/voice-$phase.log" | head -10
+  fi
+  stop_all
+}
+
+# The call with the server's own settings, then a call that outlives its tokens, LiveKit's restart
+# and the server's sweeps: tokens last 20 s, the sweep runs every 3 s from the start (test
+# deployments only, crates/server/src/config.rs).
+run_phase default testACallWithTheDesktopIsEncryptedBothWays
+run_phase fast testALongCallOutlivesItsTokenAndTheSweep \
+  FLUX_TEST_VOICE_TOKEN_TTL_SECS=20 FLUX_TEST_VOICE_SWEEP_SECS=3 FLUX_TEST_VOICE_SWEEP_GRACE_SECS=0
 echo "failures=$failures"
 [ "$failures" -eq 0 ]

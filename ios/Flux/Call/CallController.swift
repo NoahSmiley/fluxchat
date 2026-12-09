@@ -286,10 +286,12 @@ final class CallController: ObservableObject {
             guard let self, let voice, self.voice === voice else { return }
             self.refreshFaces()
         }
-        voice.onDisconnected = { [weak self, weak voice] _ in
+        voice.onDisconnected = { [weak self, weak voice] error in
             guard let self, let voice, self.voice === voice, self.phase != .idle else { return }
+            // The call is over for this phone, whatever ended it: no reconnect with this token. A
+            // way back in is a new join, with a new token and a new gateway join.
             self.end(announce: true)
-            self.problem = "The call dropped."
+            self.problem = Self.whyItEnded(error)
         }
         #if DEBUG
         probe?.attach(voice, controller: self)
@@ -450,6 +452,18 @@ final class CallController: ObservableObject {
         serverDeafened = deafened
         applyMicrophone()
         if deafenChanged { applyDeafen(announce: false) }
+    }
+
+    /// What to say when LiveKit ends the call. The server takes people out of LiveKit when they
+    /// leave, are moved or removed, or drop for longer than the grace (crate::voice_access), and
+    /// deletes a channel's rooms with it.
+    static func whyItEnded(_ error: LiveKitError?) -> String {
+        switch error?.type {
+        case .participantRemoved: "You're no longer in the call."
+        case .roomDeleted: "The call ended: its room is gone."
+        case .duplicateIdentity: "You joined this call somewhere else."
+        default: "The call dropped."
+        }
     }
 
     /// The channel's Opus bitrate as the desktop sends it, held to what a phone's voice needs

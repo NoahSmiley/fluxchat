@@ -12,11 +12,12 @@ import LiveKit
 /// The sender encrypts with the provider's current key index, which installing a key never moves
 /// (per-participant keys): our own key for a new epoch goes in, and is sent with, only at
 /// `e2ee_execute`. Before our first key LiveKit has none to send with and drops every frame.
-/// `stopSending` replaces the key we send with by random bytes; `forgetKeys` does the same for
-/// every index of someone who left.
+/// `stopSending` replaces the key we send with by random bytes; `retireKeys` does the same for
+/// keys nobody in the group may use any more (every index of someone who left, a member's older
+/// than the epoch before).
 ///
 /// Every key change runs on one serial queue, in the order asked: each is a PBKDF2 run (off the
-/// main thread), and a forget must never land after a later key for the same person.
+/// main thread), and a retirement must never land after a later key for the same person.
 final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
     let provider: BaseKeyProvider
     private let selfId: String
@@ -71,10 +72,12 @@ final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
         }
     }
 
-    func forgetKeys(identity: String) {
+    func retireKeys(identity: String, indices: [Int32]) {
         queue.async { [self] in
-            lock.withLock { latest[identity] = nil }
-            for index in 0..<Int32(frameKeyRingSize) {
+            lock.withLock {
+                if let latest = latest[identity], indices.contains(latest.index) { self.latest[identity] = nil }
+            }
+            for index in indices {
                 provider.setKey(keyData: Self.random(), participantId: identity, index: index)
             }
         }
@@ -161,7 +164,7 @@ final class VoiceRoom: NSObject {
     }
 
     var onChange: (() -> Void)?
-    var onDisconnected: ((Error?) -> Void)?
+    var onDisconnected: ((LiveKitError?) -> Void)?
     /// Each remote microphone as it is subscribed (the test probe listens to them).
     var onRemoteAudio: ((String, RemoteAudioTrack) -> Void)?
 

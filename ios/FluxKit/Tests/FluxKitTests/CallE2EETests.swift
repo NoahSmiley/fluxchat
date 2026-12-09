@@ -33,39 +33,55 @@ import Testing
         try expectAgreement(stay)
         expectOwnKeysOnlyAtExecute(all)
         #expect(!all.flatMap(\.states).contains(.failed))
-        // Everyone who stayed replaced dave's keys at every index, and nobody else's.
+        // Everyone who stayed replaced dave's keys at every index, and of those who stay, only
+        // keys older than the epoch before; the current and previous keys stay.
+        let epoch = alice.e2ee.status.epoch!
+        let live: Set = [frameKeyIndex(epoch), frameKeyIndex(epoch - 1)]
         for client in stay {
-            #expect(client.sink.forgotten == ["dave"], "\(client.userId) forgot \(client.sink.forgotten)")
+            #expect(client.sink.retired["dave"] == Set(0..<16), "\(client.userId) retired \(client.sink.retired)")
             #expect(!client.sink.remote.keys.contains { $0.contains("|dave|") })
+            for (identity, indices) in client.sink.retired where identity != "dave" {
+                #expect(indices.isDisjoint(with: live), "\(client.userId) kept \(identity)'s current keys")
+            }
         }
+        #expect(alice.sink.retired["bob"]?.contains(frameKeyIndex(epoch - 2)) == true, "a key two epochs old goes")
     }
 
-    /// The phone's rule: when e2ee_execute doesn't come in time, it stops sending under the last
-    /// epoch's key (which whoever left at the new epoch still holds), and starts again with the
-    /// next execute it gets.
-    @Test func stopsSendingWhenExecuteDoesNotCome() async throws {
+    /// The desktop's rule: an e2ee_execute that doesn't come within the deadline is taken as
+    /// given, and the epoch's own key goes in, rather than go on under the last epoch's key, which
+    /// whoever left at the new epoch still holds.
+    @Test func sendsWithTheEpochsKeyWhenExecuteDoesNotCome() async throws {
         let relay = TestRelay(channelId: Self.channel)
         let alice = try Client(relay, "alice")
         let bob = try Client(relay, "bob", executeDeadline: .milliseconds(150))
         try await settle(relay, [alice, bob])
-        #expect(bob.e2ee.status.canSend)
-        let stopsBefore = bob.sink.stops
-        var dropping = true
         relay.tamper = { to, event in
-            if dropping, to == "bob", case .e2eeExecute = event { return nil }
+            if to == "bob", case .e2eeExecute = event { return nil }
             return event
         }
         let carol = try Client(relay, "carol")
         try await settle(relay, [alice, bob, carol])
         try await Task.sleep(for: .milliseconds(300))
-        #expect(bob.sink.stops == stopsBefore + 1, "bob stopped sending")
-        #expect(!bob.e2ee.status.canSend && bob.e2ee.status.state == .securing)
-        // The next change's execute arrives: bob sends again, with that epoch's key.
-        dropping = false
-        let dave = try Client(relay, "dave")
-        try await settle(relay, [alice, bob, carol, dave])
+        await bob.idle()
+        let epoch = bob.e2ee.status.epoch!
+        #expect(bob.sink.own["voice|\(frameKeyIndex(epoch))"] != nil, "bob sends with the new epoch's key")
         #expect(bob.e2ee.status.canSend && bob.e2ee.status.state == .encrypted)
-        try expectAgreement([alice, bob, carol, dave])
+        try expectAgreement([alice, bob, carol])
+    }
+
+    /// The desktop's rule: an e2ee_execute for an epoch this device never entered means it missed a
+    /// commit; it resets and is added back.
+    @Test func resetsOnAnExecuteForAnEpochItNeverEntered() async throws {
+        let relay = TestRelay(channelId: Self.channel)
+        let members = try ["alice", "bob"].map { try Client(relay, $0) }
+        try await settle(relay, members)
+        let bob = members[1]
+        let ahead = bob.e2ee.status.epoch! + 3
+        bob.e2ee.handle(.e2eeExecute(channelId: Self.channel, epoch: ahead))
+        try await settle(relay, members)
+        #expect(relay.received.filter { $0.event.type == "e2ee_reset" }.map(\.from) == ["bob"])
+        #expect(bob.sink.stops >= 1)
+        try expectAgreement(members)
     }
 
     @Test func addsBackAMemberThatCouldNotProcessACommit() async throws {
@@ -350,19 +366,22 @@ final class RecordingSink: FrameKeySink, @unchecked Sendable {
     }
     private var _processing: (String, UInt64?)?
 
-    private var _forgotten: [String] = []
+    private var _retired: [String: Set<Int32>] = [:]
     private var _stops = 0
 
     var remote: [String: Data] { lock.withLock { _remote } }
     var own: [String: Data] { lock.withLock { _own } }
     var ownSets: [OwnSet] { lock.withLock { _ownSets } }
-    var forgotten: [String] { lock.withLock { _forgotten } }
+    /// Who had keys retired, at which indices.
+    var retired: [String: Set<Int32>] { lock.withLock { _retired } }
     var stops: Int { lock.withLock { _stops } }
 
-    func forgetKeys(identity: String) {
+    func retireKeys(identity: String, indices: [Int32]) {
         lock.withLock {
-            _forgotten.append(identity)
-            for key in _remote.keys where key.contains("|\(identity)|") { _remote[key] = nil }
+            _retired[identity, default: []].formUnion(indices)
+            for index in indices {
+                for purpose in FramePurpose.allCases { _remote["\(purpose)|\(identity)|\(index)"] = nil }
+            }
         }
     }
 
