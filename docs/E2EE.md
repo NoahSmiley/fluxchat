@@ -32,14 +32,21 @@ from Discord.
   member, whatever the server says a track is ("Who is heard", "Screen share in the webview").
 - Someone who left can't come back in unseen with an old token: they are neither heard nor
   shown, their keys are destroyed, and the server takes them out of LiveKit's rooms.
+- Someone who left can't go on hearing the call, or pass frames off as a member's, for more than
+  1.5 s after a client enters the first epoch without them, however the server withholds
+  `e2ee_execute` or churns epochs ("The key schedule").
+- The server can't hide a listener by adding and removing it faster than any grace ("Hidden
+  holders"), make a client someone else in a LiveKit room ("Whose connection it is"), or have a
+  frame of its own skip decryption: no client honours server-injected frames or magic-byte
+  passthrough ("No frame skips decryption").
 
 Known limits, which these pieces don't cover:
 
 - **Replay.** libwebrtc's frame decryption (and livekit-client's worker) keeps no replay window:
   a frame that decrypted once decrypts again. A server, or anyone on the media path, can send a
   member's earlier frames of the same epoch again, or reorder them, and clients play or show them
-  as new. They can't change them or make new ones, and once the epoch's keys are gone (two epochs
-  on, "Who is heard") its frames don't decrypt any more. The fix is a frame counter checked per
+  as new. They can't change them or make new ones, and once the epoch's slot is no longer live
+  ("The key schedule") its frames don't decrypt any more. The fix is a frame counter checked per
   sender inside the frame cryptor (SFrame's replay window), which neither libwebrtc's nor
   livekit-client's has; it would mean patching both, and iOS's.
 - **Who in the group sent a frame.** Every member derives every member's frame secrets (the MLS
@@ -61,6 +68,7 @@ messages", below).
 | Relay | `crates/server/src/e2ee.rs` | Orders group changes, relays opaque MLS messages. Never sees a key. |
 | LiveKit access | `crates/server/src/voice_access.rs` | Short tokens; takes whoever isn't in the call out of its LiveKit rooms |
 | Webview viewer | `src/lib/e2ee/worker-patch.ts`, `src/lib/e2ee/verified-frames.ts` | livekit-client's worker patched to decrypt every frame; shows only what decrypted under a current member's key |
+| Hidden holders | `src/lib/e2ee/hidden-holders.ts` | Flags key holders the call doesn't show, latched until acknowledged |
 | Client | `src/lib/e2ee/` (TS + the WASM build) | Runs the call's MLS member, hands frame keys to LiveKit |
 | Native voice | `crates/flux-voice` | Encrypts and decrypts voice frames with the keys it is given |
 | iPhone | `crates/flux-e2ee-ffi` (the core behind a C interface), `ios/FluxKit/Sources/FluxCall` (CallE2EE, a port of the client's call.ts), `ios/Flux/Call/VoiceRoom.swift` and `ScreenRoom.swift` (LiveKit's Swift SDK) | The same member and frame keys on the phone; it watches screen shares but never shares |
@@ -199,11 +207,9 @@ flight. Changes are strictly one at a time.
 6. Everyone at the new epoch installs the other members' new keys at index `epoch mod 16`, then
    sends `e2ee_ready`. Their own new key is installed but not yet used for sending.
 7. When every member is ready, or 1.5 s after the commit, the server sends `e2ee_execute`. Each
-   member starts sending with its new key. Then the next waiting change, if any, goes out. A member
-   whose `e2ee_execute` hasn't come 5 s after it entered the epoch starts sending with the new key
-   anyway (`EXECUTE_DEADLINE_MS` in `call.ts`): the group has moved on, and the old key is one
-   whoever just left still holds. One that gets `e2ee_execute` for an epoch it never entered (it
-   missed the commit) resets.
+   member starts sending with its new key. Then the next waiting change, if any, goes out. What a
+   member does when `e2ee_execute` is late, withheld, or for an epoch it never entered, and which
+   keys it keeps meanwhile: "The key schedule".
 
 If no commit arrives within 3 s, the server sends the proposals again. If every member leaves
 mid-change, the group ends; if adds are still waiting, the first waiting joiner gets
@@ -254,6 +260,64 @@ A dropped connection (a phone changing networks) doesn't leave at once:
   held before it asks to resume. A `resume` with no seat left to take is an ordinary join (announced,
   so the client sees its own `voice_join_leave` join and knows to send a KeyPackage).
 
+## The key schedule
+
+When a client sends with a new key, and which keys it keeps to receive with. The desktop
+(`src/lib/e2ee/call.ts`, the reference) and the iPhone (`ios/FluxKit/Sources/FluxCall/CallE2EE.swift`)
+apply these rules identically.
+
+Terms:
+
+- **X**: the last epoch this client executed, the one whose own key it sends with. None before
+  its first execute, and none while it is out of a group (starting, resetting, failed, disposed).
+- **R_X**: who held keys at X, as (user id, device fingerprint) pairs.
+- **Held**: the newest epoch entered while its `e2ee_execute` hasn't come. Its own key is ready
+  but not sent with.
+- **Executing** an epoch E: setting the own key at E's slot and sending with it. E becomes X.
+- **A shrink**: entering an epoch whose roster lacks some entry of R_X, as a (user id,
+  fingerprint) pair, other than this client's own leaf. A member who left counts, and so does a
+  device replaced by another under the same user id: the replaced device still holds X's keys.
+  So does another device under our own id that held X.
+
+The execute deadline:
+
+1. It is armed when the first epoch after X is entered: deadline = entered + 5000 ms. Epochs
+   entered after it (churn, self-update commits) never restart it or move it later.
+2. On a shrink the deadline becomes min(deadline, entered + 1500 ms). It never moves later. The
+   first shrink's entry time since X is the shrink time.
+3. At the deadline the client executes the newest held epoch, exactly as on `e2ee_execute`. It
+   switches rather than stops: every member who stayed installed that epoch's keys on entering
+   it, and nobody who left can derive them. So a departed member's key stops being used within
+   1.5 s of the shrink, and the call goes on even if the server never executes.
+4. `e2ee_execute` for the held epoch executes it and disarms the deadline. One for an older epoch
+   than the one held is ignored, and the deadline keeps running. One for an epoch this client
+   never entered (it missed a commit) makes it reset.
+5. Creating a group (epoch 0, alone) executes epoch 0 at once. A joiner has no X: the deadline is
+   armed by the epoch its welcome brings, and there is no shrink to see.
+6. The times are 5000 ms (execute deadline), 1500 ms (after a shrink) and 2000 ms (retiring, below):
+   `KEY_SCHEDULE` in `call.ts`. Tests may shorten them.
+
+Which keys a receiver keeps ("live" slots, ring index = epoch mod 16):
+
+- On entering epoch E: for each member of E, only the slots of X and E stay. The X executed before
+  X, if it was still retiring, goes at once. Every slot of anyone not in E is overwritten.
+- After executing E, by the event or the deadline, the X before stays live until it retires, then
+  goes. It retires at executed_at + 2000 ms, or at shrink time + 1500 ms if a shrink happened since
+  that X, whichever is earlier. The X before is the key a departed member holds, and no honest member
+  sends under it past its own shrink deadline. Until it retires the live slots are that X and E.
+  After, only E, and a newer held epoch's if one is entered.
+- So at most two slots per member are live: two while a change goes round, one at rest.
+- Overwriting writes random bytes into the slot (LiveKit can't forget a key). It covers the slots
+  actually installed, `retain(live epochs, members)` on both clients, which also covers a fresh
+  call state after a gateway reconnect. A frame is played or shown only if it decrypted under a
+  live slot: libwebrtc and livekit-client find random bytes in any other.
+- Own keys: the voice sender is always on X, which is live. The native stream keeps only the slot
+  it sends with: switching or dropping its key overwrites every other.
+
+Under churn of 16 epochs or more within one deadline, X and the newest epoch share a slot. The
+newer key replaces X's, and members don't hear one another until the deadline, 5 s at most. That
+is a matter of availability only.
+
 ## Joining a call
 
 A voice join must say the client speaks this protocol (`e2ee: 1` on the join message). The
@@ -267,31 +331,109 @@ normal join.
   call" before that, and a red "Not encrypted, so you can't hear or be heard" if the group
   failed.
 - Opening it shows the call code and "Who can hear this call": the group's members with their
-  device fingerprints. Anyone in the group who isn't in the visible participant list is called
-  out as a warning.
+  device fingerprints. Anyone holding keys whom the call doesn't show is called out as a warning
+  ("Hidden holders").
 - A notice when someone's device key is one this client hasn't seen for them before (a new
   device or a reinstall).
+
+## Hidden holders
+
+The server can add a listener to the call's group under any user id. Unless it also puts them in
+the call, where everyone sees them, they must be flagged. The desktop (`src/lib/e2ee/hidden-holders.ts`)
+and the iPhone apply the same rules:
+
+- The occupants are who the call shows: its participants (the tiles), and the gateway's occupants
+  of the channel. The gateway announces a joiner on the same connection, and before, the change
+  that adds them, so a real joiner is an occupant before they hold a key.
+- A check runs whenever the roster (the newest epoch's) or the occupants change, and when a
+  leaving grace runs out.
+- A key holder other than this client who isn't an occupant is flagged at once. The one exception
+  is someone leaving: they were an occupant and a holder at the previous check, and have stayed a
+  holder at every check since. They get 4000 ms from the first check that saw them out of the call,
+  for the group to drop them. Still a holder after that, they are flagged.
+- Dropping out of the roster ends the exception. A former occupant added back while not shown is
+  flagged at once, however briefly they were gone.
+- A user id in the roster more than once, this client's included (another device under our id),
+  is flagged at once.
+- Flags latch. A flagged holder stays in the warning until the person acknowledges it ("Got it"),
+  even after leaving the group. A server that adds a ghost, executes, and removes it before any
+  grace, again and again under fresh ids, leaves every one of them in the warning. Acknowledging
+  clears only the flags of holders no longer hidden or duplicated. One still there stays.
+- Known device keys: the first time this client sees a user, their key is just remembered (trust
+  on first use). A ghost under a fresh user id is caught by the rules above, not by this. A
+  holder's fingerprint is remembered only while they are an occupant and not flagged. A hidden,
+  duplicate or own-device holder's key is never recorded, so flagging a ghost once never makes its
+  device a known one for the user id it came under.
+
+## Whose connection it is
+
+In a call this client is the signed-in user, never whatever identity the server's token names.
+The call's MLS member is created under the signed-in user's id. Every LiveKit room checks its
+local identity against the one it must have:
+
+- the voice room, in the native engine: `<userId>` (`JoinRequest.expected_identity`);
+- the native stream: `<userId>-stream` (`StreamRequest.expected_identity`);
+- the screen room, in the webview: `<userId>`;
+- a pop-out's room: `<userId>-viewer`.
+
+The check runs at connect and after any reconnect. LiveKit hands a reconnecting client whatever
+identity the server says, so the native engine checks after every room event and the webview on
+`Reconnected`. On a mismatch the room is disconnected: the call's join fails or the call ends, the
+stream ends, or the screen room or pop-out drops. Frames under another identity are taken as that
+person's, and the sender looks its key up by identity. A member's identity would have it send
+under their key.
+
+## No frame skips decryption
+
+No client honours server-injected frames or magic-byte passthrough.
+
+LiveKit's SFU injects frames of its own (blank video, Opus silence) ending in a trailer it picks
+and sends in each join response (`sif_trailer`). libwebrtc stores that trailer as the key
+provider's "uncrypted magic bytes" and hands any frame ending in it, with a known blank payload, to
+the decoder without decrypting it. livekit-client's worker does the same, and the Swift SDK
+defaults the magic bytes to `LK-ROCKS`. So a malicious server could put frames of its own on a
+member's encrypted track, one that already decrypts, and have them played as the member's.
+
+- Native engine: the vendored webrtc-sys (`third_party/webrtc-sys`, `frame_cryptor.h`,
+  `frame_cryptor.cpp`) never installs the trailer and sets the magic bytes empty, so every frame
+  is decrypted or dropped.
+- Webview: the worker patch never stores the trailer, and decrypts every frame
+  (`src/lib/e2ee/worker-patch.ts`).
+- iPhone: empty magic bytes, and the Swift SDK patched so the trailer is never installed.
+
+`cargo test -p flux-voice -- --ignored frames_the_server_marks_as_its_own_never_skip_decryption`
+runs the attack against the native engine. A member's microphone is published from headless Chrome
+(sound muted) by `scripts/sif-forger`: properly encrypted for 3 s, then each frame in clear with
+the server's trailer, then LiveKit's Opus silence frame with the trailer, then the frame in clear
+with `LK-ROCKS`. Under bob's key 75,000 samples decode. In each forged phase none reach the decoder.
+With the trailer installed again, the silence frames reach it as the member's (74,880 samples).
+Cleartext audio with the trailer or with `LK-ROCKS` doesn't: libwebrtc lets only known blank
+payloads skip decryption, and has no default magic bytes. The worker's test
+(`worker-patch.test.ts`) shows the same for livekit-client: as shipped, the server's silence frame
+with its trailer reaches the decoder on a track marked encrypted. Patched, nothing does.
 
 ## Who is heard
 
 The desktop app plays and shows only members of the call's group as of its latest epoch, whatever is
 in LiveKit's rooms, and keeps no key anyone outside it could use:
 
-- After every epoch change the call's member (`call.ts`) tells its key sink the group (every
-  member's user id, its own included) before that epoch's keys go in, and "no group" whenever it is
-  out of one: starting, resetting, failed, disposed to rejoin.
+- The call's member (`call.ts`) tells its key sink the group (every member's user id, its own
+  included) and its live epochs ("The key schedule") before an epoch's keys go in and whenever
+  the live epochs change, and "no group" whenever it is out of one: starting, resetting, failed,
+  disposed to rejoin.
 - The native engine (`crates/flux-voice`, `VoiceClient::set_e2ee_group`) plays only members'
   microphones: anyone else in the voice room is not played, whatever their frames decrypt under,
   and a member who leaves stops being played at once. With no group, nobody is.
 - LiveKit can't forget a key, so a key nobody may use is overwritten with random bytes, in the
   engine and in the webview's screen room (`FluxKeyProvider.retain`): all 16 ring slots of anyone
-  who isn't a member any more (under both their screen room identities), and a member's keys other
-  than the current epoch's and the one before (a change going round needs both). Overwrites are
+  who isn't a member any more (under both their screen room identities), and a member's slots
+  outside the live epochs ("The key schedule": two while a change goes round, one at rest; a
+  departed member's last key no longer than 1.5 s past the shrink). Overwrites are
   made in the order they were decided, so a member who leaves and is back at once keeps their new
   key. A departed member is never re-armed with an old key either.
 - Out of the group, a client's own key is dropped: the native engine and the native stream point
   their senders back at the index with no key (`clear_send_key`), so nothing goes out until the
-  next epoch's `e2ee_execute`, and a stream started meanwhile waits for it. The call panel says
+  next epoch is executed, and a stream started meanwhile waits for it. The call panel says
   "Securing the call" then, which is what it is: nobody hears this client, and it hears nobody.
 - The server (`crates/server/src/voice_access.rs`) gives LiveKit tokens that last ten minutes, and
   takes anyone who leaves a call (leaving, a drop whose grace ran out, moving, an admin's move,
@@ -313,12 +455,13 @@ then passes their frames to the decoder as they come, along with any frame endin
 
 - The worker is patched as it is bundled (`src/lib/e2ee/worker-patch.ts`, applied by a plugin in
   `vite.config.ts`, in development and release builds alike): every remote frame is decrypted,
-  whatever the server says, and one that doesn't decrypt is dropped, injected ones included. The
+  whatever the server says, and one that doesn't decrypt is dropped, injected ones included ("No
+  frame skips decryption"). The
   patch is written for the livekit-client version `package.json` pins (2.17.1); another version,
   or a worker whose code moved, fails the build.
 - The patched worker reports what it decrypted: each track, its sender and the key index. A screen
   share's video and its audio are shown and played only once that report says a frame decrypted
-  under the current epoch's key or the one before, from an identity that speaks for a member of the
+  under a live epoch's key ("The key schedule"), from an identity that speaks for a member of the
   group (`<userId>` or `<userId>-stream`, never `<userId>-viewer`), and stop the moment that's no
   longer so (`src/lib/e2ee/verified-frames.ts`, `stores/voice/verified-screen-share.ts`). The
   server's word that a track is encrypted counts for nothing, and a worker that never reports (one
@@ -328,15 +471,16 @@ then passes their frames to the decoder as they come, along with any frame endin
   the current key (shown), one sending nothing encrypted, a member whose frames go out in clear on a
   track marked encrypted beside a decoy marked unencrypted, a former member whose key was destroyed
   (none of these three ever reaches the decoder), a former member whose key still decrypts, and a
-  member under a key two epochs old (decoded, never shown). `--unpatched` runs the viewer on the
+  member under a key whose slot isn't live (decoded, never shown). `--unpatched` runs the viewer on the
   worker as shipped, to see the attack get through.
 
 ## Screen share pop-out
 
 The pop-out window watches the screen room as `<userId>-viewer` and is not a group member. The
-main window passes it the current `screen` keys for the senders over the app's window channel, with
-the group: it shows a stream by the same rule as the main window, and destroys the keys of anyone
-who left.
+main window passes it every live `screen` key of each sender over the app's window channel, with
+the group, its live epochs, and the signed-in user's id ("Whose connection it is"). The pop-out
+keeps exactly the main window's slots, shows a stream by the same rule, and destroys the keys of
+anyone who left and every slot that isn't live.
 
 ## Native stream
 
@@ -344,8 +488,9 @@ The desktop app's screen share is published natively as `<userId>-stream` (docs/
 frames use the member's own `screen` key: viewers install every member's `screen` key for both
 `<userId>` and `<userId>-stream` (and pass both to pop-outs), and the sender installs its own for
 `<userId>-stream` in the stream engine, switching to each new key on `e2ee_execute` as native voice
-does. Stopping a stream drops its keys, so starting one installs the latest key first. Out of the
-group, the stream's sender goes back to no key with voice's ("Who is heard").
+does. It keeps only the slot it sends with: switching overwrites the others, and so does
+dropping its key. Stopping a stream drops its keys, so starting one installs the latest key first.
+Out of the group, the stream's sender goes back to no key with voice's ("Who is heard").
 
 # Direct messages
 

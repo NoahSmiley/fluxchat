@@ -86,10 +86,12 @@ cargo test -p flux-voice    # native voice client (playout, concealment, stretch
 cargo test -p flux-audio    # voice processing (models, switching, latency, echo cancellation)
 cargo test -p flux-e2ee -p flux-e2ee-ffi   # call encryption, and its C interface for the iPhone
 node scripts/e2ee-viewer-test/run.mjs   # the screen share viewer against unencrypted and spoofed streams
+cargo test -p flux-voice -- --ignored   # native calls in real rooms: who is heard, old keys, identities, injected frames
 ```
 
-The last needs `livekit-server` on `PATH` and Chrome, which it runs headless with its sound muted
-(docs/E2EE.md, "Screen share in the webview").
+The last two need `livekit-server` on `PATH` and Chrome, which they run headless with its sound
+muted; the native ones need `node` too (docs/E2EE.md, "Screen share in the webview", "No frame
+skips decryption").
 
 The iPhone app's checks are `ios/scripts/selftest.sh` (docs/ARCHITECTURE.md, "iPhone app"), the last
 of them a call between the app and the desktop's call encryption (`ios/scripts/voicetest.sh`) and
