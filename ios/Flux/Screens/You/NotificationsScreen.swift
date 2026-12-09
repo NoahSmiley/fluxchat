@@ -103,7 +103,7 @@ struct ChannelNotificationsSheet: View {
             let own = settings.ownLevel(target)
             let followed = channel.type == .category ? settings.defaultChannelSetting
                 : (channel.parentId.flatMap { settings.categorySettings[$0] }.flatMap { $0 == "default" ? nil : $0 } ?? settings.defaultChannelSetting)
-            SheetPage(title: channel.type == .category ? channel.name : "#\(channel.name)", cancel: "Done") {
+            SheetPage(title: channel.name, cancel: "Done") {
                 FormSection("Notify me about") {
                     ChoiceRow(label: channel.type == .category || channel.parentId == nil ? "Default (server)" : "Default (category)",
                               detail: NotificationChoices.label(followed),
