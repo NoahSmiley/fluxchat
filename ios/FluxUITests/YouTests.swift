@@ -124,12 +124,28 @@ final class YouTests: XCTestCase {
             return made != nil
         }
 
-        // Its settings rename it.
-        let row = app.buttons["admin-channel-made-\(tag)"]
-        reveal(row, in: app)
-        try require(row, "the new channel is listed", timeout: 5)
+        let listed = app.buttons["admin-channel-made-\(tag)"]
+        reveal(listed, in: app)
+        try require(listed, "the new channel is listed", timeout: 5)
         keep(app, "you 7 channels")
-        row.tap()
+
+        // Back to You, and in the Channels tab its long press renames it.
+        let you = app.buttons["tab-you"]
+        for _ in 0..<4 where !(you.exists && you.isHittable) {
+            app.buttons["back"].firstMatch.tap()
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        try await hittable(you, "back on You")
+        app.buttons["tab-channels"].tap()
+        let row = app.buttons["list-channel-made-\(tag)"]
+        try require(row, "the Channels tab lists it", timeout: 5)
+        reveal(row, in: app)
+        row.press(forDuration: 1.2)
+        let edit = app.buttons["Edit channel"]
+        try require(edit, "its long press offers Edit channel", timeout: 5)
+        XCTAssertTrue(app.buttons["Delete channel"].exists, "and Delete channel")
+        keep(app, "you 7b channel menu")
+        edit.tap()
         let field = app.textFields["channel-name-field"]
         try require(field, "its settings open", timeout: 5)
         replace(field, with: "renamed-\(tag)")

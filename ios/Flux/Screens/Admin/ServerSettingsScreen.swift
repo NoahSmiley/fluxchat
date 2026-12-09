@@ -214,6 +214,7 @@ struct ChannelsAdminScreen: View {
                                 line(icon: .voice, name: room.name, detail: room.isLocked ? "Locked" : nil)
                             }
                             .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
                             .listRowBackground(Theme.bgPrimary)
                             .listRowSeparatorTint(Theme.border)
                             .accessibilityIdentifier("admin-room-\(room.name)")

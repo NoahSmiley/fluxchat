@@ -352,10 +352,12 @@ struct FluxButtonStyle: ButtonStyle {
         let height: CGFloat
         let fullWidth: Bool
         @Environment(\.isEnabled) private var isEnabled
+        /// Larger with the reader's text size, never smaller.
+        @Environment(\.dynamicTypeSize) private var dynamicType
 
         var body: some View {
             configuration.label
-                .font(Inter.font(height >= 40 ? 14 : 13, .medium))
+                .font(Inter.font((height >= 40 ? 14 : 13) * max(1, Inter.scale(dynamicType)), .medium))
                 .foregroundStyle(foreground)
                 .padding(.horizontal, height >= 40 ? 16 : 12)
                 .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
