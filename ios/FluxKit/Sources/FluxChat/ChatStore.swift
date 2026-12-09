@@ -15,6 +15,8 @@ public protocol ChatService: Sendable {
     func notificationSettings() async throws -> StoredNotificationSettings
     func saveNotificationSettings(_ settings: NotificationSettings) async throws
     func messages(channelId: String, after createdAt: String) async throws -> MessagesPage
+    func threads(serverId: String) async throws -> [ChatThread]
+    func createThread(channelId: String, messageId: String, name: String?) async throws -> ChatThread
 }
 
 /// What a test's fake service needn't say: nothing to read, and saving works.
@@ -27,6 +29,10 @@ extension ChatService {
     public func saveNotificationSettings(_ settings: NotificationSettings) async throws {}
     public func messages(channelId: String, after createdAt: String) async throws -> MessagesPage {
         MessagesPage(items: [], cursor: nil, hasMore: false)
+    }
+    public func threads(serverId: String) async throws -> [ChatThread] { [] }
+    public func createThread(channelId: String, messageId: String, name: String?) async throws -> ChatThread {
+        throw CancellationError()
     }
 }
 
@@ -86,6 +92,10 @@ public final class ChatStore {
     public private(set) var state: LoadState = .loading
     public private(set) var histories: [String: ChannelHistory] = [:]
     public private(set) var presence: [String: String] = [:]
+    /// The community's threads this phone knows: the active ones, and any met since.
+    public private(set) var threads: [String: ChatThread] = [:]
+    /// Who is in each voice channel and room, in the order they joined.
+    public private(set) var voiceStates: [String: [VoiceParticipant]] = [:]
     public private(set) var isConnected = false
     /// What the server last refused, in its words ("Message too long"), until the next send.
     public private(set) var notice: String?
@@ -118,6 +128,29 @@ public final class ChatStore {
     /// Text channels and their categories, in the sidebar's order.
     public var channelRows: [ChannelRow] { ChannelTree.rows(channels) }
 
+    /// Voice channels and rooms, as the desktop lists them under its channels: by position.
+    public var rooms: [Channel] {
+        channels.filter { $0.isRoom || $0.type == .voice }.sorted { $0.position < $1.position }
+    }
+
+    /// A text channel's active threads, oldest first: they keep their places as messages come.
+    public func activeThreads(in channelId: String) -> [ChatThread] {
+        threads.values.filter { $0.parentChannelId == channelId && !$0.archived }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    public func thread(_ id: String) -> ChatThread? { threads[id] }
+
+    /// The thread a message started, as this phone last heard of it.
+    public func thread(startedBy message: Message) -> ChatThread? {
+        if let id = message.thread?.id, let known = threads[id] { return known }
+        return message.thread ?? threads.values.first { $0.starterMessageId == message.id }
+    }
+
+    /// A channel's or a thread's name.
+    public func placeName(_ id: String) -> String? {
+        channel(id)?.name ?? threads[id]?.name
+    }
+
     /// The channel on screen, if any.
     public var openChannel: String? { openChannelId }
 
@@ -148,10 +181,17 @@ public final class ChatStore {
             community = first
             async let channels = service.channels(serverId: community.id)
             async let members = service.members(serverId: community.id)
+            // With the channels, so a thread opened last is there when they are.
+            async let activeThreads = service.threads(serverId: community.id)
             let (loadedChannels, loadedMembers) = try await (channels, members)
+            let active = try? await activeThreads
             self.community = community
             self.channels = loadedChannels
             self.members = Dictionary(loadedMembers.map { ($0.userId, $0) }, uniquingKeysWith: { _, last in last })
+            if let active {
+                // Archived ones met since stay; the server's list replaces the active ones.
+                threads = threads.filter { $0.value.archived }.merging(active.map { ($0.id, $0) }) { _, fresh in fresh }
+            }
             state = .loaded
         } catch {
             if self.community == nil { state = .failed("Couldn't load the channels.") }
@@ -190,8 +230,28 @@ public final class ChatStore {
     /// arrive while the app is open.
     private func subscribeToText() {
         guard let gateway, gateway.isConnected else { return }
-        for channel in channels where channel.type == .text && !subscribed.contains(channel.id) {
-            if gateway.send(.joinChannel(channelId: channel.id)) { subscribed.insert(channel.id) }
+        let ids = channels.filter { $0.type == .text }.map(\.id) + threads.values.filter { !$0.archived }.map(\.id)
+        for id in ids where !subscribed.contains(id) {
+            if gateway.send(.joinChannel(channelId: id)) { subscribed.insert(id) }
+        }
+    }
+
+    /// Starts a thread from a channel's message (`name` blank takes the start of the message),
+    /// subscribed to at once so its first message arrives here.
+    public func startThread(from message: Message, name: String?) async throws -> ChatThread {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let thread = try await service.createThread(channelId: message.channelId, messageId: message.id,
+                                                    name: trimmed?.isEmpty == false ? trimmed : nil)
+        learn(thread)
+        subscribeToText()
+        return thread
+    }
+
+    /// A thread as the server last described it, and the message it started from with it.
+    private func learn(_ thread: ChatThread) {
+        threads[thread.id] = thread
+        if let starter = thread.starterMessageId {
+            updateMessage(starter) { $0.thread = thread }
         }
     }
 
@@ -523,6 +583,7 @@ public final class ChatStore {
         case let .channelDeleted(channelId, _):
             channels.removeAll { $0.id == channelId }
             histories[channelId] = nil
+            voiceStates[channelId] = nil
             subscribed.remove(channelId)
         case let .serverUpdated(serverId, name):
             if community?.id == serverId { community?.name = name }
@@ -540,7 +601,18 @@ public final class ChatStore {
             }
         case .stickersChanged(let serverId):
             if serverId == community?.id { Task { await loadStickers() } }
-        case .voiceState, .other:
+        case let .voiceState(channelId, participants):
+            voiceStates[channelId] = participants.isEmpty ? nil : participants
+        case .threadCreated(let thread), .threadUpdate(let thread):
+            guard thread.serverId == community?.id else { return }
+            learn(thread)
+            subscribeToText()
+        case let .threadDeleted(threadId, _, starterMessageId):
+            threads[threadId] = nil
+            histories[threadId] = nil
+            subscribed.remove(threadId)
+            if let starterMessageId { updateMessage(starterMessageId) { $0.thread = nil } }
+        case .other:
             break
         }
     }
@@ -572,8 +644,16 @@ public final class ChatStore {
     /// Votes in a poll: the answer's index (a poll that takes several gets one at a time here).
     @discardableResult
     public func vote(_ answer: Int, in message: Message) -> Bool {
-        guard let poll = message.poll, !poll.ended, poll.answers.indices.contains(answer), let gateway else { return false }
-        return gateway.send(.pollVote(messageId: message.id, answers: [answer]))
+        vote([answer], in: message)
+    }
+
+    /// Votes for the answers picked (one, or several in a poll that takes several), as the
+    /// desktop's Vote sends them; an empty list takes this person's vote back.
+    @discardableResult
+    public func vote(_ answers: [Int], in message: Message) -> Bool {
+        guard let poll = message.poll, !poll.ended, answers.allSatisfy(poll.answers.indices.contains),
+              poll.multi || answers.count <= 1, let gateway else { return false }
+        return gateway.send(.pollVote(messageId: message.id, answers: answers))
     }
 
     private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {

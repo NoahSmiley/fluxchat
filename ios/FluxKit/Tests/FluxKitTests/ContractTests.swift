@@ -20,6 +20,8 @@ import Testing
         "notification_settings", "message_pin", "poll_update", "poll_results", "stickers_changed",
         // Rooms are channels to the phone.
         "room_created", "room_deleted",
+        // Threads: listed in the drawer, and the card under the message one started from.
+        "thread_created", "thread_update",
     ]
 
     @Test func everyGatewayEventReads() throws {
@@ -61,6 +63,17 @@ import Testing
         // The author by id; `told` only when the reader can't see where it was.
         #expect(forward.forward?.content == "First light on the new build, edited")
         #expect(forward.forward?.editedAt != nil)
+        // A thread: its name, where it hangs, how many wrote in it and who did last.
+        guard case .threadUpdate(let thread) = ServerEvent.decode(String(decoding: try Self.data("gateway-thread_update"), as: UTF8.self)) else {
+            Issue.record("not a thread update"); return
+        }
+        #expect(thread.name == "First light" && thread.messageCount == 1 && !thread.archived)
+        #expect(thread.starterMessageId != nil && thread.recentSenderIds.count == 1)
+        // Who is in a room.
+        guard case .voiceState(_, let participants) = ServerEvent.decode(String(decoding: try Self.data("gateway-voice_state"), as: UTF8.self)) else {
+            Issue.record("not a voice state"); return
+        }
+        #expect(participants.map(\.username) == ["maya"])
     }
 
     @Test func everyAnswerThePhoneAsksForReads() throws {
