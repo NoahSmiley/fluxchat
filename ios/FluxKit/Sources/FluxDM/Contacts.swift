@@ -15,7 +15,7 @@ struct Sighting {
     var at: String
 }
 
-enum Observation: Equatable {
+enum ContactObservation: Equatable {
     /// Keep this for them: a first sighting, or a 0.6 contact's key moving.
     case pin(ContactKey)
     /// A set-up contact's key isn't the one accepted here: `contact` waits for the person.
@@ -34,7 +34,7 @@ enum Contacts {
     /// What a sighting of someone's keys means, given what is kept for them (`known`), the ids of
     /// their keys that count on this computer (`trusted`; the ones kept for them when not given),
     /// and the keys of theirs this computer saw them move on from (`movedOn`).
-    static func observe(_ known: ContactKey?, _ s: Sighting, trusted: [String]? = nil, movedOn: [String]? = nil) -> Observation {
+    static func observe(_ known: ContactKey?, _ s: Sighting, trusted: [String]? = nil, movedOn: [String]? = nil) -> ContactObservation {
         guard let known else {
             return .pin(ContactKey(keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at,
                                    seen: uniqueSeen(s.historyIds + [s.currentId])))

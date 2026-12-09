@@ -31,7 +31,7 @@ let package = Package(
         .target(name: "FluxCall", dependencies: ["FluxProtocol", "FluxE2EEFFI"]),
         // Direct messages' end-to-end encryption: src/lib/dm-keys and src/lib/crypto.ts ported rule
         // for rule (docs/E2EE.md, "Direct messages"), on CryptoKit.
-        .target(name: "FluxDM", dependencies: ["FluxProtocol"]),
+        .target(name: "FluxDM", dependencies: ["FluxProtocol", "FluxChat"]),
         .testTarget(
             name: "FluxKitTests",
             dependencies: ["FluxProtocol", "FluxChat", "FluxCall", "FluxDM"],
