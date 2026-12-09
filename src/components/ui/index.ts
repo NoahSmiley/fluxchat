@@ -17,4 +17,4 @@ export { Spinner } from "./Spinner.js";
 export { Toggle } from "./Toggle.js";
 export { Tooltip, TooltipBubble } from "./Tooltip.js";
 export { isMac, platform } from "./shortcut.js";
-export type { Side } from "./internal/position.js";
+export type { Align, Side } from "./internal/position.js";

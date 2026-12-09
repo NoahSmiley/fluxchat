@@ -16,15 +16,21 @@ const LayerRootContext = createContext<HTMLElement | null>(null);
  * its parent without any extra z-index values. Unmounted while open, the content still plays its
  * exit, on a clone (useExitGhost).
  */
-export function LayerPortal({ kind, children, closing = false, containerRef }: {
+export function LayerPortal({ kind, children, closing = false, containerRef, within }: {
   kind: LayerKind;
   children: ReactNode;
   /** The layer's container: it holds this layer's content and every layer opened from inside it. */
   containerRef?: Ref<HTMLDivElement>;
   /** True while the owner is playing its own exit, so unmounting afterwards needs no ghost. */
   closing?: boolean;
+  /**
+   * Open inside this layer container (null: the window's), whatever the tree around it: for
+   * content rendered in one place that hangs from an element in another layer (layerHolding).
+   */
+  within?: HTMLElement | null;
 }) {
-  const parent = useContext(LayerRootContext);
+  const context = useContext(LayerRootContext);
+  const parent = within === undefined ? context : within;
   const ref = useRef<HTMLDivElement>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   useExitGhost(ref, closing);
@@ -36,4 +42,9 @@ export function LayerPortal({ kind, children, closing = false, containerRef }: {
     </div>,
     parent ?? document.body,
   );
+}
+
+/** The layer container `element` is in (a dialog's, a popover's), or null in the window itself. */
+export function layerHolding(element: Element): HTMLElement | null {
+  return element.closest<HTMLElement>(".ui-layer");
 }
