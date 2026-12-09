@@ -2077,6 +2077,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flux-e2ee-ffi"
+version = "0.1.0"
+dependencies = [
+ "flux-e2ee",
+ "zeroize",
+]
+
+[[package]]
 name = "flux-server"
 version = "0.1.0"
 dependencies = [

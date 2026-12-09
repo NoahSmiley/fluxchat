@@ -7,3 +7,5 @@ build/
 DerivedData/
 .build/
 *.xcresult
+# The call protocol core for the phone, built by scripts/build-e2ee.sh.
+FluxKit/Binaries/

@@ -6,6 +6,7 @@ members = [
     "crates/flux-audio",
     "crates/flux-voice",
     "crates/flux-e2ee",
+    "crates/flux-e2ee-ffi",
     "crates/flux-stream",
 ]
 # Vendored and patched (see [patch.crates-io] below); not linted as ours.
@@ -202,6 +203,16 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# The iPhone app's build of flux-e2ee (crates/flux-e2ee-ffi, ios/scripts/build-e2ee.sh): a static
+# library the app links, small over fast like the WASM build. It keeps unwinding, since the C
+# interface catches a panic rather than let it cross into Swift; the app's own link strips it.
+[profile.ios-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = false
 
 # webrtc-sys 0.3.55 with Flux's additions to its C++ glue (third_party/
 # webrtc-sys/src/flux.cpp): Opus FEC from the first packet, NetEq's resume

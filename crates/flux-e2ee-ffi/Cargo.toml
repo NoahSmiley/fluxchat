@@ -1,0 +1,16 @@
+[package]
+name = "flux-e2ee-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+description = "flux-e2ee for the iPhone app: the call protocol core behind a C interface (include/flux_e2ee.h)"
+publish = false
+
+[lib]
+# A static library the iPhone app links (ios/scripts/build-e2ee.sh makes the XCFramework); rlib
+# for this crate's own tests.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+flux-e2ee = { path = "../flux-e2ee" }
+zeroize = "1"

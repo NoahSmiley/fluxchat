@@ -1,0 +1,4 @@
+module FluxE2EEFFI {
+    header "flux_e2ee.h"
+    export *
+}
