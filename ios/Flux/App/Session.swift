@@ -81,7 +81,6 @@ final class Session {
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
         SharedDirectory.clear()
-        Navigator.forgetLastPlace()
     }
 
     func end() {

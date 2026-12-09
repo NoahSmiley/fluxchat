@@ -2,96 +2,128 @@ import FluxProtocol
 import Observation
 import SwiftUI
 
-/// Where the app is: two screens, each the phone's whole width, side by side as the desktop sets
-/// its chat beside its sidebar and rail. The conversation is first, and the app opens on it. The
-/// channels are to its right (a swipe left, or the header's channels button), with the rail of
-/// people along the very right edge as on the desktop, and the bar of Home, Mentions and You under
-/// them; a swipe right, or a channel, goes back. Search and a person's card open over both.
+/// Where the app is. Three tabs (Home, Messages, You), and over Home a stack of screens pushed
+/// full width: a channel, a thread from it, the mentions. Back (the header's chevron or a swipe
+/// from the left edge) pops one. Search, a person's card and a room's sheet open over everything.
 @MainActor
 @Observable
 final class Navigator {
-    /// What the conversation shows.
-    enum Place: Equatable {
+    /// A pushed screen.
+    enum Route: Hashable {
         /// A channel or a thread (a thread is a channel of its own), by id.
         case channel(String)
         /// A thread being started from a channel's message: it exists once it is written in.
         case newThread(Message)
+        /// The messages that mention you.
+        case mentions
 
-        var channelId: String? {
-            if case .channel(let id) = self { return id }
-            return nil
+        static func == (a: Route, b: Route) -> Bool {
+            switch (a, b) {
+            case let (.channel(x), .channel(y)): x == y
+            case let (.newThread(x), .newThread(y)): x.id == y.id
+            case (.mentions, .mentions): true
+            default: false
+            }
         }
-    }
 
-    /// Which screen is in front: the conversation, or the channels with the rail.
-    enum Panel {
-        case chat
-        case channels
+        func hash(into hasher: inout Hasher) {
+            switch self {
+            case .channel(let id):
+                hasher.combine(0)
+                hasher.combine(id)
+            case .newThread(let message):
+                hasher.combine(1)
+                hasher.combine(message.id)
+            case .mentions:
+                hasher.combine(2)
+            }
+        }
     }
 
     enum Tab {
         case home
-        case mentions
+        case messages
         case you
     }
 
-    /// The channels screen's rail: the community, or direct messages (on the desktop for now).
-    enum Rail {
-        case community
-        case directMessages
-    }
-
-    var place: Place?
-    var panel = Panel.chat
+    var path: [Route] = []
     var tab = Tab.home
-    var rail = Rail.community
     var searching = false
     /// Whose card is open.
     var person: String?
+    /// The room whose sheet is open (who is in it), by id.
+    var room: String?
     /// The composer takes the keyboard when the place opens (Reply in thread).
     var focusComposer = false
+    /// The room Join was tapped on, for the phone's voice to take up (`VoiceSupport`).
+    var joining: String?
 
-    /// Opens a channel or thread in the conversation, and the conversation in front.
+    /// The channel or thread in front, if one is.
+    var openChannelId: String? {
+        if case .channel(let id)? = path.last { return id }
+        return nil
+    }
+
+    /// Opens a channel or thread from Home, a notification or search: it alone over Home.
     func open(_ channelId: String, focus: Bool = false) {
-        place = .channel(channelId)
         focusComposer = focus
         searching = false
-        show(.chat)
-        UserDefaults.standard.set(channelId, forKey: Self.lastPlaceKey)
+        tab = .home
+        path = [.channel(channelId)]
+    }
+
+    /// Opens a channel or thread over what is in front (a thread from its channel, a mention from
+    /// the list), so back comes here again.
+    func push(_ channelId: String, focus: Bool = false) {
+        focusComposer = focus
+        path.append(.channel(channelId))
+    }
+
+    /// Another channel in the same place, from the header's menu: no slide, as a switch.
+    func switchTo(_ channelId: String) {
+        guard openChannelId != channelId else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if path.isEmpty { path = [.channel(channelId)] } else { path[path.count - 1] = .channel(channelId) }
+        }
+    }
+
+    /// The thread just started takes the place of the screen that started it.
+    func replaceTop(with channelId: String) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if path.isEmpty { path = [.channel(channelId)] } else { path[path.count - 1] = .channel(channelId) }
+        }
     }
 
     /// Replying to a channel's message goes into its thread, started from it if it has none, with
     /// the composer ready, as on the desktop.
     func replyInThread(to message: Message, thread: ChatThread?) {
         if let thread {
-            open(thread.id, focus: true)
+            push(thread.id, focus: true)
         } else {
-            place = .newThread(message)
             focusComposer = true
-            show(.chat)
+            path.append(.newThread(message))
         }
     }
 
-    func show(_ panel: Panel) {
-        if panel != .chat { dismissKeyboard() }
-        // Back on the channels it is the channels, not the page last left on the bar.
-        if panel == .channels { tab = .home }
-        withAnimation(Self.slide) { self.panel = panel }
+    func showMentions() {
+        path.append(.mentions)
+    }
+
+    /// A screen's slide over another (search): quick, settling without a bounce, as a push moves.
+    static let slide = Animation.spring(response: 0.34, dampingFraction: 1)
+
+    func back() {
+        dismissKeyboard()
+        if !path.isEmpty { path.removeLast() }
     }
 
     func select(_ tab: Tab) {
         dismissKeyboard()
         self.tab = tab
-    }
-
-    /// The screens' slide: quick, settling without a bounce, as a pushed screen moves.
-    static let slide = Animation.spring(response: 0.34, dampingFraction: 1)
-
-    /// The channel or thread opened last, which the app comes back to.
-    static let lastPlaceKey = "FluxLastPlace"
-
-    static func forgetLastPlace() {
-        UserDefaults.standard.removeObject(forKey: lastPlaceKey)
     }
 
     private func dismissKeyboard() {

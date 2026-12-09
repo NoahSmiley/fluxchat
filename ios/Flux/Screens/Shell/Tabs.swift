@@ -2,7 +2,7 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The bar under the channels screen: Home (the channels), Mentions, and You.
+/// The bar under the app's pages: Home, Messages (direct messages), and You.
 struct TabBar: View {
     let nav: Navigator
     @Environment(ChatStore.self) private var chat
@@ -13,8 +13,8 @@ struct TabBar: View {
             item(.home, "Home") {
                 FluxMark(size: 21)
             }
-            item(.mentions, "Mentions", count: mentions) {
-                IconView(icon: .mention, size: 20)
+            item(.messages, "Messages") {
+                IconView(icon: .directMessages, size: 20)
             }
             item(.you, "You") {
                 Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 22,
@@ -22,13 +22,8 @@ struct TabBar: View {
             }
         }
         .frame(height: Metrics.tabBar)
-        .background(Theme.bgSecondary.ignoresSafeArea(edges: .bottom))
+        .background(Theme.bgPrimary.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Theme.border.frame(height: 1) }
-    }
-
-    /// Mentions of you waiting, in channels and threads.
-    private var mentions: Int {
-        chat.readStates.values.reduce(0) { $0 + $1.mentions }
     }
 
     private func item<Mark: View>(_ tab: Navigator.Tab, _ label: String, count: Int = 0, @ViewBuilder mark: () -> Mark) -> some View {
@@ -58,26 +53,74 @@ struct TabBar: View {
     }
 }
 
-/// A tab's page: its title in the page-title step over a hairline, then what it holds.
+/// A page's title in the page-title step over a hairline, with the back chevron before it on a
+/// pushed page.
 struct PageHeader: View {
     let title: String
+    var back: (() -> Void)?
 
     var body: some View {
-        Text(title)
-            .type(.xl2, .semibold)
-            .foregroundStyle(Theme.textPrimary)
+        HStack(spacing: 0) {
+            if let back { BackButton(action: back) }
+            Text(title)
+                .type(.xl2, .semibold)
+                .foregroundStyle(Theme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, back == nil ? 16 : 4)
+        .frame(height: Metrics.headerHeight)
+        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+    }
+}
+
+/// The chevron back to the page under this one.
+struct BackButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            IconView(icon: .chevronRight, size: 22)
+                .scaleEffect(x: -1, y: 1)
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back")
+        .accessibilityIdentifier("back")
+    }
+}
+
+// MARK: - Messages
+
+/// Direct messages are end-to-end encrypted, and their keys aren't on the phone yet: the place is
+/// here, said plainly, until they are.
+struct MessagesScreen: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: "Messages")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Direct messages are on the desktop for now.")
+                    .type(.md, .medium)
+                    .foregroundStyle(Theme.textPrimary)
+                Text("They're end-to-end encrypted, and the phone doesn't have your keys yet. Your conversations stay on the computers you use Flux on.")
+                    .type(.sm)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .frame(height: Metrics.headerHeight)
-            .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
-            .accessibilityAddTraits(.isHeader)
+            Spacer()
+        }
+        .background(Theme.bgPrimary)
     }
 }
 
 // MARK: - Mentions
 
 /// The messages that mention you, newest first, as the desktop's search finds them
-/// ("mentions:" you); a tap opens the message's channel.
+/// ("mentions:" you), opened from Home's @; a tap opens the message's channel over it.
 struct MentionsScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
@@ -87,13 +130,13 @@ struct MentionsScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Mentions")
+            PageHeader(title: "Mentions") { nav.back() }
             Group {
                 if let found, !found.isEmpty {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(found) { message in
-                                Button { nav.open(message.channelId) } label: {
+                                Button { nav.push(message.channelId) } label: {
                                     // Each mentions you: the mention bar and tint, as in the channel.
                                     ResultRow(message: message, mentionsYou: true)
                                 }
@@ -102,7 +145,6 @@ struct MentionsScreen: View {
                             }
                         }
                     }
-                    .contentMargins(.bottom, 72, for: .scrollContent)
                 } else if found != nil {
                     note("Nobody has mentioned you yet.", "When someone writes @\(chat.name(of: chat.me.id)), it shows here.")
                 } else if failed {
@@ -226,7 +268,6 @@ struct YouScreen: View {
                 }
                 .padding(.bottom, 16)
             }
-            .contentMargins(.bottom, 72, for: .scrollContent)
         }
         .background(Theme.bgPrimary)
         .alert("Sign out", isPresented: $signingOut) {

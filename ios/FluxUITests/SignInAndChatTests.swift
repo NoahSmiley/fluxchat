@@ -31,13 +31,10 @@ final class SignInAndChatTests: XCTestCase {
                                        XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")]),
                       "the system asks to open the sign-in sheet")
 
-        // The app opens on the conversation (the first channel); its channels button shows the rest.
-        let channels = app.buttons["open-channels"]
-        XCTAssertTrue(channels.waitForExistence(timeout: 30), "the sheet closes and the conversation shows once Athion approves")
-        channels.tap()
+        // The app opens on Home, general among the channels with its newest message.
         let channel = app.buttons["channel-general"]
-        XCTAssertTrue(channel.waitForExistence(timeout: 10), "the channels show")
-        keep(app, "2 channels")
+        XCTAssertTrue(channel.waitForExistence(timeout: 30), "the sheet closes and Home shows once Athion approves")
+        keep(app, "2 home")
 
         channel.tap()
         XCTAssertTrue(app.staticTexts["Morning, everyone \(tag)"].waitForExistence(timeout: 10), "history loads")
@@ -119,7 +116,7 @@ final class SignInAndChatTests: XCTestCase {
         let first = try await maya.message(containing: "I do", inChannel: started.id)
         XCTAssertEqual(first.senderId, me.user.id)
         XCTAssertTrue(app.staticTexts["I do"].waitForExistence(timeout: 10), "the thread shows its first message")
-        XCTAssertTrue(app.buttons["thread-back"].exists, "the thread has its way back to general")
+        XCTAssertTrue(app.buttons["back"].exists, "the thread has its way back to general")
         keep(app, "7 thread")
 
         // Edit: the field takes the message's own text.
@@ -162,70 +159,107 @@ final class SignInAndChatTests: XCTestCase {
         }
 
         // Back to general, where the question carries the thread's card.
-        app.buttons["thread-back"].tap()
+        app.buttons["back"].tap()
         XCTAssertTrue(app.buttons["thread-card-Who has the keys \(tag)?"].waitForExistence(timeout: 10), "the card hangs under the question")
         keep(app, "8b card")
     }
 
-    /// The two screens: a swipe left from the conversation brings the channels, with the rail of
-    /// people at the right and Home, Mentions and You under them; a tap on a face opens that
-    /// person's card; a swipe right goes back. The header's channels button does what the swipe
-    /// does, and a channel or a mention opens the conversation again.
-    func testTheChannelsRailAndTabs() async throws {
+    /// Home: who is on (maya among the faces, her card a tap away), the room she is in under Live
+    /// now with its sheet, and general under Recent with her mention of you. A channel opens over
+    /// Home and back returns; the header's name switches channel in place; its faces open the
+    /// people sheet; Home's @ lists the mention, which opens its channel.
+    func testHomeChannelsAndPeople() async throws {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let maya = try await Peer.signIn("maya", server: server)
         defer { maya.gateway.stop() }
         let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag)")
         let general = try await maya.channel(named: "general")
-        try await maya.say("@rae\(tag) the channels \(tag)", in: general)
+        // A second channel to switch to, made by the server's owner; and a room maya is in.
+        let side = try await maya.ownerMakesChannel("side\(tag)", server: server)
+        let den = try await maya.makeRoom("Den \(tag)")
+        let call = try await maya.join(den)
+        defer { call.cancel(with: .goingAway, reason: nil) }
+        try await maya.say("@rae\(tag) home \(tag)", in: general)
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
-                                "-FluxDevToken", me.token, "-FluxOpen", "general"]
+                                "-FluxDevToken", me.token]
         app.launch()
-        let line = app.staticTexts["@rae\(tag) the channels \(tag)"]
-        try require(line, timeout: 15)
 
-        // Left: the channels, the whole screen, the conversation gone from it.
-        line.swipeLeft(velocity: .fast)
-        let channel = app.buttons["channel-general"]
-        try await hittable(channel, "a swipe left shows the channels")
-        XCTAssertTrue(app.buttons["tab-mentions"].isHittable, "the bar is under the channels")
-        XCTAssertFalse(app.buttons["open-channels"].isHittable, "nothing of the conversation shows beside them")
-        keep(app, "14 channels")
+        // Home: the faces, the live room, and general with what maya said.
+        try require(app.descendants(matching: .any)["online-strip"], "Home shows who is on", timeout: 15)
+        try require(app.buttons["live-Den \(tag)"], "the room maya is in is live", timeout: 10)
+        let recent = app.buttons["channel-general"]
+        try require(recent, "Recent lists general", timeout: 10)
+        try await waitUntil { (recent.value as? String)?.contains("home \(tag)") == true }
+        keep(app, "14 home")
 
-        // A face on the rail opens that person's card.
-        let face = app.buttons["rail-person-maya"]
-        try await hittable(face, "maya is on the rail")
+        // maya's face opens her card.
+        let face = app.buttons["online-maya"]
+        try await hittable(face, "maya is among the faces")
         face.tap()
         let card = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Member since'")).firstMatch
-        try require(card, "the card opens", timeout: 5)
-        keep(app, "15 card")
-        // Dragged down by its face, as a thumb closes it (a swipe on the label alone is too short,
-        // and one above the card lands on the dimmed channels, which keep it).
-        let grip = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: -110))
-        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .fast,
-                   thenHoldForDuration: 0)
-        try await hittable(channel, "the card closes")
+        try require(card, "her card opens", timeout: 5)
+        close(sheetHolding: card)
+        try await hittable(face, "the card closes")
 
-        // Right: back to the conversation.
-        app.swipeRight(velocity: .fast)
-        try await hittable(app.buttons["open-channels"], "a swipe right comes back")
-        XCTAssertFalse(channel.exists && channel.isHittable, "nothing of the channels shows beside it")
+        // The live room's sheet says who is in it.
+        app.buttons["live-Den \(tag)"].tap()
+        let here = app.staticTexts["1 here"]
+        try require(here, "the room's sheet opens", timeout: 5)
+        keep(app, "15 room")
+        close(sheetHolding: here)
+        try await hittable(recent, "the room's sheet closes")
 
-        // The header's channels button does the same; Mentions lists the message; You has sign-out.
-        app.buttons["open-channels"].tap()
-        try await hittable(app.buttons["tab-mentions"], "the channels button opens them")
-        app.buttons["tab-mentions"].tap()
-        let mention = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "the channels \(tag)")).firstMatch
+        // A channel opens over Home, and back returns.
+        recent.tap()
+        let line = app.staticTexts["@rae\(tag) home \(tag)"]
+        try require(line, "general opens", timeout: 10)
+        app.buttons["back"].tap()
+        try await hittable(recent, "back comes to Home")
+
+        // The header's name switches channel in place; back still comes to Home.
+        recent.tap()
+        try require(line, timeout: 10)
+        app.buttons["channel-menu"].tap()
+        let other = app.buttons["menu-channel-\(side.name)"]
+        try require(other, "the channel menu drops", timeout: 5)
+        keep(app, "16 channel menu")
+        other.tap()
+        try await waitUntil { app.buttons["channel-menu"].label == side.name }
+        XCTAssertFalse(line.exists, "general's messages are gone")
+
+        // Its faces open the people sheet, maya in the room's section.
+        app.buttons["people"].tap()
+        let person = app.buttons["people-maya"]
+        try require(person, "the people sheet opens", timeout: 5)
+        keep(app, "17 people")
+        close(sheetHolding: person)
+        app.buttons["back"].tap()
+        try await hittable(recent, "back on Home")
+
+        // Home's @ lists the mention, which opens its channel.
+        app.buttons["home-mentions"].tap()
+        let mention = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "home \(tag)")).firstMatch
         try require(mention, "Mentions lists it", timeout: 10)
-        keep(app, "16 mentions")
-        app.buttons["tab-you"].tap()
-        try require(app.buttons["sign-out"], "You has sign-out", timeout: 5)
-        keep(app, "17 you")
-        app.buttons["tab-mentions"].tap()
+        keep(app, "18 mentions")
         mention.tap()
         try await hittable(line, "a mention opens its channel")
+
+        // You has sign-out.
+        app.buttons["back"].tap()
+        app.buttons["back"].tap()
+        try await hittable(app.buttons["tab-you"], "back on Home")
+        app.buttons["tab-you"].tap()
+        try require(app.buttons["sign-out"], "You has sign-out", timeout: 5)
+    }
+
+    /// Drags a sheet down by a point well inside it, as a thumb closes one (a swipe on a small
+    /// label is too short, and one above the sheet lands on what it dims, which keeps it).
+    private func close(sheetHolding element: XCUIElement) {
+        let grip = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: -40))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 500)), withVelocity: .fast,
+                   thenHoldForDuration: 0)
     }
 
     private func hittable(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 5) async throws {
@@ -324,7 +358,9 @@ final class SignInAndChatTests: XCTestCase {
         suggestion.tap()
         XCTAssertEqual(composer.value as? String, "@maya ")
 
-        // Search, from the header, finds the plan and opens its channel.
+        // Search, from Home's header, finds the plan and opens its channel.
+        app.buttons["back"].tap()
+        try require(app.buttons["search"], "back on Home", timeout: 5)
         app.buttons["search"].tap()
         let field = app.textFields["search-field"]
         try require(field, timeout: 5)
@@ -398,6 +434,7 @@ final class SignInAndChatTests: XCTestCase {
 struct Peer {
     let api: APIClient
     let gateway: Gateway
+    let token: String
 
     static func signIn(_ name: String, server: URL) async throws -> Peer {
         let anonymous = APIClient(baseURL: server)
@@ -409,7 +446,50 @@ struct Peer {
         while !gateway.isConnected, Date() < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
-        return Peer(api: api, gateway: gateway)
+        return Peer(api: api, gateway: gateway, token: signedIn.token)
+    }
+
+    /// A text channel, made by the server's owner (signed in by name, as the development server
+    /// lets anyone), since only admins make channels.
+    func ownerMakesChannel(_ name: String, server: URL) async throws -> Channel {
+        let servers = try await api.servers()
+        let community = try XCTUnwrap(servers.first)
+        let members = try await api.members(serverId: community.id)
+        let owner = try XCTUnwrap(members.first { $0.role == "owner" })
+        let signedIn = try await APIClient(baseURL: server).signInLocally(username: owner.username)
+        return try await post("/api/servers/\(community.id)/channels", ["name": name, "type": "text"], token: signedIn.token)
+    }
+
+    /// A room of maya's own (any member may open one).
+    func makeRoom(_ name: String) async throws -> Channel {
+        let servers = try await api.servers()
+        let community = try XCTUnwrap(servers.first)
+        return try await post("/api/servers/\(community.id)/channels", ["name": name, "type": "voice", "isRoom": true], token: token)
+    }
+
+    /// In the room on a socket of its own, as a call's client says so, until it is cancelled.
+    func join(_ room: Channel) async throws -> URLSessionWebSocketTask {
+        var request = URLRequest(url: api.gatewayURL)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let socket = URLSession.shared.webSocketTask(with: request)
+        socket.resume()
+        let join: [String: Any] = ["type": "voice_state_update", "channelId": room.id, "action": "join", "e2ee": 1]
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: join), as: UTF8.self)
+        try await socket.send(.string(text))
+        // The server takes the join once the socket is up; a moment for it to land.
+        try await Task.sleep(for: .milliseconds(800))
+        return socket
+    }
+
+    private func post(_ path: String, _ body: [String: Any], token: String) async throws -> Channel {
+        var request = URLRequest(url: api.baseURL.appending(path: path))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 201, String(decoding: data, as: UTF8.self))
+        return try JSONDecoder().decode(Channel.self, from: data)
     }
 
     func channel(named name: String) async throws -> Channel {

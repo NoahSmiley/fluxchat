@@ -4,16 +4,18 @@
 // of Noah, a reply, code, a photo, a poll, reactions, an edit). Prints Noah's session token for
 // `-FluxDevToken` (the phone) or the desktop's `flux-session-token`.
 //
-//   node ios/scripts/seed-demo.mjs [http://127.0.0.1:5250] [--hold] [--photo <jpeg>]
+//   node ios/scripts/seed-demo.mjs [http://127.0.0.1:5250] [--hold] [--no-rooms] [--photo <jpeg>]
 //
 // With --hold it stays connected afterwards, as the friends: online (Daddy idle, kernevski busy,
 // evosity away), Reel, Barnezi and RayRayD in the Lounge and kernevski in Zomboid, until stopped.
+// With --no-rooms as well, they stay online but out of the rooms.
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const args = process.argv.slice(2);
 const base = args.find((a) => a.startsWith("http")) ?? "http://127.0.0.1:5250";
 const hold = args.includes("--hold");
+const rooms = !args.includes("--no-rooms");
 const photo = args.includes("--photo") ? args[args.indexOf("--photo") + 1] : null;
 
 async function call(method, path, token, body) {
@@ -169,7 +171,7 @@ if (!hold) {
   people.evosity.ws.close();
   people.Daddy.send({ type: "update_status", status: "idle" });
   people.kernevski.send({ type: "update_status", status: "dnd" });
-  for (const [who, room] of [["Reel", lounge], ["Barnezi", lounge], ["RayRayD", lounge], ["kernevski", zomboidRoom]]) {
+  for (const [who, room] of rooms ? [["Reel", lounge], ["Barnezi", lounge], ["RayRayD", lounge], ["kernevski", zomboidRoom]] : []) {
     people[who].send({ type: "voice_state_update", channelId: room.id, action: "join", e2ee: 1 });
   }
   console.log(owner);

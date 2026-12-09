@@ -83,16 +83,7 @@ enum Metrics {
     /// The composer, one line (Discord's 2026 composer: 54 to 58 tall, 16 in from the edges).
     static let composerLine: CGFloat = 52
 
-    // The channels screen.
-    /// A channel's row (Discord: 36 apart).
-    static let channelRow: CGFloat = 36
-    static let threadRow: CGFloat = 32
-    /// The rail of faces at the right (Discord's 2026 rail: 44 squircles 56 apart, 66 wide).
-    static let railWidth: CGFloat = 66
-    static let railAvatar: CGFloat = 44
-    static let railItem: CGFloat = 44
-    static let railSpacing: CGFloat = 12
-    /// Home, Mentions and You above the home indicator (Discord: 45, 20-point icons).
+    /// Home, Messages and You above the home indicator (Discord: 45, 20-point icons).
     static let tabBar: CGFloat = 46
 }
 
@@ -235,6 +226,36 @@ extension View {
     /// above and below, as a CSS line box has; larger with the reader's Dynamic Type size.
     func type(_ step: TypeStep, _ weight: Inter.Weight = .regular) -> some View {
         modifier(TypeStepModifier(step: step, weight: step == .label ? .semibold : weight))
+    }
+}
+
+extension View {
+    /// Text at a size of its own (a screen drawn to its own sizes, as Home is), with its line
+    /// height and tracking in ems, growing with Dynamic Type as the steps do.
+    func type(size: CGFloat, leading: CGFloat, _ weight: Inter.Weight = .regular, tracking: CGFloat = 0,
+              uppercase: Bool = false) -> some View {
+        modifier(SizedTypeModifier(size: size, leading: leading, weight: weight, tracking: tracking, uppercase: uppercase))
+    }
+}
+
+private struct SizedTypeModifier: ViewModifier {
+    let size: CGFloat
+    let leading: CGFloat
+    let weight: Inter.Weight
+    let tracking: CGFloat
+    let uppercase: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicType
+
+    func body(content: Content) -> some View {
+        let scale = Inter.scale(dynamicType)
+        let font = Inter.uiFont(size * scale, weight)
+        let extra = max(0, leading * scale - font.lineHeight)
+        content
+            .font(Inter.font(size * scale, weight))
+            .tracking(tracking * size * scale)
+            .lineSpacing(extra)
+            .padding(.vertical, extra / 2)
+            .textCase(uppercase ? .uppercase : nil)
     }
 }
 

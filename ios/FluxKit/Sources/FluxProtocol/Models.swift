@@ -106,16 +106,23 @@ public struct Member: Codable, Sendable, Equatable, Identifiable {
     public var username: String
     public var image: String?
     public var joinedAt: String?
+    /// What this server calls them instead of their username; nil when they have none.
+    public var nickname: String?
 
     public var id: String { userId }
 
-    public init(userId: String, serverId: String, role: String, username: String, image: String? = nil, joinedAt: String? = nil) {
+    /// The name this server shows: their nickname here, else their username.
+    public var displayName: String { nickname ?? username }
+
+    public init(userId: String, serverId: String, role: String, username: String, image: String? = nil,
+                joinedAt: String? = nil, nickname: String? = nil) {
         self.userId = userId
         self.serverId = serverId
         self.role = role
         self.username = username
         self.image = image
         self.joinedAt = joinedAt
+        self.nickname = nickname
     }
 }
 
@@ -403,6 +410,29 @@ public enum SSOPoll: Sendable, Equatable {
 public struct VoiceParticipant: Decodable, Sendable, Equatable {
     public let userId: String
     public let username: String
+    /// A moderator muted them; the server leaves it out when not.
+    public var serverMuted: Bool
+    /// A moderator deafened them; the server leaves it out when not.
+    public var serverDeafened: Bool
+
+    public init(userId: String, username: String, serverMuted: Bool = false, serverDeafened: Bool = false) {
+        self.userId = userId
+        self.username = username
+        self.serverMuted = serverMuted
+        self.serverDeafened = serverDeafened
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case userId, username, serverMuted, serverDeafened
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userId = try c.decode(String.self, forKey: .userId)
+        username = try c.decode(String.self, forKey: .username)
+        serverMuted = try c.decodeIfPresent(Bool.self, forKey: .serverMuted) ?? false
+        serverDeafened = try c.decodeIfPresent(Bool.self, forKey: .serverDeafened) ?? false
+    }
 }
 
 extension KeyedDecodingContainer {

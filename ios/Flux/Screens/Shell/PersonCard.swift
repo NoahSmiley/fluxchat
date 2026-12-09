@@ -2,7 +2,7 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// A member as the rail and the card show them.
+/// A member as Home's faces, the people sheet and the card show them.
 struct MemberEntry: Identifiable {
     let member: Member
     /// online, idle, dnd or offline (yours as you set it).
@@ -40,8 +40,8 @@ struct MemberEntry: Identifiable {
     }
 }
 
-/// A person's card, opened from their face on the rail: their face, name, role, presence, when
-/// they joined and the room they're in, as the desktop's profile card says it.
+/// A person's card, opened from their face on Home or in the people sheet: their face, name, role,
+/// presence, when they joined and the room they're in, as the desktop's profile card says it.
 struct PersonCard: View {
     let userId: String
     @Environment(ChatStore.self) private var chat

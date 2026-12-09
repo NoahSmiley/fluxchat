@@ -4,8 +4,8 @@ import SwiftUI
 import UIKit
 
 /// A channel or a thread: the header, its history above the composer, newest at the bottom. A
-/// thread opens with the message it started from at its top, as the desktop's panel does, and its
-/// header has a back arrow to its channel.
+/// thread opens with the message it started from at its top, as the desktop's panel does. The
+/// header's name drops the channel menu over the chat; its faces open the people sheet.
 struct ChatScreen: View {
     let channelId: String
     @Environment(ChatStore.self) private var chat
@@ -32,6 +32,9 @@ struct ChatScreen: View {
     /// opened from a notification may be one this phone hasn't listed).
     @State private var fetchedThread: ChatThread?
     @State private var starter: Message??
+    /// The channel menu, dropped from the header's name.
+    @State private var switching = false
+    @State private var showingPeople = false
 
     private var thread: ChatThread? { chat.thread(channelId) ?? fetchedThread }
     private var isThread: Bool { chat.channel(channelId) == nil && (thread != nil || PushCenter.shared.placeNames[channelId] != nil) }
@@ -44,7 +47,12 @@ struct ChatScreen: View {
         VStack(spacing: 0) {
             ChatHeader(title: name, thread: thread.map { thread in
                 (channel: chat.channel(thread.parentChannelId)?.name ?? "", channelId: thread.parentChannelId, archived: thread.archived)
+            }, menuOpen: switching, openMenu: { setSwitching(!switching) }, openPeople: {
+                setSwitching(false)
+                showingPeople = true
             })
+            ZStack(alignment: .top) {
+            VStack(spacing: 0) {
             ZStack {
                 MessageList(rows: rows, actions: actions)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
@@ -77,8 +85,22 @@ struct ChatScreen: View {
                 send: send,
                 focusOnAppear: nav.focusComposer
             )
+            }
+            if switching {
+                Theme.scrim
+                    .ignoresSafeArea(edges: .bottom)
+                    .onTapGesture { setSwitching(false) }
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+                ChannelSwitcher(current: channelId) { setSwitching(false) }
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
+                    .transition(.opacity.combined(with: .offset(y: -8)))
+            }
+            }
         }
         .background(Theme.bgPrimary)
+        .sheet(isPresented: $showingPeople) { PeopleSheet() }
         .overlay(alignment: .top) {
             if let opening {
                 OpeningPill(name: opening)
@@ -112,6 +134,15 @@ struct ChatScreen: View {
             }
         }
         #if DEBUG
+        // For looking at screens: the channel menu (`-FluxMenu YES`) or the people sheet
+        // (`-FluxPeople YES`), once.
+        .task {
+            guard !Self.openedDebugPanel else { return }
+            Self.openedDebugPanel = true
+            try? await Task.sleep(for: .milliseconds(600))
+            if UserDefaults.standard.bool(forKey: "FluxMenu") { setSwitching(true) }
+            if UserDefaults.standard.bool(forKey: "FluxPeople") { showingPeople = true }
+        }
         // For looking at screens: `-FluxActionsFor <words>` opens a message's actions once it's in.
         .onChange(of: history?.messages.count ?? 0) {
             guard acting == nil, !Self.openedActions, let words = UserDefaults.standard.string(forKey: "FluxActionsFor"),
@@ -172,7 +203,16 @@ struct ChatScreen: View {
 
     #if DEBUG
     @MainActor private static var openedActions = false
+    @MainActor private static var openedDebugPanel = false
     #endif
+
+    /// Drops the channel menu or takes it back up; the keyboard goes while it is down.
+    private func setSwitching(_ open: Bool) {
+        if open {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        withAnimation(.easeOut(duration: 0.16)) { switching = open }
+    }
 
     /// The line above the field: "Reconnecting…" while the socket is down, the server's last
     /// refusal, or who is typing.
@@ -222,7 +262,7 @@ struct ChatScreen: View {
             },
             openFile: { file in open(file) },
             vote: { [chat] answers, message in chat.vote(answers, in: message) },
-            openThread: { [nav] id in nav.open(id) }
+            openThread: { [nav] id in nav.push(id) }
         )
     }
 
@@ -511,7 +551,7 @@ struct NewThreadScreen: View {
                 }
                 uploads.clear()
                 draft = ""
-                nav.open(thread.id)
+                nav.replaceTop(with: thread.id)
             } catch {
                 problem = (error as? APIError)?.message ?? "Couldn't start the thread. Try again."
             }
