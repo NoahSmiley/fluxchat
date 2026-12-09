@@ -54,7 +54,7 @@ async fn review6_a_stolen_session_cant_hold_off_setting_up() {
     let (alice, mac) = common::create_test_user(&pool, "alice").await;
     let thief = flux_server::auth::create_session(&pool, &alice).await.unwrap();
     // Each computer says which computer it is on every start (touch_device), before anything else.
-    server.put("/api/users/me/dm-devices/alice-mac").authorization_bearer(&mac).await.assert_status(StatusCode::NO_CONTENT);
+    server.put("/api/users/me/dm-devices/alice-mac-000000").authorization_bearer(&mac).await.assert_status(StatusCode::NO_CONTENT);
     let anything = json!({ "action": "setup", "keyId": common::key_id(&key(9)) });
     for _ in 0..Config::default().approval_starts_by_others_per_minute {
         assert_eq!(start(&server, &thief, "guess", &anything).await, StatusCode::UNAUTHORIZED);
@@ -75,7 +75,7 @@ async fn review6_a_stolen_session_cant_hold_off_starting_over() {
     // Set up from the laptop, the backup key sealed for it.
     let mut first = common::as_computer(json!({
         "expectedVersion": 0, "publicKey": key(1), "sealedKey": "c2VhbGVk",
-        "deviceKeys": { "test-computer": "c2VhbGVk" }, "data": "ring", "pastPublicKeys": [],
+        "deviceKeys": { "test-computer-00": "c2VhbGVk" }, "data": "ring", "pastPublicKeys": [],
     }));
     common::bind(&server, &laptop, &first).await;
     let grant = common::grant_for(&server, &laptop, &first).await;
@@ -86,7 +86,7 @@ async fn review6_a_stolen_session_cant_hold_off_starting_over() {
     // The thief's fresh sign-in on the laptop, and Alice's new computer, signed in and locked.
     let thief = flux_server::auth::create_session(&pool, &alice).await.unwrap();
     let new_pc = flux_server::auth::create_session(&pool, &alice).await.unwrap();
-    server.put("/api/users/me/dm-devices/alice-new-pc").authorization_bearer(&new_pc).await.assert_status(StatusCode::NO_CONTENT);
+    server.put("/api/users/me/dm-devices/alice-new-pc-000").authorization_bearer(&new_pc).await.assert_status(StatusCode::NO_CONTENT);
     let anything = json!({ "action": "start-over", "keyId": common::key_id(&key(9)) });
     for _ in 0..Config::default().approval_starts_by_others_per_minute {
         assert_eq!(start(&server, &thief, "guess", &anything).await, StatusCode::UNAUTHORIZED);

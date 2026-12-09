@@ -60,7 +60,7 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
     let server = common::serve(pool.clone(), config);
     let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
     let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
-    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+    for (token, device) in [(&mac, "mac-000000000000"), (&laptop, "laptop-000000000")] {
         let status = server
             .put(&format!("/api/users/me/dm-devices/{device}"))
             .authorization_bearer(token)
@@ -70,9 +70,9 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
     }
     let mut setup = common::as_computer(json!({
         "expectedVersion": 0, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
-        "deviceKeys": { "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" }, "data": "ring", "pastPublicKeys": [],
+        "deviceKeys": { "mac-000000000000": "d3JhcHBlZA==", "laptop-000000000": "d3JhcHBlZA==" }, "data": "ring", "pastPublicKeys": [],
     }));
-    setup["writer"] = json!("mac");
+    setup["writer"] = json!("mac-000000000000");
     let grant = common::grant_for(&server, &mac, &setup).await;
     assert_eq!(put_backup(&server, &mac, &setup, Some(grant)).await, StatusCode::OK);
 
@@ -84,7 +84,7 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
             "expectedVersion": 1, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
             "deviceKeys": {}, "data": "junk", "pastPublicKeys": [],
         }));
-        junk["writer"] = json!("laptop");
+        junk["writer"] = json!("laptop-000000000");
         junk["writeProof"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         match put_backup(&server, &laptop, &junk, None).await {
             StatusCode::FORBIDDEN => refused += 1,
@@ -101,10 +101,10 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
     // Alice removes the laptop from her Mac, with a fresh approval, as the app does.
     let mut removal = common::as_computer(json!({
         "expectedVersion": 1, "publicKey": common::public_key(2), "sealedKey": "c2VhbGVkLTI=",
-        "deviceKeys": { "mac": "d3JhcHBlZA==" }, "data": "ring-2", "pastPublicKeys": [common::public_key(1)],
-        "removeDevices": ["laptop"],
+        "deviceKeys": { "mac-000000000000": "d3JhcHBlZA==" }, "data": "ring-2", "pastPublicKeys": [common::public_key(1)],
+        "removeDevices": ["laptop-000000000"],
     }));
-    removal["writer"] = json!("mac");
+    removal["writer"] = json!("mac-000000000000");
     let grant = common::grant_for(&server, &mac, &removal).await;
     let removed = put_backup(&server, &mac, &removal, Some(grant)).await;
     let thief_signed_in = server

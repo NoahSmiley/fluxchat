@@ -200,4 +200,19 @@ export async function open(key: CryptoKey, sealed: string, associated: Uint8Arra
   return new Uint8Array(plain);
 }
 
+/**
+ * `record[key]` when it is the record's own property, else undefined. Records here are keyed by
+ * ids a version, the server or a message names (computers, people, conversations, keys): looked up
+ * plainly, an id such as `constructor`, `toString` or `__proto__` finds what every object has, and
+ * two apps would read the same version differently (docs/E2EE.md, "Ids").
+ */
+export function own<T>(record: Readonly<Record<string, T>> | null | undefined, key: string | null | undefined): T | undefined {
+  return record && typeof key === "string" && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+/** Sets `record[key]` as the record's own property, whatever the id (assigned plainly, `__proto__` would replace its prototype). */
+export function setOwn<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
 export { toBase64 };

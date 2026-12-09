@@ -29,8 +29,8 @@ import {
   type KnownDevice, type LocalAccount,
 } from "./local.js";
 import {
-  aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, rawPublic, seal, sign, toBase64,
-  toWireKey, utf8, verify,
+  aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, own, parseWireKey, randomBytes, rawPublic, seal, setOwn, sign,
+  toBase64, toWireKey, utf8, verify,
 } from "./primitives.js";
 import { isVaultSeal, openBackupKey, sealBackupKey } from "./vault-key.js";
 import { newVaultKey } from "@/lib/password/vault.js";
@@ -365,7 +365,10 @@ interface Walk {
   firstLook: boolean;
   /** Every computer removed from the account, as this computer has seen them: it only grows. */
   removed: Set<string>;
-  /** The account's keys replaced on this walk, with the time of the version that replaced each. */
+  /**
+   * The account's keys replaced on this walk, with the time of the version that replaced each. With
+   * no prototype: a key id is only ever its own entry.
+   */
   replaced: Record<string, string>;
   /**
    * A version gave a computer taken in other keys, listed a computer that never wrote itself in,
@@ -526,7 +529,7 @@ export class DMKeyAccount {
     // (restored from before the account set up), or lies. One that trusts a version says the
     // server is behind, and offers to put that version back (as the first, with a setup approval).
     this.serverCurrent = latest ? await wireKeyId(latest.publicKey) : null;
-    this.sealedHere = !latest || !!latest.deviceKeys[local.deviceId];
+    this.sealedHere = !latest || !!own(latest.deviceKeys, local.deviceId);
     if (!latest && local.ring && local.backupKey) {
       this.serverBehind = true;
       this.alert = "server-behind";
@@ -601,7 +604,7 @@ export class DMKeyAccount {
     // went back to before that, whatever its numbers say (it may have been written past this
     // computer's number since, the versions between pruned).
     const serverKey = await wireKeyId(latest.publicKey);
-    if (serverKey && this.state.replacedKeys?.[serverKey]) return true;
+    if (serverKey && own(this.state.replacedKeys, serverKey)) return true;
     if (latest.version < from.version) return true;
     // Dated before the version this computer trusts, whatever its number: a restore from before it
     // (the version under its own number gone, pruned, nothing else would tell).
@@ -633,7 +636,7 @@ export class DMKeyAccount {
    * lost (it never held the key it started over from).
    */
   private async goneBack(ring: Ring, serverKey: string | null): Promise<boolean> {
-    return (await this.holdsKey(ring, serverKey)) || (!!serverKey && !!this.state.replacedKeys?.[serverKey]);
+    return (await this.holdsKey(ring, serverKey)) || (!!serverKey && !!own(this.state.replacedKeys, serverKey));
   }
 
   /** Whether `latest` is the version this computer trusts, as far as it can tell (it kept its data's hash). */
@@ -668,8 +671,8 @@ export class DMKeyAccount {
       // server made) is removed again all the same, but marks no key for good.
       const key = await wireKeyId(latest.publicKey);
       const local = this.state;
-      if (checked && key && !local.exposedKeys?.[key]) {
-        (local.exposedKeys ??= {})[key] = this.lostRemoval;
+      if (checked && key && !own(local.exposedKeys, key)) {
+        setOwn((local.exposedKeys ??= {}), key, this.lostRemoval);
         await this.save().catch(() => {});
       }
     } else {
@@ -890,7 +893,7 @@ export class DMKeyAccount {
     // A computer the ring it trusts doesn't list (removed, it came back as a new one while this
     // walk began) isn't a member: nothing sealed for it is its removal, not its being left out.
     member &&= trusted.ring.devices.some((d) => d.id === local.deviceId);
-    const sealed = backup.deviceKeys[local.deviceId];
+    const sealed = own(backup.deviceKeys, local.deviceId);
     if (member && sealed) {
       try {
         const backupKey = await openForDevice(sealed, local.deviceKey.privateKey, this.userId, local.deviceId, backup.version);
@@ -957,7 +960,7 @@ export class DMKeyAccount {
   ): Promise<{ ring: Ring; unverified: string[] }> {
     const devices: RingDevice[] = [];
     const unverified: string[] = [];
-    const sealed = (id: string) => !!backup.deviceKeys[id];
+    const sealed = (id: string) => !!own(backup.deviceKeys, id);
     const changesKey = !previous || ring.current !== previous.current;
     // A removal this computer saw, undone, is tampering, unless the version seals that computer
     // again: only one from before the removal does (the server seals no removed computer), so a
@@ -977,7 +980,7 @@ export class DMKeyAccount {
     // computer that did; one the version before only listed, waiting to write itself back in,
     // which as removed it never will), and is kept.
     const counted = async (id: string) => ring.devices.some((d) => d.id === id)
-      || (!!previous?.devices.some((d) => d.id === id) && (await previousSeals?.())?.[id] !== undefined);
+      || (!!previous?.devices.some((d) => d.id === id) && own(await previousSeals?.(), id) !== undefined);
     for (const id of ring.removedDevices) {
       if (walk.removed.has(id)) continue;
       if ((changesKey || !(await counted(id))) && !sealed(id)) walk.removed.add(id);
@@ -988,7 +991,7 @@ export class DMKeyAccount {
         if (!sealed(d.id)) walk.tampered = true;
         continue;
       }
-      const k = walk.known[d.id];
+      const k = own(walk.known, d.id);
       if (k) {
         const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
         if (!sameKeys) {
@@ -997,18 +1000,18 @@ export class DMKeyAccount {
           continue;
         }
         // A computer from before signs its entry once it updates: its signing key is taken then.
-        if (!k.signingKey && d.signingKey && (await this.selfSigned(d))) walk.known[d.id] = { ...k, signingKey: d.signingKey, proof: d.proof };
+        if (!k.signingKey && d.signingKey && (await this.selfSigned(d))) setOwn(walk.known, d.id, { ...k, signingKey: d.signingKey, proof: d.proof });
         devices.push(d);
         continue;
       }
       const wroteItself = (backup.writer === d.id && !!d.signingKey && (await this.selfSigned(d)) && (await this.signedBy(backup, d.signingKey)))
-        || (!!wroteItselfIn && !!backup.deviceKeys[d.id] && (await wroteItselfIn(d)));
-      const sealedOnFirstLook = firstLook && !!backup.deviceKeys[d.id] && (d.proof === undefined || (await this.selfSigned(d)));
+        || (!!wroteItselfIn && !!own(backup.deviceKeys, d.id) && (await wroteItselfIn(d)));
+      const sealedOnFirstLook = firstLook && !!own(backup.deviceKeys, d.id) && (d.proof === undefined || (await this.selfSigned(d)));
       if (!wroteItself && !sealedOnFirstLook) {
         unverified.push(d.id);
         continue;
       }
-      walk.known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() };
+      setOwn(walk.known, d.id, { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() });
       walk.joined.push(d);
       devices.push(d);
     }
@@ -1020,14 +1023,14 @@ export class DMKeyAccount {
       // in), locks nobody out: a computer that doesn't know it writes it no more.
       if (sealed(d.id)) devices.push(d);
       const prior = !changesKey && !sealed(d.id) && previousSeals ? await previousSeals() : null;
-      const wasPending = !!prior && prior[d.id] === undefined;
+      const wasPending = !!prior && own(prior, d.id) === undefined;
       if (sealed(d.id) || (!changesKey && !wasPending)) walk.tampered = true;
     }
     // A computer listed but neither sealed for nor known, in a version a computer of the account
     // wrote and signed, is that computer's word: one waiting to write itself back in (its joining
     // lost by a restore). It isn't taken in, and isn't tampering. Sealed for, or in a version nobody
     // here can vouch for, it is.
-    const writer = backup.writer ? walk.known[backup.writer] : undefined;
+    const writer = own(walk.known, backup.writer);
     if (unverified.some((id) => !sealed(id)) && writer?.signingKey && (await this.signedBy(backup, writer.signingKey))) {
       return { ring: { ...ring, devices, removedDevices: [...walk.removed] }, unverified: unverified.filter(sealed) };
     }
@@ -1066,12 +1069,15 @@ export class DMKeyAccount {
   private keysReplaced(replaced: Record<string, string>): void {
     const local = this.state;
     const kept = (local.replacedKeys ??= {});
-    for (const [id, at] of Object.entries(replaced)) if (!kept[id] || at < kept[id]) kept[id] = at;
+    for (const [id, at] of Object.entries(replaced)) {
+      const was = own(kept, id);
+      if (!was || at < was) setOwn(kept, id, at);
+    }
   }
 
   /** The computer this one removed that holds account key `keyId`, if one does (noteLostRemoval). */
   private exposure(keyId: string | null | undefined): { id: string; name: string } | null {
-    return (keyId && this.local?.exposedKeys?.[keyId]) || null;
+    return (keyId && own(this.local?.exposedKeys, keyId)) || null;
   }
 
   /** The computers this computer has seen removed from the account: its own record, and its ring's. */
@@ -1090,7 +1096,7 @@ export class DMKeyAccount {
     local.knownDevices = walk.known;
     local.removedDevices = [...new Set([...(local.removedDevices ?? []), ...walk.removed])];
     this.keysReplaced(walk.replaced);
-    const joined = walk.firstLook ? [] : walk.joined.filter((d) => !before[d.id] && d.id !== local.deviceId);
+    const joined = walk.firstLook ? [] : walk.joined.filter((d) => !own(before, d.id) && d.id !== local.deviceId);
     if (joined.length) {
       this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
       local.announced = this.joined;
@@ -1111,7 +1117,7 @@ export class DMKeyAccount {
   private async catchUp(latest: KeyBackup, from: Trusted, member: boolean, opened?: KeyBackup): Promise<CaughtUp> {
     const local = this.state;
     const firstLook = !!opened && Object.keys(local.knownDevices ?? {}).every((id) => id === local.deviceId);
-    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere(), replaced: {} };
+    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere(), replaced: Object.create(null) as Record<string, string> };
     let trusted = from;
     let unverified: string[] = [];
     // The computers the version before seals the backup key for: as walked, or, for the version
@@ -1122,7 +1128,7 @@ export class DMKeyAccount {
     const sealsOf = async (t: Trusted): Promise<Record<string, string> | null> => {
       if (seals) return seals;
       const kept = await this.fetchVersion(t.version).catch(() => null);
-      const writer = kept?.writer ? walk.known[kept.writer] : undefined;
+      const writer = own(walk.known, kept?.writer);
       if (!kept || !writer?.signingKey || !(await this.signedBy(kept, writer.signingKey))) return null;
       return (seals = kept.deviceKeys);
     };
@@ -1221,9 +1227,9 @@ export class DMKeyAccount {
     local.versionData = trusted.data ? await dataHash(trusted.data) : undefined;
     local.versionAt = trusted.createdAt;
     // Kept apart only until a version holds them.
-    local.contacts = Object.fromEntries(Object.entries(local.contacts).filter(([id, c]) => (trusted.ring.contacts[id]?.seenAt ?? "") < c.seenAt));
+    local.contacts = Object.fromEntries(Object.entries(local.contacts).filter(([id, c]) => (own(trusted.ring.contacts, id)?.seenAt ?? "") < c.seenAt));
     local.conversationKeys = Object.fromEntries(Object.entries(local.conversationKeys)
-      .map(([dm, keys]) => [dm, keys.filter((k) => !trusted.ring.conversationKeys[dm]?.includes(k))] as const)
+      .map(([dm, keys]) => [dm, keys.filter((k) => !own(trusted.ring.conversationKeys, dm)?.includes(k))] as const)
       .filter(([, keys]) => keys.length > 0));
     await this.save();
     return trusted;
@@ -1351,7 +1357,7 @@ export class DMKeyAccount {
   private async buildConversation(dmChannelId: string, otherUserId: string): Promise<Conversation> {
     const info = await this.their(otherUserId);
     const direct: CryptoKey[] = [];
-    for (const raw of this.conversationKeys()[dmChannelId] ?? []) {
+    for (const raw of own(this.conversationKeys(), dmChannelId) ?? []) {
       if (!isConversationKey(raw)) continue;
       try {
         direct.push(await importAesKey(fromBase64(raw), true));
@@ -1362,7 +1368,7 @@ export class DMKeyAccount {
     // Only keys counted for them here: the server's word that a key is their current one isn't
     // enough, nor another computer's. Keys that opened their messages before come too, whatever
     // the server lists now.
-    const known = this.contacts()[otherUserId];
+    const known = this.contact(otherUserId);
     const trusted = this.counted(otherUserId, known);
     const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : [...info.keys];
     for (const wire of known?.opened ?? []) {
@@ -1430,8 +1436,8 @@ export class DMKeyAccount {
     // only a computer removed with that key, or the server, makes those. But a 0.6 contact's app
     // seals v1 to the key it fetched until it restarts, so a v1 message from someone not set up
     // is shown all the same (the server can pass any v1 message off as theirs anyway).
-    const replaced = mine ? this.local?.replacedKeys?.[mine] : undefined;
-    const vouched = !!header || message.senderId === this.userId || !!this.contacts()[otherUserId]?.setUp;
+    const replaced = own(this.local?.replacedKeys, mine);
+    const vouched = !!header || message.senderId === this.userId || !!this.contact(otherUserId)?.setUp;
     if (replaced && message.createdAt > replaced && vouched) return AFTER_REPLACED;
     await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
     // They say, where the server can't change it, that they set up (v2's flag, or their own mark in
@@ -1468,7 +1474,7 @@ export class DMKeyAccount {
     if (!target) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
     const key = await conv.pairKey(mine, target);
-    const setUp = info.setUp || !!this.contacts()[otherUserId]?.setUp;
+    const setUp = info.setUp || !!this.contact(otherUserId)?.setUp;
     // v1 only to someone not set up (their 0.6 apps read nothing else), and never from a computer
     // that holds the ring to someone set up, even if the server says it predates key backups.
     if (this.mode === "legacy" && setUp && this.state.ring) throw new ServerTooOld();
@@ -1524,7 +1530,7 @@ export class DMKeyAccount {
     if (!conv?.holds(header.from)) return KEY_UNAVAILABLE;
     const text = await conv.open(message.ciphertext, { messageId: message.id, senderId: this.userId, me: this.userId }).catch(() => null);
     if (text === null || message.fromOldApp) return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
-    const replaced = this.local?.replacedKeys?.[header.from];
+    const replaced = own(this.local?.replacedKeys, header.from);
     if (replaced && message.createdAt > replaced) return AFTER_REPLACED;
     return text;
   }
@@ -1557,7 +1563,7 @@ export class DMKeyAccount {
    */
   private async sendTarget(userId: string, info: Theirs): Promise<TheirCurrent | null> {
     if (!info.current || !this.wentBack(userId, info)) return info.current;
-    const known = this.contacts()[userId]!;
+    const known = this.contact(userId)!;
     const jwk = parseWireKey(known.publicKey);
     return jwk ? { id: known.keyId, wire: known.publicKey, publicKey: await importPublic(jwk) } : null;
   }
@@ -1567,14 +1573,14 @@ export class DMKeyAccount {
    * accepted here: one kept for them, or one this computer saw them move on from (local.movedOn).
    */
   private wentBack(userId: string, info: Theirs | null): boolean {
-    const known = this.contacts()[userId];
+    const known = this.contact(userId);
     if (!known?.setUp || !info?.current || info.current.id === known.keyId) return false;
-    return !!this.counted(userId, known)?.has(info.current.id) || !!this.local?.movedOn?.[userId]?.includes(info.current.id);
+    return !!this.counted(userId, known)?.has(info.current.id) || !!own(this.local?.movedOn, userId)?.includes(info.current.id);
   }
 
   /** The keys kept for someone, as candidates: accepted, opened, and (set up) seen in their history. */
   private async keptKeys(userId: string): Promise<TheirKey[]> {
-    const known = this.contacts()[userId];
+    const known = this.contact(userId);
     if (!known) return [];
     const info = await this.their(userId).catch(() => null);
     const counted = this.counted(userId, known) ?? new Set<string>();
@@ -1598,7 +1604,7 @@ export class DMKeyAccount {
    * now, that is a change, which waits for the person.
    */
   private async setUpSeen(userId: string, keyId: string): Promise<void> {
-    const known = this.contacts()[userId];
+    const known = this.contact(userId);
     if (!known || known.setUp) return;
     const info = await this.their(userId).catch(() => null);
     const wire = info?.keys.find((k) => k.id === keyId)?.wire ?? (await this.keptWire(known, keyId));
@@ -1626,7 +1632,7 @@ export class DMKeyAccount {
   private async keepOpened(dmChannelId: string, otherUserId: string): Promise<void> {
     const id = (await this.conversation(dmChannelId, otherUserId)).openedWith();
     if (!id) return;
-    const known = this.contacts()[otherUserId];
+    const known = this.contact(otherUserId);
     const info = await this.theirs.get(otherUserId)?.catch(() => null);
     const wire = info?.keys.find((k) => k.id === id)?.wire ?? (id === known?.keyId ? known.publicKey : null);
     if (wire) await this.keep(otherUserId, wire);
@@ -1637,7 +1643,7 @@ export class DMKeyAccount {
    * computer now, in the backup with its next write.
    */
   private async keep(userId: string, wire: string): Promise<void> {
-    const known = this.contacts()[userId];
+    const known = this.contact(userId);
     if (!known || known.opened?.includes(wire)) return;
     await this.remember(userId, { ...known, opened: [...(known.opened ?? []), wire].slice(-MAX_OPENED), seenAt: after(known) }, false);
   }
@@ -1647,7 +1653,7 @@ export class DMKeyAccount {
    * An older key of theirs named again isn't a change (sendTarget seals to the accepted one).
    */
   private changeWaits(userId: string, info: Theirs | null): boolean {
-    const known = this.contacts()[userId];
+    const known = this.contact(userId);
     if (this.notices.get(userId)?.kind === "changed") return true;
     return !!known?.setUp && !!info?.current && info.current.id !== known.keyId && !this.wentBack(userId, info);
   }
@@ -1704,7 +1710,7 @@ export class DMKeyAccount {
     let tampered = false;
     for (const d of ring.devices) {
       if (removed.has(d.id)) continue;
-      const k = known[d.id];
+      const k = own(known, d.id);
       if (k) {
         const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
         if (!sameKeys) tampered = true;
@@ -1716,7 +1722,7 @@ export class DMKeyAccount {
         tampered = true;
         continue;
       }
-      known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() };
+      setOwn(known, d.id, { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() });
       devices.push(d);
     }
     if (first) local.knownDevices = known;
@@ -1732,9 +1738,9 @@ export class DMKeyAccount {
       // What a computer removed since kept for them is nobody's word any more. What this computer
       // holds of it, it took (the server listed the key then): it stays, as this computer's own,
       // so the keys of theirs it opened messages with stay too, whatever the server lists now.
-      let mine: ContactKey | undefined = had[id];
+      let mine: ContactKey | undefined = own(had, id);
       if (mine?.by && mine.by !== local.deviceId && removed.has(mine.by)) mine = await this.signedContact(id, mine);
-      const offered = ring.contacts[id] ?? mine;
+      const offered = own(ring.contacts, id) ?? mine;
       if (!offered) continue;
       // Another computer's entry is taken only if a computer of the account vouches for it (signed,
       // not removed), and, if it changes what this one keeps, the server lists its key for them: a
@@ -1742,7 +1748,7 @@ export class DMKeyAccount {
       const differs = !mine || offered.keyId !== mine.keyId || offered.setUp !== mine.setUp;
       const takeable = offered === mine || (differs ? await this.takeable(id, offered, removed, listed) : await this.vouched(id, offered, removed));
       let taken: ContactKey | undefined = takeable ? offered : mine;
-      if (this.firstLook && takeable && !!ring.contacts[id]) {
+      if (this.firstLook && takeable && !!own(ring.contacts, id)) {
         // On its first look at the account, the account's entry wins over what this computer saw
         // of them before (from the server alone, while locked): a lying server's key, taken on a
         // first sighting, doesn't override it. The keys of theirs it opened or sealed to stay.
@@ -1764,10 +1770,10 @@ export class DMKeyAccount {
       if (taken && mine?.setUp && !taken.setUp) taken = mine;
       if (!taken) continue;
       // The keys this computer counts for them: on first meeting them, the ones it then has.
-      if (!local.contactKeys?.[id]) this.countHere(id, await this.idsOf(mine ?? taken));
+      if (!own(local.contactKeys, id)) this.countHere(id, await this.idsOf(mine ?? taken));
       // The keys of theirs that opened messages here stay, whichever entry is taken.
       const opened = [...new Set([...(mine?.opened ?? []), ...(taken.opened ?? [])])].slice(-MAX_OPENED);
-      contacts[id] = await this.countedOnly(id, opened.length ? { ...taken, opened } : taken);
+      setOwn(contacts, id, await this.countedOnly(id, opened.length ? { ...taken, opened } : taken));
     }
     for (const id of refresh) await this.their(id, true).catch(() => null);
     if (tampered) this.raise("tampered");
@@ -1799,7 +1805,7 @@ export class DMKeyAccount {
   /** Whether `c`, an entry for `contactId`, is signed by a computer of the account this one knows and that wasn't removed. */
   private async vouched(contactId: string, c: ContactKey, removed: Set<string>): Promise<boolean> {
     if (!c.by || !c.sig || removed.has(c.by)) return false;
-    const key = this.knownHere()[c.by]?.signingKey;
+    const key = own(this.knownHere(), c.by)?.signingKey;
     return !!key && (await verify(key, c.sig, contactStatement(this.userId, contactId, c)));
   }
 
@@ -1834,8 +1840,8 @@ export class DMKeyAccount {
     const held = this.contacts();
     const contacts: Record<string, ContactKey> = {};
     for (const [id, c] of Object.entries(ring.contacts)) {
-      const kept = c.by !== deviceId ? c : held[id]?.keyId === c.keyId ? await this.signedContact(id, c) : await this.ownIfCurrent(id, c, listed);
-      if (kept) contacts[id] = kept;
+      const kept = c.by !== deviceId ? c : own(held, id)?.keyId === c.keyId ? await this.signedContact(id, c) : await this.ownIfCurrent(id, c, listed);
+      if (kept) setOwn(contacts, id, kept);
     }
     return { ...ring, contacts };
   }
@@ -1862,13 +1868,13 @@ export class DMKeyAccount {
   private countHere(userId: string, ids: string[]): void {
     const local = this.state;
     const counted = (local.contactKeys ??= {});
-    counted[userId] = [...new Set([...(counted[userId] ?? []), ...ids])].slice(-MAX_COUNTED);
+    setOwn(counted, userId, [...new Set([...(own(counted, userId) ?? []), ...ids])].slice(-MAX_COUNTED));
   }
 
   /** The ids of their keys that count here: the ones this computer took for them, and the one accepted. */
   private counted(userId: string, contact: ContactKey | undefined): Set<string> | null {
     if (!contact) return null;
-    const counted = this.local?.contactKeys?.[userId];
+    const counted = own(this.local?.contactKeys, userId);
     return counted ? new Set([...counted, contact.keyId]) : trustedIds(contact);
   }
 
@@ -1926,7 +1932,7 @@ export class DMKeyAccount {
       if (!latest || !from) throw new DMKeysLocked();
       // Off its line of versions: the server went back (put this computer's version back first),
       // or the account moved on under a key this computer never held (its recovery key brings it in).
-      this.sealedHere = !!latest.deviceKeys[this.state.deviceId];
+      this.sealedHere = !!own(latest.deviceKeys, this.state.deviceId);
       if (await this.diverged(latest, from)) {
         throw (await this.goneBack(from.ring, await wireKeyId(latest.publicKey))) ? new ServerBehind() : new BackupUntrusted();
       }
@@ -1953,8 +1959,8 @@ export class DMKeyAccount {
       // computer wrote, which would write it back. What it learned that no version holds yet is.
       const quiet = { ...base.contacts };
       for (const id of Object.keys(this.state.contacts)) {
-        const theirs = caught.trusted.ring.contacts[id];
-        if (theirs) quiet[id] = theirs;
+        const theirs = own(caught.trusted.ring.contacts, id);
+        if (theirs) setOwn(quiet, id, theirs);
         else delete quiet[id];
       }
       // But a version whose entry for someone isn't the key kept here and is older (stale, or
@@ -1964,8 +1970,8 @@ export class DMKeyAccount {
       const served = caught.state === "current" ? await this.openWith(latest, caught.trusted.backupKey) : null;
       // So is one that leaves out someone this computer keeps (one that couldn't take the entry).
       const stale = !!served && Object.entries(base.contacts).some(([id, kept]) => {
-        const theirs = served.contacts[id];
-        return theirs ? theirs.keyId !== kept.keyId && theirs.seenAt < kept.seenAt : !this.state.contacts[id];
+        const theirs = own(served.contacts, id);
+        return theirs ? theirs.keyId !== kept.keyId && theirs.seenAt < kept.seenAt : !own(this.state.contacts, id);
       });
       // And so is one without an account key this computer holds (a stolen computer's write that
       // dropped it): a computer joining from it, or this one reinstalled, would lose what that key
@@ -1974,7 +1980,7 @@ export class DMKeyAccount {
       const dropped = !!servedKeys && (await Promise.all(next.ring.keys.map((k) => storedKeyId(k)))).some((id) => !servedKeys.has(id));
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
-      const sealedHere = !!latest.deviceKeys[this.state.deviceId];
+      const sealedHere = !!own(latest.deviceKeys, this.state.deviceId);
       if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && !dropped && sealedHere && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
         await this.useRing(this.withPending(base), "ready");
         return;
@@ -1984,7 +1990,7 @@ export class DMKeyAccount {
       // joining lost by a restore) stays listed, so nobody takes it for dropped, but isn't sealed
       // for, or the write would be refused, a removal too. Holding the backup key, it writes itself
       // back in (startNow); with a new one, its recovery key brings it in.
-      const sealFor = (d: RingDevice) => !!latest.deviceKeys[d.id];
+      const sealFor = (d: RingDevice) => !!own(latest.deviceKeys, d.id);
       // It shows the write key of the newest version it trusts: the latest's, if that is the one,
       // or of the same backup key (a version a holder of it wrote that this computer can't check).
       if (await this.put(latest.version, next, { ...options, replacing: caught.trusted.backupKey, sealFor })) return;
@@ -2021,7 +2027,7 @@ export class DMKeyAccount {
     const deviceKeys: Record<string, string> = {};
     for (const device of next.ring.devices) {
       if (options.sealFor && device.id !== local.deviceId && !options.sealFor(device)) continue;
-      deviceKeys[device.id] = await sealForDevice(next.backupKey, device, this.userId, version);
+      setOwn(deviceKeys, device.id, await sealForDevice(next.backupKey, device, this.userId, version));
     }
     const content = {
       publicKey: toWireKey(current.publicKey),
@@ -2057,7 +2063,7 @@ export class DMKeyAccount {
     if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
     const adopted = await this.adoptVersion({ ...next, version, data: write.data, createdAt });
     this.serverCurrent = next.ring.current;
-    this.sealedHere = !!deviceKeys[local.deviceId];
+    this.sealedHere = !!own(deviceKeys, local.deviceId);
     await this.useRing(this.withPending(adopted.ring), "ready");
     return true;
   }
@@ -2193,7 +2199,7 @@ export class DMKeyAccount {
       // saw replaced (a removal, starting over): that is a server gone back, which Put mine back
       // mends, not the password.
       const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
-      const replacedAt = this.local?.replacedKeys?.[caught.trusted.ring.current];
+      const replacedAt = own(this.local?.replacedKeys, caught.trusted.ring.current);
       if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey || replacedAt) {
         return { ok: false, reason: "older", replacedAt: caught.replacedAt ?? replacedAt };
       }
@@ -2249,7 +2255,7 @@ export class DMKeyAccount {
     const ring = await this.withThisDevice({ ...merged, current: await storedKeyId(account) });
     const latest = caught.latest;
     const written = await this.put(latest.version, { ring, backupKey, sealedKey }, {
-      grant, replacing: trusted.backupKey, sealFor: (d) => !!latest.deviceKeys[d.id],
+      grant, replacing: trusted.backupKey, sealFor: (d) => !!own(latest.deviceKeys, d.id),
     });
     if (!written) throw new RejoinRaced();
     const at = this.writtenAt ?? nowIso();
@@ -2432,7 +2438,7 @@ export class DMKeyAccount {
   /** Takes in a computer outside a walk (Put mine back), and announces it, as a walk would. */
   private takeIn(d: RingDevice): void {
     const local = this.state;
-    if (local.knownDevices?.[d.id]) return;
+    if (own(local.knownDevices, d.id)) return;
     local.knownDevices = { ...local.knownDevices, [d.id]: { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() } };
     if (d.id === local.deviceId) return;
     this.joined = [...this.joined, { id: d.id, name: d.name, platform: d.platform }];
@@ -2442,7 +2448,7 @@ export class DMKeyAccount {
 
   /** Computers `ring` removed that the server's `latest` version still seals for. */
   private lostRemovals(latest: KeyBackup, ring: Ring): string[] {
-    return [...new Set([...ring.removedDevices, ...this.removedHere()])].filter((id) => !!latest.deviceKeys[id]);
+    return [...new Set([...ring.removedDevices, ...this.removedHere()])].filter((id) => !!own(latest.deviceKeys, id));
   }
 
   /**
@@ -2502,13 +2508,13 @@ export class DMKeyAccount {
     // joined after the backup the server was restored from, writes itself back in, holding the
     // backup key); the backup key is sealed for the ones the server's copy seals, and itself.
     const listed = [...base.devices];
-    const sealFor = (d: RingDevice) => !!latest.deviceKeys[d.id];
+    const sealFor = (d: RingDevice) => !!own(latest.deviceKeys, d.id);
     // The server's copy may be sealed with a backup key this computer held before (a new
     // recovery key made since): it shows that one's write key, as the server wants.
     // Or with one made since, sealed for this computer by another (a new recovery key made on
     // the server's copy): it opens that with its device key.
     const local = this.state;
-    const sealedHere = latest.deviceKeys[local.deviceId];
+    const sealedHere = own(latest.deviceKeys, local.deviceId);
     const handed = sealedHere
       ? await openForDevice(sealedHere, local.deviceKey.privateKey, this.userId, local.deviceId, latest.version).catch(() => null)
       : null;
@@ -2534,7 +2540,7 @@ export class DMKeyAccount {
       const wroteItselfIn = this.ownVersionFinder();
       const removed = this.removedHere();
       for (const d of theirs.devices) {
-        if (!latest.deviceKeys[d.id] || listed.some((x) => x.id === d.id) || removed.has(d.id) || d.id === removal?.deviceId || !(await wroteItselfIn(d))) continue;
+        if (!own(latest.deviceKeys, d.id) || listed.some((x) => x.id === d.id) || removed.has(d.id) || d.id === removal?.deviceId || !(await wroteItselfIn(d))) continue;
         listed.push(d);
         this.takeIn(d);
       }
@@ -2549,7 +2555,7 @@ export class DMKeyAccount {
       const entered: Record<string, string> = {};
       for (const key of theirs.keys) {
         const id = await storedKeyId(key);
-        if (!heldIds.has(id) && id !== sending) entered[id] = latest.createdAt;
+        if (!heldIds.has(id) && id !== sending) setOwn(entered, id, latest.createdAt);
       }
       this.keysReplaced(entered);
     }
@@ -2669,7 +2675,7 @@ export class DMKeyAccount {
   private noteJoinedWhile(removed: RingDevice): void {
     const local = this.state;
     const known = local.knownDevices ?? {};
-    const at = (d: RingDevice) => known[d.id]?.takenAt ?? "";
+    const at = (d: RingDevice) => own(known, d.id)?.takenAt ?? "";
     const after = (d: RingDevice) => at(d) > at(removed) || (at(d) === at(removed) && d.addedAt > removed.addedAt);
     const devices = (this.ring?.devices ?? []).filter((d) => d.id !== local.deviceId && after(d)).map(({ id, name, platform }) => ({ id, name, platform }));
     this.joinedWhile = devices.length ? { removed: removed.name, devices } : null;
@@ -2704,14 +2710,19 @@ export class DMKeyAccount {
     return mergeContacts(mergeContacts(local?.ring?.contacts ?? {}, this.ring?.contacts ?? {}), local?.contacts ?? {});
   }
 
+  /** The key kept for one person (contacts()), looked up as the record's own. */
+  private contact(userId: string): ContactKey | undefined {
+    return own(this.contacts(), userId);
+  }
+
   /** Checks a fetch of someone's keys against what is kept for them, in every mode. */
   private async observe(userId: string, info: Theirs): Promise<void> {
     if (!this.local || !info.current || userId === this.userId) return;
-    const known = this.contacts()[userId];
-    const counted = this.local.contactKeys?.[userId];
+    const known = this.contact(userId);
+    const counted = own(this.local.contactKeys, userId);
     const result = observeContact(known, {
       currentId: info.current.id, currentWire: info.current.wire, setUp: info.setUp, historyIds: info.keys.map((k) => k.id), at: after(known),
-    }, counted && known ? [...new Set([...counted, known.keyId])] : undefined, this.local.movedOn?.[userId]);
+    }, counted && known ? [...new Set([...counted, known.keyId])] : undefined, own(this.local.movedOn, userId));
     const waiting = this.notices.get(userId);
     if (result.kind === "changed") {
       if (waiting?.kind !== "changed" || waiting.back || waiting.contact.keyId !== result.contact.keyId) {
@@ -2740,7 +2751,7 @@ export class DMKeyAccount {
     if (!this.local) return;
     // Whatever is kept for them now, the keys of theirs that opened messages stay (an accepted key
     // change, or a notice made before a message opened, doesn't cost one).
-    const opened = [...new Set([...(this.contacts()[userId]?.opened ?? []), ...(contact.opened ?? [])])].slice(-MAX_OPENED);
+    const opened = [...new Set([...(this.contact(userId)?.opened ?? []), ...(contact.opened ?? [])])].slice(-MAX_OPENED);
     if (opened.length) contact = { ...contact, opened };
     // It is this computer's view of them, signed: another computer takes it only from one it knows.
     contact = await this.signedContact(userId, contact);
@@ -2763,7 +2774,7 @@ export class DMKeyAccount {
   private async noteMovedOn(userId: string, ids: string[], current: string): Promise<void> {
     const local = this.local;
     if (!local) return;
-    const kept = local.movedOn?.[userId] ?? [];
+    const kept = own(local.movedOn, userId) ?? [];
     const next = [...new Set([...kept, ...ids])].filter((k) => k !== current).slice(-MAX_MOVED_ON);
     if (next.length === kept.length && next.every((k, i) => k === kept[i])) return;
     local.movedOn = { ...local.movedOn, [userId]: next };
@@ -2799,13 +2810,13 @@ export class DMKeyAccount {
     if (notice) {
       if (notice.contact.keyId !== id) return false;
       this.notices.delete(userId);
-      const before = this.contacts()[userId];
+      const before = this.contact(userId);
       await this.remember(userId, { ...notice.contact, verified, seenAt: after(before) });
       await this.noteMovedOn(userId, [...(before ? [before.keyId] : []), ...(notice.before ?? [])], id);
       this.changed();
       return true;
     }
-    const known = this.contacts()[userId];
+    const known = this.contact(userId);
     // No change waits, yet the code compared was for a key other than the one kept here: the one
     // the server names as theirs now, which this computer took for an older key of theirs (one a
     // server swapped in at first sight hid it, say). The codes matching is the person's word that
@@ -2836,7 +2847,7 @@ export class DMKeyAccount {
       { userId: otherUserId, key: await rawPublic(info.current.publicKey) },
     );
     this.shown.set(otherUserId, info.current.id);
-    const known = this.contacts()[otherUserId];
+    const known = this.contact(otherUserId);
     return { code, keyId: info.current.id, verified: !!known?.verified && known.keyId === info.current.id };
   }
 
@@ -2852,7 +2863,7 @@ export class DMKeyAccount {
    */
   async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
     if (otherUserId === this.userId) throw new Error("There are no keys to share with yourself");
-    const known = this.contacts()[otherUserId];
+    const known = this.contact(otherUserId);
     if (this.changeWaits(otherUserId, null)) throw new SendHeld();
     if (this.exposure(this.sendKey?.id)) throw new RemovalLost();
     if (!this.sealedHere) throw new NotSealed(this.serverBehind);
@@ -2911,7 +2922,7 @@ export class DMKeyAccount {
     await this.their(otherUserId, true);
     const conv = await this.conversation(dmChannelId, otherUserId);
     const theirs = await this.keptKeys(otherUserId);
-    const have = new Set(this.conversationKeys()[dmChannelId] ?? []);
+    const have = new Set(own(this.conversationKeys(), dmChannelId) ?? []);
     const added: string[] = [];
     for (const item of fresh.filter((i) => !done.has(i.id))) {
       done.add(item.id);

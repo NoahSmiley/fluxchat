@@ -37,7 +37,9 @@ const MAX_BACKUP_LEN: usize = 1 << 20;
 const MAX_SEALED_KEY_LEN: usize = 1024;
 const MAX_DEVICES: usize = 64;
 const MAX_PAST_KEYS: usize = 256;
-const MAX_DEVICE_ID_LEN: usize = 64;
+/// A computer's id: 12 random bytes in base64url, as both apps make it (src/lib/dm-keys/local.ts
+/// newDevice, FluxDM Local.swift).
+const DEVICE_ID_LEN: usize = 16;
 const MAX_SHARE_LEN: usize = 64 * 1024;
 /// An ECDSA P-256 signature is 64 bytes, 88 characters of base64.
 const MAX_SIGNATURE_LEN: usize = 256;
@@ -907,10 +909,11 @@ async fn dm_partners(db: &sqlx::SqlitePool, user_id: &str) -> sqlx::Result<HashS
     Ok(ids.into_iter().filter(|id| id != user_id).collect())
 }
 
-/// Device ids are made by the apps: short, and base64url (letters, digits, `-` and `_`).
-fn valid_device_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= MAX_DEVICE_ID_LEN
+/// Device ids are made by the apps: exactly 16 characters of base64url (letters, digits, `-` and
+/// `_`), 12 random bytes. Nothing else is one: not a name an app's lookups could take for something
+/// of their own (`constructor`, `__proto__`), so every app reads the same version the same way.
+pub(crate) fn valid_device_id(id: &str) -> bool {
+    id.len() == DEVICE_ID_LEN
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -1246,7 +1249,22 @@ pub async fn list_key_shares(
 
 #[cfg(test)]
 mod tests {
-    use super::valid_public_key;
+    use super::{valid_device_id, valid_public_key};
+
+    #[test]
+    fn device_ids_are_sixteen_characters_of_base64url() {
+        // As both apps make them: 12 random bytes, base64url.
+        assert!(valid_device_id("hXVd5kcwDxMbTNmP"));
+        assert!(valid_device_id("bWFjLW1pbmktMDA0"));
+        assert!(valid_device_id("-_-_-_-_-_-_-_-_"));
+        // Names an app's own lookups would take for something of their own, and anything else.
+        for id in ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "", "hXVd5kcwDxMbTNm", "hXVd5kcwDxMbTNmPx", "hXVd5kcwDxMbTN P", "hXVd5kcwDxMbTN+P", "hXVd5kcwDxMbTN/P", "hXVd5kcwDxMbTNm="] {
+            assert!(!valid_device_id(id), "{id:?}");
+        }
+        assert!(!valid_device_id("__proto__\0\0\0\0\0\0\0"));
+        // Sixteen bytes, but not sixteen characters of base64url.
+        assert!(!valid_device_id("hXVd5kcwDxMbTNé"));
+    }
 
     #[test]
     fn only_points_on_p256_are_public_keys() {

@@ -186,7 +186,7 @@ async fn nobody_else_reads_or_writes_your_notes() {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(put_backup(&base, &alice, 0, 1, "mac").await, 200);
+    assert_eq!(put_backup(&base, &alice, 0, 1, "mac-000000000000").await, 200);
     let client = reqwest::Client::new();
     for path in [
         format!("/api/dms/{dm}/messages"),
@@ -283,7 +283,7 @@ async fn a_note_is_taken_only_sealed_with_the_accounts_current_key_to_itself() {
         .unwrap()
         .contains("isn't set up yet"));
 
-    assert_eq!(put_backup(&base, &mac, 0, 1, "mac").await, 200);
+    assert_eq!(put_backup(&base, &mac, 0, 1, "mac-000000000000").await, 200);
     let mut mac_ws = ws_connect(&base, &mac).await;
     send_json(
         &mut mac_ws,
@@ -325,7 +325,7 @@ async fn a_note_is_taken_only_sealed_with_the_accounts_current_key_to_itself() {
 
     // A rotation (a new account key, every computer kept): the old key is refused from then on,
     // and a note under the new one is dated after the version that made it.
-    assert_eq!(put_backup(&base, &mac, 1, 2, "mac").await, 200);
+    assert_eq!(put_backup(&base, &mac, 1, 2, "mac-000000000000").await, 200);
     drain_messages(&mut mac_ws).await;
     let late = id(());
     let heard = send_from(&mut mac_ws, &dm, &note(&late, &kid(1), &kid(1)), &late).await;
@@ -408,7 +408,7 @@ async fn notes_raise_nothing() {
     let mac = flux_server::auth::create_session(&pool, &alice_id)
         .await
         .unwrap();
-    assert_eq!(put_backup(&base, &mac, 0, 1, "mac").await, 200);
+    assert_eq!(put_backup(&base, &mac, 0, 1, "mac-000000000000").await, 200);
     let mut mac_ws = ws_connect(&base, &mac).await;
     drain_messages(&mut mac_ws).await;
     // Her desktop left idle, so her phone hears what is for her.
@@ -471,7 +471,7 @@ async fn notes_raise_nothing() {
     // Her key changes: Bob hears of it, she doesn't (her notes aren't a DM with someone).
     let mut alice_ws = ws_connect(&base, &alice).await;
     drain_messages(&mut alice_ws).await;
-    assert_eq!(put_backup(&base, &mac, 1, 2, "mac").await, 200);
+    assert_eq!(put_backup(&base, &mac, 1, 2, "mac-000000000000").await, 200);
     assert_eq!(
         of_type(&drain_messages(&mut bob_ws).await, "dm_key_changed").len(),
         1

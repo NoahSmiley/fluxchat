@@ -82,7 +82,7 @@ pub fn as_computer(mut body: serde_json::Value) -> serde_json::Value {
     use base64::Engine;
     use sha2::{Digest, Sha256};
     if body.get("writer").is_none() {
-        body["writer"] = serde_json::json!("test-computer");
+        body["writer"] = serde_json::json!("test-computer-00");
     }
     let key = STANDARD.decode(write_key()).unwrap();
     body["writeVerifier"] = serde_json::json!(STANDARD.encode(Sha256::digest(&key)));

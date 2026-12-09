@@ -54,7 +54,8 @@ async function validKey(key: string): Promise<boolean> {
   const jwk = key.length > 0 && key.length <= 1024 ? parseWireKey(key) : null;
   return !!jwk && (await importPublic(jwk).then(() => true, () => false));
 }
-const validDeviceId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
+/** A computer's id as both apps make it, and as the server takes it (keys.rs valid_device_id): 16 characters of base64url. */
+const validDeviceId = (id: string) => /^[A-Za-z0-9_-]{16}$/.test(id);
 async function validBackup(w: KeyBackupWrite): Promise<boolean> {
   const keys = await Promise.all([w.publicKey, ...w.pastPublicKeys].map(validKey));
   return keys.every(Boolean) && shapeOk(w);

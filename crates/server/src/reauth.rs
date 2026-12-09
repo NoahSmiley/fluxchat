@@ -45,7 +45,7 @@ impl Binding {
         id(&self.key_id, 43)
             && self.key_id.len() == 43
             && match (self.action, self.device_id.as_deref()) {
-                (Action::Remove, Some(device)) => id(device, 64),
+                (Action::Remove, Some(device)) => crate::routes::keys::valid_device_id(device),
                 (Action::Setup | Action::StartOver | Action::Rotate, None) => true,
                 _ => false,
             }
@@ -138,11 +138,11 @@ mod tests {
     fn a_grant_allows_only_the_change_it_was_asked_for() {
         let grants = Grants::default();
         let minute = Duration::from_secs(60);
-        let remove_laptop = binding(Action::Remove, Some("laptop"));
+        let remove_laptop = binding(Action::Remove, Some("laptop-000000000"));
         let grant = grants.issue("alice", "s", remove_laptop.clone(), minute);
         let mut other_key = remove_laptop.clone();
         other_key.key_id = "j".repeat(43);
-        for wrong in [binding(Action::Remove, Some("mac")), binding(Action::StartOver, None), other_key] {
+        for wrong in [binding(Action::Remove, Some("mac-000000000000")), binding(Action::StartOver, None), other_key] {
             assert!(!grants.take(&grant, "alice", "s", &wrong));
         }
         assert!(grants.take(&grant, "alice", "s", &remove_laptop));
@@ -167,13 +167,17 @@ mod tests {
 
     #[test]
     fn a_binding_names_a_computer_only_to_remove_it() {
-        assert!(binding(Action::Remove, Some("laptop-1")).is_valid());
+        assert!(binding(Action::Remove, Some("laptop-1-0000000")).is_valid());
         assert!(binding(Action::StartOver, None).is_valid());
         assert!(binding(Action::Rotate, None).is_valid());
-        assert!(!binding(Action::Rotate, Some("laptop")).is_valid());
+        assert!(!binding(Action::Rotate, Some("laptop-000000000")).is_valid());
         assert!(!binding(Action::Remove, None).is_valid());
-        assert!(!binding(Action::StartOver, Some("laptop")).is_valid());
+        assert!(!binding(Action::StartOver, Some("laptop-000000000")).is_valid());
         assert!(!binding(Action::Remove, Some("bad id")).is_valid());
+        // Only a computer's id as the apps make them (routes::keys valid_device_id).
+        for name in ["laptop", "constructor", "__proto__", "toString"] {
+            assert!(!binding(Action::Remove, Some(name)).is_valid(), "{name}");
+        }
         assert!(!Binding { key_id: "short".into(), ..binding(Action::StartOver, None) }.is_valid());
     }
 }

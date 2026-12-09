@@ -70,7 +70,7 @@ fn backup(expected: i64, key: &str) -> Value {
         "expectedVersion": expected,
         "publicKey": k(key),
         "sealedKey": "c2VhbGVk",
-        "deviceKeys": { "device-1": "d3JhcHBlZA==" },
+        "deviceKeys": { "device-1-0000000": "d3JhcHBlZA==" },
         "data": format!("ring-for-{key}"),
         "pastPublicKeys": [],
     }))
@@ -238,7 +238,7 @@ async fn a_backup_is_written_only_over_the_version_its_writer_read() {
     assert_eq!(name(&now["publicKey"]), "k2");
     assert_eq!(now["data"], "ring-for-k2");
     assert_eq!(now["sealedKey"], "c2VhbGVk");
-    assert_eq!(now["deviceKeys"], json!({ "device-1": "d3JhcHBlZA==" }));
+    assert_eq!(now["deviceKeys"], json!({ "device-1-0000000": "d3JhcHBlZA==" }));
     let first: Value = server
         .get("/api/users/me/dm-key-backup?version=1")
         .authorization_bearer(&alice)
@@ -328,7 +328,7 @@ async fn a_malformed_backup_is_refused() {
         ("publicKey", json!("")),
         ("expectedVersion", json!(-1)),
         ("deviceKeys", json!({ "not a device id!": "x" })),
-        ("deviceKeys", json!({ "device-1": 5 })),
+        ("deviceKeys", json!({ "device-1-0000000": 5 })),
         ("pastPublicKeys", json!([""])),
     ] {
         let mut body = backup(0, "k");
@@ -336,7 +336,7 @@ async fn a_malformed_backup_is_refused() {
         cases.push(body);
     }
     let mut many = backup(0, "k");
-    many["deviceKeys"] = (0..65).map(|i| (format!("d{i}"), json!("x"))).collect();
+    many["deviceKeys"] = (0..65).map(|i| (format!("d{i:015}"), json!("x"))).collect();
     cases.push(many);
     for body in cases {
         let (status, _) = put_backup(&server, &alice, &body).await;
@@ -490,7 +490,7 @@ async fn once_set_up_only_a_sealed_computer_sends_dms() {
     let send = |text: &'static str| json!({ "type": "send_dm", "dmChannelId": dm, "ciphertext": text, "mlsEpoch": 1 });
 
     send_json(&mut alice_06, &send("before-setup")).await;
-    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+    for (token, device) in [(&mac, "mac-000000000000"), (&laptop, "laptop-000000000")] {
         let touched = reqwest::Client::new()
             .put(format!("{base}/api/users/me/dm-devices/{device}"))
             .bearer_auth(token)
@@ -503,8 +503,8 @@ async fn once_set_up_only_a_sealed_computer_sends_dms() {
     // The account sets up from the Mac; the laptop's session says it is a computer, but no
     // version seals the backup key for it (as a removed computer signed in again).
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
-    first["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==" });
+    first["writer"] = json!("mac-000000000000");
+    first["deviceKeys"] = json!({ "mac-000000000000": "d3JhcHBlZA==" });
     assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
     let mut mac_ws = ws_connect(&base, &mac).await;
     let mut laptop_ws = ws_connect(&base, &laptop).await;
@@ -536,7 +536,7 @@ async fn a_dropped_dm_is_answered_with_an_error_naming_it() {
     let mac = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
     let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
     let dm = dm_between(&pool, &alice_id, &bob_id).await;
-    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+    for (token, device) in [(&mac, "mac-000000000000"), (&laptop, "laptop-000000000")] {
         let touched = reqwest::Client::new()
             .put(format!("{base}/api/users/me/dm-devices/{device}"))
             .bearer_auth(token)
@@ -547,8 +547,8 @@ async fn a_dropped_dm_is_answered_with_an_error_naming_it() {
         assert_eq!(touched, 204);
     }
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
-    first["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==" });
+    first["writer"] = json!("mac-000000000000");
+    first["deviceKeys"] = json!({ "mac-000000000000": "d3JhcHBlZA==" });
     assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
     let mut mac_ws = ws_connect(&base, &mac).await;
     let mut laptop_ws = ws_connect(&base, &laptop).await;
@@ -586,13 +586,13 @@ async fn once_set_up_only_a_sealed_computer_shares_keys() {
             .send()
     };
     assert_eq!(share(alice.clone()).await.unwrap().status(), 204);
-    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+    for (token, device) in [(&mac, "mac-000000000000"), (&laptop, "laptop-000000000")] {
         let touched = client.put(format!("{base}/api/users/me/dm-devices/{device}")).bearer_auth(token).send().await.unwrap();
         assert_eq!(touched.status(), 204);
     }
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
-    first["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==" });
+    first["writer"] = json!("mac-000000000000");
+    first["deviceKeys"] = json!({ "mac-000000000000": "d3JhcHBlZA==" });
     assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
     assert_eq!(share(alice.clone()).await.unwrap().status(), 403);
     assert_eq!(share(laptop.clone()).await.unwrap().status(), 403);
@@ -686,7 +686,7 @@ async fn computers_are_seen_per_account() {
         }
     };
     // The apps make ids as base64url. Each computer signs in with a session of its own.
-    for (id, session) in [("mac-1", &alice), ("win_dows-2", &windows), ("mac-1", &alice)] {
+    for (id, session) in [("mac-1-0000000000", &alice), ("win_dows-2-00000", &windows), ("mac-1-0000000000", &alice)] {
         server
             .put(&format!("/api/users/me/dm-devices/{id}"))
             .authorization_bearer(session)
@@ -708,15 +708,15 @@ async fn computers_are_seen_per_account() {
         ids.sort();
         ids
     };
-    assert_eq!(ids(&list(alice.clone()).await), ["mac-1", "win_dows-2"]);
+    assert_eq!(ids(&list(alice.clone()).await), ["mac-1-0000000000", "win_dows-2-00000"]);
     assert!(ids(&list(bob).await).is_empty());
     // Nothing forgets a computer: removing one is a key backup version that names it.
     server
-        .delete("/api/users/me/dm-devices/mac-1")
+        .delete("/api/users/me/dm-devices/mac-1-0000000000")
         .authorization_bearer(&alice)
         .await
         .assert_status(StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(ids(&list(alice).await), ["mac-1", "win_dows-2"]);
+    assert_eq!(ids(&list(alice).await), ["mac-1-0000000000", "win_dows-2-00000"]);
 }
 
 /// A computer's signing key, made from `seed`, as the apps send keys (base64 of a JWK).
@@ -757,27 +757,27 @@ async fn a_session_is_a_computer_only_if_it_holds_the_computers_key() {
     let thief = signing_key(9);
     let touch = |token: &str, body: Value| {
         server
-            .put("/api/users/me/dm-devices/mac-1")
+            .put("/api/users/me/dm-devices/mac-1-0000000000")
             .authorization_bearer(token)
             .json(&body)
     };
-    assert_eq!(touch(&first, claim(&mac, &alice_id, "mac-1", &first)).await.status_code(), StatusCode::NO_CONTENT);
+    assert_eq!(touch(&first, claim(&mac, &alice_id, "mac-1-0000000000", &first)).await.status_code(), StatusCode::NO_CONTENT);
     // The Mac signed in again: its new session proves it.
-    assert_eq!(touch(&again, claim(&mac, &alice_id, "mac-1", &again)).await.status_code(), StatusCode::NO_CONTENT);
+    assert_eq!(touch(&again, claim(&mac, &alice_id, "mac-1-0000000000", &again)).await.status_code(), StatusCode::NO_CONTENT);
     // Another session can't: not with nothing, not with the Mac's claim for another session,
     // not with a key of its own.
     for body in [
         json!({}),
-        claim(&mac, &alice_id, "mac-1", &first),
-        claim(&thief, &alice_id, "mac-1", &stolen),
+        claim(&mac, &alice_id, "mac-1-0000000000", &first),
+        claim(&thief, &alice_id, "mac-1-0000000000", &stolen),
     ] {
         assert_eq!(touch(&stolen, body).await.status_code(), StatusCode::CONFLICT);
     }
     // A claim whose signature isn't the key's is no claim, even for a new id.
-    let mut forged = claim(&thief, &alice_id, "thief-1", &stolen);
+    let mut forged = claim(&thief, &alice_id, "thief-1-00000000", &stolen);
     forged["signingKey"] = json!(mac.1);
     let status = server
-        .put("/api/users/me/dm-devices/thief-1")
+        .put("/api/users/me/dm-devices/thief-1-00000000")
         .authorization_bearer(&stolen)
         .json(&forged)
         .await
@@ -818,7 +818,7 @@ async fn a_version_carries_who_wrote_it() {
     let (server, pool) = common::setup().await;
     let (_, alice) = common::create_test_user(&pool, "alice").await;
     let mut signed = backup(0, "k1");
-    signed["writer"] = json!("device-1");
+    signed["writer"] = json!("device-1-0000000");
     signed["signature"] = json!("c2lnbmVk");
     assert_eq!(put_backup(&server, &alice, &signed).await.0, StatusCode::OK);
     let latest: Value = server
@@ -826,7 +826,7 @@ async fn a_version_carries_who_wrote_it() {
         .authorization_bearer(&alice)
         .await
         .json();
-    assert_eq!(latest["backup"]["writer"], "device-1");
+    assert_eq!(latest["backup"]["writer"], "device-1-0000000");
     assert_eq!(latest["backup"]["signature"], "c2lnbmVk");
     for (field, value) in [
         ("writer", json!("not a device id!")),
@@ -837,6 +837,46 @@ async fn a_version_carries_who_wrote_it() {
         bad[field] = value;
         assert_eq!(put_backup(&server, &alice, &bad).await.0, StatusCode::BAD_REQUEST, "{field}");
     }
+}
+
+/// A computer's id is exactly 16 characters of base64url, as both apps make it (12 random bytes):
+/// never a name an app's lookups could take for something of their own (`constructor`,
+/// `__proto__`), so the desktop and the phone read every version the same way. Not as the computer
+/// a session is, nor as one a version seals, writes, or removes.
+#[tokio::test]
+async fn a_computer_id_is_sixteen_characters_of_base64url() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let not_ids = [
+        "constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "hXVd5kcwDxMbTNm", "hXVd5kcwDxMbTNmPx",
+        "hXVd5kcwDxMbTN+P", "constructor00000=",
+    ];
+    for id in not_ids {
+        let res = server.put(&format!("/api/users/me/dm-devices/{id}")).authorization_bearer(&alice).await;
+        assert_eq!(res.status_code(), StatusCode::BAD_REQUEST, "{id}");
+    }
+    for id in not_ids {
+        let mut sealed = backup(0, "k1");
+        sealed["deviceKeys"] = json!({ id: "d3JhcHBlZA==" });
+        let mut written = backup(0, "k1");
+        written["writer"] = json!(id);
+        let mut removing = backup(0, "k1");
+        removing["removeDevices"] = json!([id]);
+        for body in [sealed, written, removing] {
+            assert_eq!(put_backup(&server, &alice, &body).await.0, StatusCode::BAD_REQUEST, "{body}");
+        }
+    }
+    // As the apps make them (each computer is a session of its own).
+    let pc = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    server
+        .put("/api/users/me/dm-devices/hXVd5kcwDxMbTNmP")
+        .authorization_bearer(&pc)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("hXVd5kcwDxMbTNmP");
+    first["deviceKeys"] = json!({ "hXVd5kcwDxMbTNmP": "d3JhcHBlZA==", "-_-_-_-_-_-_-_-_": "d3JhcHBlZA==" });
+    assert_eq!(put_backup(&server, &pc, &first).await.0, StatusCode::OK);
 }
 
 /// Whether the server closed `ws` within a second.
@@ -871,32 +911,32 @@ async fn removing_a_computer_signs_it_out() {
             .bearer_auth(token);
         async move { request.send().await.unwrap().status() }
     };
-    assert_eq!(touch(mac.clone(), "mac").await, 204);
-    assert_eq!(touch(laptop.clone(), "laptop").await, 204);
-    assert_eq!(touch(mac.clone(), "laptop").await, 409);
+    assert_eq!(touch(mac.clone(), "mac-000000000000").await, 204);
+    assert_eq!(touch(laptop.clone(), "laptop-000000000").await, 204);
+    assert_eq!(touch(mac.clone(), "laptop-000000000").await, 409);
     let mut laptop_ws = ws_connect(&base, &laptop).await;
     drain_messages(&mut laptop_ws).await;
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
+    first["writer"] = json!("mac-000000000000");
     assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
     // Only a version with a new key, approved, removes a computer.
     let mut keep = backup(1, "k1");
-    keep["writer"] = json!("mac");
-    keep["removeDevices"] = json!(["laptop"]);
+    keep["writer"] = json!("mac-000000000000");
+    keep["removeDevices"] = json!(["laptop-000000000"]);
     assert_eq!(rest_put_backup(&base, &mac, &keep).await, 400);
     assert_eq!(devices(laptop.clone()).await, 200);
 
     let mut removal = backup(1, "k2");
-    removal["writer"] = json!("mac");
-    removal["removeDevices"] = json!(["laptop"]);
+    removal["writer"] = json!("mac-000000000000");
+    removal["removeDevices"] = json!(["laptop-000000000"]);
     assert_eq!(rest_put_backup(&base, &mac, &removal).await, 200);
     assert_eq!(devices(laptop.clone()).await, 401);
     assert!(closed(&mut laptop_ws).await, "the laptop's connection stays open");
     assert_eq!(devices(mac.clone()).await, 200);
     // Signed in again, it can't be that computer; as a new one, it can.
     let again = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
-    assert_eq!(touch(again.clone(), "laptop").await, 410);
-    assert_eq!(touch(again, "laptop-2").await, 204);
+    assert_eq!(touch(again.clone(), "laptop-000000000").await, 410);
+    assert_eq!(touch(again, "laptop-2-0000000").await, 204);
 }
 
 /// Starting over signs out every other session of the account, the lost computers' and those of
@@ -917,7 +957,7 @@ async fn starting_over_signs_out_every_other_session() {
         async move { request.send().await.unwrap().status() }
     };
     let touched = client
-        .put(format!("{base}/api/users/me/dm-devices/mac"))
+        .put(format!("{base}/api/users/me/dm-devices/mac-000000000000"))
         .bearer_auth(&mac)
         .send()
         .await
@@ -968,11 +1008,11 @@ async fn each_computers_newest_version_is_kept() {
     let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
     let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
+    first["writer"] = json!("mac-000000000000");
     assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
     for v in 1..12 {
         let mut flood = backup(v, "k1");
-        flood["writer"] = json!("laptop");
+        flood["writer"] = json!("laptop-000000000");
         assert_eq!(put_backup(&server, &laptop, &flood).await.0, StatusCode::OK);
     }
     let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM dm_key_backups ORDER BY version")
@@ -995,27 +1035,27 @@ async fn a_removed_computer_stays_out_and_writes_are_limited() {
     let server = common::serve(pool.clone(), config);
     let (_, mac) = common::create_test_user(&pool, "alice").await;
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
+    first["writer"] = json!("mac-000000000000");
     assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
     let mut removal = backup(1, "k2");
-    removal["writer"] = json!("mac");
-    removal["removeDevices"] = json!(["laptop"]);
+    removal["writer"] = json!("mac-000000000000");
+    removal["removeDevices"] = json!(["laptop-000000000"]);
     assert_eq!(put_backup(&server, &mac, &removal).await.0, StatusCode::OK);
     let mut back = backup(2, "k2");
-    back["writer"] = json!("mac");
-    back["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" });
+    back["writer"] = json!("mac-000000000000");
+    back["deviceKeys"] = json!({ "mac-000000000000": "d3JhcHBlZA==", "laptop-000000000": "d3JhcHBlZA==" });
     assert_eq!(put_backup(&server, &mac, &back).await.0, StatusCode::BAD_REQUEST);
     for v in 2..5 {
         let mut next = backup(v, "k2");
-        next["writer"] = json!("mac");
+        next["writer"] = json!("mac-000000000000");
         assert_eq!(put_backup(&server, &mac, &next).await.0, StatusCode::OK, "write {v}");
     }
     let mut next = backup(5, "k2");
-    next["writer"] = json!("mac");
+    next["writer"] = json!("mac-000000000000");
     assert_eq!(put_backup(&server, &mac, &next).await.0, StatusCode::TOO_MANY_REQUESTS);
     let mut removal = backup(5, "k3");
-    removal["writer"] = json!("mac");
-    removal["removeDevices"] = json!(["phone"]);
+    removal["writer"] = json!("mac-000000000000");
+    removal["removeDevices"] = json!(["phone-0000000000"]);
     assert_eq!(put_backup(&server, &mac, &removal).await.0, StatusCode::OK);
 }
 
@@ -1042,11 +1082,11 @@ async fn refused_writes_hold_off_only_their_session_and_never_an_approval() {
         req.json(body).await.status_code()
     }
     let mut first = backup(0, "k1");
-    first["writer"] = json!("mac");
+    first["writer"] = json!("mac-000000000000");
     assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
     // The laptop's session shows a write key that isn't the backup key's.
     let mut junk = backup(1, "k1");
-    junk["writer"] = json!("laptop");
+    junk["writer"] = json!("laptop-000000000");
     junk["writeProof"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
     let mut statuses = Vec::new();
     for _ in 0..3 {
@@ -1054,21 +1094,21 @@ async fn refused_writes_hold_off_only_their_session_and_never_an_approval() {
     }
     assert_eq!(statuses, [StatusCode::FORBIDDEN, StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS]);
     let mut next = backup(1, "k1");
-    next["writer"] = json!("mac");
+    next["writer"] = json!("mac-000000000000");
     assert_eq!(put(&server, &mac, &next, "").await, StatusCode::OK);
     // The Mac's own session, held off after two refused writes, still removes the laptop.
     let mut stale = backup(1, "k1");
-    stale["writer"] = json!("mac");
+    stale["writer"] = json!("mac-000000000000");
     for _ in 0..2 {
         assert_eq!(put(&server, &mac, &stale, "").await, StatusCode::CONFLICT);
     }
     let mut ordinary = backup(2, "k1");
-    ordinary["writer"] = json!("mac");
+    ordinary["writer"] = json!("mac-000000000000");
     assert_eq!(put(&server, &mac, &ordinary, "").await, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(put(&server, &mac, &ordinary, "not-a-grant").await, StatusCode::TOO_MANY_REQUESTS);
     let mut removal = backup(2, "k2");
-    removal["writer"] = json!("mac");
-    removal["removeDevices"] = json!(["laptop"]);
+    removal["writer"] = json!("mac-000000000000");
+    removal["removeDevices"] = json!(["laptop-000000000"]);
     let grant = common::grant_for(&server, &mac, &removal).await;
     assert_eq!(put(&server, &mac, &removal, &grant).await, StatusCode::OK);
 }
@@ -1089,25 +1129,25 @@ async fn only_a_computer_adds_itself_and_only_an_approval_leaves_one_out() {
         body["deviceKeys"] = Value::Object(sealed.iter().map(|id| (id.to_string(), json!("d3JhcHBlZA=="))).collect());
         body
     };
-    assert_eq!(put_backup(&server, &mac, &version(0, "k1", "mac", &["mac"])).await.0, StatusCode::OK);
+    assert_eq!(put_backup(&server, &mac, &version(0, "k1", "mac-000000000000", &["mac-000000000000"])).await.0, StatusCode::OK);
     // The laptop joins by writing itself in.
-    assert_eq!(put_backup(&server, &laptop, &version(1, "k1", "laptop", &["mac", "laptop"])).await.0, StatusCode::OK);
+    assert_eq!(put_backup(&server, &laptop, &version(1, "k1", "laptop-000000000", &["mac-000000000000", "laptop-000000000"])).await.0, StatusCode::OK);
     // Neither adds another computer, nor leaves one out, in an ordinary write.
     for (token, body) in [
-        (&laptop, version(2, "k1", "laptop", &["mac", "laptop", "planted"])),
-        (&laptop, version(2, "k1", "laptop", &["laptop"])),
-        (&mac, version(2, "k1", "mac", &["mac", "laptop", "planted"])),
-        (&mac, version(2, "k1", "mac", &["mac"])),
+        (&laptop, version(2, "k1", "laptop-000000000", &["mac-000000000000", "laptop-000000000", "planted-00000000"])),
+        (&laptop, version(2, "k1", "laptop-000000000", &["laptop-000000000"])),
+        (&mac, version(2, "k1", "mac-000000000000", &["mac-000000000000", "laptop-000000000", "planted-00000000"])),
+        (&mac, version(2, "k1", "mac-000000000000", &["mac-000000000000"])),
     ] {
         let (status, answer) = put_backup(&server, token, &body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body} got {answer}");
     }
     // An approved removal leaves the laptop out, but adds nobody either.
-    let mut planting = version(2, "k2", "mac", &["mac", "planted"]);
-    planting["removeDevices"] = json!(["laptop"]);
+    let mut planting = version(2, "k2", "mac-000000000000", &["mac-000000000000", "planted-00000000"]);
+    planting["removeDevices"] = json!(["laptop-000000000"]);
     assert_eq!(put_backup(&server, &mac, &planting).await.0, StatusCode::BAD_REQUEST);
-    let mut removal = version(2, "k2", "mac", &["mac"]);
-    removal["removeDevices"] = json!(["laptop"]);
+    let mut removal = version(2, "k2", "mac-000000000000", &["mac-000000000000"]);
+    removal["removeDevices"] = json!(["laptop-000000000"]);
     assert_eq!(put_backup(&server, &mac, &removal).await.0, StatusCode::OK);
     let latest: i64 = sqlx::query_scalar("SELECT MAX(version) FROM dm_key_backups").fetch_one(&pool).await.unwrap();
     assert_eq!(latest, 3);
@@ -1204,23 +1244,23 @@ async fn a_user_claims_at_most_ten_new_computers_a_day() {
     // The Mac (her first new id) sets up, sealing the backup key for itself and her laptop.
     let mut first = common::as_computer(json!({
         "expectedVersion": 0, "publicKey": k("k1"), "sealedKey": "c2VhbGVk",
-        "deviceKeys": { "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" }, "data": "ring", "pastPublicKeys": [],
+        "deviceKeys": { "mac-000000000000": "d3JhcHBlZA==", "laptop-000000000": "d3JhcHBlZA==" }, "data": "ring", "pastPublicKeys": [],
     }));
-    first["writer"] = json!("mac");
+    first["writer"] = json!("mac-000000000000");
     assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
     // Nine more new ids, each its own session's: the second to the tenth of the day.
     for i in 1..=9 {
-        touch(&server, &session().await.unwrap(), &format!("new-{i}")).await.assert_status(StatusCode::NO_CONTENT);
+        touch(&server, &session().await.unwrap(), &format!("new-{i:012}")).await.assert_status(StatusCode::NO_CONTENT);
     }
     // The eleventh waits.
-    let res = touch(&server, &session().await.unwrap(), "new-10").await;
+    let res = touch(&server, &session().await.unwrap(), "new-000000000010").await;
     assert_eq!((res.status_code(), res.json::<Value>()["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
     // A restart doesn't forget them.
     let server = common::serve(pool.clone(), common::test_config());
-    touch(&server, &session().await.unwrap(), "new-11").await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    touch(&server, &session().await.unwrap(), "new-000000000011").await.assert_status(StatusCode::TOO_MANY_REQUESTS);
     // A computer she has, and one the latest version seals, still go.
-    touch(&server, &mac, "mac").await.assert_status(StatusCode::NO_CONTENT);
-    touch(&server, &session().await.unwrap(), "laptop").await.assert_status(StatusCode::NO_CONTENT);
+    touch(&server, &mac, "mac-000000000000").await.assert_status(StatusCode::NO_CONTENT);
+    touch(&server, &session().await.unwrap(), "laptop-000000000").await.assert_status(StatusCode::NO_CONTENT);
     let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dm_devices WHERE user_id = ?")
         .bind(&alice_id)
         .fetch_one(&pool)
@@ -1229,7 +1269,7 @@ async fn a_user_claims_at_most_ten_new_computers_a_day() {
     assert_eq!(devices, 11, "mac, new-1 to new-9, and laptop");
     // Another user's are their own.
     let (_, bob) = common::create_test_user(&pool, "bob").await;
-    touch(&server, &bob, "bobs-pc").await.assert_status(StatusCode::NO_CONTENT);
+    touch(&server, &bob, "bobs-pc-00000000").await.assert_status(StatusCode::NO_CONTENT);
     // A day on, she may claim new ones again.
     let day_ago = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
     sqlx::query("UPDATE dm_device_claims SET claimed_at = ? WHERE user_id = ?")
@@ -1238,5 +1278,5 @@ async fn a_user_claims_at_most_ten_new_computers_a_day() {
         .execute(&pool)
         .await
         .unwrap();
-    touch(&server, &session().await.unwrap(), "new-12").await.assert_status(StatusCode::NO_CONTENT);
+    touch(&server, &session().await.unwrap(), "new-000000000012").await.assert_status(StatusCode::NO_CONTENT);
 }

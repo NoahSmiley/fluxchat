@@ -610,6 +610,23 @@ code in `ios/scripts/dmtest.sh`. Where it differs:
   made so they can't be exported (a JWK kept by an earlier build is turned into one on start); their
   public halves are in the ring's computer list.
 
+## Ids
+
+- **A computer's id** is 12 random bytes in base64url: exactly 16 characters of `A-Z a-z 0-9 - _`, as
+  both apps make it (`local.ts` newDevice, `Local.swift`). The server takes no other (400): not as the
+  computer a session is (`PUT /api/users/me/dm-devices/{id}`), nor in a version's `deviceKeys`,
+  `writer` or `removeDevices`, nor in a removal's approval. Every id it holds was made so.
+- **Records keyed by an id** (the computers taken in, a version's seals, the entries kept for people
+  and the keys counted for them, re-shared keys by DM channel id, the account's replaced and exposed
+  keys) are read and written by the record's own entries only. In JavaScript a plain `record[id]` finds
+  what every object has for `constructor`, `toString`, `__proto__` and the like, and a plain assignment
+  takes `__proto__` for the object's prototype: the desktop looks up with `hasOwnProperty`
+  (`primitives.ts` own) and writes with own properties (setOwn), or keeps such a record with no
+  prototype. A ring is sealed, so the server can't check the ids it lists, and the server names people
+  and DMs: a computer, person or DM named `constructor` is an id like any other (a computer by that
+  name is one never taken in, so the version listing it was tampered with), and the desktop and the
+  phone read every version the same way.
+
 ## Messages
 
 Conversation key = HKDF-SHA-256(ECDH(my private, their public), 32 bytes; salt the DM channel id as
@@ -1506,7 +1523,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey}]}`, most recently seen first. |
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer, a new seal only for the writer, and none the latest had left out unless an approved key change (400); 30 versions taken a minute per person, approved key changes aside, and 20 refused a minute per session, then 429 for the rest of the minute unless the session holds a live approval. `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer, a new seal only for the writer, and none the latest had left out unless an approved key change (400); 30 versions taken a minute per person, approved key changes aside, and 20 refused a minute per session, then 429 for the rest of the minute unless the session holds a live approval. `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids 16 characters of base64url ("Ids"); signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
 | `POST /api/auth/password/prelogin {login}` | `{salt, kdf}` from Athion, for any login (Athion answers a made-up salt for one it doesn't know). |
 | `POST /api/auth/password/login {login, authKey}` | Signs in: `{user, token, vault: {dmVault, epoch}}`; 401 `invalid`, 409 `upgrade` (sign in once on athion.me). |
 | `POST /api/auth/password/confirm {authKey, binding?}` | `{vault, grant?}`: with `binding` (`setup`, `start-over`, `remove` naming the computer, or `rotate`, and the new key's id), a grant for exactly that change by this session, within the approval budgets; 401 `invalid`. Athion is told the session, and whether its computer is sealed in the latest version: wrong passwords from any other session share one budget per account. |
@@ -1517,7 +1534,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` | A setup-code member's first password (`passwordToken` the credential, checked against the commitment), for the session's own account; athion.me's own sign-in key stays unset; 410 `invalid`, 409 `has_password`. |
 | `POST /api/auth/setup-code/claim {code, passwordToken}` | A setup code typed while signed in (an account with no password, from 0.7): spent for the session's own account only, with the new token's commitment; `{passwordToken}` (whether Athion kept it); signs nobody in; another account's code is 404, as a wrong one. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without the password; test deployments only (404 otherwise). |
-| `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. At most 10 new computer ids a day that aren't sealed in the latest version, shared by the sessions that never proved the password (429 `busy`), so sessions minted from a stolen athion.me sign-in can't each claim a computer and its budgets; a session that proved it (signed in with it, chose the first one, or Athion took a key from it since) claims on its own allowance, which those can't use up. The app, refused, claims again before it next writes the keys: by then a session that entered the password to unlock is proven (review 9, R9-2). |
+| `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 400 for an id that isn't 16 characters of base64url ("Ids"), 409 if the session is another computer's, 410 if this one was removed. At most 10 new computer ids a day that aren't sealed in the latest version, shared by the sessions that never proved the password (429 `busy`), so sessions minted from a stolen athion.me sign-in can't each claim a computer and its budgets; a session that proved it (signed in with it, chose the first one, or Athion took a key from it since) claims on its own allowance, which those can't use up. The app, refused, claims again before it next writes the keys: by then a session that entered the password to unlock is proven (review 9, R9-2). |
 | `GET /api/users/me/dm-devices` | When each computer last started. |
 | `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; once the sender's account set up, `POST` only from one of its computers the latest version seals (403 else), as for sending, and never in notes to yourself (400); `GET` gives the shares kept for the caller, oldest first. |
 | `POST /api/dms {userId}` | The DM with that person, made once; with the caller's own id, their notes to themselves ("Notes to yourself"). |

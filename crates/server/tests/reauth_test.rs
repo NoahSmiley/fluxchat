@@ -193,10 +193,10 @@ async fn a_grant_allows_only_the_change_it_was_asked_for() {
     let (server, pool, _athion) = setup().await;
     let token = set_up(&server, &pool).await;
     let mut remove_laptop = backup(1, "a2");
-    remove_laptop["removeDevices"] = json!(["laptop"]);
+    remove_laptop["removeDevices"] = json!(["laptop-000000000"]);
     let grant = grant(&server, &token, &remove_laptop).await;
     let mut remove_mac = backup(1, "a2");
-    remove_mac["removeDevices"] = json!(["mac"]);
+    remove_mac["removeDevices"] = json!(["mac-000000000000"]);
     let mut other_key = remove_laptop.clone();
     other_key["publicKey"] = json!(k("a3"));
     for wrong in [remove_mac, other_key, start_over(1, "a2")] {
@@ -212,7 +212,7 @@ async fn only_this_server_with_its_app_secret_confirms() {
     let (server, pool, athion) = setup().await;
     let token = set_up(&server, &pool).await;
     let mut removal = backup(1, "a2");
-    removal["removeDevices"] = json!(["laptop"]);
+    removal["removeDevices"] = json!(["laptop-000000000"]);
     let (status, body) = confirm(&server, &token, "alice", &removal).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body["grant"].is_string());
@@ -280,7 +280,7 @@ async fn approvals_count_per_computer_and_other_sessions_together() {
     // Set up with the backup key sealed for the Mac: its session is one of the account's computers.
     let (_, mac) = common::create_test_user(&pool, "alice").await;
     let mut first = backup(0, "a1");
-    first["deviceKeys"] = json!({ "test-computer": "c2VhbGVk" });
+    first["deviceKeys"] = json!({ "test-computer-00": "c2VhbGVk" });
     let grant = common::grant_for(&server, &mac, &first).await;
     assert_eq!(put(&server, &mac, &first, Some(&grant)).await.0, StatusCode::OK);
     let alice: String = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = 'alice'"#)
@@ -401,7 +401,7 @@ async fn review5_a_stolen_session_cant_hold_off_the_approval_that_removes_it() {
     }
     // On her Mac, Alice confirms the removal of the stolen laptop.
     let mut remove_laptop = backup(1, "a3");
-    remove_laptop["removeDevices"] = json!(["laptop"]);
+    remove_laptop["removeDevices"] = json!(["laptop-000000000"]);
     let (status, answer) = confirm(&server, &mac, "alice", &remove_laptop).await;
     assert_eq!(status, StatusCode::OK, "Alice's own confirmation to remove the laptop is refused: {answer}");
 }
@@ -414,7 +414,7 @@ async fn review5_a_stolen_session_cant_hold_off_the_approval_that_removes_it() {
 async fn a_rotation_keeps_every_computer() {
     let (server, pool, _athion) = setup().await;
     let (_, token) = common::create_test_user(&pool, "alice").await;
-    let both = json!({ "test-computer": "c2VhbGVk", "laptop": "c2VhbGVk" });
+    let both = json!({ "test-computer-00": "c2VhbGVk", "laptop-000000000": "c2VhbGVk" });
     let mut first = backup(0, "a1");
     first["deviceKeys"] = both.clone();
     let setup = common::grant_for(&server, &token, &first).await;
@@ -427,7 +427,7 @@ async fn a_rotation_keeps_every_computer() {
     assert_eq!((status, body["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
     // A start over's or a removal's confirmation, to the same key, isn't one for a rotation.
     let mut remove = backup(1, "a2");
-    remove["removeDevices"] = json!(["laptop"]);
+    remove["removeDevices"] = json!(["laptop-000000000"]);
     let start_over_grant = grant(&server, &token, &start_over(1, "a2")).await;
     let removal_grant = grant(&server, &token, &remove).await;
     for other in [&start_over_grant, &removal_grant] {
@@ -439,7 +439,7 @@ async fn a_rotation_keeps_every_computer() {
     assert_eq!(put(&server, &token, &start_over(1, "a2"), Some(&rotation)).await.0, StatusCode::FORBIDDEN);
     // Leaving the laptop out is a removal, not a rotation: refused, and the confirmation is kept.
     let mut drops = rotate.clone();
-    drops["deviceKeys"] = json!({ "test-computer": "c2VhbGVk" });
+    drops["deviceKeys"] = json!({ "test-computer-00": "c2VhbGVk" });
     assert_eq!(put(&server, &token, &drops, Some(&rotation)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(put(&server, &token, &rotate, Some(&rotation)).await.0, StatusCode::OK);
     let (current, sealed): (Option<String>, String) = sqlx::query_as(

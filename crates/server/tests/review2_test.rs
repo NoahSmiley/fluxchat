@@ -28,10 +28,10 @@ fn version(expected: i64, key: u64, sealed: &str, data: &str) -> Value {
         "expectedVersion": expected,
         "publicKey": common::public_key(key),
         "sealedKey": sealed,
-        "deviceKeys": { "mac": "c2VhbGVkLWZvci1tYWM=" },
+        "deviceKeys": { "mac-000000000000": "c2VhbGVkLWZvci1tYWM=" },
         "data": data,
         "pastPublicKeys": [],
-        "writer": "mac",
+        "writer": "mac-000000000000",
     }))
 }
 
@@ -68,7 +68,7 @@ async fn nine_junk_versions_leave_no_version_the_recovery_key_opens() {
         junk["writeProof"] = json!(STANDARD.encode([100 + v as u8; 32]));
         refused.push(put_backup(&server, &thief, &junk).await.0);
         // As a computer of its own it is no better off.
-        junk["writer"] = json!("thief-computer");
+        junk["writer"] = json!("thief-computer-0");
         common::bind(&server, &thief, &junk).await;
         refused.push(put_backup(&server, &thief, &junk).await.0);
     }
@@ -150,7 +150,7 @@ async fn any_unbound_session_can_claim_an_existing_computer() {
         let base = base.clone();
         async move {
             client
-                .put(format!("{base}/api/users/me/dm-devices/mac-device-id"))
+                .put(format!("{base}/api/users/me/dm-devices/mac-device-id-00"))
                 .bearer_auth(token)
                 .send()
                 .await

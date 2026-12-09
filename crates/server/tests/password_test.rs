@@ -372,7 +372,7 @@ async fn a_key_change_that_isnt_one_is_refused_before_athion() {
     let key_id = common::key_id(&common::public_key(1));
     for change in [
         json!({ "action": "remove", "keyId": key_id }),
-        json!({ "action": "start-over", "deviceId": "laptop", "keyId": key_id }),
+        json!({ "action": "start-over", "deviceId": "laptop-000000000", "keyId": key_id }),
         json!({ "action": "remove", "deviceId": "bad id", "keyId": key_id }),
         json!({ "action": "setup", "keyId": "short" }),
         json!({ "action": "explode", "keyId": key_id }),
@@ -434,7 +434,7 @@ async fn a_confirmations_grant_is_taken_by_the_key_backup_for_its_change_only() 
     start_over["signOutOthers"] = json!(true);
     assert_eq!(put(&server, &token, &start_over, &grant_1).await, StatusCode::FORBIDDEN);
     let mut remove = backup(1, 3);
-    remove["removeDevices"] = json!(["laptop"]);
+    remove["removeDevices"] = json!(["laptop-000000000"]);
     let removal = grant(&server, &token, &remove).await;
     assert_eq!(put(&server, &token, &start_over, &removal).await, StatusCode::FORBIDDEN);
     let start_over_grant = grant(&server, &token, &start_over).await;
@@ -1230,7 +1230,7 @@ async fn a_key_check_says_sealed_only_from_a_sealed_computer() {
     // Alice's Mac sets up, sealing the backup key for itself.
     let first = common::as_computer(json!({
         "expectedVersion": 0, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
-        "deviceKeys": { "test-computer": "c2VhbGVk" }, "data": "ring", "pastPublicKeys": [],
+        "deviceKeys": { "test-computer-00": "c2VhbGVk" }, "data": "ring", "pastPublicKeys": [],
     }));
     common::bind(&server, &mac, &first).await;
     let grant = common::grant_for(&server, &mac, &first).await;
@@ -1238,11 +1238,11 @@ async fn a_key_check_says_sealed_only_from_a_sealed_computer() {
     res.assert_status_ok();
     // A computer of hers the backup doesn't seal, and a session that never said which it is.
     let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
-    server.put("/api/users/me/dm-devices/laptop").authorization_bearer(&laptop).await.assert_status(StatusCode::NO_CONTENT);
+    server.put("/api/users/me/dm-devices/laptop-000000000").authorization_bearer(&laptop).await.assert_status(StatusCode::NO_CONTENT);
     let fresh = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
 
     let confirm = json!({ "authKey": key("alice") });
-    let mac_device = athion::session_id("test-computer");
+    let mac_device = athion::session_id("test-computer-00");
     for (token, sealed, device) in [(&mac, Some(true), Some(mac_device.clone())), (&laptop, None, None), (&fresh, None, None)] {
         assert_eq!(post(&server, "confirm", Some(token), confirm.clone()).await.0, StatusCode::OK);
         let (_, sent) = athion.requests().last().cloned().unwrap();
@@ -1346,20 +1346,20 @@ async fn a_session_that_proved_the_password_claims_on_its_own_budget() {
     let new_session = || flux_server::auth::create_session(&pool, &alice_id);
     // Ten new ids from sessions that never proved the password: the account's shared ten.
     for i in 0..10 {
-        touch(new_session().await.unwrap(), format!("pc-{i}")).await.assert_status(StatusCode::NO_CONTENT);
+        touch(new_session().await.unwrap(), format!("pc-{i:013}")).await.assert_status(StatusCode::NO_CONTENT);
     }
     let by_page = new_session().await.unwrap();
-    let held = touch(by_page.clone(), "laptop".into()).await;
+    let held = touch(by_page.clone(), "laptop-000000000".into()).await;
     assert_eq!((held.status_code(), held.json::<Value>()["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
     // It proves the password, and claims.
     assert_eq!(post(&server, "confirm", Some(&by_page), json!({ "authKey": key("alice") })).await.0, StatusCode::OK);
-    touch(by_page.clone(), "laptop".into()).await.assert_status(StatusCode::NO_CONTENT);
+    touch(by_page.clone(), "laptop-000000000".into()).await.assert_status(StatusCode::NO_CONTENT);
     // A session signed in with the password claims too, the shared ten used up or not.
     let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
     let signed_in = body["token"].as_str().unwrap().to_string();
-    touch(signed_in, "mac".into()).await.assert_status(StatusCode::NO_CONTENT);
+    touch(signed_in, "mac-000000000000".into()).await.assert_status(StatusCode::NO_CONTENT);
     // The shared ten stay used up for the others.
-    touch(new_session().await.unwrap(), "pc-10".into()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    touch(new_session().await.unwrap(), "pc-0000000000010".into()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
     // A proven session's own ten hold: here one that has claimed ten today already (a session is
     // one computer, so it can't through the app; the count stands in for it).
     let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
@@ -1375,10 +1375,10 @@ async fn a_session_that_proved_the_password_claims_on_its_own_budget() {
             .await
             .unwrap();
     }
-    touch(busy, "eleventh".into()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    touch(busy, "eleventh-0000000".into()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
     // Another proven session is not held off by that one's.
     let (_, body) = post(&server, "login", None, sign_in("alice", &key("alice"))).await;
-    touch(body["token"].as_str().unwrap().to_string(), "phone".into()).await.assert_status(StatusCode::NO_CONTENT);
+    touch(body["token"].as_str().unwrap().to_string(), "phone-0000000000".into()).await.assert_status(StatusCode::NO_CONTENT);
 }
 
 /// A login's wrong passwords never refuse a sign-in by themselves. While there are ten in the

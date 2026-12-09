@@ -4,7 +4,7 @@
 // it sealed with a random backup key, which the recovery key and each computer's device key seal.
 import {
   aad, concat, ecdh, exportPair, fromBase64, generateEcdhPair, hkdfAesKey, importAesKey, importRawPublic, importPublic,
-  keyId, open, pairMatches, rawPublic, seal, toBase64, utf8, type KeyPairJwk,
+  keyId, open, own, pairMatches, rawPublic, seal, setOwn, toBase64, utf8, type KeyPairJwk,
 } from "./primitives.js";
 
 export interface StoredKey extends KeyPairJwk {
@@ -172,11 +172,11 @@ export function mergeContacts(a: Record<string, ContactKey>, b: Record<string, C
   const out = Object.fromEntries(Object.entries(a).filter(([, c]) => !fromTheFuture(c)));
   for (const [userId, contact] of Object.entries(b)) {
     if (fromTheFuture(contact)) continue;
-    const kept = out[userId];
+    const kept = own(out, userId);
     const newer = !kept || kept.seenAt < contact.seenAt || (kept.seenAt === contact.seenAt && !kept.setUp && contact.setUp);
     const [winner, other] = newer ? [contact, kept] : [kept, contact];
     const opened = [...new Set([...(other?.opened ?? []), ...(winner.opened ?? [])])].slice(-MAX_OPENED);
-    out[userId] = opened.length ? { ...winner, opened } : winner;
+    setOwn(out, userId, opened.length ? { ...winner, opened } : winner);
   }
   return out;
 }
@@ -198,7 +198,7 @@ export function isConversationKey(key: unknown): key is string {
 export function mergeConversationKeys(a: Record<string, string[]>, b: Record<string, string[]>): Record<string, string[]> {
   const out = { ...a };
   for (const [dm, keys] of Object.entries(b)) {
-    out[dm] = [...new Set([...(out[dm] ?? []), ...keys])].filter(isConversationKey).slice(0, MAX_CONVERSATION_KEYS);
+    setOwn(out, dm, [...new Set([...(own(out, dm) ?? []), ...keys])].filter(isConversationKey).slice(0, MAX_CONVERSATION_KEYS));
   }
   return out;
 }
