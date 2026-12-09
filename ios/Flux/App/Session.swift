@@ -23,6 +23,8 @@ final class Session {
     let previews: LinkPreviews
     /// The call this phone is in, if any (Call/CallController.swift).
     @ObservationIgnored let call: CallController
+    /// The desktop's sounds, as the call and the gateway give cause (Sound/SoundCues.swift).
+    @ObservationIgnored let cues: SoundCues
     @ObservationIgnored let gateway: Gateway
     @ObservationIgnored private let onExpired: () -> Void
     @ObservationIgnored private var network: NWPathMonitor?
@@ -57,15 +59,18 @@ final class Session {
             DMKeyAccount(userId: user.id, api: client, store: KeychainDMKeyStore(), device: { Session.deviceInfo(user.id) }, changed: changed)
         }
         let dms = DMStore(me: user, service: client, gateway: gateway, keys: keys)
+        let cues = SoundCues(call: call, chat: chat, api: api)
         self.gateway = gateway
         self.chat = chat
         self.dms = dms
         self.call = call
+        self.cues = cues
         self.onExpired = onExpired
-        gateway.onEvent = { [weak chat, weak call, weak dms] event in
+        gateway.onEvent = { [weak chat, weak call, weak dms, weak cues] event in
             chat?.handle(event)
             call?.handle(event)
             dms?.handle(event)
+            cues?.handle(event)
         }
         gateway.onConnected = { [weak chat, weak call, weak dms] in
             chat?.gatewayConnected()
@@ -128,6 +133,7 @@ final class Session {
             chat.restore(snapshot)
         }
         gateway.start()
+        cues.start()
         Task {
             await chat.load()
             saveSnapshotSoon()
@@ -188,6 +194,7 @@ final class Session {
     /// Back on screen: a socket that may have died meanwhile is replaced at once.
     func enteredForeground() {
         inBackground = false
+        cues.onScreen = true
         if gateway.state == .stopped {
             gateway.start()
         } else if !gateway.isConnected {
@@ -202,6 +209,7 @@ final class Session {
     /// running for the call's audio; it closes once the call ends.
     func enteredBackground() {
         inBackground = true
+        cues.onScreen = false
         saveSnapshot()
         drafts.flush()
         if !call.inCall {

@@ -74,6 +74,15 @@ struct RootView: View {
         // For the end-to-end tests: there once the server can push to this phone, so a test
         // leaves the app only when a push can reach it.
         .overlay(alignment: .topLeading) {
+            if HitchProbe.enabled {
+                HitchProbeView().frame(width: 1, height: 1)
+            }
+            // What the app played (or, with -FluxSilent, would have), for the tests to read.
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel(Sounds.shared.log.joined(separator: ","))
+                .accessibilityIdentifier("sound-log")
             if PushCenter.shared.isRegistered {
                 Color.clear
                     .frame(width: 1, height: 1)
