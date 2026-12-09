@@ -184,7 +184,7 @@ public actor DMKeyAccount {
         let diverged = try await self.diverged(latest, from)
         serverBehind = diverged && goneBack(from.ring, serverCurrent)
         let deviceId = state.deviceId
-        let listed = { (ring: Ring) in ring.devices.contains { $0.id == deviceId } || self.exposure(ring.current) != nil }
+        let listed = { (ring: Ring) in ring.devices.contains { same($0.id, deviceId) } || self.exposure(ring.current) != nil }
         if !listed(from.ring) { return try await lock() }
         if diverged {
             let exposed = serverBehind ? exposure(from.ring.current) : nil
@@ -246,7 +246,7 @@ public actor DMKeyAccount {
     /// Whether `other`, the server's version under this phone's number but not its own, is off its line.
     func offLine(_ other: KeyBackup, _ from: Trusted) -> Bool {
         guard let ring = openWith(other, from.backupKey) else { return true }
-        return from.ring.devices.contains { d in !ring.devices.contains { $0.id == d.id } && !ring.removedDevices.contains(d.id) }
+        return from.ring.devices.contains { d in !ring.devices.contains { same($0.id, d.id) } && !ring.removedDevices.contains { same($0, d.id) } }
     }
 
     /// Whether a server off this phone's line has gone back (rather than moved on).
@@ -270,7 +270,7 @@ public actor DMKeyAccount {
     /// Whether the server's latest version seals again a computer this one removed.
     func noteLostRemoval(_ latest: KeyBackup, _ trusted: Trusted, checked: Bool = true) async {
         if let id = lostRemovals(latest, trusted.ring).first {
-            let listed = openWith(latest, trusted.backupKey)?.devices.first { $0.id == id }
+            let listed = openWith(latest, trusted.backupKey)?.devices.first { same($0.id, id) }
             let exposure = Exposure(id: id, name: listed?.name ?? "A computer you removed")
             lostRemoval = exposure
             alert = .removalLost
@@ -469,10 +469,10 @@ public actor DMKeyAccount {
     /// Whether a version can be trusted after `trusted`.
     func judge(_ backup: KeyBackup, _ trusted: Trusted, member memberIn: Bool) -> Verdict {
         if let same = openWith(backup, trusted.backupKey) { return .open(same, trusted.backupKey) }
-        guard let writer = trusted.ring.devices.first(where: { $0.id == backup.writer && !trusted.ring.removedDevices.contains($0.id) }),
+        guard let writer = trusted.ring.devices.first(where: { d in same(d.id, backup.writer) && !trusted.ring.removedDevices.contains { same($0, d.id) } }),
               let signingKey = writer.signingKey, signedBy(backup, signingKey) else { return .untrusted(leftOut: false) }
         let deviceId = state.deviceId
-        let member = memberIn && trusted.ring.devices.contains { $0.id == deviceId }
+        let member = memberIn && trusted.ring.devices.contains { same($0.id, deviceId) }
         if member, let sealed = backup.deviceKeys[deviceId], !sealed.isEmpty {
             if let devicePrivate = try? state.deviceKey.agreement,
                let backupKey = try? Rings.openForDevice(sealed, devicePrivate, userId, deviceId, backup.version),
@@ -516,12 +516,12 @@ public actor DMKeyAccount {
         let changesKey = previous == nil || ring.current != previous!.current
         let newKey = previous != nil ? changesKey : !(state.ring.map { holdsKey($0, ring.current) } ?? false)
         let dropped = { (id: String) in
-            !ring.removedDevices.contains(id) && !sealed(id) && (previous != nil || ring.devices.contains { $0.id == id })
+            !ring.removedDevices.contains { same($0, id) } && !sealed(id) && (previous != nil || ring.devices.contains { same($0.id, id) })
         }
         if !newKey, walk.removed.contains(where: dropped) { walk.tampered = true }
         let counted = { (id: String) async -> Bool in
-            if ring.devices.contains(where: { $0.id == id }) { return true }
-            guard previous?.devices.contains(where: { $0.id == id }) == true, let previousSeals else { return false }
+            if ring.devices.contains(where: { same($0.id, id) }) { return true }
+            guard previous?.devices.contains(where: { same($0.id, id) }) == true, let previousSeals else { return false }
             return await previousSeals()?[id] != nil
         }
         for id in ring.removedDevices {
@@ -556,7 +556,7 @@ public actor DMKeyAccount {
                 devices.append(d)
                 continue
             }
-            var wroteItself = backup.writer == d.id && d.signingKey != nil && selfSigned(d) && signedBy(backup, d.signingKey!)
+            var wroteItself = same(backup.writer, d.id) && d.signingKey != nil && selfSigned(d) && signedBy(backup, d.signingKey!)
             if !wroteItself, let wroteItselfIn, present(backup.deviceKeys[d.id]) { wroteItself = await wroteItselfIn(d) }
             let sealedOnFirstLook = firstLook && present(backup.deviceKeys[d.id]) && (d.proof == nil || selfSigned(d))
             if !wroteItself && !sealedOnFirstLook {
@@ -568,7 +568,7 @@ public actor DMKeyAccount {
             devices.append(d)
         }
         for d in previous?.devices ?? [] {
-            if walk.isRemoved(d.id) || devices.contains(where: { $0.id == d.id }) { continue }
+            if walk.isRemoved(d.id) || devices.contains(where: { same($0.id, d.id) }) { continue }
             if sealed(d.id) { devices.append(d) }
             let prior = !changesKey && !sealed(d.id) && previousSeals != nil ? await previousSeals!() : nil
             let wasPending = prior != nil && prior![d.id] == nil
@@ -594,7 +594,7 @@ public actor DMKeyAccount {
                 kept.write { $0 = made }
                 return made
             }()
-            for backup in await task.value where backup.writer == d.id {
+            for backup in await task.value where same(backup.writer, d.id) {
                 if await self.signedBy(backup, signingKey) { return true }
             }
             return false

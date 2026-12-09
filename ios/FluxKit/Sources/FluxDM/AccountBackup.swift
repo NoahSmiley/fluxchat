@@ -54,7 +54,7 @@ extension DMKeyAccount {
         let deviceId = state.deviceId
         let publicKey = state.deviceKey.publicKey
         let signingKey = state.signingKey.publicKey
-        let listed = ring.devices.first { $0.id == deviceId }
+        let listed = ring.devices.first { same($0.id, deviceId) }
         if let listed, Rings.samePoint(listed.publicKey, publicKey), Rings.samePoint(listed.signingKey, signingKey), listed.proof != nil, listed.proof != "" {
             return ring
         }
@@ -62,7 +62,7 @@ extension DMKeyAccount {
         var out = ring
         if listed != nil {
             out.devices = ring.devices.map { d in
-                guard d.id == deviceId else { return d }
+                guard same(d.id, deviceId) else { return d }
                 var mine = d
                 mine.publicKey = publicKey
                 mine.signingKey = signingKey
@@ -536,7 +536,7 @@ extension DMKeyAccount {
     func joinRotating(_ caught: CaughtUp, _ grant: String) async throws {
         let trusted = caught.trusted
         if !lostRemovals(caught.latest, trusted.ring).isEmpty { throw DMKeyError.removalLost }
-        if trusted.ring.removedDevices.contains(state.deviceId) { comeBackAsNew() }
+        if trusted.ring.removedDevices.contains(where: { same($0, state.deviceId) }) { comeBackAsNew() }
         noteWalk(caught.walk)
         var emptied = trusted.ring
         emptied.keys = []
@@ -575,9 +575,9 @@ extension DMKeyAccount {
     /// Joins the account from a version it trusts: it writes itself in.
     func joinFrom(_ caught: CaughtUp) async throws {
         let trusted = caught.trusted
-        if trusted.ring.removedDevices.contains(state.deviceId) { comeBackAsNew() }
+        if trusted.ring.removedDevices.contains(where: { same($0, state.deviceId) }) { comeBackAsNew() }
         let deviceId = state.deviceId
-        let inAccount = trusted.ring.devices.contains { $0.id == deviceId }
+        let inAccount = trusted.ring.devices.contains { same($0.id, deviceId) }
         noteWalk(caught.walk)
         firstLook = caught.walk.firstLook
         let adopted: Trusted
@@ -704,7 +704,7 @@ extension DMKeyAccount {
         var known = state.knownDevices ?? [:]
         known[d.id] = KnownDevice(publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: Rings.nowIso())
         state.knownDevices = known
-        if d.id == state.deviceId { return }
+        if same(d.id, state.deviceId) { return }
         joined.append(JoinedDevice(id: d.id, name: d.name, platform: d.platform))
         state.announced = joined
         changed()
@@ -776,7 +776,7 @@ extension DMKeyAccount {
             let wroteItselfIn = ownVersionFinder()
             let removed = removedHere()
             for d in theirs.devices {
-                if !present(latest.deviceKeys[d.id]) || listed.contains(where: { $0.id == d.id }) || removed.contains(d.id) || d.id == removal?.deviceId { continue }
+                if !present(latest.deviceKeys[d.id]) || listed.contains(where: { same($0.id, d.id) }) || removed.contains(where: { same($0, d.id) }) || same(d.id, removal?.deviceId) { continue }
                 if !(await wroteItselfIn(d)) { continue }
                 listed.append(d)
                 takeIn(d)
@@ -796,7 +796,7 @@ extension DMKeyAccount {
         var theirsNoRemovals = theirs
         theirsNoRemovals?.removedDevices = []
         let ring = try await withThisDevice(mergeLocal(listedBase, [self.ring, local?.ring, theirsNoRemovals]))
-        let entry = removal.flatMap { r in ((theirs?.devices ?? []) + from.ring.devices + (local?.ring?.devices ?? [])).first { $0.id == r.deviceId } }
+        let entry = removal.flatMap { r in ((theirs?.devices ?? []) + from.ring.devices + (local?.ring?.devices ?? [])).first { same($0.id, r.deviceId) } }
         let next: Written
         if let removal {
             next = Written(ring: try withoutDevice(await takeOverEntries(ring, removal.deviceId), removal.account, removal.deviceId),
@@ -876,7 +876,7 @@ extension DMKeyAccount {
         var removed: RingDevice?
         do {
             try await write({ base, _ in
-                removed = base.ring.devices.first { $0.id == deviceId }
+                removed = base.ring.devices.first { same($0.id, deviceId) }
                 let ring = await self.takeOverEntries(self.mergeLocal(base.ring), deviceId)
                 return Written(ring: try self.withoutDevice(ring, account, deviceId), backupKey: backupKey, sealedKey: sealedKey)
             }, grant: grant, removeDevices: [deviceId])

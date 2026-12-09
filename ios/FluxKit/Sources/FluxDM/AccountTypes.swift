@@ -207,10 +207,10 @@ final class Walk: @unchecked Sendable {
         self.removed = removed
     }
 
-    func isRemoved(_ id: String) -> Bool { removed.contains(id) }
+    func isRemoved(_ id: String) -> Bool { removed.contains { same($0, id) } }
 
     func remove(_ id: String) {
-        if !removed.contains(id) { removed.append(id) }
+        if !removed.contains(where: { same($0, id) }) { removed.append(id) }
     }
 
     /// `walk.replaced[id] ??= at`.
@@ -242,7 +242,7 @@ enum Verdict {
 
 /// Whether a version's ring lists every computer the version seals the backup key for.
 func listsItsSeals(_ ring: Ring, _ backup: KeyBackup) -> Bool {
-    backup.deviceKeys.keys.allSatisfy { id in ring.devices.contains { $0.id == id } }
+    backup.deviceKeys.keys.allSatisfy { id in ring.devices.contains { same($0.id, id) } }
 }
 
 /// The account's state for the screens, read in one go.

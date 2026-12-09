@@ -358,7 +358,7 @@ enum Rings {
                            removedDevices: [String] = []) -> Ring {
         let removed = unique(base.removedDevices + removedDevices)
         var out = addKeys(base, keys)
-        out.devices = base.devices.filter { !removed.contains($0.id) }
+        out.devices = base.devices.filter { d in !removed.contains { same($0, d.id) } }
         out.removedDevices = removed
         out.contacts = mergeContacts(base.contacts, contacts)
         out.conversationKeys = mergeConversationKeys(base.conversationKeys, conversationKeys)

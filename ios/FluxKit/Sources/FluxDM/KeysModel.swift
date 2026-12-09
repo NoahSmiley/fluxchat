@@ -468,7 +468,7 @@ public final class DMKeysModel {
 
     /// Confirms the open change with the password, and makes it.
     public func confirmChange(_ password: String) async {
-        guard let dialog = change, !dialog.busy, let login else { return }
+        guard let dialog = change, !dialog.busy, login != nil else { return }
         changeAttempt += 1
         let attempt = changeAttempt
         let still = { attempt == self.changeAttempt && self.change != nil }
