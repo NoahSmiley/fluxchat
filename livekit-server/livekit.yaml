@@ -38,15 +38,17 @@ room:
     # at 2% loss, 1440p60: 347 of 900 frames lost and 3 s freezes without, none lost with.
     - mime: video/rtx
   sync_streams: true
-  # Viewers render video as soon as it is decoded: no jitter buffer padding (WebKit, the
-  # desktop app's viewer, otherwise holds 16-32 ms; it has no jitterBufferTarget). With RTX
-  # this loses nothing under loss: frames that wait for a retransmission are shown late, not
-  # dropped (harness, 1440p60 H.264, 2% / 5% / burst loss: 0 frames missing, latency the same
-  # as with no playout delay or a 0-100 ms one). Changing this needs a server restart.
+  # No playout delay extension: each viewer's jitter buffer sizes itself to its own network
+  # (docs/STREAMING.md, "Latency"). It was 0/0, which Chromium (WebView2, the Windows viewer)
+  # takes as "render on arrival": no jitter buffer at all (a receiver's jitterBufferTarget is
+  # overridden too), frames that arrive bunched dropped before they are decoded, and its
+  # smoothness renderer switched off. Over a remote viewer's internet path every late packet or
+  # retransmission then froze the picture: measured with LiveKit 1.13.11, a 1280x360 H.264 60 fps
+  # stream at 6 Mbps to Chrome through 20 ms of delay with jitter, 0.5% loss and occasional 40 ms
+  # spikes, 46 freezes (8.5 s of 30 s frozen) at 0/0 against 4.5 (0.9 s) without. It had been
+  # measured on one machine, where nothing arrives late. Changing this needs a server restart.
   playout_delay:
-    enabled: true
-    min: 0
-    max: 0
+    enabled: false
 
 # Bitrates are left to the clients.
 limit:

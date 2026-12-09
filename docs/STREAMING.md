@@ -174,16 +174,41 @@ why a viewer that hasn't reported is sent H.264. WebKit has no `jitterBufferTarg
 
 ## Latency
 
-Target: under 100 ms glass to glass on a home network. Budget: capture under one frame, encode
-under 8 ms per frame at 1440p60, network, a receive jitter buffer kept near zero, hardware
-decode, display.
+Target: under 100 ms glass to glass on a home network, and a picture that moves smoothly for a
+viewer across the internet. Budget: capture under one frame, encode under 8 ms per frame at
+1440p60, network, a receive jitter buffer as large as the viewer's network needs and no larger,
+hardware decode, display.
 
-The server sends the playout-delay extension at 0/0 (`livekit-server/livekit.yaml`,
-`room.playout_delay`): viewers render as soon as they decode, with no jitter buffer padding
-(WebKit has no `jitterBufferTarget` and otherwise holds 16-32 ms). It costs no frames under
-loss: frames waiting for a retransmission are shown late, not dropped (harness at 1440p60
-H.264: 0 frames missing at 2%, 5% and burst loss, latency the same as without the extension
-or with a 0-100 ms one).
+The server sends no playout-delay extension (`livekit-server/livekit.yaml`, `room.playout_delay`):
+each viewer's jitter buffer sizes itself to its own path, a few ms on the LAN, more for a remote
+viewer on Wi-Fi. It used to send 0/0, which Chromium (and so WebView2) takes as "render on
+arrival" for good (`VCMTiming::UseLowLatencyRendering`: min 0 and max at most 500 ms):
+
+- no jitter buffer: the frame's render time is "now", and the extension's max overrides every
+  minimum, a receiver's `jitterBufferTarget` and audio/video sync included;
+- frames that arrive bunched (after a retransmission, a delay spike) are dropped before decoding
+  but the newest (`FrameDecodeTiming`'s fast-forward, counted in `framesDropped`);
+- the page's smoothness renderer is switched off for that video, so after decoding the newest
+  frame per display refresh wins.
+
+On one machine nothing arrives late, and that is where 0/0 was measured (0 frames missing at 2%,
+5% and burst loss). Across the internet every late packet freezes the picture. Measured with
+LiveKit 1.13.11 (the production version) and Chrome, a 1280x360 H.264 stream at 60 fps and 6 Mbps
+(production's second stream) to a viewer through a relay adding 20 ms of delay with jitter, 30 s
+per run, two runs each (freezes as WebRTC counts them: a gap over three frames and 150 ms):
+
+| Viewer's path | 0/0: freezes, time frozen, frames dropped before decode | no extension |
+| --- | --- | --- |
+| 20 ms, jitter (half-normal, 6 ms) | 0, 0 s, 0 | 0, 0 s, 0 |
+| the same, 0.5% loss, a 40 ms spike in 400 packets | 46, 8.5 s, 36 | 4.5, 0.9 s, 22 |
+
+The cost is latency. Without the extension the viewer's video waited 45 ms on a clean path and 70
+to 90 ms on the impaired ones (under 1 ms and 7 to 53 ms at 0/0): its jitter buffer, and audio
+and video sync (`sync_streams`) holding the video to the stream audio's own buffer. The time
+between frames reaching the renderer varied less (4.0 against 4.7 ms standard deviation on the
+jittery path; 4.0 against 6.3 ms with the publisher's sends 0 to 12 ms late, as Windows timer
+waits made them: "Windows", Capture). WebKit (the macOS viewer) holds 16 to 32 ms on the LAN
+where it held none.
 
 ## Loss
 
