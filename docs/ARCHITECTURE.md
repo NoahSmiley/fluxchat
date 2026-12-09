@@ -98,13 +98,15 @@ locally" field on the login screen rely on it.
 
 **The Athion password.** The app derives everything from it on the computer (Argon2id with the
 account's salt and parameters, then HKDF): Flux's `authKey` (athion.me has a key of its own, which
-never comes here: when a password is set here only its SHA-256, `webKeyHash`, does), and the key
-that opens the account's DM vault, which Athion keeps for the app and neither server can open
-(docs/E2EE.md). The server checks the shape of every field, then relays it to Athion's
+the app never makes: a password set through Flux clears athion.me's verifier, which the website sets
+again through an email link), and the key that opens the account's DM vault, which Athion keeps for
+the app and neither server can open (docs/E2EE.md). The server checks the shape of every field, then relays it to Athion's
 `/api/auth/flux/*` with its app secret (`ATHION_APP_SECRET`, Athion's `IDE_APP_SECRET_FLUX`; 503
 without it, 502 when Athion can't be reached or doesn't take it), in a body it builds from those
 fields alone (`routes/auth/password.rs`), naming the session for every check from one (`session`,
-the SHA-256 of its token, so Athion counts a session's wrong keys apart). Refusals carry a `reason`
+the SHA-256 of its token) and saying whether its computer is sealed in the latest key backup version
+(`sealed: true`): Athion gives each sealed computer its own budget of wrong keys, and every other
+session of the account one shared budget. Refusals carry a `reason`
 the app acts on (`invalid`, `upgrade`, `busy`, `epoch`, `exists`, `changed`, `has_password`,
 `password_changed`). A login is trimmed as JavaScript trims (Unicode white space but U+0085, and
 U+FEFF) and lowercased, as Athion does. Per-address limits count an IPv6 address by its /64.
@@ -120,10 +122,10 @@ U+FEFF) and lowercased, as Athion does. Per-address limits count an IPv6 address
 - `POST /api/auth/password/vault {authKey, dmVault, epoch}` keeps the account's first vault;
   `POST /api/auth/password/vault-replace {authKey, dmVault, current}` replaces it for a key change (a
   compare and swap on `current`; 409 `changed`); `POST /api/auth/password/change {oldAuthKey, salt,
-  kdf, authKey, webKeyHash}` changes the password (Athion drops the vault and moves its epoch on) and
-  signs out every other session of the user; `POST /api/auth/password/first {passwordToken, salt,
-  kdf, authKey, webKeyHash}` is a setup code member's first password (`passwordToken` the credential,
-  which Athion checks against the commitment the code's redemption sent).
+  kdf, authKey}` changes the password (Athion drops the vault and moves its epoch on) and signs out
+  every other session of the user; `POST /api/auth/password/first {passwordToken, salt, kdf,
+  authKey}` is a setup code member's first password (`passwordToken` the credential, which Athion
+  checks against the commitment the code's redemption sent). A body with `webKeyHash` is refused.
 - `GET /api/auth/password/vault-status`: `{epoch, vault}` for the session's own account, Athion's
   answer kept 30 seconds per user in memory (dropped when the vault is kept or changed here); 30 a
   minute per session, outside the confirmation budgets. The app asks on every start, reconnect and
@@ -138,9 +140,9 @@ for the epoch first. Every account starts at 0 and Athion's one-time upgrade mov
 the deploy every member is signed out once and signs in with the password, which is also when a
 computer's keys move from a 0.7 recovery key (docs/E2EE.md, "A password changed or reset").
 
-Changing an account's DM key (setting up, starting over, removing a computer) needs a grant from a
-fresh confirmation with the password: the app names the change (the action, the computer it removes,
-the new key's id), and once Athion takes the authKey for this user's account (by its email) the
+Changing an account's DM key (setting up, starting over, removing a computer, rotating) needs a
+grant from a fresh confirmation with the password: the app names the change (the action, the
+computer it removes, the new key's id), and once Athion takes the authKey for this user's account (by its email) the
 server gives a grant for that one change by that session, within five minutes. Every check of the
 password from a signed-in session (confirm, vault, change) is counted per computer (a session that
 said which computer it is, sealed in the backup or not yet: 6 a minute each), per session that never
