@@ -17,8 +17,15 @@
 // anyone. Neither may ever reach the phone's speaker. `remove` takes someone out of LiveKit's room
 // as flux-server does when they leave (crates/server/src/voice_access.rs).
 //
-// It runs LiveKit itself (LIVEKIT_CONFIG), so `restart-livekit` can restart it in the middle of a
+// It runs LiveKit itself (FLUX_LIVEKIT_CONFIG: LiveKit reads LIVEKIT_CONFIG as a config's body), so `restart-livekit` can restart it in the middle of a
 // call: everyone reconnects in full, with whatever token their SDK holds by then.
+//
+// The phone reaches flux-server only through a server that lies on command (liar.mjs, LIAR_PORT,
+// `setup.phoneServer`): `lie` {withholdExecute, churnMs, hide, tokenAs, down, drop} sets what it
+// tells the phone. Other commands, for the page: `steal` (finn keeps dana's frame key of the epoch
+// he is in), `forge` (a LiveKit participant under dana's identity sends under that key), and
+// `sendClear` {mode: clear|sif|magic|off} (dana's track goes on marked encrypted, its frames in
+// clear: bare, with LiveKit's server-injected-frame trailer, or with its "magic bytes").
 //
 // FLUX_VOICE_PHASE (default, fast) is in /setup, for the UI test to know which server it has.
 //
@@ -32,14 +39,16 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startLiar } from "./liar.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../../..");
 const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5270";
 const port = Number(process.env.HARNESS_PORT ?? 5272);
 const livekitHttp = process.env.LIVEKIT_HTTP ?? "http://127.0.0.1:7895";
-const livekitConfig = process.env.LIVEKIT_CONFIG;
+const livekitConfig = process.env.FLUX_LIVEKIT_CONFIG;
 const phase = process.env.FLUX_VOICE_PHASE ?? "default";
+const liarPort = Number(process.env.LIAR_PORT ?? 5273);
 const livekitKey = process.env.LIVEKIT_API_KEY ?? "fluxdevkey";
 const livekitSecret = process.env.LIVEKIT_API_SECRET ?? "fluxdevsecret_that_is_at_least_32chars_long";
 
@@ -99,7 +108,7 @@ async function api(method, path, token, body) {
 // The phone is the app.
 async function makePeople() {
   const people = {};
-  for (const name of ["dana", "finn", "eve", "mallory", "phone"]) {
+  for (const name of ["dana", "finn", "eve", "mallory", "spy", "phone"]) {
     const signedIn = await api("POST", "/api/auth/test-signup", null, { email: `${name}@flux.local`, username: name });
     people[name] = { name, token: signedIn.token, userId: signedIn.user.id };
   }
@@ -127,7 +136,29 @@ async function bundle() {
   });
   // wasm-bindgen's init() fetches the WASM beside the module that asks for it.
   copyFileSync(join(repo, "src/lib/e2ee/pkg/flux_e2ee_bg.wasm"), join(site, "flux_e2ee_bg.wasm"));
-  copyFileSync(join(nodeModules, "livekit-client/dist/livekit-client.e2ee.worker.mjs"), join(site, "e2ee-worker.js"));
+  // LiveKit's worker, with one way in for the test: `fluxClear` has a sender's frames go out in
+  // clear (and with a trailer, if given) while its track stays marked encrypted.
+  const worker = readFileSync(join(nodeModules, "livekit-client/dist/livekit-client.e2ee.worker.mjs"), "utf8");
+  const encode = "  encodeFunction(encodedFrame, controller) {\n    return __awaiter(this, void 0, void 0, function* () {\n";
+  if (worker.split(encode).length !== 2) throw new Error("livekit-client's worker changed: the test's hook doesn't fit");
+  const hooked = worker.replace(encode, `${encode}      if (self.fluxClear) return fluxClearFrame(encodedFrame, controller);\n`) + `
+self.fluxClear = null;
+addEventListener("message", (event) => {
+  if (event.data?.kind === "fluxClear") self.fluxClear = event.data.data;
+});
+function fluxClearFrame(encodedFrame, controller) {
+  const trailer = new Uint8Array(self.fluxClear.trailer ?? []);
+  if (trailer.length) {
+    const data = new Uint8Array(encodedFrame.data);
+    const out = new Uint8Array(data.length + 1 + trailer.length);
+    out.set(data);
+    out.set(trailer, data.length + 1);
+    encodedFrame.data = out.buffer;
+  }
+  controller.enqueue(encodedFrame);
+}
+`;
+  writeFileSync(join(site, "e2ee-worker.js"), hooked);
   writeFileSync(join(site, "peer.html"), `<!doctype html><meta charset="utf-8"><title>peers</title><script type="module" src="/peer.js"></script>`);
 }
 
@@ -162,9 +193,14 @@ await startLivekit();
 const { people, community, room } = await makePeople();
 const ghostIdentity = `ghost-${randomBytes(4).toString("hex")}`;
 await bundle();
+/** A LiveKit token for the room under `identity`, as a server could mint one. */
+const tokenAs = (identity) =>
+  livekitToken({ sub: identity, name: identity, video: { roomJoin: true, room: room.id, canPublish: true, canSubscribe: true, canUpdateOwnMetadata: true } });
+const liar = startLiar({ port: liarPort, upstream: server, log, tokenFor: tokenAs });
 const setup = {
   phase,
   server,
+  phoneServer: `http://127.0.0.1:${liarPort}`,
   community: community.id,
   room,
   people: Object.fromEntries(Object.entries(people).map(([name, p]) => [name, { userId: p.userId }])),
@@ -181,6 +217,15 @@ const setup = {
       name: "ghost", userId: ghostIdentity, mode: "clear", tone: 770,
       livekitUrl: livekitHttp.replace(/^http/, "ws"),
       livekit: livekitToken({ sub: ghostIdentity, name: "ghost", video: { roomJoin: true, room: room.id, hidden: true, canPublish: true, canSubscribe: false } }),
+    },
+    // A member the liar hides from the phone's occupant lists: a listener the server added.
+    { ...people.spy, mode: "member" },
+    // In LiveKit under dana's identity (the server's token), sending under a key finn kept of an
+    // epoch he was in, after he left.
+    {
+      name: "forger", token: people.finn.token, userId: people.dana.userId, mode: "forge", tone: 990,
+      livekitUrl: livekitHttp.replace(/^http/, "ws"),
+      livekit: livekitToken({ sub: people.dana.userId, name: "dana", video: { roomJoin: true, room: room.id, canPublish: true, canSubscribe: false } }),
     },
   ],
 };
@@ -221,7 +266,7 @@ const http = createServer(async (req, res) => {
       return res.end(readFileSync(join(site, file)));
     }
     if (url.pathname === "/setup") return json(setup);
-    if (url.pathname === "/state") return json({ setup, ...state, now: Date.now() });
+    if (url.pathname === "/state") return json({ setup, ...state, liar: liar.said, now: Date.now() });
     if (url.pathname === "/command" && req.method === "GET") {
       const command = commands.shift() ?? (await new Promise((resolve) => waitingForCommand.push(resolve)));
       return json(command);
@@ -243,6 +288,10 @@ const http = createServer(async (req, res) => {
       if (command.action === "remove") {
         await roomService("RemoveParticipant", room.id, { room: room.id, identity: command.userId });
         log("removed", command.userId);
+        return json({ error: null });
+      }
+      if (command.action === "lie") {
+        liar.set(command.lies ?? {});
         return json({ error: null });
       }
       if (command.action === "restart-livekit") {
@@ -292,6 +341,7 @@ const http = createServer(async (req, res) => {
 
 function quit() {
   writeFileSync(join(out, "final-state.json"), JSON.stringify(state, null, 2));
+  liar.close();
   if (browser) browser.kill("SIGTERM");
   http.close();
   void stopLivekit().finally(() => setTimeout(() => process.exit(0), 300));

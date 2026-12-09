@@ -6,23 +6,34 @@ import LiveKit
 
 /// The voice interop test's view into a call (ios/scripts/voicetest.sh), in debug builds started
 /// with `-FluxCallProbe <address>`: the call runs with no audio device at all (LiveKit's manual
-/// rendering), so nothing plays and no microphone opens. What it sends is a steady tone
-/// (`-FluxCallTone <hertz>`, 660 by default). It measures three things for the tones the test's
-/// members send: each remote microphone as LiveKit decoded it (before its volume), the mix of all
-/// of them as it goes to the speaker (after each one's volume: what would be heard), and what goes
-/// to the encoder (after the microphone's source gate). Twice a second it posts what it sees to the
-/// address: the call's encryption, its members and fingerprints, the call code, the gates, and the
-/// three measurements.
+/// rendering), so nothing plays and no microphone opens. From the moment a call starts, a steady
+/// tone (`-FluxCallTone <hertz>`, 660 by default) goes in where a device microphone would, through
+/// the microphone's own mixer, so the source gate holds it as it holds a voice.
+///
+/// It measures, every 100 ms and for the whole session, the test's tones in: each remote
+/// microphone as LiveKit decoded it (before its volume), the mix of all of them as it goes to the
+/// speaker (after each one's volume: what would be heard), and what goes to the encoder. Each
+/// measurement counts the blocks each tone was in, so the test sees anything that ever played, not
+/// only the last moment; and a block of our own tone at the encoder while the gate had been shut
+/// for a quarter of a second is counted as a leak. Twice a second it posts what it sees: the
+/// call's encryption, its members, the gates, the tracks, the keys the room holds, and the
+/// measurements.
 @MainActor
 final class CallProbe {
+    static let frequencies: [Double] = [440, 550, 660, 770, 880, 990]
+
     private let report: URL
     private let tone: Double
     private weak var controller: CallController?
     private weak var voice: VoiceRoom?
-    private var meters: [String: ToneMeter] = [:]
+    /// Each remote microphone's meter, by track sid, and whose it is.
+    private var meters: [String: (identity: String, meter: ToneMeter)] = [:]
+    /// Every remote microphone subscribed this session: identity and sid, in order.
+    private var subscriptions: [[String: String]] = []
     /// The speaker's mix, and the encoder's input, for the whole session.
-    private let output = ToneMeter(frequencies: [440, 550, 660, 770, 880])
-    private let capture = ToneMeter(frequencies: [440, 550, 660, 770, 880])
+    private let output = ToneMeter(frequencies: CallProbe.frequencies)
+    private let gate = SourceGate()
+    private let capture: ToneMeter
     private var tapped = false
     private var generator: ToneGenerator?
     private var timer: Timer?
@@ -37,6 +48,7 @@ final class CallProbe {
     private init(report: URL, tone: Double) {
         self.report = report
         self.tone = tone
+        capture = ToneMeter(frequencies: CallProbe.frequencies, gate: gate, own: tone)
     }
 
     func attach(_ voice: VoiceRoom, controller: CallController) {
@@ -48,12 +60,18 @@ final class CallProbe {
             AudioManager.shared.add(localAudioRenderer: capture)
         }
         meters = [:]
-        voice.onRemoteAudio = { [weak self] identity, track in
+        gate.set(open: voice.micSourceOpen)
+        voice.onMicSource = { [gate] open in gate.set(open: open) }
+        voice.onRemoteAudio = { [weak self] identity, sid, track in
             guard let self else { return }
-            let meter = self.meters[identity] ?? ToneMeter(frequencies: [440, 550, 660, 770, 880])
-            self.meters[identity] = meter
+            let meter = ToneMeter(frequencies: CallProbe.frequencies)
+            self.meters[sid] = (identity, meter)
+            self.subscriptions.append(["identity": identity, "sid": sid])
             track.add(audioRenderer: meter)
         }
+        // The tone is there from the start, as a microphone is: only the gate keeps it back.
+        generator?.stop()
+        generator = ToneGenerator(frequency: tone)
         // From the first call on, for the rest of the session: the test sees the calls end too.
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -62,24 +80,31 @@ final class CallProbe {
         }
     }
 
-    /// The microphone is published: the tone goes in where a voice would.
-    func microphoneOn() {
-        guard generator == nil else { return }
-        generator = ToneGenerator(frequency: tone)
-    }
+    /// The microphone is published (kept for the controller's call; the tone runs all call long).
+    func microphoneOn() {}
 
-    /// The call ended: its tone stops and what it heard goes.
+    /// The call ended: its tone stops.
     func detach() {
         generator?.stop()
         generator = nil
-        meters = [:]
+        gate.set(open: false)
     }
 
     private func send() {
         guard let controller else { return }
         let status = controller.encryption
         var heard: [String: Any] = [:]
-        for (identity, meter) in meters { heard[identity] = meter.reading() }
+        var tracks: [[String: Any]] = []
+        let held = voice?.trackReport() ?? []
+        for (sid, entry) in meters {
+            let reading = entry.meter.reading()
+            // The newest track of each person stands for them.
+            heard[entry.identity] = reading
+            var track = held.first { $0["sid"] as? String == sid } ?? ["sid": sid, "identity": entry.identity, "held": false]
+            track["reading"] = reading
+            tracks.append(track)
+        }
+        let published = voice?.publishedMicrophone
         let body: [String: Any] = [
             "phase": "\(controller.phase)",
             "roomId": controller.roomId ?? NSNull(),
@@ -90,16 +115,20 @@ final class CallProbe {
             "callCode": status?.callCode ?? NSNull(),
             "roster": status?.roster.map { ["userId": $0.userId, "fingerprint": $0.fingerprint] } ?? [],
             "heard": heard,
+            "tracks": tracks,
+            "subscriptions": subscriptions,
             "output": output.reading(),
             "capture": capture.reading(),
             "micSourceOpen": voice?.micSourceOpen ?? false,
+            "published": published.map { ["sid": $0.sid, "identity": $0.identity ?? ""] } ?? NSNull(),
             "canSend": status?.canSend ?? false,
             "group": Array(voice?.group ?? []),
+            "liveKeys": voice?.keys.liveSlots() ?? [:],
             "playing": (voice?.remote ?? [:]).filter(\.value.playing).map(\.key),
             "speaking": Array(voice?.speaking ?? []),
             "security": [
                 "hidden": controller.security.hidden, "duplicated": controller.security.duplicated,
-                "otherOwnDevices": controller.security.otherOwnDevices,
+                "otherOwnDevices": controller.security.otherOwnDevices, "formerlyHidden": controller.formerlyHidden,
             ],
             "unreadable": controller.unreadableHolders,
             "newKeys": controller.newDeviceKeys.map(\.userId),
@@ -122,7 +151,28 @@ final class CallProbe {
     }
 }
 
-/// A steady sine into LiveKit's capture path, 100 ms at a time.
+/// The microphone's source gate as the room last set it, for the audio thread.
+final class SourceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open = false
+    private var changed = Date()
+
+    func set(open: Bool) {
+        lock.withLock {
+            guard self.open != open else { return }
+            self.open = open
+            changed = Date()
+        }
+    }
+
+    /// Shut, and for at least `seconds` (audio already past the gate has gone through by then).
+    func shut(for seconds: TimeInterval) -> Bool {
+        lock.withLock { !open && Date().timeIntervalSince(changed) >= seconds }
+    }
+}
+
+/// A steady sine into the microphone's own path (MixerEngineObserver.capture(micAudio:), the
+/// vendored SDK's patch 7), 100 ms at a time; it goes nowhere until LiveKit's engine runs.
 private final class ToneGenerator: @unchecked Sendable {
     private let queue = DispatchQueue(label: "me.athion.flux.call-probe-tone")
     private let timer: DispatchSourceTimer
@@ -148,7 +198,7 @@ private final class ToneGenerator: @unchecked Sendable {
             phase += step
         }
         phase = phase.truncatingRemainder(dividingBy: 2 * .pi)
-        AudioManager.shared.mixer.capture(appAudio: buffer)
+        AudioManager.shared.mixer.capture(micAudio: buffer)
         ticks += 1
     }
 
@@ -157,20 +207,29 @@ private final class ToneGenerator: @unchecked Sendable {
     }
 }
 
-/// What one remote microphone sounds like after LiveKit decoded (and decrypted) it: its level, and
-/// for each test tone, how much of that level is the tone (1 for a pure tone at that frequency, 0
-/// for none of it). Measured over the last 100 ms with a Hann window, on the audio thread.
+/// What a stream of audio sounds like: its level, and for each test tone how much of that level
+/// is the tone (1 for a pure tone at that frequency, 0 for none of it), over the last 100 ms with
+/// a Hann window, on the audio thread; and since the session started, how many 100 ms blocks held
+/// each tone at all. Given a gate and its own tone (the encoder's input), it also counts the blocks
+/// of that tone that got past the gate while it was shut.
 final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
     private let frequencies: [Double]
+    private let gate: SourceGate?
+    private let own: Double?
     private let lock = NSLock()
     private var window: [Float] = []
     private var latest: (rms: Double, tones: [Double], at: Date) = (0, [], .distantPast)
     private var peakRms = 0.0
     private var frames = 0
+    private var blocks: [Int] = []
+    private var leaks = 0
     private var layout = ""
 
-    init(frequencies: [Double]) {
+    init(frequencies: [Double], gate: SourceGate? = nil, own: Double? = nil) {
         self.frequencies = frequencies
+        self.gate = gate
+        self.own = own
+        blocks = Array(repeating: 0, count: frequencies.count)
     }
 
     func render(pcmBuffer: AVAudioPCMBuffer) {
@@ -198,16 +257,28 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
         window.removeAll(keepingCapacity: true)
         latest = Self.measure(block, rate: rate, frequencies: frequencies)
         peakRms = max(peakRms, latest.rms)
+        for i in frequencies.indices where latest.rms > 0.003 && latest.tones[i] > 0.3 { blocks[i] += 1 }
+        if let gate, let own, let i = frequencies.firstIndex(of: own), latest.rms > 0.005, latest.tones[i] > 0.3,
+           gate.shut(for: 0.25) {
+            leaks += 1
+        }
     }
 
-    /// The latest 100 ms, and how much has been decoded at all.
+    /// The latest 100 ms, the blocks each tone was in, and how much has been decoded at all.
     func reading() -> [String: Any] {
         lock.lock()
         defer { lock.unlock() }
         let fresh = Date().timeIntervalSince(latest.at) < 1
         var tones: [String: Double] = [:]
-        for (frequency, share) in zip(frequencies, latest.tones) { tones[String(Int(frequency))] = fresh ? share : 0 }
-        return ["rms": fresh ? latest.rms : 0, "tones": tones, "frames": frames, "peakRms": peakRms, "format": layout]
+        var counted: [String: Int] = [:]
+        for (i, frequency) in frequencies.enumerated() {
+            tones[String(Int(frequency))] = fresh && i < latest.tones.count ? latest.tones[i] : 0
+            counted[String(Int(frequency))] = blocks[i]
+        }
+        var out: [String: Any] = ["rms": fresh ? latest.rms : 0, "tones": tones, "blocks": counted, "frames": frames,
+                                  "peakRms": peakRms, "format": layout]
+        if gate != nil { out["leaks"] = leaks }
+        return out
     }
 
     private static func measure(_ block: [Float], rate: Double, frequencies: [Double]) -> (Double, [Double], Date) {

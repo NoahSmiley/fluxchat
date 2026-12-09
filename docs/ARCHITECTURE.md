@@ -1251,17 +1251,26 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
   `FluxNotificationsTests`: the extension against the dev server, and the app's handling of a read
   push. Everything else of a push (delivery, the badge, taps, Reply) runs through the simulator.
   Last, `ios/scripts/voicetest.sh` runs a call: the app in the simulator, through a private LiveKit
-  and flux-server (ports 5270, 5272, 7895), with the desktop's side in headless Chrome (the
+  and flux-server (ports 5270, 5272, 5273, 7895), with the desktop's side in headless Chrome (the
   desktop's own `CallE2EE` and `FluxKeyProvider` over the WASM core, with the LiveKit JS client;
-  `ios/scripts/voice-interop`). Each side sends a tone and measures what it decodes from whom, and
-  the phone what reaches its speaker (the mix after each track's volume) and its encoder: the
-  phone and the desktop must hear each other through every change of keys, people in the LiveKit
-  room without the call's keys must hear nothing, and nothing but the group's decrypted audio may
-  reach the phone's speaker, even when the harness, playing a server that turns, pushes it a
-  microphone marked unencrypted and a stream from a publisher it hides, or a former member goes on
-  sending with an old key. Mute, Deafen, Leave and rejoining are tapped on the call bar. In the test the app's call
-  has no audio device at all (LiveKit's manual rendering, `-FluxCallProbe`), so it opens no
-  microphone and plays nothing; Chrome runs with `--mute-audio`.
+  `ios/scripts/voice-interop`). Each side sends a tone and measures what it decodes from whom; the
+  phone's tone goes in where a microphone does, from the call's start, and the phone counts, all
+  session, every 100 ms block of each tone at its speaker (the mix after each track's volume), in
+  each track it decoded, and at its encoder while the microphone's gate was shut. The phone and
+  the desktop must hear each other through every change of keys, people in the LiveKit room
+  without the call's keys must hear nothing, and nothing but the group's decrypted audio may ever
+  reach the phone's speaker. The harness plays a malicious server: through LiveKit it pushes the
+  phone a microphone marked unencrypted and a stream from a publisher it hides, has a member's
+  track go on marked encrypted with cleartext frames (bare, with LiveKit's magic bytes, with its
+  server-injected-frame trailer, as its own Opus silence frame with that trailer), and forges a member's frames under a key a departed member kept;
+  the phone reaches flux-server only through a server that lies on command (`liar.mjs`: it drops
+  the gateway, withholds `e2ee_execute` while churning the phone's epochs, hides a listener from
+  the occupant lists, and hands out a token under someone else's identity). A second phase runs a
+  server whose tokens last 20 s and whose sweep runs every 3 s (`FLUX_TEST_VOICE_*`, honoured only
+  by a test deployment): the call outlives its token and a full reconnect, and the sweep leaves
+  the phone alone. Mute, Deafen, Leave and rejoining are tapped on the call bar. In the test the
+  app's call has no audio device at all (LiveKit's manual rendering, `-FluxCallProbe`), so it
+  opens no microphone and plays nothing; Chrome runs with `--mute-audio`.
   Then `ios/scripts/roomtest.sh` runs a call's streams, music and sounds the same way (ports 5280
   to 5283 and 7905, with a Jellyfin and yt-dlp of its harness's own, `ios/scripts/room-interop`):
   dana shares her screen as the desktop's native stream does and the phone decodes her picture

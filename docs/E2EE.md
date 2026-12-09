@@ -126,13 +126,17 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
   tolerance of 10 with the desktop's once-a-second re-arm). Its own new key goes in, and becomes
   the sender's key index, only at `e2ee_execute`; before its first key the sender's index has no
   key, so libwebrtc drops every frame. The SDK is vendored and patched
-  (`third_party/client-sdk-swift/README.md`): an encryptor on its microphone as the sender is made,
-  and a decryptor on every remote track, whatever the server's `TrackInfo` says; every remote
-  audio track starts at volume 0, including streams it can't map to a participant.
+  (`third_party/client-sdk-swift/README.md`): an encryptor on its microphone as the sender is made
+  (no encryptor, no publish), and a decryptor on every remote track, whatever the server's
+  `TrackInfo` says; every remote audio track starts at volume 0, including streams it can't map to
+  a participant. No frame skips decryption: the join's trailer for "server-injected frames" is never
+  installed and the key provider's "uncrypted magic bytes" are empty, so a server can't put
+  cleartext on a member's track (libwebrtc forwards a frame ending with either as it is).
 - On top of that the phone holds two gates of its own (`ios/Flux/Call/VoiceRoom.swift`):
   - The microphone's source (before the encoder) is silent unless its current publication is
-    marked encrypted, its encryptor has reported in, and the phone sends with a key of the group
-    it is in. A full reconnect closes it until the republished microphone is checked.
+    marked encrypted, its encryptor has reported in, it went out under the phone's own user id,
+    and the phone sends with a key of the group it is in. It is closed when a call starts, and a
+    full reconnect closes it until the republished microphone is checked.
   - A remote microphone plays only once a frame of it has decrypted and its sender is in the
     group now; anyone else (marked unencrypted, a former member still sending, a stream nobody
     can map) stays at volume 0 and is let go.
@@ -144,18 +148,23 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
   sender is in the group. Who is streaming is what decrypted, not the server's list. A share the
   server forces on the phone anyway is stopped and let go, and a track is stopped before it is
   unsubscribed.
-- The phone follows the desktop's rules for its own key: it stops sending (its sending key
-  replaced with random bytes, the source silent) on a reset, when the group fails and when it
-  leaves; an `e2ee_execute` that doesn't come within 5 seconds of entering an epoch is taken as
-  given (the epoch's key goes in); one for an epoch it never entered resets it. Keys nobody in the
-  group may use any more are replaced with random bytes: all sixteen of someone who left, and a
-  member's older than the epoch before. Who is talking comes from the decrypted audio of the
-  people in the group, not the server's list of speakers.
+- The phone (`CallE2EE.swift`) applies "The key schedule" below as the desktop does. Its key
+  sink overwrites only slots it filled, so a gateway reconnect (a fresh call state, joining as a
+  newcomer) still drops whoever left meanwhile. It stops sending (its sending key replaced with
+  random bytes, the source silent) and drops every key on a reset, when the group fails and when
+  it leaves. Who is talking comes from the decrypted audio of the people in the group, not the
+  server's list of speakers.
+- LiveKit's identity for the phone is the server's word (its token). Under someone else's, the
+  phone would encrypt with that person's key, so after connecting and after every reconnect it
+  checks LiveKit knows it by its own user id, and leaves the call if not ("Whose connection it
+  is").
 - A LiveKit disconnect ends the phone's call whatever ended it (the server takes people out of
   LiveKit when they leave, are moved or removed, or drop past the grace); it never reconnects on
   the old token. A way back is a new join: a new token, a new gateway join. LiveKit's Swift SDK
   keeps the token LiveKit refreshes during a call for its own reconnects, as the JS and Rust ones
   do, so a call outlives the 10 minutes of the token it joined with.
+- The phone's warnings (`CallSecurityWatch`) follow "Hidden holders" below; its occupants are the
+  gateway's. The device keys it has seen are kept per account and server on the device.
 
 ## Call code
 

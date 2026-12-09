@@ -15,11 +15,18 @@ import { loadE2ee } from "@/lib/e2ee/wasm";
 const query = new URLSearchParams(location.search);
 const SERVER = query.get("server") ?? "";
 const GATEWAY = SERVER.replace(/^http/, "ws") + "/gateway";
-const TONES = [440, 550, 660, 880];
+const TONES = [440, 550, 660, 880, 990];
 
 /** How each peer takes part: a member of the call; or in the LiveKit room only, with keys of its
- * own (wrong ones) or with no encryption at all. */
-type Mode = "member" | "wrongKey" | "clear";
+ * own (wrong ones), with no encryption at all, or under someone else's identity with a key it kept
+ * (`forge`). */
+type Mode = "member" | "wrongKey" | "clear" | "forge";
+
+/** A frame key a member kept: someone's, at a ring index. */
+interface Stolen {
+  key: Uint8Array;
+  index: number;
+}
 
 interface PeerSpec {
   name: string;
@@ -105,6 +112,10 @@ class Peer {
   occupants: string[] = [];
   /** Who knocked on a room this peer may open. */
   knocks: string[] = [];
+  /** A key this member kept (`steal`). */
+  stolen: Stolen | null = null;
+  /** How its frames go out: encrypted, or in clear (`sendClear`). */
+  sending = "encrypted";
 
   constructor(readonly spec: PeerSpec) {
     this.identity = generateIdentity();
@@ -163,8 +174,56 @@ class Peer {
       for (const p of room.remoteParticipants.values()) await this.installWrongKeys(p.identity);
       await this.installWrongKeys(this.spec.userId);
     }
-    if (this.spec.tone) await this.sendTone(this.spec.tone);
+    if (this.spec.tone && this.spec.mode !== "forge") await this.sendTone(this.spec.tone);
     if (this.spec.mode === "member") await this.joinCall(channelId);
+  }
+
+  /** Keeps `userId`'s voice frame key of the epoch this member is in, as any member can: every
+   * member derives every member's frame secret. */
+  steal(userId: string) {
+    const member = (this.e2ee as unknown as { member: { frameSecret(u: string, p: string): Uint8Array; epoch(): number } } | null)?.member;
+    if (!member) throw new Error("not in a group");
+    this.stolen = { key: member.frameSecret(userId, "voice"), index: member.epoch() % 16 };
+    this.note(`kept ${userId}'s key at index ${this.stolen.index}`);
+  }
+
+  /** In LiveKit's room under the identity its token gives (someone else's), sending its tone
+   * under `stolen`. */
+  async forge(channelId: string, stolen: Stolen) {
+    await this.join(channelId);
+    await this.keys!.setKey(this.spec.userId, stolen.index, stolen.key);
+    await this.sendTone(this.spec.tone ?? 990);
+    this.note(`sending as ${this.spec.userId} under a kept key at index ${stolen.index}`);
+  }
+
+  /** Its frames go out in clear while its track stays marked encrypted: bare (`clear`), with the
+   * trailer LiveKit's server named for server-injected frames (`sif`), or with LiveKit's default
+   * magic bytes (`magic`), at 990 Hz; `off` goes back to encrypting its own tone. */
+  sendClear(mode: string) {
+    if (!this.worker || !this.oscillator) throw new Error("not sending");
+    if (mode === "off") {
+      this.worker.postMessage({ kind: "fluxClear", data: null });
+      this.oscillator.frequency.value = this.spec.tone ?? 440;
+      this.sending = "encrypted";
+      return;
+    }
+    let trailer: number[] = [];
+    if (mode === "sif") {
+      const sif = (this.room as unknown as { engine?: { latestJoinResponse?: { sifTrailer?: Uint8Array } } })?.engine?.latestJoinResponse?.sifTrailer;
+      if (!sif?.length) throw new Error("LiveKit named no trailer");
+      trailer = [...sif];
+    }
+    if (mode === "magic") trailer = [...new TextEncoder().encode("LK-ROCKS")];
+    this.oscillator.frequency.value = 990;
+    this.worker.postMessage({ kind: "fluxClear", data: { trailer } });
+    this.sending = mode;
+    this.note(`sending in clear (${mode}, a trailer of ${trailer.length})`);
+  }
+
+  /** The trailer LiveKit named for server-injected frames, if any. */
+  get sifTrailer(): number {
+    const sif = (this.room as unknown as { engine?: { latestJoinResponse?: { sifTrailer?: Uint8Array } } })?.engine?.latestJoinResponse?.sifTrailer;
+    return sif?.length ?? 0;
   }
 
   /** Into the call's group, as the desktop joins it (src/stores/voice/session.ts). */
@@ -258,6 +317,34 @@ class Peer {
     this.note("left the group, back in LiveKit, still sending with the old key");
   }
 
+  /** Back into LiveKit's room after someone took its identity there, with a fresh token and the
+   * same keys, sending its tone again. */
+  async relink() {
+    await this.room?.disconnect();
+    this.oscillator?.stop();
+    for (const meter of this.meters.values()) meter.stop();
+    this.meters.clear();
+    const answer = await fetch(`${SERVER}/api/voice/token`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.spec.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ channelId: this.channelId }),
+    });
+    if (!answer.ok) throw new Error(`voice token: ${answer.status} ${await answer.text()}`);
+    const { url, token } = (await answer.json()) as { url: string; token: string };
+    const room = new Room({ adaptiveStream: false, dynacast: false, e2ee: { keyProvider: this.keys!, worker: this.worker! } });
+    this.room = room;
+    room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant: RemoteParticipant) => {
+      if (track.kind !== Track.Kind.Audio) return;
+      this.meters.get(participant.identity)?.stop();
+      this.meters.set(participant.identity, new Meter(track.mediaStreamTrack));
+    });
+    room.on(RoomEvent.Disconnected, (reason) => this.note(`disconnected from LiveKit (${reason})`));
+    await room.setE2EEEnabled(true);
+    await room.connect(url, token, { autoSubscribe: true });
+    if (this.spec.tone) await this.sendTone(this.spec.tone);
+    this.note("back in LiveKit's room");
+  }
+
   async leave() {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "voice_state_update", channelId: this.channelId, action: "leave" }));
@@ -299,6 +386,9 @@ class Peer {
       roster: this.status?.roster ?? [],
       occupants: this.occupants,
       knocks: this.knocks,
+      sending: this.sending,
+      sifTrailer: this.sifTrailer,
+      stolen: this.stolen ? this.stolen.index : null,
       heard,
       others,
       log: this.log,
@@ -315,13 +405,23 @@ async function main() {
     void fetch("/report", { method: "POST", body }).catch(() => {});
   }, 250);
   for (;;) {
-    const command = (await (await fetch("/command")).json()) as { peer?: string; action?: string; channelId?: string; id?: number };
+    const command = (await (await fetch("/command")).json()) as {
+      peer?: string; action?: string; channelId?: string; id?: number; userId?: string; mode?: string;
+    };
     const peer = command.peer ? peers.get(command.peer) : undefined;
     let error: string | null = null;
     try {
       if (peer && command.action === "join" && command.channelId) await peer.join(command.channelId);
       if (peer && command.action === "leave") await peer.leave();
       if (peer && command.action === "leaveGroupKeepSending") await peer.leaveGroupKeepSending();
+      if (peer && command.action === "steal" && command.userId) peer.steal(command.userId);
+      if (peer && command.action === "relink") await peer.relink();
+      if (peer && command.action === "sendClear" && command.mode) peer.sendClear(command.mode);
+      if (peer && command.action === "forge" && command.channelId) {
+        const stolen = peers.get("finn")?.stolen;
+        if (!stolen) throw new Error("finn kept no key");
+        await peer.forge(command.channelId, stolen);
+      }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }

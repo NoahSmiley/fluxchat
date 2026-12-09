@@ -19,7 +19,6 @@ final class VoiceCallTests: XCTestCase {
         guard let address = environment["FLUX_VOICE_HARNESS"], let url = URL(string: address) else {
             throw XCTSkip("needs the voice harness: ios/scripts/voicetest.sh")
         }
-        let server = environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5270"
         harness = Harness(url: url)
         let setup = try await harness.setup()
         guard setup.phase == "default" else { throw XCTSkip("for the server with its own settings (voicetest.sh's first phase)") }
@@ -27,7 +26,7 @@ final class VoiceCallTests: XCTestCase {
         let (phone, dana, finn, mallory) = (setup.ids["phone"]!, setup.ids["dana"]!, setup.ids["finn"]!, setup.ids["mallory"]!)
 
         let app = XCUIApplication()
-        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server,
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", setup.phoneServer,
                                 "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
                                 "-FluxCallTone", "660", "-FluxRoom", setup.roomName]
         app.launch()
@@ -44,6 +43,10 @@ final class VoiceCallTests: XCTestCase {
             guard let p = s.phone else { return false }
             return p.micSourceOpen && p.canSend && Harness.Side.has(p.capture, 660)
         }
+        // The tone went in where a microphone does from the call's start; none of it reached the
+        // encoder before the gate opened.
+        let opened = try await harness.state()
+        XCTAssertEqual(opened.phone?.leaks, 0, "the microphone reached the encoder before its gate opened")
         keep(app, "1 alone in the call")
 
         // dana, the desktop, joins: the phone commits her add and welcomes her.
@@ -111,6 +114,10 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(p.speakerHasAny(770), "nor the ghost's stream nobody can map: \(p.output)")
         XCTAssertTrue(p.speaker(440), "dana is still heard: \(p.output)")
         XCTAssertFalse(p.playing.contains(mallory), "mallory isn't played")
+        XCTAssertTrue(p.subscriptions.contains { $0["identity"] == mallory }, "mallory's microphone did reach the phone: \(p.subscriptions)")
+        XCTAssertEqual(p.trackBlocks(mallory, 550), 0, "her track, as the phone decoded it, never held her tone")
+        XCTAssertEqual(p.speakerBlocks(550), 0, "nor did the speaker, at any moment of the call")
+        XCTAssertEqual(p.speakerBlocks(770), 0, "nor the ghost's, ever")
         XCTAssertEqual(p.epoch, 1, "nobody joined the call's group")
         XCTAssertTrue(state.peer("dana")!.hears(phone, 660), "and dana still hears the phone")
         keep(app, "3 eavesdroppers and injection")
@@ -128,6 +135,8 @@ final class VoiceCallTests: XCTestCase {
             return p.hears(dana, 440) && p.hears(finn, 880) && p.speaker(440) && p.speaker(880)
                 && d.hears(phone, 660) && f.hears(phone, 660)
         }
+        // finn keeps dana's frame key of this epoch, as any member can.
+        try await harness.command("finn", "steal", nil, userId: dana)
         // finn leaves the group (and the server takes him out of LiveKit), then comes back into
         // LiveKit's room alone with a fresh token, sending with the last key he had: a former
         // member, who must not be heard from now on.
@@ -143,7 +152,59 @@ final class VoiceCallTests: XCTestCase {
         state = try await harness.state()
         XCTAssertFalse(state.phone!.speakerHasAny(880), "finn, still sending, stays unheard: \(state.phone!.output)")
         XCTAssertFalse(state.peer("eve")!.hasTone(phone, 660), "eve still hears nothing")
+        // The server puts finn in LiveKit's room under dana's identity, sending under the key he
+        // kept of epoch 2: the phone holds no key at that index for her any more, so nothing of
+        // it decrypts or plays.
+        let danaTracks = try await harness.state().phone?.subscriptions.filter { $0["identity"] == dana }.count ?? 0
+        try await harness.command("forger", "forge", room)
+        try await until("the forged track reaches the phone's decryptor") { s in
+            guard let p = s.phone, p.subscriptions.filter({ $0["identity"] == dana }).count > danaTracks,
+                  let sid = p.subscriptions.last(where: { $0["identity"] == dana })?["sid"] else { return false }
+            return p.tracks.contains { $0["sid"] as? String == sid && !($0["decryptor"] as? String ?? "").isEmpty }
+        }
+        state = try await harness.state()
+        XCTAssertTrue(state.phone?.tracks.contains { $0["identity"] as? String == dana && Harness.Side.failed($0) } == true,
+                      "the forged frames failed to decrypt: \(state.phone?.tracks ?? [])")
+        try await Task.sleep(for: .seconds(3))
+        state = try await harness.state()
+        XCTAssertEqual(state.phone?.trackBlocks(dana, 990), 0, "the forged frames never decoded")
+        XCTAssertEqual(state.phone?.speakerBlocks(990), 0, "nor played")
+        keep(app, "3a forgery under an old key")
+        try await harness.command("forger", "leave", nil)
+        try await harness.command("dana", "relink", nil)
+        try await until("dana back in LiveKit's room, heard both ways") { s in
+            s.phone?.speaker(440) == true && s.peer("dana")?.hears(phone, 660) == true
+        }
+
+        // His keys are gone from the phone, not only unused: none of his slots holds a key, and of
+        // dana's only this epoch's once the 1.5 s after his leave are over.
+        try await until("no key of finn's left on the phone, one of dana's") { s in
+            guard let p = s.phone, let epoch = p.epoch else { return false }
+            return p.liveKeys[finn] == nil && p.liveKeys[dana] == [epoch % 16]
+        }
         try await harness.command("finn", "leave", nil)
+        let afterFinn = try await harness.state().phone?.speakerBlocks(880) ?? 0
+
+        // dana's track goes on marked encrypted, its frames in clear at 990 Hz: bare, with
+        // LiveKit's default "magic bytes", and with the trailer LiveKit named for server-injected
+        // frames. A decryptor that honoured either would pass the frames through undecrypted, on a
+        // track that has decrypted before; none of it may decode or play.
+        // The last only if this LiveKit names a trailer at all.
+        let sif = (try await harness.state().peer("dana")?.sifTrailer ?? 0) > 0
+        if !sif { print("LiveKit named no trailer for server-injected frames: that case is skipped") }
+        for mode in ["clear", "magic"] + (sif ? ["sif"] : []) {
+            try await harness.command("dana", "sendClear", nil, extra: ["mode": mode])
+            try await until("dana's frames in clear (\(mode)) reach the phone's decryptor") { s in
+                guard let p = s.phone else { return false }
+                return p.tracks.contains { $0["identity"] as? String == dana && Harness.Side.failed($0) } || p.trackBlocks(dana, 990) > 0
+            }
+            try await Task.sleep(for: .seconds(3))
+            let seen = try await harness.state()
+            XCTAssertEqual(seen.phone?.trackBlocks(dana, 990), 0, "nothing of dana's clear frames decoded (\(mode))")
+            XCTAssertEqual(seen.phone?.speakerBlocks(990), 0, "nor reached the speaker (\(mode))")
+            try await harness.command("dana", "sendClear", nil, extra: ["mode": "off"])
+            try await until("dana encrypting again, heard again") { $0.phone?.speaker(440) == true }
+        }
 
         // Mute and unmute from the bar.
         app.buttons["call-mute"].tap()
@@ -208,46 +269,86 @@ final class VoiceCallTests: XCTestCase {
             return p.e2ee == "encrypted" && p.epoch == d.epoch && p.callCode == d.callCode
                 && p.speaker(440) && d.hears(phone, 660)
         }
+        // All call long, at every moment: no tone of mallory's, the ghost's or a forgery at the
+        // speaker, nothing of finn's after he left, and nothing at the encoder with its gate shut.
+        state = try await harness.state()
+        let end = try XCTUnwrap(state.phone)
+        XCTAssertEqual(end.speakerBlocks(550), 0)
+        XCTAssertEqual(end.speakerBlocks(770), 0)
+        XCTAssertEqual(end.speakerBlocks(990), 0)
+        XCTAssertEqual(end.speakerBlocks(880), afterFinn, "finn was never heard again")
+        XCTAssertEqual(end.leaks, 0, "the encoder never had the microphone while its gate was shut")
         app.buttons["call-leave"].tap()
         for peer in ["dana", "eve", "mallory"] { try await harness.command(peer, "leave", nil) }
     }
 
     /// Against a server whose tokens last 20 s and whose sweep runs every 3 s from the start
-    /// (voicetest.sh's second phase): the call outlives the token it was joined with, the app
-    /// going to the background, and LiveKit restarting (everyone reconnects in full with the token
-    /// LiveKit refreshed during the call); the sweep takes out whoever only holds an expired token
-    /// (eve) and leaves the phone alone; and the server taking the phone out of LiveKit ends its
-    /// call, for good.
+    /// (voicetest.sh's second phase), with the phone's gateway behind a server that lies on
+    /// command (liar.mjs):
+    /// - the gateway drops while finn leaves: back, the phone joins again and keeps no key of his;
+    /// - the call outlives the app going to the background, and the sweep takes out eve (only an
+    ///   expired token) but not the phone;
+    /// - the server adds a listener it hides from the phone's occupant list and takes it away
+    ///   within moments, twice: the phone flags it at once and keeps the warning until seen;
+    /// - the server withholds e2ee_execute and keeps the phone's epoch moving: the phone still
+    ///   leaves X's key within the deadline;
+    /// - LiveKit restarts past the token's life: a full reconnect, and the microphone's gate opens
+    ///   again;
+    /// - the server takes the phone out of LiveKit: the call ends for good;
+    /// - the server hands the phone a token under dana's identity: it leaves instead of sending.
     func testALongCallOutlivesItsTokenAndTheSweep() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let address = environment["FLUX_VOICE_HARNESS"], let url = URL(string: address) else {
             throw XCTSkip("needs the voice harness: ios/scripts/voicetest.sh")
         }
-        let server = environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5270"
         harness = Harness(url: url)
         let setup = try await harness.setup()
         guard setup.phase == "fast" else { throw XCTSkip("for the server with 20 s tokens (voicetest.sh's second phase)") }
         let room = setup.roomId
-        let phone = setup.ids["phone"]!
+        let (phone, dana, finn, spy) = (setup.ids["phone"]!, setup.ids["dana"]!, setup.ids["finn"]!, setup.ids["spy"]!)
         let tokenLife: TimeInterval = 20
 
         let app = XCUIApplication()
-        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server,
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", setup.phoneServer,
                                 "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
                                 "-FluxCallTone", "660", "-FluxRoom", setup.roomName]
         app.launch()
-        let join = app.buttons["join-\(room)"]
+        // The room's sheet and, once dana is in, Home's live row both offer it.
+        let join = app.buttons.matching(identifier: "join-\(room)").firstMatch
         try require(join, "the room's sheet offers Join", timeout: 20)
-        join.tap()
-        let joinedAt = Date()
+        // dana first: the phone's first call publishes its microphone, then waits for the welcome
+        // and its execute, all with the tone going in, before its gate may open.
         try await harness.command("dana", "join", room)
+        join.tap()
+        var joinedAt = Date()
         try await until("the phone and dana in one call, heard both ways") { s in
             guard let p = s.phone, let d = s.peer("dana") else { return false }
             return p.e2ee == "encrypted" && p.callCode == d.callCode && p.speaker(440) && d.hears(phone, 660)
         }
+        var state = try await harness.state()
+        XCTAssertEqual(state.phone?.leaks, 0, "the microphone reached the encoder before its gate opened")
         // eve: in LiveKit's room on a token only, never in the call.
         try await harness.command("eve", "join", room)
-        try await until("eve is in LiveKit's room") { $0.peer("eve")?.connected == true }
+
+        // The gateway drops and stays down while finn leaves; back, the phone joins the group again
+        // as a newcomer, and the keys it held of finn are gone.
+        try await harness.command("finn", "join", room)
+        try await until("finn in the call too") { s in
+            guard let p = s.phone, let f = s.peer("finn") else { return false }
+            return p.roster[finn] != nil && p.callCode == f.callCode && p.speaker(880) && (p.liveKeys[finn] ?? []).count > 0
+        }
+        try await harness.lie(["down": true, "drop": true])
+        try await Task.sleep(for: .seconds(1))
+        try await harness.command("finn", "leave", nil)
+        try await Task.sleep(for: .seconds(3))
+        try await harness.lie(["down": false])
+        try await until("back on the gateway: in the group with dana, finn's keys gone", timeout: 40) { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.e2ee == "encrypted" && p.epoch == d.epoch && p.callCode == d.callCode && p.roster[finn] == nil
+                && p.liveKeys[finn] == nil && p.speaker(440) && d.hears(phone, 660)
+        }
+        state = try await harness.state()
+        XCTAssertGreaterThan(state.liar["drops"] ?? 0, 0, "the gateway did drop")
 
         // Off screen for 8 s (less than the 15 s a dropped seat is held), while the sweep runs.
         XCUIDevice.shared.press(.home)
@@ -263,12 +364,60 @@ final class VoiceCallTests: XCTestCase {
         try await until("the sweep takes out eve, whose only claim was an expired token", timeout: 60) { s in
             s.peer("eve")?.connected == false
         }
-        var state = try await harness.state()
+        state = try await harness.state()
         XCTAssertEqual(state.phone?.phase, "connected", "the sweep leaves the phone in its call")
         XCTAssertTrue(state.peer("dana")?.hears(phone, 660) == true)
 
+        // A listener the server adds and hides from the phone's occupant list, and takes out
+        // again within moments, twice: flagged at once, and the warning stays until it is seen.
+        try await harness.lie(["hide": [spy]])
+        try await harness.command("spy", "join", room)
+        try await until("the spy holds the call's keys (dana's roster)") { $0.peer("dana")?.roster[spy] != nil }
+        try await until("the phone flags the spy at once", timeout: 3) { $0.phone?.hidden.contains(spy) == true }
+        try await harness.command("spy", "leave", nil)
+        try await until("the spy is out of the group") { $0.peer("dana")?.roster[spy] == nil && $0.phone?.roster[spy] == nil }
+        try await Task.sleep(for: .seconds(2))
+        state = try await harness.state()
+        XCTAssertTrue(state.phone?.hidden.contains(spy) == true, "still flagged once the server took it away")
+        XCTAssertTrue(state.phone?.formerlyHidden.contains(spy) == true)
+        try await harness.command("spy", "join", room)
+        try await until("the spy back in the group") { $0.peer("dana")?.roster[spy] != nil }
+        try await harness.command("spy", "leave", nil)
+        try await until("and out again") { $0.phone?.roster[spy] == nil }
+        app.buttons["call-room"].tap()
+        try require(app.descendants(matching: .any)["call-alert"], "the call's details warn of the spy", timeout: 5)
+        keep(app, "7 a hidden listener came and went")
+        app.buttons["call-security-seen"].tap()
+        try await until("seen, and gone: the warning goes") { $0.phone?.hidden.isEmpty == true }
+        app.buttons["call-details-done"].tap()
+        try await harness.lie(["hide": []])
+
+        // The server withholds e2ee_execute and keeps the phone's epoch moving every 2 s (it answers
+        // the phone's self-updates itself): the phone leaves X's key within the deadline anyway,
+        // and dana, still at X, no longer decrypts it.
+        let churnStart = Date()
+        try await harness.lie(["withholdExecute": true, "churnMs": 2000])
+        try await until("the phone moves off X's key though no execute comes", timeout: 12) { s in
+            guard let d = s.peer("dana") else { return false }
+            return !d.hasTone(phone, 660) && (s.liar["churned"] ?? 0) >= 1
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(churnStart), 10, "within the 5 s deadline of the first epoch after X")
+        state = try await harness.state()
+        XCTAssertGreaterThanOrEqual(state.liar["churned"] ?? 0, 3, "the epoch moved more often than the deadline")
+        try await harness.lie(["withholdExecute": false, "churnMs": 0])
+        app.buttons["call-leave"].tap()
+        try await until("out of that call") { $0.phone?.phase == "idle" }
+        try require(join, "Join again", timeout: 10)
+        join.tap()
+        joinedAt = Date()
+        try await until("in again with dana, heard both ways") { s in
+            guard let p = s.phone, let d = s.peer("dana") else { return false }
+            return p.e2ee == "encrypted" && p.callCode == d.callCode && p.speaker(440) && d.hears(phone, 660)
+        }
+
         // LiveKit restarts, past the life of the token the phone joined with: it reconnects in full
-        // with the one LiveKit refreshed during the call, and the call goes on, encrypted.
+        // with the one LiveKit refreshed during the call, the microphone's gate opens again once
+        // the new publication's encryptor reports in, and the call goes on, encrypted.
         let waited = Date().timeIntervalSince(joinedAt)
         if waited < tokenLife + 5 { try await Task.sleep(for: .seconds(tokenLife + 5 - waited)) }
         try await harness.command("dana", "restart-livekit", nil)
@@ -276,7 +425,7 @@ final class VoiceCallTests: XCTestCase {
             guard let p = s.phone, let d = s.peer("dana") else { return false }
             return p.phase == "connected" && p.micSourceOpen && p.speaker(440) && d.hears(phone, 660)
         }
-        keep(app, "7 after LiveKit restarted")
+        keep(app, "8 after LiveKit restarted")
 
         // The server takes the phone out of LiveKit (as it does when someone leaves, is moved or
         // removed): the call ends, the gateway hears the phone leave, and it doesn't come back.
@@ -290,7 +439,22 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertNil(state.peer("dana")?.others[phone], "the phone doesn't reconnect to LiveKit by itself")
         XCTAssertEqual(state.phone?.phase, "idle")
         XCTAssertTrue(app.descendants(matching: .any)["call-problem"].waitForExistence(timeout: 5), "the bar says why")
-        keep(app, "8 taken out")
+        keep(app, "9 taken out")
+
+        // The server hands the phone a LiveKit token under dana's identity: under it the phone
+        // would encrypt with dana's key. It leaves without publishing.
+        try await harness.lie(["tokenAs": dana])
+        try require(join, "Join again", timeout: 10)
+        join.tap()
+        try await until("the phone leaves a call that has it as someone else") { s in
+            s.phone?.phase == "idle" && s.phone?.problem == "The server put you in the call as someone else, so you left it."
+        }
+        state = try await harness.state()
+        XCTAssertGreaterThan(state.liar["tokens"] ?? 0, 0, "the token was dana's")
+        XCTAssertNil(state.phone?.published, "nothing was published")
+        XCTAssertEqual(state.phone?.leaks, 0, "nothing of the microphone reached the encoder while its gate was shut, all session")
+        keep(app, "10 not as dana")
+        try await harness.lie(["tokenAs": NSNull()])
         try await harness.command("dana", "leave", nil)
     }
 
@@ -351,6 +515,8 @@ struct Harness {
     struct Setup {
         /// Which server voicetest.sh started: "default", or "fast" (20 s tokens, sweeps every 3 s).
         let phase: String
+        /// Where the phone reaches flux-server: the server that lies on command (liar.mjs).
+        let phoneServer: String
         let roomId: String
         let roomName: String
         let phoneToken: String
@@ -382,6 +548,18 @@ struct Harness {
         let micSourceOpen: Bool
         let canSend: Bool
         let playing: [String]
+        /// The phone's remote microphones (sid, identity, decryptor, reading), every one it was
+        /// sent, the key slots its room holds per person, its own publication.
+        let tracks: [[String: Any]]
+        let subscriptions: [[String: String]]
+        let liveKeys: [String: [Int]]
+        let published: [String: Any]?
+        /// The phone's security warnings, and blocks of its tone at the encoder with the gate shut.
+        let hidden: [String]
+        let formerlyHidden: [String]
+        let leaks: Int?
+        /// A page peer's: the length of the trailer LiveKit named for server-injected frames.
+        let sifTrailer: Int
 
         init(_ json: [String: Any]) {
             userId = json["userId"] as? String ?? ""
@@ -407,6 +585,33 @@ struct Harness {
             canSend = json["canSend"] as? Bool ?? false
             playing = json["playing"] as? [String] ?? []
             unheard = json["unheard"] as? [String] ?? []
+            tracks = json["tracks"] as? [[String: Any]] ?? []
+            subscriptions = json["subscriptions"] as? [[String: String]] ?? []
+            liveKeys = json["liveKeys"] as? [String: [Int]] ?? [:]
+            published = json["published"] as? [String: Any]
+            let security = json["security"] as? [String: Any] ?? [:]
+            hidden = security["hidden"] as? [String] ?? []
+            formerlyHidden = security["formerlyHidden"] as? [String] ?? []
+            leaks = capture["leaks"] as? Int
+            sifTrailer = json["sifTrailer"] as? Int ?? 0
+        }
+
+        /// 100 ms blocks that held `hertz` since the session began: at the speaker, or in
+        /// `identity`'s tracks as the phone decoded them.
+        func speakerBlocks(_ hertz: Int) -> Int { Self.blocks(output, hertz) }
+
+        func trackBlocks(_ identity: String, _ hertz: Int) -> Int {
+            tracks.filter { $0["identity"] as? String == identity }
+                .reduce(0) { $0 + Self.blocks($1["reading"] as? [String: Any] ?? [:], hertz) }
+        }
+
+        static func blocks(_ reading: [String: Any], _ hertz: Int) -> Int {
+            (reading["blocks"] as? [String: Int] ?? [:])[String(hertz)] ?? 0
+        }
+
+        /// A track whose frames reached the decryptor and didn't decrypt.
+        static func failed(_ track: [String: Any]) -> Bool {
+            ["decryption_failed", "missing_key", "decryptionFailed", "missingKey"].contains(track["decryptor"] as? String ?? "")
         }
 
         private func reading(_ identity: String, _ hertz: Int) -> (rms: Double, share: Double) {
@@ -454,6 +659,8 @@ struct Harness {
         let setup: Setup
         let phone: Side?
         let peers: [String: Side]
+        /// What the lying server has done: drops, withheld executes, churned epochs, swapped tokens.
+        let liar: [String: Int]
 
         func peer(_ name: String) -> Side? { peers[name] }
 
@@ -467,7 +674,8 @@ struct Harness {
         let json = try await get("setup")
         let room = json["room"] as? [String: Any] ?? [:]
         let people = json["people"] as? [String: [String: Any]] ?? [:]
-        return Setup(phase: json["phase"] as? String ?? "default", roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
+        return Setup(phase: json["phase"] as? String ?? "default", phoneServer: json["phoneServer"] as? String ?? "",
+                     roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
                      phoneToken: json["phoneToken"] as? String ?? "", ids: people.compactMapValues { $0["userId"] as? String })
     }
 
@@ -476,7 +684,8 @@ struct Harness {
         let setupJSON = json["setup"] as? [String: Any] ?? [:]
         let room = setupJSON["room"] as? [String: Any] ?? [:]
         let people = setupJSON["people"] as? [String: [String: Any]] ?? [:]
-        let setup = Setup(phase: setupJSON["phase"] as? String ?? "default", roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
+        let setup = Setup(phase: setupJSON["phase"] as? String ?? "default", phoneServer: setupJSON["phoneServer"] as? String ?? "",
+                          roomId: room["id"] as? String ?? "", roomName: room["name"] as? String ?? "",
                           phoneToken: setupJSON["phoneToken"] as? String ?? "", ids: people.compactMapValues { $0["userId"] as? String })
         // The phone's report says nothing of who it is; the setup does.
         var phone = (json["phone"] as? [String: Any]).map { report -> Side in
@@ -486,14 +695,19 @@ struct Harness {
         }
         if let at = json["phoneAt"] as? Double, let now = json["now"] as? Double, now - at > 3000 { phone = nil }
         let peers = (json["peers"] as? [String: [String: Any]] ?? [:]).mapValues(Side.init)
-        return State(setup: setup, phone: phone, peers: peers)
+        return State(setup: setup, phone: phone, peers: peers, liar: json["liar"] as? [String: Int] ?? [:])
     }
 
     /// Has the page's peer do something, and returns once it's done.
-    func command(_ peer: String, _ action: String, _ channelId: String?, userId: String? = nil) async throws {
+    /// What the lying server tells the phone from now on (liar.mjs; NSNull clears a lie).
+    func lie(_ lies: [String: Any]) async throws {
+        try await command("dana", "lie", nil, extra: ["lies": lies])
+    }
+
+    func command(_ peer: String, _ action: String, _ channelId: String?, userId: String? = nil, extra: [String: Any] = [:]) async throws {
         var request = URLRequest(url: url.appending(path: "command"), timeoutInterval: 40)
         request.httpMethod = "POST"
-        var body: [String: Any] = ["peer": peer, "action": action]
+        var body: [String: Any] = extra.merging(["peer": peer, "action": action]) { _, new in new }
         if let channelId { body["channelId"] = channelId }
         if let userId { body["userId"] = userId }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

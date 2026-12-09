@@ -4,24 +4,30 @@
 # LiveKit and flux-server on this Mac. Each side must hear the other's tone, through every change
 # of the call's keys, and the ones without the call's keys (in the LiveKit room on a token, with
 # keys of their own or none) must hear nothing of it; a microphone sent in clear is never played.
-# Mute, deafen, leave and joining again are checked from the app's call bar. A second phase runs
-# a server whose tokens last 20 s and whose sweep runs every 3 s: the call must outlive its token,
-# the app going to the background and LiveKit restarting, the sweeps must leave the phone alone,
-# and the server taking the phone out of LiveKit must end its call. Prints failures=0 when all of
-# it passes.
+# Mute, deafen, leave and joining again are checked from the app's call bar. The phone reaches
+# flux-server through a server that lies on command (voice-interop/liar.mjs), and the harness
+# plays the rest of a malicious server through LiveKit: it injects tracks, puts cleartext (with and
+# without LiveKit's trailers) on a member's track, and forges a member's frames under a key a
+# departed member kept. A second phase runs a server whose tokens last 20 s and whose sweep runs
+# every 3 s: the call must outlive its token, a gateway drop, the app going to the background and
+# LiveKit restarting; the sweeps must leave the phone alone; a hidden listener must be flagged and
+# stay flagged; withheld executes with churning epochs must not keep the phone on an old key; the
+# server taking the phone out of LiveKit must end its call, and a token under someone else's
+# identity must not be used. Prints failures=0 when all of it passes.
 #
 #   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/voicetest.sh
 #   FLUX_SERVER_BIN=... ios/scripts/voicetest.sh stack    # the stack alone, until interrupted
 #
 # Silent: the app runs its call with no audio device (CallProbe.swift), Chrome with --mute-audio.
-# Nothing touches the ports of a development stack: flux-server 5270, the harness 5272, LiveKit
-# 7895 (TCP 7896, UDP 50200-50260), all on 127.0.0.1.
+# Nothing touches the ports of a development stack: flux-server 5270, the harness 5272, the lying
+# server 5273, LiveKit 7895 (TCP 7896, UDP 50200-50260), all on 127.0.0.1.
 #
 # FLUX_IOS_BUILD    where builds, results and the stack's data go (default ios/build)
 # FLUX_SIMULATOR    a simulator to use; without it one is made for the run and deleted after
 # FLUX_NODE_MODULES the desktop's node_modules (default the repo's), for livekit-client and esbuild
 # FLUX_CHROME       Chrome or Chromium (default Google Chrome)
 # FLUX_VOICE_NO_GENERATE  skip xcodegen and the protocol core's build (selftest.sh has done both)
+# FLUX_VOICE_PHASES the phases to run (default "default fast")
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -34,10 +40,11 @@ mode=${1:-test}
 
 flux_port=5270
 harness_port=5272
+liar_port=5273
 lk_port=7895
 lk_tcp=7896
 
-for p in $flux_port $harness_port $lk_port $lk_tcp; do
+for p in $flux_port $harness_port $liar_port $lk_port $lk_tcp; do
   if lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null 2>&1; then
     echo "port $p is in use; is another voicetest running?"
     echo "failures=1"
@@ -114,7 +121,7 @@ start_stack() {
     sleep 0.2
   done
   FLUX_SERVER=http://127.0.0.1:$flux_port HARNESS_PORT=$harness_port OUT="$data" LIVEKIT_HTTP=http://127.0.0.1:$lk_port \
-    LIVEKIT_CONFIG="$dir/livekit.yaml" FLUX_VOICE_PHASE=$phase \
+    FLUX_LIVEKIT_CONFIG="$dir/livekit.yaml" FLUX_VOICE_PHASE=$phase LIAR_PORT=$liar_port \
     FLUX_NODE_MODULES=${FLUX_NODE_MODULES:-$root/node_modules} \
     node "$here/voice-interop/harness.mjs" >"$data/harness.log" 2>&1 &
   pids="$pids $!"
@@ -174,8 +181,9 @@ run_phase() {
 # The call with the server's own settings, then a call that outlives its tokens, LiveKit's restart
 # and the server's sweeps: tokens last 20 s, the sweep runs every 3 s from the start (test
 # deployments only, crates/server/src/config.rs).
-run_phase default testACallWithTheDesktopIsEncryptedBothWays
-run_phase fast testALongCallOutlivesItsTokenAndTheSweep \
-  FLUX_TEST_VOICE_TOKEN_TTL_SECS=20 FLUX_TEST_VOICE_SWEEP_SECS=3 FLUX_TEST_VOICE_SWEEP_GRACE_SECS=0
+phases=" ${FLUX_VOICE_PHASES:-default fast} "
+case $phases in *" default "*) run_phase default testACallWithTheDesktopIsEncryptedBothWays ;; esac
+case $phases in *" fast "*) run_phase fast testALongCallOutlivesItsTokenAndTheSweep \
+  FLUX_TEST_VOICE_TOKEN_TTL_SECS=20 FLUX_TEST_VOICE_SWEEP_SECS=3 FLUX_TEST_VOICE_SWEEP_GRACE_SECS=0 ;; esac
 echo "failures=$failures"
 [ "$failures" -eq 0 ]
