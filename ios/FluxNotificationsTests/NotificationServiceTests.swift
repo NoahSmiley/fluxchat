@@ -201,6 +201,28 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(content.body, "a secret for you", "opened on the phone, its marks gone")
         XCTAssertEqual(content.categoryIdentifier, "dm")
 
+        // A message of this phone's own account, pushed to it (a server may): it opens here, but
+        // isn't shown as maya's, as the desktop never notifies of your own (src/stores/dm/events.ts).
+        let ownSealed = try await mine.encrypt(dm.id, mayaUser.user.id, "my own words")
+        let myGateway = await MainActor.run {
+            let gateway = Gateway(url: meAPI.gatewayURL, token: people.me.token)
+            gateway.start()
+            return gateway
+        }
+        for _ in 0..<50 where !(await MainActor.run { myGateway.isConnected }) { try await Task.sleep(for: .milliseconds(100)) }
+        let ownId = DMMessageCrypto.header(ownSealed)?.id
+        let ownSent = await MainActor.run { myGateway.send(.sendDM(dmChannelId: dm.id, ciphertext: ownSealed, id: ownId)) }
+        XCTAssertTrue(ownSent)
+        var ownStored: DirectMessage?
+        for _ in 0..<50 where ownStored == nil {
+            ownStored = try await meAPI.directMessages(in: dm.id).items.first { $0.ciphertext == ownSealed }
+            if ownStored == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let own = await filled(push("dm", in: dm.id, message: try XCTUnwrap(ownStored).id))
+        XCTAssertEqual(own.body, "New direct message", "its text isn't shown")
+        XCTAssertNotEqual(own.title, mayaUser.user.username, "and it isn't told as maya's")
+        await MainActor.run { myGateway.stop() }
+
         await MainActor.run { gateway.stop() }
         // Without the phone's keys (signed out), it says who wrote, not what.
         KeychainDMKeyStore.wipe()

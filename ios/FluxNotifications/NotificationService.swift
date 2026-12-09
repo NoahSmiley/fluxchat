@@ -161,18 +161,23 @@ enum Fill {
                         image: avatar, contactIdentifier: nil, customIdentifier: id)
     }
 
+    /// The message the notification is, as the system is told it and keeps it: who and where,
+    /// never what. A donated interaction is the system's to keep (and to suggest from), so the text,
+    /// a DM's opened here among them, stays in the notification alone.
+    static func intent(from sender: INPerson, in conversation: String, named place: String?) -> INSendMessageIntent {
+        INSendMessageIntent(
+            recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
+            speakableGroupName: place.map { INSpeakableString(spokenPhrase: $0) }, conversationIdentifier: conversation,
+            serviceName: nil, sender: sender, attachments: nil
+        )
+    }
+
     /// The notification as a message from `sender`, which the system shows with their picture, their
     /// name, and under it the channel's ("general", or "Mentioned you – general"); a DM is the two of
     /// them. Without the Communication Notifications entitlement it stays as it was.
     private static func communication(_ content: UNMutableNotificationContent, from sender: INPerson, in conversation: String,
                                       named place: String?, mentioned: Bool) async -> UNNotificationContent {
-        // Who and where, never what: a donated interaction is the system's to keep, so the text
-        // (a DM's opened here) stays in the notification alone.
-        let intent = INSendMessageIntent(
-            recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
-            speakableGroupName: place.map { INSpeakableString(spokenPhrase: $0) }, conversationIdentifier: conversation,
-            serviceName: nil, sender: sender, attachments: nil
-        )
+        let intent = intent(from: sender, in: conversation, named: place)
         if place != nil {
             // A channel is a group: everyone in the community but the sender and this person (at
             // least one more, so the system names the channel).
