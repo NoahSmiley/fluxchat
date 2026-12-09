@@ -1,14 +1,15 @@
-// The installer art, drawn in athion.me's patent-drawing language: white hairlines on black,
-// with the line kinds, alphas, mono numerals and spaced "FIG." labels of the site's plotter
-// (athion repo, src/components/door/plotter.ts). Every piece is made for the one window it sits in:
+// The installer art, each piece made for the one window it sits in:
 //
-//   - the Mac disk image's background: the install itself as FIG. 1, between the two icons
-//     Finder draws (Flux at 170, 176 and Applications at 490, 176 in a 660 x 400 window);
-//   - the Windows installer: the Flux mark drawn as a machined part, apart on the welcome page
-//     (FIG. 1), closing up while it installs, assembled when done (FIG. 2), and in phantom lines
-//     in the uninstaller (FIG. 3), with the Athion mark in the corner.
+//   - the Mac disk image's background, in athion.me's patent-drawing language (white hairlines on
+//     black, with the line kinds, alphas, mono numerals and spaced "FIG." labels of the site's
+//     plotter, athion repo src/components/door/plotter.ts): the install itself as FIG. 1, between
+//     the two icons Finder draws (Flux at 170, 176 and Applications at 490, 176, 660 x 400 window);
+//   - the Windows installer, "Level line": athion.me's two-tone headline on each page, and the
+//     Athion mark at the start of one level line across the window. The line runs on from the
+//     mark's own foot; on the installing page it is the progress bar, so the mark's tail is drawn
+//     to end exactly where the bar begins, on the bar's rows, in the bar's colour.
 //
-// Each export returns an SVG in 100% CSS pixels; build.mjs rasterizes it at every scale.
+// build.mjs rasterizes every piece at every scale.
 
 // Line kinds, as the site's plotter draws them: [alpha, width in px at 100%].
 // o outline, d detail, f fine, m measure or leader, c center line (dash-dot), p phantom.
@@ -97,76 +98,54 @@ export function dmgBackground() {
   return s.svg(DMG.w, DMG.h);
 }
 
-// ---------------------------------------------------------------- The Windows installer
+// ---------------------------------------------------------------- The Windows installer: Level line
 
-// The NSIS window's client area at 100% (src-tauri/windows/flux-ui.nsh lays it out in the same
-// pixels): the pages draw in its top 497 x 314, the buttons sit below. The art ships as two
-// bitmaps per page: the mark in the top left corner and the figure on the right; MARK and FIGURE
-// are where they sit, in 100% pixels, and every scale is cut from the same rectangles.
+// The NSIS window's client is 497 x 361 at 100%. src-tauri/windows/flux-ui.nsh lays it out in these
+// pixels and takes each value v to (v * percent + 50) / 100 at a scale, as px() does here, so the
+// bitmaps and the controls land on the same device pixels.
+export const SCALES = [100, 125, 150, 200];
 export const PAGE = { w: 497, h: 314 };
-export const MARK = { x: 22, y: 20, w: 34, h: 22 };
-export const FIGURE = { x: 260, y: 36, w: 224, h: 260 };
-export const PAGES = ["welcome", "installing", "finish", "uninstall"];
+export const px = (v, percent) => Math.floor((v * percent + 50) / 100);
 
-const SQ = Math.SQRT1_2;
-const FIG = { x: 368, y: 150, scale: 1.62 };
+// The level line: its top row, where it starts (the mark's tail ends there and the bar begins) and
+// where it ends. Its weight is a whole number of device pixels at each scale, so its edges fall on
+// pixel rows: the mark's tail, the progress bar and the track are the very same rows.
+export const LINE = { x: 58, end: 473, y: 270 };
+export const WEIGHT = { 100: 2, 125: 2, 150: 3, 200: 4 };
+// Its greys: the mark and the filled bar (and the finished page's whole line), and the track.
+export const BRIGHT = 0xf2;
+export const TRACK = 0x38;
+// Where the mark's bitmap and each headline's bitmap sit, top left, in 100% pixels. The mark's
+// bitmap ends at LINE.x.
+export const MARK = { x: 20, y: 246 };
+export const HEAD = { x: 22, y: 18 };
 
-// u runs along the arrows' 45-degree axis toward the top right, v across it; units are the
-// icon's own (src-tauri/icons/flux-icon.svg: ring radius 24, bore 14).
-const frame = (u, v) => [FIG.x + (u * SQ + v * SQ) * FIG.scale, FIG.y + (-u * SQ + v * SQ) * FIG.scale];
+// Each page's headline, as athion.me's door line: the first run white, the rest at half.
+export const HEADLINES = {
+  welcome: ["Flux", "Group chat with voice rooms, screen sharing and music you listen to together."],
+  installing: ["Installing Flux", "This takes a few seconds."],
+  updating: ["Updating Flux", "Flux opens again when it’s done."],
+  finish: ["Flux is installed", ""],
+  uninstall: ["Uninstall Flux", "Removes the app from this PC. Your account and messages stay on the server."],
+  uninstalling: ["Uninstalling Flux", "This takes a few seconds."],
+};
 
-// One arrow, `e` out along the axis: the shaft with its round end and the right-angled head.
-function arrow(s, side, e, kind) {
-  const p = (u, v) => frame(side * u, side * v);
-  const u0 = 25.46 + e, u1 = 39.6 + e, ut = 45.25 + e, hw = 1.75, hh = 5.66;
-  const a = p(u1, hw), b = p(u0, hw), c = p(u0, -hw), d = p(u1, -hw);
-  const r = Math.hypot(b[0] - c[0], b[1] - c[1]) / 2;
-  s.path(`M${n(a[0])},${n(a[1])} L${n(b[0])},${n(b[1])} A${n(r)},${n(r)} 0 0 1 ${n(c[0])},${n(c[1])} L${n(d[0])},${n(d[1])}`, kind);
-  s.poly([p(u1, -hh), p(ut, 0), p(u1, hh)], kind, { close: true });
+// A headline as HTML in 100% CSS pixels: a 449 px column at 24, 22; Inter Medium 26/31, -0.028em.
+export function headline(name) {
+  const [a, b] = HEADLINES[name];
+  return `<div style="position:absolute;left:24px;top:22px;width:449px;font-family:Inter;font-size:26px;line-height:31px;font-weight:500;letter-spacing:-0.028em;color:rgba(255,255,255,0.5)"><span style="display:block;color:#fff">${a}</span>${b}</div>`;
 }
 
-function fluxMark(s, e, o = {}) {
-  const ext = 45.25 + e + 16;
-  s.poly([frame(-ext, 0), frame(ext, 0)], "c");
-  const c = frame(0, 0);
-  s.circle(c[0], c[1], 24 * FIG.scale, o.phantom ? "p" : "o");
-  s.circle(c[0], c[1], 14 * FIG.scale, o.phantom ? "p" : "d");
-  arrow(s, 1, e, o.phantom ? "p" : "d");
-  arrow(s, -1, e, o.phantom ? "p" : "d");
-  if (o.dim) {
-    const r = 24 * FIG.scale, y = FIG.y - r - 20;
-    for (const x of [FIG.x - r, FIG.x + r]) s.poly([[x, FIG.y - 4], [x, y - 5]], "m");
-    s.dim([FIG.x - r, y], [FIG.x + r, y], "48.0");
-  }
-}
-
-// A whole page's art at 100%: build.mjs cuts the MARK and FIGURE rectangles out of it.
-export function windowsPage(page) {
-  const s = new Sheet();
-  athionMark(s, 24, 22, 28, 0.9);
-  if (page === "welcome" || page === "installing") {
-    // Apart on the welcome page; closing up while it installs or updates.
-    const e = page === "welcome" ? 16 : 7;
-    fluxMark(s, e, { dim: page === "welcome" });
-    // Which way the parts go: a small arrow beside each, toward the ring.
-    for (const side of [1, -1]) {
-      const a = frame(side * (45.25 + e - 2), side * 9), b = frame(side * (45.25 + e - 14), side * 9);
-      s.poly([a, b], "m");
-      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), ux = dx / l, uy = dy / l;
-      s.poly([[b[0] - ux * 4 - uy * 2.4, b[1] - uy * 4 + ux * 2.4], b, [b[0] - ux * 4 + uy * 2.4, b[1] - uy * 4 - ux * 2.4]], "m");
-    }
-    s.callout(frame(-17, 17), [34, 40], "10");
-    s.callout(frame(45.25 + e - 3, -3), [24, -30], "12");
-    s.callout(frame(-(25.46 + e + 4), -1.75), [-26, -34], "14");
-    s.fig(FIG.x, 286, 1, "middle");
-  } else if (page === "finish") {
-    fluxMark(s, 0, { dim: true });
-    s.callout(frame(-17, 17), [34, 40], "20");
-    s.fig(FIG.x, 286, 2, "middle");
-  } else if (page === "uninstall") {
-    fluxMark(s, 0, { phantom: true });
-    s.callout(frame(-17, 17), [34, 40], "30");
-    s.fig(FIG.x, 286, 3, "middle");
-  }
-  return s.svg(PAGE.w, PAGE.h);
+// The mark on the page, in device pixels at `percent`: 34 px wide at 100%, drawn with a stroke of
+// exactly WEIGHT pixels (the shape scales, the stroke stays whole), its level tail ending with a
+// square end at LINE.x and centred on the line's rows. The page is black; the mark is BRIGHT.
+export function mark(percent) {
+  const w = px(PAGE.w, percent), h = px(PAGE.h, percent), t = WEIGHT[percent];
+  const k = (34 * percent) / 100 / 56;
+  const tx = px(LINE.x, percent) - 55.4 * k, ty = px(LINE.y, percent) + t / 2 - 33.9 * k;
+  const c = `rgb(${BRIGHT},${BRIGHT},${BRIGHT})`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#000"/>` +
+    `<g transform="translate(${tx},${ty}) scale(${k})">` +
+    `<path d="M1.07,34.86 L4.8,6.47 A5.6,5.6 0 0 1 15.07,4.19 L32.5,31.54 Q34,33.9 36.8,33.9 L55.4,33.9" stroke="${c}" stroke-width="${t / k}" fill="none" stroke-linejoin="round"/>` +
+    `<path d="M-0.42,34.25 L-0.52,35 L2.51,35 L2.56,34.65Z" fill="${c}"/></g></svg>`;
 }

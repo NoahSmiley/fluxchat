@@ -444,46 +444,59 @@ only and portrait. It differs only where touch needs it:
 ## Installers
 
 The Mac disk image and the Windows installer are Athion's, not the toolkits' stock ones: black, the
-Athion mark in the corner, plain words, and a patent drawing in athion.me's line (white hairlines, mono
-reference numerals, a spaced "FIG." label) made for each window, never reused. The drawings are in
-`scripts/installer-art/draw.mjs`; how they are built and shipped is in docs/ARCHITECTURE.md, "The
+Athion mark, plain words. The art is made for each window and never reused; it is in
+`scripts/installer-art/draw.mjs`, and how it is built and shipped is in docs/ARCHITECTURE.md, "The
 installers' look".
 
-- **Mac disk image.** A 660 x 400 window with Flux at 170, 176 and Applications at 490, 176 (Tauri
-  draws the icons at 128 pt). The background is FIG. 1: the install itself, the two icons as parts 10
-  and 12, the path Flux takes between them (14) ending in the right-angled head of Flux's own arrows,
-  and one line, "To install, drag Flux into Applications." Finder writes the icons' names in black over
-  any background picture, in dark mode too, so on black they vanish: that line names both, and nothing
-  is drawn where the names sit (the hidden black text would cut it). The title bar takes the window's
-  top 32 pt, so the art is laid out for the 660 x 368 that shows. The background is one TIFF holding the
-  1x and 2x pictures. The disk's own icon is the app's: Tauri has no separate one.
-- **Windows installer.** Black throughout, the title bar too (on Windows 11; Windows 10 keeps its dark
-  grey), Inter for the words, and the Flux mark drawn as a machined part: taken apart on the first page
-  (FIG. 1), closing up while it installs, assembled when it's installed (FIG. 2), in phantom lines in
-  the uninstaller (FIG. 3). The pages:
-  - **Welcome:** "Flux", what it is in three lines, where it goes (the folder, and Change… to pick
-    another; Flux goes in its own folder inside it), Cancel and Install. There is no separate folder
-    page. When Flux is already installed, Install says Next and Tauri's choices follow on their own page.
-  - **Installing:** "Installing Flux", a 2 px white line filling a dim track, and under it NSIS's
-    status line, quiet, which also says what failed if anything does; Cancel waits beside it for that.
-    There is no file-by-file list. It moves on by itself.
-  - **Updating:** the same page, "Updating Flux" with "Flux opens again when it's done." It is the only
+- **Mac disk image** ("Figure"). A 660 x 400 window with Flux at 170, 176 and Applications at 490,
+  176 (Tauri draws the icons at 128 pt). The background is a patent drawing in athion.me's line (white
+  hairlines, mono reference numerals, a spaced "FIG." label): FIG. 1, the install itself, the two icons
+  as parts 10 and 12, the path Flux takes between them (14) ending in the right-angled head of Flux's
+  own arrows, and one line, "To install, drag Flux into Applications." Finder writes the icons' names in
+  black over any background picture, in dark mode too, so on black they vanish: that line names both,
+  and nothing is drawn where the names sit (the hidden black text would cut it). The title bar takes
+  the window's top 32 pt, so the art is laid out for the 660 x 368 that shows. The background is one
+  TIFF holding the 1x and 2x pictures. The disk's own icon is the app's: Tauri has no separate one.
+- **Windows installer** ("Level line"). Black throughout, the title bar too (on Windows 11; Windows 10
+  keeps its dark grey). Each page opens with athion.me's two-tone headline (Inter Medium 26/31, -0.028em,
+  the first line white and the rest at half), and the Athion mark sits at the start of one level line
+  across the window, 270 px down. The line is the mark's own: its foot runs on into it on the same rows
+  at the same weight. At rest it is a dim track (#383838); while Flux installs, updates or uninstalls it
+  is the progress bar, filling white (#F2F2F2, the mark's grey) from the mark rightward; on the finished
+  page it is white end to end. The pages:
+  - **Welcome:** "Flux" over "Group chat with voice rooms, screen sharing and music you listen to
+    together.", then "Installs to" and the folder (Change… picks another; Flux goes in its own folder
+    inside it), the line at rest, Cancel and Install. There is no separate folder page. When Flux is
+    already installed, Install says Next and Tauri's choices follow on their own page, in the same look.
+  - **Installing:** "Installing Flux" over "This takes a few seconds." and the line filling. No
+    buttons, no status line and no file list; it moves on by itself. If something fails, Esc, Enter or
+    the window's close button closes it.
+  - **Updating:** the same page, "Updating Flux" over "Flux opens again when it's done." It is the only
     window an update shows, and it closes itself.
-  - **Finished:** "Flux is installed", Open Flux and Add Flux to the desktop (both ticked), and Done.
-  - **Uninstaller:** "Uninstall Flux", what goes and what stays ("Your account and messages stay on
-    the server."), "Also delete its settings and data" (unticked), Cancel and Uninstall; then its
-    progress page, with Close when it's done.
-- **Layout.** In 100% pixels, the art's own: a 497 x 361 client, the page in its top 314 with the words
-  in a 230 px column on the left and the figure on the right, and 88 x 28 buttons in the strip below,
+  - **Finished:** "Flux is installed", Open Flux and Add Flux to the desktop (both ticked), the line
+    white, and Done.
+  - **Uninstaller:** "Uninstall Flux" over what goes and what stays ("Removes the app from this PC.
+    Your account and messages stay on the server."), "Also delete its settings and data" (unticked),
+    the line at rest, Cancel and Uninstall; then "Uninstalling Flux" with the line filling, and the
+    window closes itself when it's done.
+- **Layout.** In 100% pixels, the art's own: a 497 x 361 client, the headline at the top of a 449 px
+  column, the line from 58 (where the mark's tail ends) to 473, and 88 x 28 buttons in the strip below,
   the primary one at the right edge. The window takes that size at the nearest of 100, 125, 150 and
-  200% (175% and above use 200%), with a bitmap of the art for each, so nothing is stretched.
+  200% (175% and above use 200%), with bitmaps of the mark and the headlines for each, so nothing is
+  stretched. The line's weight is a whole number of pixels at each scale (2, 2, 3, 4), so its edges
+  fall on pixel rows and the mark's tail, the bar and the track are the very same rows.
+- **The bar.** Windows' own progress control, which NSIS drives: its visual style is taken off so it
+  takes our two greys, and a window region clips it to exactly the line's rows, from the column where
+  the mark's bitmap ends. Whatever frame Windows draws inside a plain progress control falls outside
+  the region, so the joint holds either way. A test checks the mark's bitmaps end on those pixels in
+  that grey at every scale.
 - **What Windows draws.** The buttons, check boxes and radio buttons, in its own dark style (their
   shape, hover, focus ring and the tick's colour are Windows'), the title bar, and the folder picker; we
   set their words, sizes and places. Before Windows 10 1809 those controls come out light on the black
   page. A check box's words are ours beside it, since a themed check box won't take a text colour, and
-  clicking them ticks it too. The progress bar is Windows' with its visual style taken off, so it takes
-  our colours. The folder and the status line, which are not our words, are in Segoe UI; Inter is
-  carried in the installer for this process only, and Segoe UI stands in if it can't be loaded.
+  clicking them ticks it too. The headlines are bitmaps; the other words are live, in Inter carried in
+  the installer for this process only (Segoe UI if it can't be loaded), except the folder, which is not
+  our words and is in Segoe UI on Inter's baseline.
 - **Icons.** The installer and the uninstaller both wear Flux's icon.
 
 ## Removed

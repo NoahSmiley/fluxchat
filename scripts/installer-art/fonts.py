@@ -1,10 +1,10 @@
-# Makes the two static Inter fonts the Windows installer draws its words with, from the variable
-# Inter the app already bundles (@fontsource-variable/inter, Latin, weight and optical-size axes):
+# Makes the static Inter the Windows installer draws its live words with (labels and buttons; the
+# headlines are bitmaps), from the variable Inter the app already bundles (@fontsource-variable/inter,
+# Latin, weight and optical-size axes):
 #
 #   src-tauri/windows/fonts/Inter-Regular.ttf    family "Inter", 400, text optical size (14)
-#   src-tauri/windows/fonts/Inter-SemiBold.ttf   family "Inter SemiBold", 600, optical size 24
 #
-# Windows' GDI picks a face by its legacy family name, so each gets its own. Inter is under the SIL
+# Windows' GDI picks a face by its legacy family name. Inter is under the SIL
 # Open Font License 1.1 (src-tauri/windows/fonts/OFL.txt); the fonts keep its notice in their names.
 #
 #   python3 scripts/installer-art/fonts.py     (needs fontTools and brotli: pip install fonttools brotli)
@@ -16,7 +16,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 SRC = os.path.join(ROOT, "node_modules/@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2")
 OUT = os.path.join(ROOT, "src-tauri/windows/fonts")
 
-for file, family, weight, opsz in (("Inter-Regular.ttf", "Inter", 400, 14), ("Inter-SemiBold.ttf", "Inter SemiBold", 600, 24)):
+for file, family, weight, opsz in (("Inter-Regular.ttf", "Inter", 400, 14),):
     font = TTFont(SRC)
     font.flavor = None
     font = instantiateVariableFont(font, {"wght": weight, "opsz": opsz})
