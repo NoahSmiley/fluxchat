@@ -37,7 +37,7 @@ jobs:
                   n += 1
               if not ops < mem // 32:
                   maxrp = min((ops // 4) // (1 << n), 0x3fffffff); p = maxrp // r
-              stream = hashlib.scrypt((os.environ.get("PW") or "").encode(), salt=salt, n=1 << n, r=r, p=p, maxmem=2**31, dklen=104)
+              stream = hashlib.scrypt((os.environ.get("PW") or "").encode(), salt=salt, n=1 << n, r=r, p=p, maxmem=2**31 - 2, dklen=104)
               dec = bytes(x ^ y for x, y in zip(enc, stream))
           else:
               dec = enc
