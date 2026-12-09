@@ -3,6 +3,8 @@
 //! /api/auth/flux/* with the app secret (tests/common/athion.rs fakes Athion, and fails any test
 //! whose server sends it a password); signing in starts a session and hands back the DM vault, and
 //! a confirmation that names a key change gives the grant the key backup takes, within the budgets.
+//! The vault's status (its epoch, and whether there is one) is the session's own account's, kept
+//! a short while.
 
 mod common;
 
@@ -11,6 +13,7 @@ use axum_test::TestServer;
 use common::athion::{self, Account, Athion, PASSWORD};
 use flux_server::config::Config;
 use serde_json::{json, Value};
+use std::time::Duration;
 
 /// The authKey derived from `name`'s password (common::athion: each account's is its username's).
 fn key(name: &str) -> String {
@@ -676,4 +679,135 @@ async fn a_password_an_app_sends_never_reaches_athion() {
         .unwrap();
     assert_eq!(leaked.status().as_u16(), 200);
     assert_eq!(athion.take_leaks(), ["confirm.vault.oldPassword"]);
+}
+
+/// GET /api/auth/password/vault-status as `token`'s session, if given: the status and the answer.
+async fn vault_status(server: &TestServer, token: Option<&str>) -> (StatusCode, Value) {
+    let mut request = server.get("/api/auth/password/vault-status");
+    if let Some(token) = token {
+        request = request.authorization_bearer(token.to_string());
+    }
+    let response = request.await;
+    (response.status_code(), serde_json::from_str(&response.text()).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn the_vault_status_is_the_sessions_own_accounts() {
+    let (server, pool, athion) = setup().await;
+    let (_, alice) = common::create_test_user(&pool, "alice").await;
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    assert_eq!(vault_status(&server, Some(&alice)).await, (StatusCode::OK, json!({ "epoch": 2, "vault": true })));
+    // What the request names is never read: it is always the session's account.
+    let res = server
+        .get("/api/auth/password/vault-status?email=alice@test.com")
+        .authorization_bearer(bob.clone())
+        .add_header("x-forwarded-for", "198.51.100.7")
+        .await;
+    assert_eq!((res.status_code(), res.json::<Value>()), (StatusCode::OK, json!({ "epoch": 0, "vault": false })));
+    assert_eq!(
+        athion.requests(),
+        [
+            ("vault-status".to_string(), json!({ "email": "alice@test.com" })),
+            ("vault-status".to_string(), json!({ "email": "bob@test.com", "clientAddress": "198.51.100.7" })),
+        ]
+    );
+}
+
+/// A reset by email bumps the epoch and clears the vault at Athion. Within the time an answer is
+/// kept the app hears the kept one, after it Athion's new one; each user's answer is their own.
+#[tokio::test]
+async fn the_vault_status_shows_a_reset_once_the_kept_answer_is_old() {
+    let config = Config { vault_status_fresh: Duration::from_millis(300), ..common::test_config() };
+    let (server, pool, athion) = setup_with(vec![alice(), Account::new("bob")], config).await;
+    let (_, alice) = common::create_test_user(&pool, "alice").await;
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    assert_eq!(vault_status(&server, Some(&alice)).await.1, json!({ "epoch": 2, "vault": true }));
+    athion.reset_by_email("alice@test.com", "alice-reset");
+    assert_eq!(vault_status(&server, Some(&alice)).await.1, json!({ "epoch": 2, "vault": true }));
+    assert_eq!(vault_status(&server, Some(&bob)).await.1, json!({ "epoch": 0, "vault": false }));
+    assert_eq!(athion.asked("vault-status"), 2);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(vault_status(&server, Some(&alice)).await.1, json!({ "epoch": 3, "vault": false }));
+    assert_eq!(athion.asked("vault-status"), 3);
+}
+
+/// A vault kept through this server shows at once, kept answer or not.
+#[tokio::test]
+async fn a_vault_kept_here_shows_in_the_status_at_once() {
+    let (server, pool, athion) = setup().await;
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    assert_eq!(vault_status(&server, Some(&bob)).await.1, json!({ "epoch": 0, "vault": false }));
+    let keep = json!({ "authKey": key("bob"), "dmVault": athion::dm_vault(4), "epoch": 0 });
+    assert_eq!(post(&server, "vault", Some(&bob), keep).await.0, StatusCode::OK);
+    assert_eq!(vault_status(&server, Some(&bob)).await.1, json!({ "epoch": 0, "vault": true }));
+    assert_eq!(athion.asked("vault-status"), 2);
+}
+
+#[tokio::test]
+async fn the_vault_status_needs_a_session_and_an_account_athion_knows() {
+    let (server, pool, athion) = setup().await;
+    assert_eq!(vault_status(&server, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(vault_status(&server, Some("not-a-session")).await.0, StatusCode::UNAUTHORIZED);
+    assert!(athion.requests().is_empty());
+    // Carol has a Flux account Athion doesn't know: Athion's 404, kept as any answer is.
+    let (_, carol) = common::create_test_user(&pool, "carol").await;
+    for _ in 0..2 {
+        let (status, body) = vault_status(&server, Some(&carol)).await;
+        assert_eq!((status, body["reason"].clone()), (StatusCode::NOT_FOUND, json!("unknown")));
+    }
+    assert_eq!(athion.asked("vault-status"), 1);
+}
+
+#[tokio::test]
+async fn the_vault_status_needs_the_app_secret_and_an_answer_as_agreed() {
+    let no_secret = Config { athion_app_secret: None, ..common::test_config() };
+    let (server, pool, athion) = setup_with(vec![alice()], no_secret).await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    assert_eq!(vault_status(&server, Some(&token)).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(athion.requests().is_empty());
+
+    let wrong = Config { athion_app_secret: Some("not-the-secret-0123456789abcdef0123".into()), ..common::test_config() };
+    let (server, pool, _athion) = setup_with(vec![alice()], wrong).await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    assert_eq!(vault_status(&server, Some(&token)).await.0, StatusCode::BAD_GATEWAY);
+
+    let (server, pool, athion) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    for (status, answer) in [
+        (StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "Internal server error" })),
+        (StatusCode::OK, json!({ "epoch": -1, "vault": true })),
+        (StatusCode::OK, json!({ "epoch": 1.5, "vault": true })),
+        (StatusCode::OK, json!({ "epoch": "1", "vault": true })),
+        (StatusCode::OK, json!({ "epoch": 1, "vault": "yes" })),
+        (StatusCode::OK, json!({ "epoch": 1, "vault": null })),
+        (StatusCode::OK, json!({ "vault": true })),
+        (StatusCode::OK, json!({})),
+    ] {
+        athion.answer_with(Some((status, answer.clone())));
+        let (got, body) = vault_status(&server, Some(&token)).await;
+        assert_eq!(got, StatusCode::BAD_GATEWAY, "{answer}");
+        assert!(body.get("epoch").is_none());
+    }
+    // None of those was kept: Athion's answer as agreed comes at once.
+    athion.answer_with(None);
+    assert_eq!(vault_status(&server, Some(&token)).await, (StatusCode::OK, json!({ "epoch": 2, "vault": true })));
+}
+
+/// A session asks VAULT_STATUSES_PER_MINUTE (30) a minute, answered from what is kept for 30
+/// seconds; another session has its own. None of it is a check of the password: the confirmation
+/// budget (here one a minute) is all there for a confirmation after.
+#[tokio::test]
+async fn a_session_asks_for_the_vault_status_only_so_often() {
+    let config = Config { approval_starts_per_minute: 1, ..common::test_config() };
+    let (server, pool, athion) = setup_with(vec![alice()], config).await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    for _ in 0..30 {
+        assert_eq!(vault_status(&server, Some(&token)).await.0, StatusCode::OK);
+    }
+    let (status, body) = vault_status(&server, Some(&token)).await;
+    assert_eq!((status, body["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
+    assert_eq!(athion.asked("vault-status"), 1);
+    let other = flux_server::auth::create_session(&pool, &user_id).await.unwrap();
+    assert_eq!(vault_status(&server, Some(&other)).await.0, StatusCode::OK);
+    assert_eq!(post(&server, "confirm", Some(&token), json!({ "authKey": key("alice") })).await.0, StatusCode::OK);
 }

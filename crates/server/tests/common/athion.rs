@@ -225,6 +225,10 @@ impl Shared {
                 account.kdf = body["kdf"].clone();
                 ok(json!({ "member": { "id": account.id, "email": account.email, "displayName": account.display_name, "username": account.username } }))
             }
+            "vault-status" => match self.by_email(&body["email"]) {
+                Some(account) => ok(json!({ "epoch": account.epoch, "vault": account.dm_vault.is_some() })),
+                None => refuse(StatusCode::NOT_FOUND, "unknown"),
+            },
             _ => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))),
         }
     }
@@ -283,6 +287,16 @@ impl Athion {
     pub fn update(&self, email: &str, change: impl FnOnce(&mut Account)) {
         let mut shared = self.shared.lock().unwrap();
         change(shared.accounts.iter_mut().find(|a| a.email == email).expect("an account"));
+    }
+
+    /// A reset by email of the account with `email`, as Athion does one: a new password (its
+    /// authKey from `new_password`), the vault cleared and the epoch bumped.
+    pub fn reset_by_email(&self, email: &str, new_password: &str) {
+        self.update(email, |account| {
+            account.auth_key = Some(auth_key(new_password));
+            account.dm_vault = None;
+            account.epoch += 1;
+        });
     }
 
     /// Every route answers `status` with `body` from now on (None: as Athion would again).

@@ -48,6 +48,10 @@ pub struct Config {
     /// How long a fresh confirmation with the Athion password allows a DM key change
     /// (crate::reauth). Fixed; tests shorten it.
     pub reauth_window: std::time::Duration,
+    /// How long Athion's answer about an account's DM vault (its epoch, and whether it has one)
+    /// is kept before Athion is asked again (routes::auth::password, `vault_status`): 30 seconds.
+    /// Fixed; tests shorten it.
+    pub vault_status_fresh: std::time::Duration,
     /// How often partners may hear a 0.6 upload's DM key change (routes::keys). Fixed; tests
     /// shorten it.
     pub key_announce_every: std::time::Duration,
@@ -170,6 +174,7 @@ impl Default for Config {
             athion_url: "https://www.athion.me".into(),
             athion_app_secret: None,
             reauth_window: std::time::Duration::from_secs(5 * 60),
+            vault_status_fresh: std::time::Duration::from_secs(30),
             key_announce_every: std::time::Duration::from_secs(2),
             dm_shares_per_minute: 6,
             dm_backup_writes_per_minute: 30,
@@ -232,6 +237,7 @@ impl Config {
             athion_url: string("ATHION_URL", defaults.athion_url),
             athion_app_secret: non_empty("ATHION_APP_SECRET"),
             reauth_window: defaults.reauth_window,
+            vault_status_fresh: defaults.vault_status_fresh,
             key_announce_every: defaults.key_announce_every,
             dm_shares_per_minute: defaults.dm_shares_per_minute,
             dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,

@@ -17,9 +17,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::{provision, setup_code, sso};
 use crate::auth::{self, AuthUser};
@@ -36,6 +37,9 @@ pub const SIGN_INS_PER_ADDRESS: usize = 10;
 pub const SIGN_INS_PER_LOGIN: usize = 10;
 pub const SIGN_IN_WINDOW: Duration = Duration::from_secs(15 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
+/// Vault statuses one session may ask for a minute. The app asks on every start, every reconnect
+/// and every ten minutes: a few a minute at most.
+pub const VAULT_STATUSES_PER_MINUTE: usize = 30;
 
 /// The Argon2id parameters (m in KiB, t, p) every client keeps to, lowest and highest: lower ones
 /// would make the authKey cheap to guess from, higher ones are a denial of service.
@@ -165,6 +169,7 @@ fn refused_by_athion(route: &str, status: StatusCode, reason: &str) -> AppError 
             "invalid",
             "This computer can't choose your Athion password any more. Choose it on athion.me.",
         ),
+        (StatusCode::NOT_FOUND, "unknown") => refused(status, "unknown", "Athion doesn't know this account"),
         (StatusCode::BAD_REQUEST, _) => AppError::bad_request("Athion didn't take that"),
         _ => {
             tracing::error!("Athion password {route} returned {status} ({reason:?})");
@@ -173,13 +178,13 @@ fn refused_by_athion(route: &str, status: StatusCode, reason: &str) -> AppError 
     }
 }
 
+/// How long an Athion answer may take before the person is told it can't be reached.
+const ATHION_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Asks Athion's `/api/auth/flux/{route}` with `body` and this server's app secret: its answer,
 /// or what to tell the person when it turns the request down. A 401 with reason `invalid` is a
 /// wrong password; any other 401 is Athion refusing this server's secret. The person's address
 /// goes along as `clientAddress`, so Athion's per-address limits count people, not this server.
-/// How long an Athion answer may take before the person is told it can't be reached.
-const ATHION_TIMEOUT: Duration = Duration::from_secs(20);
-
 async fn ask_athion(state: &AppState, route: &str, mut body: Value, address: &str) -> AppResult<Value> {
     if !address.is_empty() && address != "unknown" {
         body["clientAddress"] = json!(address.chars().take(64).collect::<String>());
@@ -390,6 +395,7 @@ pub async fn vault(
     )
     .await?;
     let epoch = answer["epoch"].as_u64().ok_or_else(|| invalid_response("vault"))?;
+    state.vault_statuses.forget(&user.id);
     Ok(Json(json!({ "epoch": epoch })))
 }
 
@@ -427,6 +433,7 @@ pub async fn change(
         &address,
     )
     .await?;
+    state.vault_statuses.forget(&user.id);
     Ok(Json(json!({})))
 }
 
@@ -462,6 +469,85 @@ pub async fn first(
     )
     .await?;
     Ok(Json(json!({})))
+}
+
+/// Athion's latest answer about each user's DM vault, and when it came: `{epoch, vault}`, or None
+/// for an account Athion doesn't know. In memory; a restart drops it.
+#[derive(Default)]
+pub struct VaultStatuses(Mutex<HashMap<String, (Instant, Option<Value>)>>);
+
+impl VaultStatuses {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Option<Value>)>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The answer kept for `user_id`, if it came within `fresh`.
+    fn kept(&self, user_id: &str, fresh: Duration) -> Option<Option<Value>> {
+        self.lock()
+            .get(user_id)
+            .filter(|(at, _)| at.elapsed() < fresh)
+            .map(|(_, status)| status.clone())
+    }
+
+    /// Keeps `status` for `user_id`, and drops the answers older than `fresh`.
+    fn keep(&self, user_id: &str, status: Option<Value>, fresh: Duration) {
+        let mut statuses = self.lock();
+        statuses.retain(|_, (at, _)| at.elapsed() < fresh);
+        statuses.insert(user_id.to_string(), (Instant::now(), status));
+    }
+
+    /// Drops what was kept for `user_id`: its vault changed through this server.
+    fn forget(&self, user_id: &str) {
+        self.lock().remove(user_id);
+    }
+}
+
+fn unknown_account() -> AppError {
+    AppError::refused(StatusCode::NOT_FOUND, "unknown", "Athion doesn't know this account")
+}
+
+/// GET /api/auth/password/vault-status
+///
+/// The session's own account's DM vault as Athion has it: `{epoch, vault}`, the count of its
+/// password's resets by email and whether it holds a vault. The app compares the epoch with the
+/// one it saw when the password was last entered on that computer: a higher one means a reset
+/// replaced the vault, so it asks for the new password before a reinstall can lose the keys. It
+/// asks on every start, every reconnect and every ten minutes, so Athion's answer is kept per
+/// user for `vault_status_fresh` (30 seconds; forgotten when the vault changes through this
+/// server), and a session may ask VAULT_STATUSES_PER_MINUTE (429 `busy`). Not a check of the
+/// password: the confirmation budgets don't count it. 404 `unknown` when Athion doesn't know the
+/// account's email; 502 for an answer that isn't a whole epoch and a yes or no.
+pub async fn vault_status(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    user: AuthUser,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let asks = format!("vault-status:{}", STANDARD.encode(Sha256::digest(session.as_bytes())));
+    if !state.limits.allow(&asks, VAULT_STATUSES_PER_MINUTE, MINUTE) {
+        return Err(busy());
+    }
+    let fresh = state.config.vault_status_fresh;
+    if let Some(kept) = state.vault_statuses.kept(&user.id, fresh) {
+        return kept.map(Json).ok_or_else(unknown_account);
+    }
+    let email = email_of(&state, &user.id).await?;
+    let answer = match ask_athion(&state, "vault-status", json!({ "email": email }), &address).await {
+        Ok(answer) => answer,
+        Err(AppError::Refused(StatusCode::NOT_FOUND, "unknown", _)) => {
+            state.vault_statuses.keep(&user.id, None, fresh);
+            return Err(unknown_account());
+        }
+        Err(refused) => return Err(refused),
+    };
+    let (Some(epoch), Some(vault)) = (answer["epoch"].as_u64(), answer["vault"].as_bool()) else {
+        return Err(invalid_response("vault-status"));
+    };
+    let status = json!({ "epoch": epoch, "vault": vault });
+    state.vault_statuses.keep(&user.id, Some(status.clone()), fresh);
+    Ok(Json(status))
 }
 
 #[cfg(test)]

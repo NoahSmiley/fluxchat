@@ -64,6 +64,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/password/login", post(auth::password_login))
         .route("/password/confirm", post(auth::password_confirm))
         .route("/password/vault", post(auth::password_vault))
+        .route("/password/vault-status", get(auth::password_vault_status))
         .route("/password/change", post(auth::password_change))
         .route("/password/first", post(auth::password_first))
         .route("/setup-code", post(auth::setup_code_redeem))
