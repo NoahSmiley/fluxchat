@@ -115,6 +115,12 @@ async fn join(
     else {
         return Ok(());
     };
+    // A server mute or deafen holds in every call until a moderator lifts it.
+    let moderation = crate::voice_moderation::of(&state.db, &conn.user.id, &channel.server_id).await?;
+    state
+        .gateway
+        .set_voice_moderation(channel_id, &conn.user.id, moderation)
+        .await;
     // Moving from another channel is a full leave of that one.
     for left in joined.left {
         announce_leave(state, &conn.user, left).await;

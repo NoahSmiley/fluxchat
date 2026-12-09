@@ -102,6 +102,9 @@ CREATE TABLE IF NOT EXISTS "memberships" (
     role TEXT NOT NULL DEFAULT 'member',
     joined_at TEXT NOT NULL,
     role_updated_at TEXT,
+    -- Server mute and deafen (voice_moderation.rs), until a moderator lifts them.
+    voice_muted INTEGER NOT NULL DEFAULT 0,
+    voice_deafened INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, server_id)
 );
 

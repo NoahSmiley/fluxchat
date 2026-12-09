@@ -139,12 +139,15 @@ pub async fn get_token(
         }));
     }
 
+    // A member a moderator muted may not publish, and one deafened may not listen either
+    // (crate::voice_moderation): the SFU holds them to it whatever their app does.
+    let moderation = crate::voice_moderation::of(&state.db, &user.id, &channel.server_id).await?;
     let token = sign(&Participant {
         identity: &user.id,
         name: &user.username,
         room: &body.channel_id,
-        sources: &["microphone"],
-        subscribe: true,
+        sources: if moderation.may_speak() { &["microphone"] } else { &[] },
+        subscribe: moderation.may_listen(),
     })?;
     let screen_token = sign(&Participant {
         identity: &user.id,

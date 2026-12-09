@@ -54,6 +54,8 @@ struct Participant {
     /// The connection dropped and the seat is held for the grace period
     /// (voice.rs): it is no longer registered.
     held: bool,
+    /// Server mute and deafen, as the voice join and moderators set them.
+    moderation: crate::voice_moderation::Moderation,
 }
 
 #[derive(Default)]

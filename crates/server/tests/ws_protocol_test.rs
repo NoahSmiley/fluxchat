@@ -116,9 +116,26 @@ fn server_events() {
             participants: vec![VoiceParticipant {
                 user_id: s("u1"),
                 username: s("al"),
+                server_muted: false,
+                server_deafened: false,
             }],
         }),
         json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al"}]})
+    );
+    // Server mute and deafen, only when set.
+    assert_eq!(
+        encode(ServerEvent::VoiceState {
+            channel_id: s("v1"),
+            participants: vec![VoiceParticipant {
+                user_id: s("u1"),
+                username: s("al"),
+                server_muted: true,
+                server_deafened: true,
+            }],
+        }),
+        json!({"type": "voice_state", "channelId": "v1", "participants": [
+            {"userId": "u1", "username": "al", "serverMuted": true, "serverDeafened": true}
+        ]})
     );
     assert_eq!(
         encode(ServerEvent::VoiceJoinLeave {

@@ -12,6 +12,8 @@ interface ParticipantTileProps {
   isSelf: boolean;
   isMuted: boolean;
   isDeafened: boolean;
+  /** The mute or deafen is a moderator's. */
+  moderated?: boolean;
   /** Announced by the gateway, not yet in the room. */
   connecting: boolean;
   /** Sharing their screen; the Live badge opens the stream. */
@@ -30,10 +32,11 @@ interface ParticipantTileProps {
  * the tiles that changed.
  */
 export const ParticipantTile = memo(function ParticipantTile({
-  userId, username, image, isSelf, isMuted, isDeafened, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
+  userId, username, image, isSelf, isMuted, isDeafened, moderated, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
 }: ParticipantTileProps) {
   const adjusted = volume !== undefined && Math.round(volume * 100) !== 100;
   const state = isDeafened ? "Deafened" : isMuted ? "Muted" : null;
+  const said = state && moderated ? `${state} by a moderator` : state;
 
   return (
     <div className="call-tile" data-self={isSelf || undefined} data-connecting={connecting || undefined}>
@@ -47,7 +50,7 @@ export const ParticipantTile = memo(function ParticipantTile({
           <span className="call-tile-note">Connecting</span>
         ) : (
           state && (
-            <span className="call-tile-state" role="img" aria-label={state} title={state}>
+            <span className="call-tile-state" role="img" aria-label={said ?? undefined} title={said ?? undefined}>
               {isDeafened ? <HeadphoneOff aria-hidden="true" /> : <MicOff aria-hidden="true" />}
             </span>
           )

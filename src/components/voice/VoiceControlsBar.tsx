@@ -18,8 +18,10 @@ function useKeybind(action: KeybindAction): string | undefined {
  * mistaken for an active one.
  */
 export function VoiceControlsBar() {
-  const { isDeafened, isScreenSharing, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
+  const { isDeafened, serverMuted, serverDeafened, isScreenSharing, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
     isDeafened: s.isDeafened,
+    serverMuted: s.serverMuted,
+    serverDeafened: s.serverDeafened,
     isScreenSharing: s.isScreenSharing,
     toggleDeafen: s.toggleDeafen,
     toggleScreenShare: s.toggleScreenShare,
@@ -37,11 +39,12 @@ export function VoiceControlsBar() {
         <MicButton size="lg" shortcut={muteKey} />
         <IconButton
           size="lg"
-          label={isDeafened ? "Undeafen" : "Deafen"}
-          icon={isDeafened ? <HeadphoneOff /> : <Headphones />}
-          pressed={isDeafened}
+          label={serverDeafened ? "Deafened by a moderator" : isDeafened ? "Undeafen" : "Deafen"}
+          icon={isDeafened || serverDeafened ? <HeadphoneOff /> : <Headphones />}
+          pressed={isDeafened || serverDeafened}
           pressedTone="danger"
-          shortcut={deafenKey}
+          disabled={serverDeafened}
+          shortcut={serverDeafened ? undefined : deafenKey}
           onClick={toggleDeafen}
         />
         <IconButton
@@ -55,6 +58,11 @@ export function VoiceControlsBar() {
         <span className="call-controls-divider" aria-hidden="true" />
         <IconButton size="lg" label="Disconnect" icon={<PhoneOff />} className="call-leave" onClick={leaveVoiceChannel} />
       </div>
+      {(serverMuted || serverDeafened) && (
+        <p className="call-controls-note" role="status">
+          {serverDeafened ? "A moderator deafened you in this server" : "A moderator muted you in this server"}
+        </p>
+      )}
     </div>
   );
 }

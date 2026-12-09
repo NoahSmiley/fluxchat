@@ -22,6 +22,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "heif"] }
 jpeg-encoder = "0.7"
 livekit-api = "0.4"
+# The permissions server mute and deafen give LiveKit (voice_moderation.rs): the protocol version
+# livekit-api speaks.
+livekit-protocol = "0.7"
 reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -44,6 +47,8 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 axum-test = "18"
+# Reads what the server asks LiveKit (voice_moderation_test.rs), as LiveKit would: protobuf.
+prost = "0.12"
 # Paused time, for the music pacing test.
 tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.26"

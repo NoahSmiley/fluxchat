@@ -44,6 +44,8 @@ class VoiceSession {
   mutedBeforeDeafen = false;
   /** The engine's latest word on the microphone, kept from before the call counts as joined. */
   mic = { transmitting: false, serverMuted: false, serverDeafened: false };
+  /** A moderator's mute and deafen of us as the gateway says (kept until lifted, in every call). */
+  moderation = { muted: false, deafened: false };
   disposed = false;
   readonly workers: Worker[] = [];
   /** Frame keys for the screen room. */
@@ -186,13 +188,47 @@ function disconnectedState(): Partial<VoiceState> {
   };
 }
 
-/** The engine's participants, with our own tile following the store's mute and deafen state. */
+/**
+ * The engine's participants, with our own tile following the store's mute and deafen state, and
+ * everyone's following a moderator's mute or deafen as the gateway says.
+ */
 function applyNativeParticipants(store: VoiceStore, list: NativeParticipant[]) {
-  const { isMuted, isDeafened } = store.getState();
-  const users = list.map((p): VoiceUser => p.isLocal
-    ? { userId: p.identity, username: p.name, isMuted, isDeafened }
-    : { userId: p.identity, username: p.name, isMuted: p.muted, isDeafened: p.deafened });
+  const { isMuted, isDeafened, serverMuted, serverDeafened, connectedChannelId, channelParticipants } = store.getState();
+  const occupants = connectedChannelId ? channelParticipants[connectedChannelId] ?? [] : [];
+  const users = list.map((p): VoiceUser => {
+    if (p.isLocal) {
+      const moderated = serverMuted || serverDeafened;
+      return { userId: p.identity, username: p.name, isMuted: isMuted || moderated, isDeafened: isDeafened || serverDeafened, moderated };
+    }
+    const flags = occupants.find((o) => o.userId === p.identity);
+    const moderated = !!(flags?.serverMuted || flags?.serverDeafened);
+    return { userId: p.identity, username: p.name, isMuted: p.muted || moderated, isDeafened: p.deafened || !!flags?.serverDeafened, moderated };
+  });
   store.setState({ participants: users });
+}
+
+/** Whether a moderator has us muted or deafened: LiveKit's word (the engine) or the gateway's. */
+function syncModeration(store: VoiceStore, session: VoiceSession) {
+  store.setState({
+    serverMuted: session.mic.serverMuted || session.moderation.muted,
+    serverDeafened: session.mic.serverDeafened || session.moderation.deafened,
+  });
+}
+
+/**
+ * The gateway's occupants of the call we're in changed: a moderator's mute or deafen of anyone,
+ * ourselves included, shows at once.
+ */
+export function noteOccupants(store: VoiceStore, self: { serverMuted?: boolean; serverDeafened?: boolean } | undefined) {
+  const session = active;
+  if (!session || store.getState().connectedChannelId !== session.channelId) return;
+  const moderation = { muted: !!self?.serverMuted, deafened: !!self?.serverDeafened };
+  if (moderation.muted !== session.moderation.muted || moderation.deafened !== session.moderation.deafened) {
+    dbg("voice", "A moderator's mute and deafen of us", moderation);
+    session.moderation = moderation;
+    syncModeration(store, session);
+  }
+  applyNativeParticipants(store, session.nativeParticipants);
 }
 
 /** Rebuilds `participants`, e.g. after our own mute changed. */
@@ -396,7 +432,10 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
       if (!session) return;
       session.mic = { transmitting: event.transmitting, serverMuted: event.serverMuted, serverDeafened: event.serverDeafened };
       dbg("voice", `Microphone ${event.transmitting ? "sent" : "not sent"}`, session.mic);
-      if (connected) store.setState(session.mic);
+      if (!connected) return;
+      store.setState({ transmitting: event.transmitting });
+      syncModeration(store, session);
+      refreshParticipants(store);
       return;
     }
     case "speaking": {

@@ -187,8 +187,8 @@ describe("native voice in the desktop app", () => {
     emit(participants({ muted: true }));
 
     expect(useVoiceStore.getState().participants).toEqual([
-      { userId: "me", username: "Me", isMuted: false, isDeafened: false },
-      { userId: "bob", username: "Bob", isMuted: true, isDeafened: false },
+      { userId: "me", username: "Me", isMuted: false, isDeafened: false, moderated: false },
+      { userId: "bob", username: "Bob", isMuted: true, isDeafened: false, moderated: false },
     ]);
 
     emit({ type: "speaking", identities: ["me", "bob"] });
@@ -577,5 +577,33 @@ describe("push to talk", () => {
     joined({ identity: "me", name: "Me" });
     await joining;
     expect(useVoiceStore.getState().transmitting).toBe(true);
+  });
+});
+
+describe("server mute and deafen", () => {
+  const gatewayEvent = (event: object) => mocks.gatewayHandlers.forEach((handler) => handler(event));
+  const occupants = (me: object, bob: object = {}) => gatewayEvent({
+    type: "voice_state",
+    channelId: "ch1",
+    participants: [{ userId: "me", username: "Me", ...me }, { userId: "bob", username: "Bob", ...bob }],
+  });
+
+  it("shows a moderator's mute and deafen of us and of others, from the gateway and the engine", async () => {
+    await join();
+    emit(participants());
+    occupants({ serverMuted: true }, { serverDeafened: true });
+    expect(useVoiceStore.getState()).toMatchObject({ serverMuted: true, serverDeafened: false, isMuted: false });
+    expect(useVoiceStore.getState().participants).toEqual([
+      { userId: "me", username: "Me", isMuted: true, isDeafened: false, moderated: true },
+      { userId: "bob", username: "Bob", isMuted: true, isDeafened: true, moderated: true },
+    ]);
+    // LiveKit's word alone (the engine's) is enough too.
+    occupants({});
+    expect(useVoiceStore.getState().serverMuted).toBe(false);
+    emit({ type: "mic", transmitting: false, serverMuted: false, serverDeafened: true });
+    expect(useVoiceStore.getState()).toMatchObject({ serverDeafened: true, transmitting: false });
+    // Lifted: our own mute is as we left it.
+    emit({ type: "mic", transmitting: true, serverMuted: false, serverDeafened: false });
+    expect(useVoiceStore.getState()).toMatchObject({ serverMuted: false, serverDeafened: false, isMuted: false, transmitting: true });
   });
 });

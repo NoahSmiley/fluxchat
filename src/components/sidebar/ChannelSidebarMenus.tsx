@@ -241,14 +241,27 @@ export function ChannelSidebarMenus({
               })),
             ]
           : [{ label: "No other active rooms", disabled: true }];
-      return <PersonMenu overlay={overlay} adjustable={overlay.userId !== selfId} moves={moves} onClose={close} />;
+      // Server mute and deafen: kept until lifted, in every call of this server.
+      const flags = channelParticipants[overlay.roomId]?.find((p) => p.userId === overlay.userId);
+      const moderate = (moderation: { muted: boolean; deafened: boolean }) => {
+        api.setVoiceModeration(serverId, overlay.userId, moderation).catch((err) => dbg("ui", "[voice-moderation] failed:", err));
+        close();
+      };
+      const moderation: MenuEntry[] = isOwnerOrAdmin && overlay.userId !== selfId
+        ? [
+            { label: "Server mute", checked: !!flags?.serverMuted, onClick: () => moderate({ muted: !flags?.serverMuted, deafened: !!flags?.serverDeafened }) },
+            { label: "Server deafen", checked: !!flags?.serverDeafened, onClick: () => moderate({ muted: !!flags?.serverMuted, deafened: !flags?.serverDeafened }) },
+          ]
+        : [];
+      const actions = moderation.length > 0 && moves.length > 0 ? [...moderation, { type: "separator" } as const, ...moves] : [...moderation, ...moves];
+      return <PersonMenu overlay={overlay} adjustable={overlay.userId !== selfId} moves={actions} onClose={close} />;
     }
   }
 }
 
 /**
  * Right-clicking someone in a room: how loud you hear them (in the room you're in) and, for
- * owners and admins, where to move them. Opens at the pointer.
+ * owners and admins, server mute and deafen and where to move them. Opens at the pointer.
  */
 function PersonMenu({ overlay, adjustable, moves, onClose }: {
   overlay: Extract<SidebarOverlay, { kind: "userMenu" }>;
@@ -277,7 +290,7 @@ function PersonMenu({ overlay, adjustable, moves, onClose }: {
     >
       {showVolume && <PersonVolume username={overlay.username} volume={volume} onChange={(v) => setParticipantVolume(overlay.userId, v)} />}
       {showVolume && moves.length > 0 && <div className="person-menu-separator" role="separator" />}
-      {moves.length > 0 && <MenuList entries={moves} onClose={onClose} autoFocus="none" aria-label={`Move ${overlay.username}`} />}
+      {moves.length > 0 && <MenuList entries={moves} onClose={onClose} autoFocus="none" aria-label={`Moderate ${overlay.username}`} />}
     </Popover>
   );
 }

@@ -52,6 +52,8 @@ export interface VoiceUser {
   username: string;
   isMuted: boolean;
   isDeafened: boolean;
+  /** The mute or deafen is a moderator's, not their own. */
+  moderated?: boolean;
 }
 
 export interface ScreenShareInfo {

@@ -66,6 +66,7 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
                 isSelf={isLocal}
                 isMuted={user.isMuted}
                 isDeafened={user.isDeafened}
+                moderated={user.moderated}
                 connecting={!!user.connecting}
                 streaming={screenSharerIds.has(user.userId)}
                 onWatch={onWatch}

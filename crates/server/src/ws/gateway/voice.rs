@@ -50,11 +50,31 @@ fn to_participants(participants: &HashMap<String, Participant>) -> Vec<VoicePart
         .map(|(user_id, p)| VoiceParticipant {
             user_id: user_id.clone(),
             username: p.username.clone(),
+            server_muted: p.moderation.muted,
+            server_deafened: p.moderation.deafened,
         })
         .collect()
 }
 
 impl GatewayState {
+    /// Marks `user_id`'s server mute and deafen in `channel_id`'s call; false when they aren't in
+    /// it. Set as they join (from their membership) and when a moderator changes it.
+    pub async fn set_voice_moderation(
+        &self,
+        channel_id: &str,
+        user_id: &str,
+        moderation: crate::voice_moderation::Moderation,
+    ) -> bool {
+        let mut voice = self.voice_participants.write().await;
+        match voice.get_mut(channel_id).and_then(|p| p.get_mut(user_id)) {
+            Some(participant) => {
+                participant.moderation = moderation;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Every occupied voice channel with its participants.
     pub async fn voice_states(&self) -> Vec<(String, Vec<VoiceParticipant>)> {
         self.voice_participants
@@ -159,8 +179,10 @@ impl GatewayState {
 
             let participants = voice.entry(channel_id.to_string()).or_default();
             let mut taken_over = None;
+            let mut moderation = Default::default();
             if let Some(other) = participants.remove(&user_id) {
                 joined = joined.or(Some(other.joined));
+                moderation = other.moderation;
                 if let Some(other_client) = clients.get_mut(&other.client_id) {
                     if other_client.voice_channel_id.as_deref() == Some(channel_id) {
                         other_client.voice_channel_id = None;
@@ -177,6 +199,7 @@ impl GatewayState {
                         .unwrap_or_else(|| self.next_join.fetch_add(1, Ordering::Relaxed)),
                     exit_sound_url,
                     held: false,
+                    moderation,
                 },
             );
             (user_id, outbox, left, taken_over)
