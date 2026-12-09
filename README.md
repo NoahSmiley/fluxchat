@@ -92,7 +92,8 @@ The last needs `livekit-server` on `PATH` and Chrome, which it runs headless wit
 (docs/E2EE.md, "Screen share in the webview").
 
 The iPhone app's checks are `ios/scripts/selftest.sh` (docs/ARCHITECTURE.md, "iPhone app"), the last
-of them a call between the app and the desktop's call encryption (`ios/scripts/voicetest.sh`).
+of them a call between the app and the desktop's call encryption (`ios/scripts/voicetest.sh`) and
+direct messages between the app and the desktop's DM code (`ios/scripts/dmtest.sh`).
 
 The native voice and stream paths were measured end to end with harnesses (a LiveKit server, simulated
 devices, Chromium receivers) that were removed once the work was done;

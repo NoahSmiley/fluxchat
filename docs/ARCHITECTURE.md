@@ -1216,6 +1216,14 @@ later.
   controls round-trip through the server, dana's changes reach it; and the soundboard plays both
   ways. The music and sounds play at volume 0 under `-FluxSilent`, and the music's tap silences
   what it reads.
+  Then `ios/scripts/dmtest.sh` runs direct messages: the app in the simulator, through a private
+  flux-server and fake Athion (ports 5280, 5281), with desktop computers in Node beside it (the
+  desktop's own `src/stores/crypto.ts`, `src/stores/auth.ts` and `src/lib/dm-keys` on
+  fake-indexeddb, one process per computer; `ios/scripts/dm-interop`), which the UI tests drive
+  through the harness's control API on 5282. `dmtest.sh check` runs two desktop computers alone.
+  The iPhone's port of the DM formats is held to `ios/scripts/dm-vectors.mjs`, which writes what
+  the desktop's code makes (FluxKit's `Fixtures/dm/vectors.json`) and checks what the Swift side
+  makes with it.
   Tests make no sound: the simulator's keyboard clicks and lock sound are off, the app runs with
   `-FluxSilent` (videos muted, web players unable to start), and the fake push service leaves out
   every push's sound. Debug builds talk to 127.0.0.1:5250 (`-FluxServerURL` points them elsewhere);
