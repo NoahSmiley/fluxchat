@@ -375,6 +375,13 @@ pub async fn stream_set_codec(
     stream.0.set_codec(codec).await.map_err(|e| e.to_string())
 }
 
+/// The home upload each copy of the running stream may use, in kbps (0: no limit): the server's
+/// stream upload budget over the copies it sends (docs/STREAMING.md, "Upload").
+#[tauri::command]
+pub fn stream_set_upload_cap(stream: State<'_, Stream>, kbps: u32) -> Result<(), String> {
+    stream.0.set_upload_cap(kbps).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

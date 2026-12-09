@@ -121,8 +121,9 @@ labels. No emoji in UI copy, no exclamation marks.
   place, a video still playing. Only changes move: what loads (the tiles of a call you open, the
   rail's members and their first presence, and a channel's reactions) lands as it is. Transform and
   opacity only; nothing there animates layout.
-- Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
-  they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
+- Speaking is a ring around the face, on the moment someone speaks and off the moment they stop,
+  with no fade in or out and never a canned pulse; the voice engine's hold keeps it steady between
+  words. The only continuous motion: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
 
 ## Components
@@ -349,7 +350,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
   room is on screen the panel slides away, since the call's header and controls say the same.
-  The rail rings people in your room only in the DM view, where no room card shows them.
+  The rail rings people in your room only in the DM view, where no room card shows them. It lists
+  you first, then who is online, with the offline people together at its far end: the bottom of a
+  column, the right end of a bar (they follow straight on once the list fills and scrolls).
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
@@ -572,7 +575,8 @@ Rules for screens:
   their edge.
 - **Speaking rings.** The native engine reports who is speaking but not how loud, so a ring sits at
   a steady 0.5 while someone speaks, until the engine sends levels. Under reduced motion the ring
-  is simply on or off.
+  is simply on or off. It is drawn around the avatar, outside its circle with a gap, so the face
+  keeps its full size, and it switches on and off at once: no fade.
 - **Tokens added beyond the table:** `--danger-soft`, `--danger-line`, `--on-danger`,
   `--on-mention`, `--selection`, `--bg-modifier-hover/active`, `--scrollbar-thumb(-hover)`,
   `--space-0-5` and `--space-1-5` (the 2 and 6px steps), `--dur-*-exit`, `--travel-*`,

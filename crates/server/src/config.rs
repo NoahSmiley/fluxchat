@@ -94,6 +94,10 @@ pub struct Config {
     pub musicbrainz_url: String,
     /// The room music's share of the home upload, in kbps: lossless while it fits, Opus past it.
     pub music_upload_kbps: u32,
+    /// Screen streams' share of the home upload, in kbps (0: no limit). A stream goes out once to
+    /// everyone in the call's screen room, so the desktop app holds each copy to this over their
+    /// number (docs/STREAMING.md, "Upload").
+    pub stream_upload_kbps: u32,
     /// The yt-dlp to run (`YT_DLP`); by default the one beside the binary or on PATH.
     pub yt_dlp: Option<String>,
     /// ffmpeg, for the copies of library tracks (`FFMPEG`; `ffmpeg` on PATH otherwise).
@@ -190,6 +194,7 @@ impl Default for Config {
             athion_books_url: None,
             musicbrainz_url: "https://musicbrainz.org".into(),
             music_upload_kbps: 10_000,
+            stream_upload_kbps: 24_000,
             yt_dlp: None,
             ffmpeg: None,
             apns: None,
@@ -255,6 +260,7 @@ impl Config {
             athion_books_url: non_empty("ATHION_BOOKS_URL"),
             musicbrainz_url: string("MUSICBRAINZ_URL", defaults.musicbrainz_url),
             music_upload_kbps: parsed("MUSIC_UPLOAD_KBPS", defaults.music_upload_kbps),
+            stream_upload_kbps: parsed("STREAM_UPLOAD_KBPS", defaults.stream_upload_kbps),
             yt_dlp: non_empty("YT_DLP"),
             ffmpeg: non_empty("FFMPEG"),
             apns: ApnsConfig::from_env(),

@@ -17,7 +17,7 @@ mod ladder;
 mod pipeline;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -42,8 +42,8 @@ use crate::e2ee::{self, EncryptionState, FrameKeys};
 use crate::events::{EventSink, VoiceEvent};
 use crate::VoiceError;
 
-/// Quality presets (docs/STREAMING.md, "Quality"). The size is a ceiling: the capture keeps
-/// its aspect ratio inside it.
+/// Quality presets (docs/STREAMING.md, "Quality"). The size is a ceiling in pixels and lines
+/// (`capture_size`): the capture keeps its aspect ratio within both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StreamPreset {
     /// The display's own size (up to 4K worth of pixels) at its refresh rate (up to 144).
@@ -166,6 +166,10 @@ pub struct StreamRequest {
     pub audio: bool,
     #[serde(default = "yes")]
     pub cursor: bool,
+    /// The home upload each copy of the stream may use, in kbps (absent or 0: no limit), until
+    /// [`StreamClient::set_upload_cap`] says otherwise (docs/STREAMING.md, "Upload").
+    #[serde(default)]
+    pub upload_cap_kbps: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -266,6 +270,8 @@ struct Session {
     pipeline: Mutex<Option<Pipeline>>,
     counters: Arc<Counters>,
     secure: Arc<AtomicBool>,
+    /// The home upload each copy may use, bits a second (0: no limit); the encode loop reads it.
+    upload_cap: Arc<AtomicU64>,
     state: Mutex<StreamState>,
     closing: AtomicBool,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -419,6 +425,19 @@ impl StreamClient {
         .await
     }
 
+    /// The home upload each copy of the running stream may use, in kbps (0: no limit): the
+    /// server's stream upload budget over the copies it sends, which the app works out as
+    /// viewers come and go (docs/STREAMING.md, "Upload"). The encoder holds under it within a
+    /// frame; far under the current size's floor it steps down a size, as for a low estimate.
+    pub fn set_upload_cap(&self, kbps: u32) -> Result<(), VoiceError> {
+        let Some(s) = self.inner.session() else {
+            return Err(VoiceError::Stream("not streaming".into()));
+        };
+        s.upload_cap
+            .store(u64::from(kbps) * 1000, Ordering::Relaxed);
+        Ok(())
+    }
+
     pub fn is_streaming(&self) -> bool {
         self.inner.session.lock().is_some()
     }
@@ -523,14 +542,22 @@ fn stream_error(e: flux_stream::StreamError) -> VoiceError {
     VoiceError::Stream(e.to_string())
 }
 
-/// The capture size for a preset: inside its box (Source: at most 4K worth of pixels, the rule
-/// the encoder probe sizes itself by, `flux_stream::source_size`).
+/// The capture size for a preset (Source: at most 4K worth of pixels, the rule the encoder probe
+/// sizes itself by, `flux_stream::source_size`). A named preset is a number of pixels and of
+/// lines, whatever the target's shape: at most its 16:9 size's pixels (2560 x 1440's for 1440p,
+/// which its bitrate is for) and at most its lines on the short side, aspect ratio kept, never
+/// scaled up. A 16:9 display gets the 16:9 size; a 32:9 5120 x 1440 display gets 3620 x 1018 at
+/// 1440p (fitting the 2560 x 1440 box by width gave 2560 x 720, half the pixels the preset is
+/// named and paid for).
 fn capture_size(native: (u32, u32), preset: StreamPreset) -> (u32, u32) {
     let Some((bw, bh)) = preset.limits().0 else {
         return flux_stream::source_size(native.0, native.1);
     };
     let (w, h) = (native.0 as f64, native.1 as f64);
-    let s = (bw as f64 / w).min(bh as f64 / h).min(1.0);
+    let s = ((bw as f64 * bh as f64) / (w * h))
+        .sqrt()
+        .min(bh as f64 / w.min(h))
+        .min(1.0);
     (
         ((w * s).round() as u32 & !1).max(2),
         ((h * s).round() as u32 & !1).max(2),
@@ -760,6 +787,9 @@ impl Inner {
             pipeline: Mutex::new(None),
             counters: Arc::new(Counters::default()),
             secure: Arc::new(AtomicBool::new(false)),
+            upload_cap: Arc::new(AtomicU64::new(
+                u64::from(req.upload_cap_kbps.unwrap_or(0)) * 1000,
+            )),
             state: Mutex::new(StreamState::Starting),
             closing: AtomicBool::new(false),
             tasks: Mutex::new(Vec::new()),
@@ -872,6 +902,7 @@ impl Inner {
             capturer,
             &slot,
             s.secure.clone(),
+            s.upload_cap.clone(),
             s.counters.clone(),
         )
         .map_err(VoiceError::Stream)?;
@@ -1244,6 +1275,10 @@ mod tests {
             capture_size((1920, 1080), StreamPreset::P1440x60),
             (1920, 1080)
         );
+        assert_eq!(
+            capture_size((3840, 2160), StreamPreset::P1080x60),
+            (1920, 1080)
+        );
         // Source: the display's own size, at most 4K worth of pixels.
         assert_eq!(
             capture_size((3456, 2234), StreamPreset::Source),
@@ -1251,6 +1286,52 @@ mod tests {
         );
         let (w, h) = capture_size((4112, 2658), StreamPreset::Source);
         assert!(w * h <= 3840 * 2160 && (w as f64 / h as f64 - 4112.0 / 2658.0).abs() < 0.01);
+    }
+
+    /// A 32:9 display at 1440p streamed at 2560 x 720 (fitted to the box by width): half the
+    /// pixels the preset is named and paid for (20 Mbps), and 720p gave 1280 x 360.
+    #[test]
+    fn presets_are_pixels_and_lines_on_wide_and_tall_targets() {
+        let at = |native, preset| capture_size(native, preset);
+        // 32:9 (5120 x 1440): the preset's pixels, at the display's shape.
+        assert_eq!(at((5120, 1440), StreamPreset::P1440x60), (3620, 1018));
+        assert_eq!(at((5120, 1440), StreamPreset::P1440x120), (3620, 1018));
+        assert_eq!(at((5120, 1440), StreamPreset::P1080x60), (2714, 764));
+        assert_eq!(at((5120, 1440), StreamPreset::P720x60), (1810, 508));
+        // 21:9 (3440 x 1440).
+        assert_eq!(at((3440, 1440), StreamPreset::P1440x60), (2968, 1242));
+        // Never more pixels than the preset's 16:9 size, never more lines, never scaled up.
+        for native in [
+            (5120, 1440),
+            (3440, 1440),
+            (3456, 2234),
+            (2560, 1600),
+            (1080, 1920),
+            (7680, 2160),
+        ] {
+            for (preset, (bw, bh)) in [
+                (StreamPreset::P1440x60, (2560u32, 1440u32)),
+                (StreamPreset::P1080x60, (1920, 1080)),
+                (StreamPreset::P720x60, (1280, 720)),
+            ] {
+                let (w, h) = at(native, preset);
+                // Rounding to even sides may add a few pixels (2226 x 932 for 1080p at 21:9).
+                assert!(
+                    w * h <= bw * bh / 1000 * 1002,
+                    "{native:?} {preset:?}: {w}x{h}"
+                );
+                assert!(w.min(h) <= bh, "{native:?} {preset:?}: {w}x{h}");
+                assert!(
+                    w <= native.0 && h <= native.1,
+                    "{native:?} {preset:?}: {w}x{h}"
+                );
+                assert!(w % 2 == 0 && h % 2 == 0);
+                let aspect = |(a, b): (u32, u32)| a as f64 / b as f64;
+                assert!((aspect((w, h)) / aspect(native) - 1.0).abs() < 0.01);
+            }
+        }
+        // A portrait window inside the preset's pixels and lines streams at its own size.
+        assert_eq!(at((1080, 1920), StreamPreset::P1440x60), (1080, 1920));
     }
 
     #[test]
@@ -1272,5 +1353,11 @@ mod tests {
         assert_eq!(r.mode, StreamMode::Detail);
         assert_eq!(r.codec, StreamCodec::H264);
         assert!(!r.audio && r.cursor);
+        assert_eq!(r.upload_cap_kbps, None);
+        let r: StreamRequest = serde_json::from_str(
+            r#"{"url":"ws://x","token":"t","targetId":"display:1","uploadCapKbps":12000}"#,
+        )
+        .unwrap();
+        assert_eq!(r.upload_cap_kbps, Some(12_000));
     }
 }

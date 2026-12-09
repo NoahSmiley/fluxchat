@@ -21,7 +21,10 @@ const PRESENCE_SETTLE_MS = 1500;
 /** Floating things open away from the window edge the rail sits on. */
 const FACING: Record<SidebarPosition, Side> = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
-/** You first, then online members, then offline members, each alphabetically. */
+/**
+ * You first, then online members, then offline members, each alphabetically. The offline ones sit
+ * at the far end of the list (sidebar-server.css), apart from the online ones while it has room.
+ */
 function sortMembers(members: MemberWithUser[], onlineUsers: Set<string>, selfId: string | undefined) {
   const others = members.filter((m) => m.userId !== selfId).sort((a, b) => a.username.localeCompare(b.username));
   const self = members.find((m) => m.userId === selfId);
@@ -56,11 +59,13 @@ function RailItem({ label, active, side, onClick, children }: {
 }
 
 /** Memoized, with callbacks that take the member's id: a presence change re-renders that member alone. */
-const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, room, speaking, selected, side, onOpen, onCard }: {
+const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, firstOffline, room, speaking, selected, side, onOpen, onCard }: {
   member: MemberWithUser;
   status: PresenceStatus;
   isSelf: boolean;
   isOnline: boolean;
+  /** The first of the offline members, who sit together at the far end of the list. */
+  firstOffline: boolean;
   /** The room they're in, if any. */
   room: string | null;
   /** In your room, while its card is off screen: their avatar rings while they talk. */
@@ -81,7 +86,13 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
   };
 
   return (
-    <div className="rail-member-slot" role="listitem" data-self={isSelf || undefined} data-glide="">
+    <div
+      className="rail-member-slot"
+      role="listitem"
+      data-self={isSelf || undefined}
+      data-offline-start={firstOffline || undefined}
+      data-glide=""
+    >
       <Tooltip
         side={side}
         describe={false}
@@ -116,9 +127,10 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
 });
 
 /**
- * The rail: the Flux mark (home), direct messages, everyone on the server with their presence, and
- * settings. It runs down the left or right edge, or along the top or bottom as a bar. In the DM
- * view, where no room card shows who is talking, people in your room ring while they speak.
+ * The rail: the Flux mark (home), direct messages, everyone on the server with their presence (the
+ * offline ones at the far end), and settings. It runs down the left or right edge, or along the top
+ * or bottom as a bar. In the DM view, where no room card shows who is talking, people in your room
+ * ring while they speak.
  */
 export function ServerSidebar() {
   const { servers, selectServer, members, onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
@@ -155,6 +167,7 @@ export function ServerSidebar() {
   const [card, setCard] = useState<{ userId: string; anchor: HTMLElement } | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
   const sortedMembers = useMemo(() => sortMembers(members, onlineUsers, selfId), [members, onlineUsers, selfId]);
+  const firstOfflineId = sortedMembers.find((m) => m.userId !== selfId && !onlineUsers.has(m.userId))?.userId;
   const cardMember = card && members.find((m) => m.userId === card.userId);
   const homeServer = servers[0];
 
@@ -209,6 +222,7 @@ export function ServerSidebar() {
               status={userStatuses[m.userId] ?? (onlineUsers.has(m.userId) ? "online" : "offline")}
               isSelf={isSelf}
               isOnline={onlineUsers.has(m.userId)}
+              firstOffline={m.userId === firstOfflineId}
               room={room?.name ?? null}
               speaking={ringing.has(m.userId)}
               selected={cardOpen && card?.userId === m.userId}

@@ -12,6 +12,11 @@ export interface VoiceTokenResponse {
    * screen room (docs/STREAMING.md). Absent otherwise, and from older servers.
    */
   streamToken?: string;
+  /**
+   * With `streamToken`: the server's upload streams may use in all, in kbps, shared by a stream's
+   * copies (docs/STREAMING.md, "Upload"). Absent: no limit (or an older server).
+   */
+  streamUploadKbps?: number;
 }
 
 /**

@@ -48,13 +48,23 @@ export interface Size {
 
 const even = (v: number) => Math.max(2, Math.round(v) & ~1);
 
-/** The size a target streams at for a resolution: inside its box, keeping the aspect ratio. */
+/**
+ * The scale a `w` x `h` target streams at for a resolution's box: at most the box's pixels (what
+ * its bitrate is for) and its lines on the short side, whatever the target's shape, never up. A
+ * 16:9 display fills the box; a 32:9 one at 1440p gets 3620 x 1018 rather than the 2560 x 720
+ * that fitting the box by width gave (crates/flux-voice `capture_size`, the engine's rule).
+ */
+function boxScale(w: number, h: number, box: Size): number {
+  return Math.min(1, Math.sqrt((box.width * box.height) / (w * h)), box.height / Math.min(w, h));
+}
+
+/** The size a target streams at for a resolution, keeping the aspect ratio. */
 export function streamSize(target: Pick<NativeStreamTarget, "width" | "height">, resolution: GoLiveResolution): Size {
   const { width: w, height: h } = target;
   if (!(w > 0 && h > 0)) return { width: 1920, height: 1080 };
   const scale = resolution === "source"
     ? Math.min(1, Math.sqrt(SOURCE_MAX_PIXELS / (w * h)))
-    : Math.min(1, BOXES[resolution].width / w, BOXES[resolution].height / h);
+    : boxScale(w, h, BOXES[resolution]);
   return { width: even(w * scale), height: even(h * scale) };
 }
 
@@ -83,9 +93,9 @@ export interface ResolutionOption {
 }
 
 /**
- * Every resolution with the size it gives this target. The smallest box the target fits inside
- * gives its full size (1080p on a 1080p screen); a larger box would give the same again, so it
- * is left unavailable.
+ * Every resolution with the size it gives this target. The smallest box the target fits within
+ * (its pixels and lines) gives its full size (1080p on a 1080p screen); a larger box would give
+ * the same again, so it is left unavailable.
  */
 export function resolutionOptions(target: NativeStreamTarget | null, caps: readonly NativeStreamCaps[] | null): ResolutionOption[] {
   return RESOLUTIONS.map((value, i) => {
@@ -93,7 +103,7 @@ export function resolutionOptions(target: NativeStreamTarget | null, caps: reado
     const size = streamSize(target, value);
     const smaller = RESOLUTIONS[i + 1];
     const fitsSmaller = smaller !== undefined && smaller !== "source"
-      && target.width <= BOXES[smaller].width && target.height <= BOXES[smaller].height;
+      && target.width > 0 && target.height > 0 && boxScale(target.width, target.height, BOXES[smaller]) >= 1;
     let unavailable: string | null = null;
     if (value !== "source" && fitsSmaller) {
       unavailable = "Already the full size";

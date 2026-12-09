@@ -23,7 +23,8 @@ export interface AvatarProps {
   status?: AvatarStatus | null;
   /**
    * Speaking level, 0..1, as a number or a function polled every frame (cheaper for live audio:
-   * no re-render per sample). The ring's width and opacity follow it, smoothed. Omit for no ring.
+   * no re-render per sample). The ring, around the face, shows at an opacity that follows it and
+   * changes at once, with no fade. Omit for no ring.
    */
   level?: number | (() => number);
   /** Beside a visible name: hide from screen readers instead of announcing the name again. */
@@ -84,7 +85,7 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
           <span className="ui-avatar-initials" data-count={text.length} aria-hidden="true">{text}</span>
         )}
       </span>
-      {hasRing && <span ref={ringRef} className="ui-avatar-ring ui-motion" aria-hidden="true" />}
+      {hasRing && <span ref={ringRef} className="ui-avatar-ring" aria-hidden="true" />}
       {dot && <span className="ui-avatar-status" data-status={dot} aria-hidden="true" />}
     </span>
   );

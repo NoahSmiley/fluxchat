@@ -133,6 +133,25 @@ describe("Go Live choices", () => {
     expect(streamSize(display(5120, 2880, 60), "source")).toEqual({ width: 3840, height: 2160 });
   });
 
+  it("gives a 32:9 or 21:9 display its preset's pixels and lines, not the box fitted by width", () => {
+    // A 5120x1440 display streamed 2560x720 at 1440p and 1280x360 at 720p: half and a quarter
+    // of the pixels the presets are named and paid for (20 and 6 Mbps).
+    const superWide = display(5120, 1440, 240);
+    expect(streamSize(superWide, "1440p")).toEqual({ width: 3620, height: 1018 });
+    expect(streamSize(superWide, "1080p")).toEqual({ width: 2714, height: 764 });
+    expect(streamSize(superWide, "720p")).toEqual({ width: 1810, height: 508 });
+    expect(streamSize(display(3440, 1440, 144), "1440p")).toEqual({ width: 2968, height: 1242 });
+    expect(resolutionOptions(superWide, caps).filter((o) => !o.unavailable).map((o) => o.value))
+      .toEqual(["source", "1440p", "1080p", "720p"]);
+    // A 16:9 display still fills each box exactly.
+    expect(streamSize(display(3840, 2160, 60), "1440p")).toEqual({ width: 2560, height: 1440 });
+    expect(streamSize(display(3840, 2160, 60), "720p")).toEqual({ width: 1280, height: 720 });
+    // A portrait window within 1440p's pixels and lines streams at its own size there.
+    const portrait: NativeStreamTarget = { ...window, id: "window:11", width: 1080, height: 1920 };
+    expect(streamSize(portrait, "1440p")).toEqual({ width: 1080, height: 1920 });
+    expect(startingMbps("1440p", 60, streamSize(superWide, "1440p"))).toBe(20);
+  });
+
   it("offers the smallest box a target fits inside, and leaves out the larger ones", () => {
     // A 1080p display streams at 1080p, its full size; 1440p would give the same.
     const options = resolutionOptions(office, caps);

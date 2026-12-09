@@ -15,7 +15,7 @@ use super::audio::{self, AudioCapture};
 use super::convert::{Converter, Rotation};
 use super::dda::DdaSource;
 use super::device::{gpu, Gpu};
-use super::geometry::{output_size, system_interval};
+use super::geometry::{output_size, system_interval, Pacer};
 use super::targets::{self, Resolved};
 use super::texture::{texture_desc, Surface, SurfaceFormat, TexturePool};
 use super::thread::{start_thread, Signal, WAKE_STOP};
@@ -193,14 +193,15 @@ impl Session {
     }
 
     /// Every frame the source produces is converted at once (releasing the source's buffer).
-    /// Below the display's rate, a frame that comes before its slot waits as `pending` and goes
-    /// out when the slot opens, unless a newer one replaces it first; so the last change on
-    /// screen always reaches the stream, however short the burst that made it.
+    /// Below the display's rate a new frame goes out as it comes unless it comes too early for
+    /// the frame rate (`Pacer`); then it is held as `pending`, and goes out a little over a frame
+    /// later unless a newer one replaces it first. So the last change on screen always reaches
+    /// the stream, however short the burst that made it, and frames from a source already at the
+    /// frame rate never wait on a timer.
     fn run(mut self, mut sink: FrameSink) {
-        let interval_us = 1_000_000 / i64::from(self.fps);
-        // When the next new frame may go out (only while thinning to the fps cap).
-        let mut next_due_us: Option<i64> = None;
-        let mut pending: Option<(Surface, i64)> = None;
+        let mut pacer = Pacer::new(self.fps);
+        // A frame too early for the frame rate: its surface, timestamp, and when it goes anyway.
+        let mut pending: Option<(Surface, i64, i64)> = None;
         let mut last: Option<Surface> = None;
         let mut last_sent = Instant::now();
         // Timestamps handed to the sink only ever increase (a repeat is stamped with the time it
@@ -214,8 +215,8 @@ impl Session {
             } else {
                 Duration::from_millis(100)
             };
-            if let (Some(_), Some(due)) = (&pending, next_due_us) {
-                let until_due = u64::try_from(due - now_us()).unwrap_or(0);
+            if let Some((_, _, until)) = &pending {
+                let until_due = u64::try_from(until - now_us()).unwrap_or(0);
                 wait = wait.min(Duration::from_micros(until_due));
             }
             let wait = wait.max(Duration::from_millis(1));
@@ -250,36 +251,41 @@ impl Session {
                     continue;
                 }
             }
-            if let Some(frame) = converted {
-                // A frame superseded before its slot came is left out to hold the frame rate.
-                pending = Some(frame);
-            }
-
             let now = now_us();
-            // 1 ms of slack absorbs presentation jitter without letting extra frames through.
-            let slot_open = !self.thin || next_due_us.is_none_or(|due| now + 1_000 >= due);
-            if slot_open {
-                if let Some((surface, ts)) = pending.take() {
-                    if self.thin {
-                        let base = match next_due_us {
-                            Some(due) if due >= now - interval_us => due,
-                            _ => now, // idle for a while: the schedule restarts here
-                        };
-                        next_due_us = Some(base + interval_us);
-                    }
-                    let ts = ts.max(last_ts.saturating_add(1));
-                    last_ts = ts;
-                    last = Some(surface.clone());
-                    last_sent = Instant::now();
-                    sink(Frame {
-                        width,
-                        height,
-                        timestamp_us: ts,
-                        repeated: false,
-                        surface,
-                    });
-                    continue;
+            // A newer frame replaces a held one (which is left out to hold the frame rate).
+            let out = match converted {
+                Some((surface, ts)) if !self.thin || pacer.ready(now) => {
+                    pending = None;
+                    Some((surface, ts))
                 }
+                Some((surface, ts)) => {
+                    pending = Some((surface, ts, pacer.held_until(now)));
+                    None
+                }
+                None => match pending.take() {
+                    Some((surface, ts, until)) if now >= until => Some((surface, ts)),
+                    held => {
+                        pending = held;
+                        None
+                    }
+                },
+            };
+            if let Some((surface, ts)) = out {
+                if self.thin {
+                    pacer.sent(now);
+                }
+                let ts = ts.max(last_ts.saturating_add(1));
+                last_ts = ts;
+                last = Some(surface.clone());
+                last_sent = Instant::now();
+                sink(Frame {
+                    width,
+                    height,
+                    timestamp_us: ts,
+                    repeated: false,
+                    surface,
+                });
+                continue;
             }
             // Nothing new: repeat the last frame at the zero-hertz rate.
             if pending.is_none() && last_sent.elapsed() >= REPEAT_INTERVAL {

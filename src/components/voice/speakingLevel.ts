@@ -4,9 +4,6 @@ import { wakeLevels } from "@/components/ui/avatarLevel.js";
 /** Ring strength for someone speaking: the native engine reports who is speaking, not how loud. */
 const SPEAKING_LEVEL = 0.5;
 
-/** Tells the ring to switch off at once (avatarLevel.ts), instead of fading like a sentence's end. */
-const OFF_NOW = -1;
-
 let watching = false;
 
 /** The rings sleep while nothing moves; wake them whenever something a speaking level reads changes. */
@@ -37,7 +34,7 @@ export function speakingLevelOf(userId: string): () => number {
       const muted = userId === voice.localIdentity
         ? voice.isMuted
         : !!voice.participants.find((p) => p.userId === userId)?.isMuted;
-      if (muted) return OFF_NOW;
+      if (muted) return 0;
       return voice.speakingUserIds.has(userId) ? SPEAKING_LEVEL : 0;
     };
     levels.set(userId, level);

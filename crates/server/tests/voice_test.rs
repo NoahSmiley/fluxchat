@@ -43,6 +43,10 @@ fn claims(jwt: &Value) -> Value {
 
 /// What `/api/voice/token` answers for `body` with LiveKit configured.
 async fn tokens(body: Value) -> (Value, String) {
+    tokens_with(body, common::test_config()).await
+}
+
+async fn tokens_with(body: Value, config: Config) -> (Value, String) {
     let pool = common::setup_test_db().await;
     let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
@@ -50,7 +54,7 @@ async fn tokens(body: Value) -> (Value, String) {
     let config = Config {
         livekit_api_key: "devkey".into(),
         livekit_api_secret: "secret-that-is-at-least-256-bits-long-for-hmac".into(),
-        ..common::test_config()
+        ..config
     };
     let server = common::serve(pool, config);
     let mut body = body;
@@ -71,6 +75,7 @@ async fn voice_token_issues_a_voice_room_and_a_screen_room() {
     assert_eq!(body["url"], "ws://localhost:7880");
     assert_eq!(body["screenUrl"], "ws://localhost:7880");
     assert!(body.get("streamToken").is_none());
+    assert!(body.get("streamUploadKbps").is_none());
 
     // The voice room (the native client's, the browser's voice) carries microphones only.
     let voice = claims(&body["token"]);
@@ -122,4 +127,35 @@ async fn desktop_clients_get_a_stream_token_that_only_publishes_the_screen() {
     let screen = claims(&body["screenToken"]);
     assert_eq!(screen["sub"], voice["sub"]);
     assert_eq!(voice["video"]["canPublishSources"], json!(["microphone"]));
+}
+
+/// Every copy of a stream (one per member in the screen room) goes out through the server's
+/// upload: the stream token comes with the upload streams may use, which the app shares out.
+#[tokio::test]
+async fn the_stream_token_comes_with_the_upload_streams_may_use() {
+    let (body, _) = tokens(json!({ "stream": true })).await;
+    assert_eq!(body["streamUploadKbps"], 24_000);
+    let (body, _) = tokens_with(
+        json!({ "stream": true }),
+        Config {
+            stream_upload_kbps: 30_000,
+            ..common::test_config()
+        },
+    )
+    .await;
+    assert_eq!(body["streamUploadKbps"], 30_000);
+    // 0: no limit, so nothing to share out.
+    let (body, _) = tokens_with(
+        json!({ "stream": true }),
+        Config {
+            stream_upload_kbps: 0,
+            ..common::test_config()
+        },
+    )
+    .await;
+    assert!(body.get("streamToken").is_some());
+    assert!(body.get("streamUploadKbps").is_none());
+    // Viewers never stream.
+    let (body, _) = tokens(json!({ "viewer": true, "stream": true })).await;
+    assert!(body.get("streamUploadKbps").is_none());
 }

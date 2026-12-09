@@ -16,7 +16,7 @@ describe("speaking rings and muting", () => {
     expect(speakingLevelOf("me")()).toBeGreaterThan(0);
 
     useVoiceStore.setState({ isMuted: true });
-    expect(speakingLevelOf("me")()).toBeLessThan(0);
+    expect(speakingLevelOf("me")()).toBe(0);
   });
 
   it("switch off at once when someone else mutes", () => {
@@ -28,42 +28,44 @@ describe("speaking rings and muting", () => {
     expect(speakingLevelOf("bob")()).toBeGreaterThan(0);
 
     useVoiceStore.setState({ participants: [{ userId: "bob", username: "bob", isMuted: true, isDeafened: false }] });
-    expect(speakingLevelOf("bob")()).toBeLessThan(0);
+    expect(speakingLevelOf("bob")()).toBe(0);
   });
 
-  it("drop the ring at once on a mute, but fade it when speech ends", () => {
+  it("come on and go at once, with no fade, as speech starts and ends", () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
     let t = 0;
     const step = () => { t += 16; frames.shift()?.(t); };
-    // What the ring shows, and how it gets there: its CSS transition (Avatar.css) by data-ring.
-    const ring = () => [Number(el.style.opacity), el.dataset.ring];
+    // The opacity written is what shows on the next paint: the ring has no transition (Avatar.css).
+    const opacity = () => Number(el.style.opacity);
 
     const el = document.createElement("span");
     let level = 0.8;
     const stop = trackLevel(el, () => level, 3);
-    expect(ring()).toEqual([0, "cut"]);
+    expect(opacity()).toBe(0);
     step();
-    expect(ring()).toEqual([1, "rise"]);
+    expect(opacity()).toBe(1);
 
     // A level source says when it changes; nothing runs in between.
-    level = 0; // the sentence ended: the ring fades out
+    level = 0; // the sentence ended
     wakeLevels();
     step();
-    expect(ring()).toEqual([0, "fall"]);
+    expect(opacity()).toBe(0);
 
     level = 0.8;
     wakeLevels();
     step();
-    expect(ring()).toEqual([1, "rise"]);
-    level = -1; // muted: gone with no fade
+    expect(opacity()).toBe(1);
+    level = -1; // anything below silence is silence
     wakeLevels();
     step();
-    expect(ring()).toEqual([0, "cut"]);
+    expect(opacity()).toBe(0);
+    // Nothing tells the ring how to get there: there is only on and off.
+    expect(el.getAttributeNames()).toEqual(["style"]);
     stop();
   });
 
-  it("write each ring once per change, the fade left to the compositor, not once a frame", () => {
+  it("write each ring once per change, not once a frame", () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
     let t = 0;
@@ -80,7 +82,7 @@ describe("speaking rings and muting", () => {
     const set = style.setProperty.bind(style);
     Object.defineProperty(style, "opacity", { configurable: true, set: (v: string) => { writes.push(v); set("opacity", v); }, get: () => style.getPropertyValue("opacity") });
 
-    // Coming on, then a sentence ending: a frame and a write each, however long the fades run.
+    // Coming on, then a sentence ending: a frame and a write each.
     expect(drain()).toBe(1);
     level = 0;
     wakeLevels();
