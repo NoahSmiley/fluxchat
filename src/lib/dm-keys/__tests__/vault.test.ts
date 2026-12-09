@@ -91,6 +91,37 @@ describe("the vault key", () => {
     expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac"]);
   });
 
+  it("a start over elsewhere after a reset, then the new password where the keys are: they go into the new start, whatever alert hid it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(newVaultKey());
+    await pc.signIn("bob");
+    const early = await pc.send(DM, "alice", "before the reset");
+    // The reset; a new computer can open nothing, and she starts over there before the Mac had the
+    // new password.
+    const second = newVaultKey();
+    const laptop = new Computer(server, "Laptop");
+    await laptop.signIn("alice");
+    expect(await laptop.account.unlock(second)).toEqual({ ok: false, reason: "mismatch" });
+    await laptop.account.startOver(second, server.approve("alice"));
+    await server.settle();
+    // The Mac, signed in again, has a tampering alert from before (which keeps a version it can't
+    // check from showing as one): the new password takes the start over in, with the Mac's keys.
+    await mac.signIn("alice");
+    mac.account.alert = "tampered";
+    expect(await mac.account.anchor(second)).toBe(true);
+    await server.settle();
+    expect(await mac.account.anchor(second)).toBe(false);
+    // So a computer that comes in now (or the Mac reinstalled) reads what came before.
+    const desk = new Computer(server, "Desk");
+    await desk.signIn("alice");
+    expect(await desk.account.unlock(second)).toEqual({ ok: true });
+    await server.settle();
+    expect(await desk.read(early, "bob")).toBe("before the reset");
+  });
+
   it("with no computer holding the keys, a new computer can only start over: what came before is lost there", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");

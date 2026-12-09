@@ -701,7 +701,10 @@ keys, before they are dropped:
   version V opens;
 - a computer that holds the keys checks that V seals the server's latest version, and if not (an
   account still on a 0.7 recovery key, or a vault a reset by email replaced) seals the backup with V
-  under a new backup key, so a recovery key or a vault from before opens no later version.
+  under a new backup key, so a recovery key or a vault from before opens no later version. If V
+  seals it but it is newer than any version this computer took in (another computer started over
+  after a reset, which a tampering alert here may have kept from showing), the computer takes it in
+  as unlocking does, bringing its own keys into it; if it can't, it says so and goes on asking.
 An account whose password Athion still keeps as a bcrypt hash (from before this scheme) can't sign in
 in Flux until it signs in once on athion.me, whose page derives the keys, sends the password one
 last time so Athion can check the old hash, and then keeps only the authKey's hash.

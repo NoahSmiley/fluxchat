@@ -1920,38 +1920,40 @@ export class DMKeyAccount {
    * since replaced it.
    */
   unlock(vaultKey: string): Promise<UnlockResult> {
-    return this.serial(async () => {
-      if (!/^[A-Za-z0-9_-]{43}$/.test(vaultKey)) return { ok: false, reason: "format" };
-      const latest = (await this.api.getKeyBackup()).backup;
-      if (!latest) return { ok: false, reason: "mismatch" };
-      const { versions } = await this.api.listKeyBackups();
-      for (const v of versions) {
-        let backupKey: Uint8Array<ArrayBuffer>;
-        try {
-          backupKey = await openBackupKey(v.sealedKey, vaultKey, this.userId);
-        } catch {
-          continue;
-        }
-        const backup = v.version === latest.version ? latest : await this.fetchVersion(v.version);
-        const ring = backup && (await this.openWith(backup, backupKey));
-        // One that leaves out a computer it seals for was tampered with: it is walked to from an
-        // older one the key opens, which brings that computer along.
-        if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
-        const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data }, false, backup);
-        // Replaced by a computer of the account, or the key changed in ways this can't check: an
-        // older vault (one a reset by email replaced). And never back to an account key this computer
-        // saw replaced (a removal, starting over): that is a server gone back, which Put mine back
-        // mends, not the password.
-        const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
-        const replacedAt = this.local?.replacedKeys?.[caught.trusted.ring.current];
-        if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey || replacedAt) {
-          return { ok: false, reason: "older", replacedAt: caught.replacedAt ?? replacedAt };
-        }
-        await this.joinFrom(caught);
-        return { ok: true };
+    return this.serial(() => this.unlockWith(vaultKey));
+  }
+
+  private async unlockWith(vaultKey: string): Promise<UnlockResult> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(vaultKey)) return { ok: false, reason: "format" };
+    const latest = (await this.api.getKeyBackup()).backup;
+    if (!latest) return { ok: false, reason: "mismatch" };
+    const { versions } = await this.api.listKeyBackups();
+    for (const v of versions) {
+      let backupKey: Uint8Array<ArrayBuffer>;
+      try {
+        backupKey = await openBackupKey(v.sealedKey, vaultKey, this.userId);
+      } catch {
+        continue;
       }
-      return { ok: false, reason: "mismatch" };
-    });
+      const backup = v.version === latest.version ? latest : await this.fetchVersion(v.version);
+      const ring = backup && (await this.openWith(backup, backupKey));
+      // One that leaves out a computer it seals for was tampered with: it is walked to from an
+      // older one the key opens, which brings that computer along.
+      if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
+      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data }, false, backup);
+      // Replaced by a computer of the account, or the key changed in ways this can't check: an
+      // older vault (one a reset by email replaced). And never back to an account key this computer
+      // saw replaced (a removal, starting over): that is a server gone back, which Put mine back
+      // mends, not the password.
+      const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
+      const replacedAt = this.local?.replacedKeys?.[caught.trusted.ring.current];
+      if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey || replacedAt) {
+        return { ok: false, reason: "older", replacedAt: caught.replacedAt ?? replacedAt };
+      }
+      await this.joinFrom(caught);
+      return { ok: true };
+    }
+    return { ok: false, reason: "mismatch" };
   }
 
   /**
@@ -2205,12 +2207,22 @@ export class DMKeyAccount {
    * the server's latest version isn't: an account moving from its 0.7 recovery key, or one whose
    * vault a reset by email replaced. A new backup key with it, so a recovery key or vault from
    * before opens no later version. Only a computer that holds the keys can. Whether it wrote.
+   *
+   * Where the latest is sealed with it already but is newer than any version this computer took
+   * in (another computer started over, which a tampering alert here may have kept from showing as
+   * a version it couldn't trust), it is taken in with the key, as unlocking does: this computer's
+   * keys go into it. Throws when that can't be done, so the person isn't told her keys moved.
    */
   anchor(vaultKey: string): Promise<boolean> {
     return this.serial(async () => {
       if (this.mode !== "ready" || !this.state.backupKey) return false;
       const latest = (await this.api.getKeyBackup()).backup;
-      if (latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false))) return false;
+      if (latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false))) {
+        if (latest.version <= this.state.version) return false;
+        const joined = await this.unlockWith(vaultKey);
+        if (!joined.ok) throw new Error("This computer couldn't bring its keys into your account's newest backup.");
+        return true;
+      }
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       await this.write(async (base) => ({ ring: await this.mergeLocal(base.ring), backupKey, sealedKey }));
