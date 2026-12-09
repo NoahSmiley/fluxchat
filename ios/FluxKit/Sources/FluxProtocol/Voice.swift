@@ -120,15 +120,20 @@ public struct E2EEAdd: Codable, Sendable, Equatable {
     }
 }
 
-/// `POST /api/voice/token`: LiveKit access for a call. The phone joins only the voice room
-/// (`token`, `url`); the screen room is the desktop's.
+/// `POST /api/voice/token`: LiveKit access for a call: the voice room (`token`, `url`) and the
+/// screen room, where screen shares are watched (`screenToken`, `screenUrl`; absent on a server
+/// without one). With `viewer`, both are the screen room's, for a watcher that can't publish.
 public struct VoiceToken: Decodable, Sendable, Equatable {
     public let token: String
     public let url: String
+    public let screenToken: String?
+    public let screenUrl: String?
 
-    public init(token: String, url: String) {
+    public init(token: String, url: String, screenToken: String? = nil, screenUrl: String? = nil) {
         self.token = token
         self.url = url
+        self.screenToken = screenToken
+        self.screenUrl = screenUrl
     }
 }
 

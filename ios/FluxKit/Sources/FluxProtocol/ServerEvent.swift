@@ -44,6 +44,8 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     case threadDeleted(threadId: String, parentChannelId: String, starterMessageId: String?)
     /// Calls: their encryption's relay, joins and leaves, and the room rules (Voice.swift).
     case voice(VoiceEvent)
+    /// A room's music and soundboard (RoomMusic.swift).
+    case room(RoomEvent)
     case other(type: String)
 
     private enum Key: String, CodingKey {
@@ -201,6 +203,8 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
         default:
             if let voice = try VoiceEvent.decode(type, from: decoder) {
                 self = .voice(voice)
+            } else if let room = try RoomEvent.decode(type, from: decoder) {
+                self = .room(room)
             } else {
                 self = .other(type: type)
             }

@@ -32,11 +32,13 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
     case e2eeCommit(channelId: String, epoch: UInt64, commit: String, welcome: String?)
     case e2eeReady(channelId: String, epoch: UInt64)
     case e2eeReset(channelId: String, keyPackage: String)
+    /// Plays a soundboard sound for everyone in the room this person is in.
+    case playSound(channelId: String, soundId: String)
     case ping
 
     private enum Key: String, CodingKey {
         case type, channelId, messageId, content, attachmentIds, emoji, status, answers, nonce
-        case action, e2ee, resume, keyPackage, epoch, commit, welcome
+        case action, e2ee, resume, keyPackage, epoch, commit, welcome, soundId
     }
 
     /// The call protocol this app speaks (crates/server/src/e2ee.rs, `PROTOCOL`).
@@ -62,6 +64,7 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case .e2eeCommit: "e2ee_commit"
         case .e2eeReady: "e2ee_ready"
         case .e2eeReset: "e2ee_reset"
+        case .playSound: "play_sound"
         case .ping: "ping"
         }
     }
@@ -115,6 +118,9 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case let .e2eeReady(channelId, epoch):
             try c.encode(channelId, forKey: .channelId)
             try c.encode(epoch, forKey: .epoch)
+        case let .playSound(channelId, soundId):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode(soundId, forKey: .soundId)
         case .ping:
             break
         }
