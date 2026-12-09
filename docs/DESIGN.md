@@ -121,8 +121,9 @@ labels. No emoji in UI copy, no exclamation marks.
   place, a video still playing. Only changes move: what loads (the tiles of a call you open, the
   rail's members and their first presence, and a channel's reactions) lands as it is. Transform and
   opacity only; nothing there animates layout.
-- Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
-  they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
+- Speaking is a ring around the face, on the moment someone speaks and off the moment they stop,
+  with no fade in or out and never a canned pulse; the voice engine's hold keeps it steady between
+  words. The only continuous motion: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
 
 ## Components
@@ -574,7 +575,8 @@ Rules for screens:
   their edge.
 - **Speaking rings.** The native engine reports who is speaking but not how loud, so a ring sits at
   a steady 0.5 while someone speaks, until the engine sends levels. Under reduced motion the ring
-  is simply on or off.
+  is simply on or off. It is drawn around the avatar, outside its circle with a gap, so the face
+  keeps its full size, and it switches on and off at once: no fade.
 - **Tokens added beyond the table:** `--danger-soft`, `--danger-line`, `--on-danger`,
   `--on-mention`, `--selection`, `--bg-modifier-hover/active`, `--scrollbar-thumb(-hover)`,
   `--space-0-5` and `--space-1-5` (the 2 and 6px steps), `--dur-*-exit`, `--travel-*`,
