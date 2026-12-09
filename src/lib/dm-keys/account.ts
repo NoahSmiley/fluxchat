@@ -401,6 +401,33 @@ async function wireKeyId(wire: string): Promise<string | null> {
   return jwk ? keyId(jwk).catch(() => null) : null;
 }
 
+/** Ids of keys as the server hands them out, worked out once each (namesItsKey runs on every ring taken). */
+const wireIds = new Map<string, Promise<string | null>>();
+
+/**
+ * Whether an entry for someone names its own key: its `keyId` is the id of its `publicKey`, made as
+ * every key id is (primitives.ts keyId). Every entry an app makes does. One that doesn't was
+ * tampered with: a stolen computer, before its removal, writing a key of its own under the id of
+ * the key accepted for them, which would be sealed to, re-shared to, and kept as theirs. It is never
+ * taken, kept, signed or used (docs/E2EE.md, "Key changes and the safety code").
+ */
+async function namesItsKey(c: ContactKey): Promise<boolean> {
+  let id = wireIds.get(c.publicKey);
+  if (!id) {
+    if (wireIds.size > 4096) wireIds.clear();
+    id = wireKeyId(c.publicKey);
+    wireIds.set(c.publicKey, id);
+  }
+  return (await id) === c.keyId;
+}
+
+/** `contacts` without the entries that don't name their own key, and whether there were any. */
+async function withoutPlanted(contacts: Record<string, ContactKey>): Promise<[Record<string, ContactKey>, boolean]> {
+  const kept: [string, ContactKey][] = [];
+  for (const [id, c] of Object.entries(contacts)) if (await namesItsKey(c)) kept.push([id, c]);
+  return kept.length === Object.keys(contacts).length ? [contacts, false] : [Object.fromEntries(kept), true];
+}
+
 const statusOf = (e: unknown) => (typeof e === "object" && e !== null ? (e as { status?: number }).status : undefined);
 const wantsApproval = (e: unknown) =>
   statusOf(e) === 403 && (e as { body?: { reauth?: unknown } }).body?.reauth === true;
@@ -1563,9 +1590,12 @@ export class DMKeyAccount {
    */
   private async sendTarget(userId: string, info: Theirs): Promise<TheirCurrent | null> {
     if (!info.current || !this.wentBack(userId, info)) return info.current;
-    const known = this.contact(userId)!;
-    const jwk = parseWireKey(known.publicKey);
-    return jwk ? { id: known.keyId, wire: known.publicKey, publicKey: await importPublic(jwk) } : null;
+    // Only an accepted entry that names its own key: one that doesn't is dropped, and nothing is
+    // sealed to them this time (the next send judges again, by what this computer keeps then).
+    const known = await this.keptContact(userId);
+    const jwk = known && parseWireKey(known.publicKey);
+    if (!known || !jwk) throw new SendHeld();
+    return { id: known.keyId, wire: known.publicKey, publicKey: await importPublic(jwk) };
   }
 
   /**
@@ -1604,7 +1634,7 @@ export class DMKeyAccount {
    * now, that is a change, which waits for the person.
    */
   private async setUpSeen(userId: string, keyId: string): Promise<void> {
-    const known = this.contact(userId);
+    const known = await this.keptContact(userId);
     if (!known || known.setUp) return;
     const info = await this.their(userId).catch(() => null);
     const wire = info?.keys.find((k) => k.id === keyId)?.wire ?? (await this.keptWire(known, keyId));
@@ -1621,10 +1651,12 @@ export class DMKeyAccount {
     this.changed();
   }
 
-  /** One of the keys kept for `known` (the accepted one, or one that opened their messages), as the server hands it out. */
+  /**
+   * The key kept for `known` (the accepted one, or one that opened their messages) whose id is
+   * `keyId`, as the server hands it out: by the key's own id, never by what the entry says it is.
+   */
   private async keptWire(known: ContactKey, keyId: string): Promise<string | null> {
-    if (known.keyId === keyId) return known.publicKey;
-    for (const wire of known.opened ?? []) if ((await wireKeyId(wire)) === keyId) return wire;
+    for (const wire of [known.publicKey, ...(known.opened ?? [])]) if ((await wireKeyId(wire)) === keyId) return wire;
     return null;
   }
 
@@ -1632,9 +1664,10 @@ export class DMKeyAccount {
   private async keepOpened(dmChannelId: string, otherUserId: string): Promise<void> {
     const id = (await this.conversation(dmChannelId, otherUserId)).openedWith();
     if (!id) return;
-    const known = this.contact(otherUserId);
+    const known = await this.keptContact(otherUserId);
+    if (!known) return;
     const info = await this.theirs.get(otherUserId)?.catch(() => null);
-    const wire = info?.keys.find((k) => k.id === id)?.wire ?? (id === known?.keyId ? known.publicKey : null);
+    const wire = info?.keys.find((k) => k.id === id)?.wire ?? (await this.keptWire(known, id));
     if (wire) await this.keep(otherUserId, wire);
   }
 
@@ -1643,7 +1676,7 @@ export class DMKeyAccount {
    * computer now, in the backup with its next write.
    */
   private async keep(userId: string, wire: string): Promise<void> {
-    const known = this.contact(userId);
+    const known = await this.keptContact(userId);
     if (!known || known.opened?.includes(wire)) return;
     await this.remember(userId, { ...known, opened: [...(known.opened ?? []), wire].slice(-MAX_OPENED), seenAt: after(known) }, false);
   }
@@ -1697,7 +1730,9 @@ export class DMKeyAccount {
    * nothing goes to the new key until they accept it here (a computer about to be removed can't
    * leave a key behind that a server hands out later). Nor are keys it lists for them besides
    * the accepted one: only the ones this computer counts for them stay in its ring (and in what it
-   * writes), so one a computer about to be removed adds opens nothing here, then or after.
+   * writes), so one a computer about to be removed adds opens nothing here, then or after. Nor is an
+   * entry that doesn't name its own key (namesItsKey), and one this computer kept goes (dropPlanted):
+   * the alert says so.
    */
   private async checkRing(ring: Ring): Promise<Ring> {
     const local = this.state;
@@ -1726,6 +1761,8 @@ export class DMKeyAccount {
       devices.push(d);
     }
     if (first) local.knownDevices = known;
+    // What this computer keeps for someone that doesn't name its own key (kept before it checked) goes first.
+    await this.dropPlanted();
     const had = this.contacts();
     const contacts: Record<string, ContactKey> = {};
     const listed = this.serverListing();
@@ -1740,7 +1777,11 @@ export class DMKeyAccount {
       // so the keys of theirs it opened messages with stay too, whatever the server lists now.
       let mine: ContactKey | undefined = own(had, id);
       if (mine?.by && mine.by !== local.deviceId && removed.has(mine.by)) mine = await this.signedContact(id, mine);
-      const offered = own(ring.contacts, id) ?? mine;
+      // An entry that doesn't name its own key is never taken: what this computer keeps stays.
+      const entry = own(ring.contacts, id);
+      const planted = !!entry && !(await namesItsKey(entry));
+      if (planted) tampered = true;
+      const offered = (planted ? undefined : entry) ?? mine;
       if (!offered) continue;
       // Another computer's entry is taken only if a computer of the account vouches for it (signed,
       // not removed), and, if it changes what this one keeps, the server lists its key for them: a
@@ -1748,7 +1789,7 @@ export class DMKeyAccount {
       const differs = !mine || offered.keyId !== mine.keyId || offered.setUp !== mine.setUp;
       const takeable = offered === mine || (differs ? await this.takeable(id, offered, removed, listed) : await this.vouched(id, offered, removed));
       let taken: ContactKey | undefined = takeable ? offered : mine;
-      if (this.firstLook && takeable && !!own(ring.contacts, id)) {
+      if (this.firstLook && takeable && !!entry && !planted) {
         // On its first look at the account, the account's entry wins over what this computer saw
         // of them before (from the server alone, while locked): a lying server's key, taken on a
         // first sighting, doesn't override it. The keys of theirs it opened or sealed to stay.
@@ -1840,6 +1881,11 @@ export class DMKeyAccount {
     const held = this.contacts();
     const contacts: Record<string, ContactKey> = {};
     for (const [id, c] of Object.entries(ring.contacts)) {
+      // One that doesn't name its own key is nobody's view of them: it goes, and the person is told.
+      if (!(await namesItsKey(c))) {
+        this.raise("tampered");
+        continue;
+      }
       const kept = c.by !== deviceId ? c : own(held, id)?.keyId === c.keyId ? await this.signedContact(id, c) : await this.ownIfCurrent(id, c, listed);
       if (kept) setOwn(contacts, id, kept);
     }
@@ -1978,10 +2024,12 @@ export class DMKeyAccount {
       // opens. (This computer kept it: what it compares with below is its own ring.)
       const servedKeys = served ? new Set(await Promise.all(served.keys.map((k) => storedKeyId(k)))) : null;
       const dropped = !!servedKeys && (await Promise.all(next.ring.keys.map((k) => storedKeyId(k)))).some((id) => !servedKeys.has(id));
+      // And so is one with an entry for someone that doesn't name its own key (namesItsKey).
+      const planted = !!served && (await withoutPlanted(served.contacts))[1];
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
       const sealedHere = !!own(latest.deviceKeys, this.state.deviceId);
-      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && !dropped && sealedHere && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
+      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && !dropped && !planted && sealedHere && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
         await this.useRing(this.withPending(base), "ready");
         return;
       }
@@ -2022,6 +2070,13 @@ export class DMKeyAccount {
   ): Promise<boolean> {
     const local = this.state;
     await this.claimedNow();
+    // No entry that doesn't name its own key is written, whatever built the ring (one merged in
+    // from a version it opened, say): a computer joining from the version would find it there.
+    const [contacts, planted] = await withoutPlanted(next.ring.contacts);
+    if (planted) {
+      next = { ...next, ring: { ...next.ring, contacts } };
+      this.raise("tampered");
+    }
     const version = expected + 1;
     const current = await this.findKey(next.ring, next.ring.current);
     const deviceKeys: Record<string, string> = {};
@@ -2715,6 +2770,42 @@ export class DMKeyAccount {
     return own(this.contacts(), userId);
   }
 
+  /**
+   * The key kept for `userId` (contact()), where it names its own key (namesItsKey). One that
+   * doesn't, kept before this computer checked, is dropped (dropPlanted): null.
+   */
+  private async keptContact(userId: string): Promise<ContactKey | null | undefined> {
+    const known = this.contact(userId);
+    if (!known || (await namesItsKey(known))) return known;
+    await this.dropPlanted(userId);
+    this.raise("tampered");
+    return null;
+  }
+
+  /**
+   * Drops every entry this computer keeps for someone (`only`, or anyone) that doesn't name its own
+   * key (namesItsKey), in its own record, the ring it trusts and the ring in use, and raises the
+   * tamper alert if there was one. Whether there was.
+   */
+  private async dropPlanted(only?: string): Promise<boolean> {
+    const entry = (id: string, c: ContactKey) => JSON.stringify([id, c.keyId, c.publicKey]);
+    const planted = new Set<string>();
+    for (const contacts of [this.local?.contacts, this.local?.ring?.contacts, this.ring?.contacts]) {
+      for (const [id, c] of Object.entries(contacts ?? {})) if ((only === undefined || id === only) && !(await namesItsKey(c))) planted.add(entry(id, c));
+    }
+    // Taken out of the records as they are now (a start, or a key learned, may have changed them meanwhile).
+    const local = this.local;
+    if (planted.size === 0 || !local) return false;
+    const sound = (contacts: Record<string, ContactKey>) => Object.fromEntries(Object.entries(contacts).filter(([id, c]) => !planted.has(entry(id, c))));
+    local.contacts = sound(local.contacts);
+    if (local.ring) local.ring = { ...local.ring, contacts: sound(local.ring.contacts) };
+    if (this.ring) this.ring = { ...this.ring, contacts: sound(this.ring.contacts) };
+    this.conversations.clear();
+    this.raise("tampered");
+    await this.save().catch(() => {});
+    return true;
+  }
+
   /** Checks a fetch of someone's keys against what is kept for them, in every mode. */
   private async observe(userId: string, info: Theirs): Promise<void> {
     if (!this.local || !info.current || userId === this.userId) return;
@@ -2749,6 +2840,13 @@ export class DMKeyAccount {
    */
   private async remember(userId: string, contact: ContactKey, sync = true): Promise<void> {
     if (!this.local) return;
+    // An entry that doesn't name its own key is never kept, nor signed (namesItsKey): what this
+    // computer keeps for them that doesn't goes too, and the person is told.
+    if (!(await namesItsKey(contact))) {
+      await this.dropPlanted(userId);
+      this.raise("tampered");
+      return;
+    }
     // Whatever is kept for them now, the keys of theirs that opened messages stay (an accepted key
     // change, or a notice made before a message opened, doesn't cost one).
     const opened = [...new Set([...(this.contact(userId)?.opened ?? []), ...(contact.opened ?? [])])].slice(-MAX_OPENED);
@@ -2863,7 +2961,8 @@ export class DMKeyAccount {
    */
   async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
     if (otherUserId === this.userId) throw new Error("There are no keys to share with yourself");
-    const known = this.contact(otherUserId);
+    // The accepted entry, if it names its own key: one that doesn't is dropped, and nothing is shared.
+    const known = await this.keptContact(otherUserId);
     if (this.changeWaits(otherUserId, null)) throw new SendHeld();
     if (this.exposure(this.sendKey?.id)) throw new RemovalLost();
     if (!this.sealedHere) throw new NotSealed(this.serverBehind);

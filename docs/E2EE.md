@@ -1447,6 +1447,33 @@ person over the other's until it has something new to write. Until it is removed
 can still write, in its own name, a key the server lists for someone (an older one of theirs) into a
 new computer's first look: comparing codes shows it.
 
+**An entry names its own key** (`account.ts` namesItsKey; review of 2026-12-09, D1). An entry's
+`keyId` must be the key id ("Keys") of its own `publicKey`, worked out from it exactly as every key id
+is: base64url of SHA-256(x || y) over the JWK the server's base64 holds (`kty` `EC`, `crv` `P-256`);
+a `publicKey` that isn't one names no key. Every entry an app makes does. One that doesn't was
+tampered with: a stolen computer, before it is removed, writes a key of the thief's under the id of the
+key accepted for someone (the same id, so it looks like no change), and a server naming an older key of
+theirs that the computer still counts then gets what is sent sealed to the thief's key, that key kept
+as theirs (so the thief writes as them), and every earlier conversation key re-shared to it. Comparing
+codes doesn't show it: the code is the server's current key's. So every computer, wherever an entry
+is taken, kept, signed or used, checks it, and on one that doesn't name its key raises "Your key
+backup was tampered with" (`tampered`):
+
+- **Taking a ring** (a version on a walk, on a first look, or the ring in use): such an entry isn't
+  taken, and what this computer keeps for that person stays, as for any entry it can't take.
+- **What it keeps.** Before taking a ring, and wherever it uses the entry it keeps for someone
+  (sealing to the accepted key while the server names an older one, re-sharing, keeping a key that
+  opened their message or that it sealed to, taking them as set up from their message), one that
+  doesn't name its key (kept by an app from before this check) is dropped from its record, the ring
+  it trusts and the ring in use. That send waits (`SendHeld`), that share is refused, and nothing is
+  kept; the computer then knows them by what it has left, or from the server as on a first sighting.
+- **Keeping or signing an entry, or taking a removed computer's over:** never one that doesn't name
+  its key. A key kept for someone is found by the id worked out from each key the entry holds (its
+  `publicKey`, its `opened`), never by the id the entry says its key has.
+- **Writing:** no version a computer writes holds such an entry, whatever built the ring, and a latest
+  version that holds one is written over (as a version tampered with is), so a computer joining from
+  it, or an app from before this check, finds none.
+
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte
 points. Both see the same code; it changes when either key changes. Verify, in the conversation's
