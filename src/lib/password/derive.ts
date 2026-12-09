@@ -1,0 +1,81 @@
+// The Athion password, made into the two keys the app uses (docs/E2EE.md, "The password"):
+// Argon2id over the password and the account's salt, then HKDF into an authKey (the only thing
+// that leaves this computer: Athion keeps a slow hash of it) and an unlockKey (which opens the
+// account's DM vault, and never leaves it). The server serves the salt and the Argon2 cost; this
+// computer refuses a cost below the floor, which would make the authKey it sends cheap to guess
+// the password from. Every label here is part of the format Athion's pages and iOS share.
+import { argon2id } from "hash-wasm";
+import { fromBase64Url, randomBytes, toBase64Url, utf8 } from "@/lib/dm-keys/primitives.js";
+
+type Bytes = Uint8Array<ArrayBuffer>;
+
+/** Argon2id's cost, as Athion's prelogin serves it: memory in KiB, passes, lanes. */
+export interface Kdf {
+  alg: "argon2id";
+  m: number;
+  t: number;
+  p: number;
+}
+
+/** What a new password is derived with: 128 MiB, three passes, one lane. */
+export const ISSUED_KDF: Kdf = { alg: "argon2id", m: 131072, t: 3, p: 1 };
+/** The least this computer derives with, and the most (a denial of service otherwise). */
+const KDF_FLOOR = { m: 65536, t: 3, p: 1 } as const;
+const KDF_CEILING = { m: 1048576, t: 10, p: 4 } as const;
+const SALT_BYTES = 16;
+
+const AUTH_INFO = "athion-auth-v1";
+const UNLOCK_INFO = "athion-dm-unlock-v1";
+
+/** The cost a server served isn't one this computer derives with. */
+export class WeakKdf extends Error {
+  constructor() {
+    super("Athion asked for a password check this app doesn't do. Try again later.");
+  }
+}
+
+export interface PasswordKeys {
+  /** base64url, 43 characters: what Athion checks. */
+  authKey: string;
+  /** Opens the DM vault. Kept in memory only while it is used. */
+  unlockKey: Bytes;
+}
+
+export function acceptableKdf(kdf: unknown): kdf is Kdf {
+  const k = kdf as Partial<Kdf> | null;
+  const int = (n: unknown, lo: number, hi: number) => typeof n === "number" && Number.isInteger(n) && n >= lo && n <= hi;
+  return !!k && k.alg === "argon2id" && int(k.m, KDF_FLOOR.m, KDF_CEILING.m) && int(k.t, KDF_FLOOR.t, KDF_CEILING.t) && int(k.p, KDF_FLOOR.p, KDF_CEILING.p);
+}
+
+export function newSalt(): string {
+  return toBase64Url(randomBytes(SALT_BYTES));
+}
+
+function saltBytes(salt: string): Bytes {
+  const bytes = /^[A-Za-z0-9_-]{22}$/.test(salt) ? fromBase64Url(salt) : null;
+  if (!bytes || bytes.length !== SALT_BYTES) throw new WeakKdf();
+  return bytes;
+}
+
+async function hkdf(master: Bytes, info: string): Promise<Bytes> {
+  const key = await crypto.subtle.importKey("raw", master, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: utf8(info) }, key, 256));
+}
+
+/** Argon2id's output, any cost: for tests of the format only. derivePasswordKeys checks the cost. */
+export async function argon2Master(password: string, salt: Bytes, kdf: Kdf): Promise<Bytes> {
+  const out = await argon2id({
+    password: utf8(password.normalize("NFKC")), salt, parallelism: kdf.p, iterations: kdf.t, memorySize: kdf.m, hashLength: 32, outputType: "binary",
+  });
+  return new Uint8Array(out);
+}
+
+export async function keysFromMaster(master: Bytes): Promise<PasswordKeys> {
+  return { authKey: toBase64Url(await hkdf(master, AUTH_INFO)), unlockKey: await hkdf(master, UNLOCK_INFO) };
+}
+
+/** The password's keys, with the salt and cost Athion keeps for the account; a weak cost is refused. */
+export async function derivePasswordKeys(password: string, salt: string, kdf: unknown): Promise<PasswordKeys> {
+  if (!acceptableKdf(kdf)) throw new WeakKdf();
+  return keysFromMaster(await argon2Master(password, saltBytes(salt), kdf));
+}

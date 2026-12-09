@@ -23,7 +23,7 @@ export function concat(...parts: Uint8Array[]): Bytes {
   return out;
 }
 
-function fromBase64Url(text: string): Bytes {
+export function fromBase64Url(text: string): Bytes {
   const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
   return fromBase64(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
 }
