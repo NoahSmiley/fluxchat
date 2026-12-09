@@ -102,3 +102,63 @@ extension ChatStore {
         return others.isEmpty ? nil : others.count
     }
 }
+
+/// A row of Home's Recent: a channel, or a thread written in during the last day.
+public struct RecentEntry: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    /// A thread's channel, by name; nil for a channel.
+    public let parentName: String?
+    /// The newest message this phone has of it.
+    public let latest: Message?
+    /// When it was last written in.
+    public let time: Date?
+    public let mentions: Int
+    /// How many are new, when it can be told.
+    public let unreadCount: Int?
+    public let unread: Bool
+    public let muted: Bool
+}
+
+extension ChatStore {
+    /// What Home calls recent: the channels with something unread (those that mention you first),
+    /// then the channels written in during the last seven days, newest first, and the threads
+    /// written in during the last day among them. Muted channels count as read.
+    public func recent(now: Date = Date()) -> [RecentEntry] {
+        let week = now.addingTimeInterval(-7 * 24 * 60 * 60)
+        let day = now.addingTimeInterval(-24 * 60 * 60)
+        var entries: [RecentEntry] = []
+        for channel in channels where channel.type == .text {
+            let state = readState(channel.id)
+            let muted = isMuted(channel)
+            let latest = latestMessage(in: channel.id)
+            let time = latest.flatMap { Timestamp.parse($0.createdAt) }
+            let unread = !muted && (state.unread || state.mentions > 0)
+            guard unread || (time.map { $0 > week } ?? false) else { continue }
+            entries.append(RecentEntry(id: channel.id, name: channel.name, parentName: nil, latest: latest, time: time,
+                                       mentions: muted ? 0 : state.mentions, unreadCount: muted ? nil : unreadCount(in: channel.id),
+                                       unread: unread, muted: muted))
+        }
+        for thread in threads.values {
+            guard let last = Timestamp.parse(thread.lastMessageAt), last > day,
+                  let parent = channel(thread.parentChannelId) else { continue }
+            let state = readState(thread.id)
+            let muted = isMuted(parent)
+            let latest = latestMessage(in: thread.id)
+            entries.append(RecentEntry(id: thread.id, name: thread.name, parentName: parent.name, latest: latest,
+                                       time: latest.flatMap { Timestamp.parse($0.createdAt) } ?? last,
+                                       mentions: muted ? 0 : state.mentions, unreadCount: muted ? nil : unreadCount(in: thread.id),
+                                       unread: !muted && (state.unread || state.mentions > 0), muted: muted))
+        }
+        return entries.sorted { a, b in
+            if (a.mentions > 0) != (b.mentions > 0) { return a.mentions > 0 }
+            if a.unread != b.unread { return a.unread }
+            switch (a.time, b.time) {
+            case let (x?, y?) where x != y: return x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        }
+    }
+}

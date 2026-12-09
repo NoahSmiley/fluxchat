@@ -54,6 +54,7 @@ struct HomeShell: View {
             Group {
                 switch nav.tab {
                 case .home: HomeScreen()
+                case .channels: ChannelsScreen()
                 case .messages: MessagesScreen()
                 case .you: YouScreen()
                 }
@@ -89,10 +90,10 @@ struct HomeShell: View {
     }
 
     #if DEBUG
-    /// For looking at screens: `-FluxOpen <channel or thread>`, `-FluxTab messages|you`,
-    /// `-FluxMentions YES`, `-FluxSearch <text>`, `-FluxPerson <name>` (their card), `-FluxRoom
-    /// <name>` (a room's sheet); in a channel, `-FluxMenu YES` (the channel menu) and `-FluxPeople
-    /// YES` (the people sheet).
+    /// For looking at screens: `-FluxOpen <channel or thread>`, `-FluxTab channels|messages|you`
+    /// (`-FluxFind <words>` in the Channels tab's field), `-FluxMentions YES`, `-FluxSearch
+    /// <text>`, `-FluxPerson <name>` (their card), `-FluxRoom <name>` (a room's sheet); in a
+    /// channel, `-FluxMenu YES` (the channel menu) and `-FluxPeople YES` (the people sheet).
     private func debugOpen() {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "FluxOpen") {
@@ -104,6 +105,7 @@ struct HomeShell: View {
             }
         }
         switch defaults.string(forKey: "FluxTab") {
+        case "channels": nav.tab = .channels
         case "messages": nav.tab = .messages
         case "you": nav.tab = .you
         default: break

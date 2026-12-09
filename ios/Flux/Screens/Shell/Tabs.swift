@@ -2,7 +2,7 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// The bar under the app's pages: Home, Messages (direct messages), and You.
+/// The bar under the app's pages: Home, Channels, Messages (direct messages), and You.
 struct TabBar: View {
     let nav: Navigator
     @Environment(ChatStore.self) private var chat
@@ -12,6 +12,9 @@ struct TabBar: View {
         HStack(spacing: 0) {
             item(.home, "Home") {
                 FluxMark(size: 21)
+            }
+            item(.channels, "Channels") {
+                IconView(icon: .hash, size: 20)
             }
             item(.messages, "Messages") {
                 IconView(icon: .directMessages, size: 20)

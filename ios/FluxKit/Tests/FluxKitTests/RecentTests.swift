@@ -60,6 +60,30 @@ import Testing
         #expect(store.readState("general").unread)
     }
 
+    @Test func recentIsWhatIsUnreadAndTheLastWeek() async {
+        let base = Date(timeIntervalSince1970: 1_796_600_000)
+        let service = FakeService()
+        service.setPages("general", [MessagesPage(items: [message("a", at: 1), message("b", at: 2)], cursor: nil, hasMore: false)])
+        service.setPages("builds", [MessagesPage(items: [message("c", at: 3, in: "builds")], cursor: nil, hasMore: false)])
+        service.states = [ReadState(channelId: "general", lastReadMessageId: "b", unread: false),
+                          ReadState(channelId: "builds", lastReadMessageId: nil, unread: true, mentions: 0)]
+        service.threadList = [ChatThread(id: "t", serverId: "s", parentChannelId: "general", name: "the plan", starterMessageId: "a",
+                                         creatorId: "maya", createdAt: base.formatted(.iso8601),
+                                         lastMessageAt: base.addingTimeInterval(3600).formatted(.iso8601))]
+        let store = ChatStore(me: me, service: service, gateway: FakeGateway())
+        await store.load()
+        await store.loadRecent()
+
+        // Within the day: the unread channel first, then the thread and general, newest first.
+        #expect(store.recent(now: base.addingTimeInterval(7200)).map(\.id) == ["builds", "t", "general"])
+        // Ten days on: general, read and quiet for a week, and the thread, a day old, drop out;
+        // what is unread stays.
+        #expect(store.recent(now: base.addingTimeInterval(10 * 24 * 3600)).map(\.id) == ["builds"])
+        // A mention goes before everything.
+        store.handle(.message(message("d", at: 4, "@noah look")))
+        #expect(store.recent(now: base.addingTimeInterval(7200)).first?.id == "general")
+    }
+
     @Test func recentLoadsEachTextChannelOnceAndNicknamesShow() async {
         let service = FakeService()
         service.setPages("general", [MessagesPage(items: [message("a", at: 1)], cursor: nil, hasMore: false)])

@@ -26,6 +26,7 @@ enum Icon: String {
     case fileText = "file-text"
     case fileVideo = "file-video"
     case folder
+    case hash
     case home = "house"
     case lock
     case menu

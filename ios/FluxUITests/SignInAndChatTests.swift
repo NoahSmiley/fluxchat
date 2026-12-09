@@ -254,6 +254,82 @@ final class SignInAndChatTests: XCTestCase {
         try require(app.buttons["sign-out"], "You has sign-out", timeout: 5)
     }
 
+    /// Recent leaves out a channel nobody has written in; its last row goes to the Channels tab,
+    /// which lists every channel. Its field finds one by name as it is typed, a category folds with
+    /// a tap on its name and stays folded the next time, and a channel opens over the tab.
+    func testChannelsTabFindsAndFolds() async throws {
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let maya = try await Peer.signIn("maya", server: server)
+        defer { maya.gateway.stop() }
+        let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag)")
+        let category = try await maya.ownerMakesChannel("shelf\(tag)", type: "category", server: server)
+        let quiet = try await maya.ownerMakesChannel("quiet\(tag)", in: category, server: server)
+        let general = try await maya.channel(named: "general")
+        try await maya.say("tidying up \(tag)", in: general)
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
+                                "-FluxDevToken", me.token]
+        app.launch()
+
+        // Recent: general, written in today, but not the channel nobody has written in.
+        try require(app.buttons["channel-general"], "Recent lists general", timeout: 15)
+        XCTAssertFalse(app.buttons["channel-\(quiet.name)"].exists, "a quiet channel isn't recent")
+        let all = app.buttons["all-channels"]
+        try require(all, "Recent ends with the way to every channel", timeout: 5)
+        all.tap()
+
+        // The Channels tab lists it under its category.
+        let row = app.buttons["list-channel-\(quiet.name)"]
+        try require(row, "the Channels tab lists every channel", timeout: 5)
+        XCTAssertTrue(app.buttons["list-channel-general"].exists)
+        keep(app, "19 channels tab")
+
+        // The field finds it as it is typed.
+        let find = app.textFields["find-channel"]
+        find.tap()
+        find.typeText("quiet\(tag)")
+        try await waitUntil { !app.buttons["list-channel-general"].exists }
+        XCTAssertTrue(row.exists, "the channel called that stays")
+        keep(app, "20 channels found")
+        app.buttons["Clear"].tap()
+        try require(app.buttons["list-channel-general"], "clearing the field lists them all again", timeout: 5)
+
+        // Its category folds with a tap on its name, and opens again.
+        let shelf = app.buttons["list-category-\(category.name)"]
+        reveal(shelf, in: app)
+        try await hittable(shelf, "the category's name shows")
+        shelf.tap()
+        try await waitUntil { !row.exists }
+        XCTAssertEqual(shelf.value as? String, "collapsed")
+        keep(app, "21 folded")
+
+        // Folded the next time too.
+        app.terminate()
+        app.launchArguments = ["-FluxSilent", "YES", "-FluxServerURL", server.absoluteString, "-FluxDevToken", me.token,
+                               "-FluxTab", "channels"]
+        app.launch()
+        try require(shelf, "the Channels tab again", timeout: 15)
+        XCTAssertEqual(shelf.value as? String, "collapsed", "the category stays folded")
+        reveal(shelf, in: app)
+        shelf.tap()
+        try require(row, "and opens again", timeout: 5)
+        reveal(row, in: app)
+
+        // A channel opens over the tab, and back returns to it.
+        row.tap()
+        try await waitUntil { app.buttons["channel-menu"].exists && app.buttons["channel-menu"].label == quiet.name }
+        app.buttons["back"].tap()
+        try await hittable(row, "back comes to the Channels tab")
+    }
+
+    /// Scrolls the list until the element is on screen.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            app.swipeUp(velocity: .slow)
+        }
+    }
+
     /// Drags a sheet down by a point well inside it, as a thumb closes one (a swipe on a small
     /// label is too short, and one above the sheet lands on what it dims, which keeps it).
     private func close(sheetHolding element: XCUIElement) {
@@ -451,13 +527,15 @@ struct Peer {
 
     /// A text channel, made by the server's owner (signed in by name, as the development server
     /// lets anyone), since only admins make channels.
-    func ownerMakesChannel(_ name: String, server: URL) async throws -> Channel {
+    func ownerMakesChannel(_ name: String, type: String = "text", in category: Channel? = nil, server: URL) async throws -> Channel {
         let servers = try await api.servers()
         let community = try XCTUnwrap(servers.first)
         let members = try await api.members(serverId: community.id)
         let owner = try XCTUnwrap(members.first { $0.role == "owner" })
         let signedIn = try await APIClient(baseURL: server).signInLocally(username: owner.username)
-        return try await post("/api/servers/\(community.id)/channels", ["name": name, "type": "text"], token: signedIn.token)
+        var body: [String: Any] = ["name": name, "type": type]
+        if let category { body["parentId"] = category.id }
+        return try await post("/api/servers/\(community.id)/channels", body, token: signedIn.token)
     }
 
     /// A room of maya's own (any member may open one).

@@ -2,9 +2,10 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// Home: what people open the app for. Who is on (a strip of faces), the rooms people are in now,
-/// and every channel with what was last said in it, the ones that mention you first, then the
-/// newest. A channel opens over it; the @ in the header lists your mentions.
+/// Home: what people open the app for. Who is on (a strip of faces, under their count with your
+/// mentions and search beside it), the rooms people are in now, and what is recent: the channels
+/// with something new (the ones that mention you first) and the ones written in this week, with
+/// what was last said in each. Every channel is a tap away on the Channels tab.
 struct HomeScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
@@ -12,11 +13,11 @@ struct HomeScreen: View {
     var body: some View {
         let people = MemberEntry.ordered(chat)
         let live = chat.rooms.filter { !(chat.voiceStates[$0.id] ?? []).isEmpty }
+        let recent = chat.recent()
         VStack(spacing: 0) {
-            header
+            header(online: people.filter(\.online).count)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HomeLabel(title: "Online · \(people.filter(\.online).count)")
                     OnlineStrip(people: people)
                     if !live.isEmpty {
                         HomeLabel(title: "Live now")
@@ -25,9 +26,18 @@ struct HomeScreen: View {
                         }
                     }
                     HomeLabel(title: "Recent").padding(.top, 6)
-                    ForEach(RecentItem.all(chat)) { item in
-                        RecentRow(item: item)
+                    if recent.isEmpty {
+                        Text("Nothing new")
+                            .type(size: 15, leading: 19, .medium)
+                            .foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                            .accessibilityIdentifier("nothing-new")
                     }
+                    ForEach(recent) { entry in
+                        RecentRow(item: entry)
+                    }
+                    allChannels
                 }
                 .padding(.bottom, 16)
             }
@@ -38,14 +48,14 @@ struct HomeScreen: View {
         .task(id: chat.isConnected) { if chat.isConnected { await chat.loadRecent() } }
     }
 
-    /// The community's name, then your mentions (with how many are waiting) and search.
-    private var header: some View {
+    /// How many are on, over their faces, then your mentions (with how many are waiting) and search.
+    private func header(online: Int) -> some View {
         HStack(spacing: 0) {
-            Text(chat.community?.name ?? "Flux")
-                .type(size: 28, leading: 34, .bold, tracking: -0.01)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
+            Text("Online · \(online)")
+                .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
+                .foregroundStyle(Theme.textMuted)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("online-count")
             Spacer(minLength: 8)
             Button { nav.showMentions() } label: {
                 IconView(icon: .mention, size: 22)
@@ -74,7 +84,25 @@ struct HomeScreen: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
-        .frame(height: 52)
+        .frame(height: 44)
+    }
+
+    /// The way to every channel, quiet, under what is recent.
+    private var allChannels: some View {
+        Button { nav.select(.channels) } label: {
+            HStack(spacing: 4) {
+                Text("All channels")
+                    .type(size: 13.5, leading: 17, .medium)
+                IconView(icon: .chevronRight, size: 14)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.textMuted)
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("all-channels")
     }
 
     private var mentions: Int {
@@ -202,65 +230,11 @@ private struct LiveRow: View {
 
 // MARK: - Recent
 
-/// A row of Home's list: a channel, or a thread written in during the last day.
-struct RecentItem: Identifiable {
-    let id: String
-    let name: String
-    /// A thread's channel ("in general").
-    let channel: String?
-    let latest: Message?
-    let mentions: Int
-    let unreadCount: Int?
-    let unread: Bool
-    let muted: Bool
-    let position: Int
-
-    var time: Date? {
-        latest.flatMap { Timestamp.parse($0.createdAt) }
-    }
-
-    /// Every text channel and each thread with something new in the last day: what mentions you
-    /// first, then the newest; channels with nothing loaded yet keep the sidebar's order at the end.
-    @MainActor
-    static func all(_ chat: ChatStore, now: Date = Date()) -> [RecentItem] {
-        var items: [RecentItem] = []
-        for (index, row) in chat.channelRows.enumerated() where row.channel.type == .text {
-            let state = chat.readState(row.channel.id)
-            let muted = chat.isMuted(row.channel)
-            items.append(RecentItem(id: row.channel.id, name: row.channel.name, channel: nil,
-                                    latest: chat.latestMessage(in: row.channel.id), mentions: muted ? 0 : state.mentions,
-                                    unreadCount: muted ? nil : chat.unreadCount(in: row.channel.id),
-                                    unread: !muted && state.unread, muted: muted, position: index))
-        }
-        let dayAgo = now.addingTimeInterval(-24 * 60 * 60)
-        for thread in chat.threads.values {
-            guard let last = Timestamp.parse(thread.lastMessageAt), last > dayAgo,
-                  let parent = chat.channel(thread.parentChannelId) else { continue }
-            let state = chat.readState(thread.id)
-            let muted = chat.isMuted(parent)
-            items.append(RecentItem(id: thread.id, name: thread.name, channel: parent.name,
-                                    latest: chat.latestMessage(in: thread.id) ?? Message(
-                                        id: "", channelId: thread.id, senderId: "", content: "", createdAt: thread.lastMessageAt),
-                                    mentions: muted ? 0 : state.mentions, unreadCount: muted ? nil : chat.unreadCount(in: thread.id),
-                                    unread: !muted && state.unread, muted: muted, position: Int.max))
-        }
-        return items.sorted { a, b in
-            if (a.mentions > 0) != (b.mentions > 0) { return a.mentions > 0 }
-            switch (a.time, b.time) {
-            case let (x?, y?): return x > y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return a.position < b.position
-            }
-        }
-    }
-}
-
 /// A channel's row: its name (bright and bold while something is new), when the last message
 /// came, and that message in a line; on the right the mentions in blue, how many are new in
 /// white, or a dot. Muted channels are grey and count nothing. A thread says where it hangs.
 private struct RecentRow: View {
-    let item: RecentItem
+    let item: RecentEntry
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
 
@@ -269,7 +243,7 @@ private struct RecentRow: View {
         Button { nav.open(item.id) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    if item.channel != nil {
+                    if item.parentName != nil {
                         IconView(icon: .thread, size: 14)
                             .foregroundStyle(Theme.textMuted)
                     }
@@ -304,7 +278,7 @@ private struct RecentRow: View {
             if let channel = chat.channel(item.id) { ChannelMenu(channel: channel) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.channel.map { "\(item.name), thread in \($0)" } ?? item.name)
+        .accessibilityLabel(item.parentName.map { "\(item.name), thread in \($0)" } ?? item.name)
         .accessibilityValue([line, item.mentions > 0 ? "\(item.mentions) \(item.mentions == 1 ? "mention" : "mentions")" : nil,
                              item.unread && item.mentions == 0 ? "unread" : nil, item.muted ? "muted" : nil]
             .compactMap { $0 }.joined(separator: ", "))
@@ -314,7 +288,7 @@ private struct RecentRow: View {
 
     /// The message in a line; for a thread, where it hangs.
     private var line: String {
-        if let channel = item.channel { return "in \(channel)" }
+        if let channel = item.parentName { return "in \(channel)" }
         guard let latest = item.latest else { return chat.histories[item.id]?.firstPage == .loaded ? "No messages yet" : " " }
         return RecentLine.text(of: latest, author: chat.displayName(of: latest.senderId), memberNames: chat.memberNames)
     }

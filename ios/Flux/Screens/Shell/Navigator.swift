@@ -2,8 +2,8 @@ import FluxProtocol
 import Observation
 import SwiftUI
 
-/// Where the app is. Three tabs (Home, Messages, You), and over Home a stack of screens pushed
-/// full width: a channel, a thread from it, the mentions. Back (the header's chevron or a swipe
+/// Where the app is. Four tabs (Home, Channels, Messages, You), and over them a stack of screens
+/// pushed full width: a channel, a thread from it, the mentions. Back (the header's chevron or a swipe
 /// from the left edge) pops one. Search, a person's card and a room's sheet open over everything.
 @MainActor
 @Observable
@@ -42,6 +42,7 @@ final class Navigator {
 
     enum Tab {
         case home
+        case channels
         case messages
         case you
     }

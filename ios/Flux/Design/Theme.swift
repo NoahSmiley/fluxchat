@@ -83,7 +83,11 @@ enum Metrics {
     /// The composer, one line (Discord's 2026 composer: 54 to 58 tall, 16 in from the edges).
     static let composerLine: CGFloat = 52
 
-    /// Home, Messages and You above the home indicator (Discord: 45, 20-point icons).
+    // Lists of channels.
+    /// A channel's row (Discord: 36 apart).
+    static let channelRow: CGFloat = 36
+    static let threadRow: CGFloat = 32
+    /// Home, Channels, Messages and You above the home indicator (Discord: 45, 20-point icons).
     static let tabBar: CGFloat = 46
 }
 
