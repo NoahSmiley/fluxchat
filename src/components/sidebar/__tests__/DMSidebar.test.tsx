@@ -1,6 +1,6 @@
 // Your notes to yourself in the DM list (docs/E2EE.md, "Notes to yourself"): always first, your
 // name with a quiet "You", opening the conversation (made the first time); everyone else after,
-// by name. And on your own profile card, Message yourself beside Edit profile.
+// by name. (Message yourself on your own profile card: src/components/profile/__tests__.)
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act } from "react";
 
@@ -11,13 +11,12 @@ vi.mock("@/lib/api/index.js", async (original) => ({
   getDMMessages: vi.fn(async () => ({ items: [], hasMore: false, cursor: null })),
 }));
 
-import type { DMChannel, MemberWithUser } from "@/types/shared.js";
+import type { DMChannel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { container, render, setupRender } from "@/test/render.js";
 import { DMSidebar } from "../DMSidebar.js";
-import { UserCard } from "../MemberList.js";
 
 setupRender();
 
@@ -64,23 +63,5 @@ describe("the DM list", () => {
     render(<DMSidebar />);
     expect(rows()).toEqual(["noah You"]);
     expect(container.querySelector(".sidebar-empty")?.textContent).toMatch(/No conversations yet/);
-  });
-});
-
-describe("your profile card", () => {
-  const me = { userId: "noah", serverId: "s", role: "member", joinedAt: "2026-01-01", username: "noah", image: null } as unknown as MemberWithUser;
-
-  it("offers Message yourself beside Edit profile; someone else's offers Message", () => {
-    const onDM = vi.fn();
-    const onEditProfile = vi.fn();
-    render(<UserCard member={me} isOnline onDM={onDM} onEditProfile={onEditProfile} isSelf />);
-    const buttons = [...container.querySelectorAll<HTMLButtonElement>(".user-card-actions button")];
-    expect(buttons.map((b) => b.textContent)).toEqual(["Message yourself", "Edit profile"]);
-    act(() => buttons[0].click());
-    expect(onDM).toHaveBeenCalledOnce();
-    expect(onEditProfile).not.toHaveBeenCalled();
-
-    render(<UserCard member={{ ...me, userId: "bob", username: "bob" } as MemberWithUser} isOnline onDM={onDM} isSelf={false} />);
-    expect([...container.querySelectorAll(".user-card-actions button")].map((b) => b.textContent)).toEqual(["Message"]);
   });
 });

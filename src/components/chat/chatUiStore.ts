@@ -4,7 +4,10 @@ import { create } from "zustand";
 interface ReplyTarget {
   channelId: string;
   messageId: string;
+  /** Their username: the quote names it, so a ping mentions them. */
   author: string;
+  /** What the reply bar calls them: in a server, their nickname there. The username when absent. */
+  authorName?: string;
   content: string;
 }
 

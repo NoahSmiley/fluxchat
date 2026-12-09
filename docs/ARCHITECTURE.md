@@ -737,8 +737,21 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   their own connections included, gets `member_left`; their app drops the server, hangs up its call
   and opens their direct messages. Sign-in never adds an existing account to a server and there
   are no invites, so nobody who left or was removed can come back on their own.
+- **Nicknames.** `PUT /api/servers/{serverId}/members/{userId}/nickname` with `{"nickname": ...}`,
+  as Discord's: what the server calls someone instead of their username, kept on the membership
+  (`memberships.nickname`, so it goes when they leave). Everyone sets their own; admins set or
+  clear other people's with removal's rules (admins members', only the owner an admin's, nobody the
+  owner's). It is trimmed, 1 to 32 characters (counted as characters), with no control characters
+  or direction overrides and something that draws; empty or `null` clears it. The answer is the
+  nickname as kept. Members come with theirs (`nickname`, left out when there is none), and a
+  change reaches everyone as `member_nickname_updated` (`nickname` null once cleared). The desktop
+  app shows it wherever the server shows the person (messages, the rail, rooms, calls, mentions,
+  typing, threads, room music) and the username where Discord does: the profile card and the
+  mention suggestions; direct messages and the account keep the username. Messages still mention
+  `@username`, so mentions reach the person whatever they are called.
 - **The audit log** (`crate::audit`, table `audit_log`) records what admins do: role changes,
-  removals, moving someone into another room; creating, editing (name, bitrate, lock) and deleting
+  nicknames set on someone else (`member_nickname`, from and to), removals, moving someone into
+  another room; creating, editing (name, bitrate, lock) and deleting
   channels and categories, and reordering them (one entry per reorder); deleting someone else's
   message, pinning and unpinning messages, and ending someone else's poll early (`poll_end`), each
   by the message's author and channel or thread, never its text (a poll's question is its text);
@@ -883,8 +896,11 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
     going with it): the server time at which the current track's position 0 plays, or the position
     while paused. A library track starts once its Opus copy is made, YouTube's once it is fetched; new
     tracks start a second ahead, so every listener buffers and starts together, and a track that ends
-    hands over to the next at that instant. Changes go to the room as `music_state`, and
-    the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
+    hands over to the next at that instant. The current track carries who started it (`startedBy`:
+    played it now, added it to a quiet room, or skipped to it; absent when it came up in turn) and its
+    last pause or resume (`toggled`, with `by` absent when the server paused it), beside each entry's
+    `addedBy`; a state an older server stored reads as having neither. Changes go to the room as
+    `music_state`, and the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
     s of a restart pauses too. A YouTube video that can't be fetched is skipped with a notice; a library
     the server can't stream pauses the room with one.
   - *Listening.* Each client measures its clock against the server's (`GET /api/music/clock`, the

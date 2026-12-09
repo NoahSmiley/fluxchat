@@ -45,6 +45,35 @@ export const FADE_OUT: KeyframeAnimationOptions = { duration: 140, easing: "cubi
 /** How far a new element rises as it fades in, in px. */
 export const RISE = 8;
 
+/**
+ * The voice panel's handoff with the call's controls. When the panel comes or goes (you open your
+ * room or look elsewhere, join or leave), everything in that change moves on this, and the call's
+ * control tray rises into the main view on it in the same frame (handIn): the controls leave one
+ * edge as they arrive at the other. The main view changes at once, so this starts moving at once
+ * and settles, rather than easing in a beat behind it. The stylesheet has it as --dur-handoff and
+ * --ease-handoff (base.css), which the toast stack moves on.
+ */
+export const HANDOFF = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" } as const;
+
+/**
+ * Raises `el` into place from below the bottom edge of `frame`, which clips it, on HANDOFF: the
+ * call's control tray as the call view opens. Under reduced motion it only fades in (90ms).
+ */
+export function handIn(el: HTMLElement, frame: HTMLElement): void {
+  if (typeof el.animate !== "function") return;
+  if (reducedMotion()) {
+    el.animate({ opacity: [0, 1] }, { duration: 90, easing: "linear" }).id = FADE_ID;
+    return;
+  }
+  const below = frame.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
+  if (below < 0.5) return;
+  el.animate({ transform: [`translateY(${below}px)`, "translateY(0)"] }, HANDOFF).id = MOVE_ID;
+}
+
+/** A move's duration and curve. */
+interface Motion { duration: number; easing: string }
+const SLIDE: Motion = { duration: GLIDE_MS, easing: MOVE_EASING };
+
 const TRACKED = "[data-glide]";
 const SCOPE = "[data-glide-scope]";
 export const MOVE_ID = "glide-move";
@@ -57,7 +86,7 @@ const box = (r: DOMRect, up = 0): Box => ({ top: r.top - up, left: r.left, width
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The vertical offset a running glide has `el` at now. */
-function liftOf(el: Element): number {
+export function liftOf(el: Element): number {
   const t = getComputedStyle(el).transform;
   return !t || t === "none" ? 0 : new DOMMatrixReadOnly(t).m42;
 }
@@ -150,11 +179,11 @@ export function glide(root: HTMLElement): () => void {
   }
 
   /** Stretches the frame of `el` from `fromH` to its height now. */
-  function stretch(frame: HTMLElement, fromH: number, toH: number) {
+  function stretch(frame: HTMLElement, fromH: number, toH: number, motion: Motion) {
     const [top, mid, bottom] = frame.children as unknown as HTMLElement[];
     if (!top || !mid || !bottom) return;
     const r = top.offsetHeight;
-    const timing: KeyframeAnimationOptions = { duration: GLIDE_MS, easing: MOVE_EASING };
+    const timing: KeyframeAnimationOptions = { ...motion };
     const midTo = Math.max(1, toH - 2 * r);
     const m = mid.animate({ transform: [`scaleY(${Math.max(0, fromH - 2 * r) / midTo})`, "scaleY(1)"] }, timing);
     const b = bottom.animate({ transform: [`translateY(${fromH - toH}px)`, "translateY(0)"] }, timing);
@@ -245,6 +274,10 @@ export function glide(root: HTMLElement): () => void {
     if (!moved && !fresh.length && !back.length && !removed.length && !leaving.some((el) => !ghosts.has(el))) return;
 
     const still = reducedMotion();
+    // The voice panel coming, going or coming back makes this the handoff with the call's
+    // controls: everything in it moves on HANDOFF, as the tray does in the main view.
+    const handoff = [...fresh, ...back, ...leaving.filter((el) => !ghosts.has(el))].some((el) => el.dataset.glide === "panel");
+    const motion: Motion = handoff ? HANDOFF : SLIDE;
 
     // From here everything is measured at rest.
     for (const el of els) {
@@ -368,13 +401,13 @@ export function glide(root: HTMLElement): () => void {
       if (sweep === null || sweep > 0) el.style.zIndex = "-1";
       const to = sweep !== null && sweep < 0 ? shift + rootBottom - was.top : sweep !== null ? shift : shift - drift(el);
       if (!still && Math.abs(to) >= 0.5) {
-        el.animate({ transform: ["translateY(0)", `translateY(${to}px)`] }, { duration: GLIDE_MS, easing: MOVE_EASING, fill: "forwards" }).id = MOVE_ID;
+        el.animate({ transform: ["translateY(0)", `translateY(${to}px)`] }, { ...motion, fill: "forwards" }).id = MOVE_ID;
       }
     };
     for (const el of lifted) hold(el, before.get(el)!);
     for (const { copy, was } of copies) hold(copy, was);
 
-    const timing: KeyframeAnimationOptions = { duration: GLIDE_MS, easing: MOVE_EASING };
+    const timing: KeyframeAnimationOptions = { ...motion };
     for (const [el, from] of start) {
       if (Math.abs(from) < 0.5) continue;
       el.animate({ transform: [`translateY(${from}px)`, "translateY(0)"] }, timing).id = MOVE_ID;
@@ -392,13 +425,13 @@ export function glide(root: HTMLElement): () => void {
         const f = frameOf(el);
         if (!f || was === undefined) continue;
         const now = f.offsetHeight;
-        if (Math.abs(was - now) > 0.5) stretch(f, was, now);
+        if (Math.abs(was - now) > 0.5) stretch(f, was, now, motion);
       }
     }
 
     for (const el of lifted) if (!unfaded.has(el)) fadeOut(el);
     for (const { copy } of copies) {
-      if (unfaded.has(copy)) setTimeout(() => copy.remove(), GLIDE_MS);
+      if (unfaded.has(copy)) setTimeout(() => copy.remove(), motion.duration);
       else fadeOut(copy, () => copy.remove());
     }
     for (const el of leaving) {
@@ -409,7 +442,7 @@ export function glide(root: HTMLElement): () => void {
       }
       el.animate(
         { transform: [`translateY(${lifts.get(el) ?? 0}px)`, `translateY(${el.offsetHeight}px)`] },
-        { duration: GLIDE_MS, easing: MOVE_EASING, fill: "forwards" },
+        { ...motion, fill: "forwards" },
       ).id = MOVE_ID;
     }
 

@@ -72,6 +72,10 @@ export const getServerMembers = (serverId: string) => get<MemberWithUser[]>(`/se
 
 export const updateMemberRole = (userId: string, role: MemberRole) => patch(`/members/${userId}/role`, { role });
 
+/** Sets someone's nickname in the server (yours, or as an admin someone else's); null clears it. The answer is it as kept. */
+export const setMemberNickname = (serverId: string, userId: string, nickname: string | null) =>
+  put<{ nickname: string | null }>(`/servers/${serverId}/members/${userId}/nickname`, { nickname });
+
 export const getChannels = (serverId: string) => get<Channel[]>(`/servers/${serverId}/channels`);
 
 export const createChannel = (serverId: string, channel: CreateChannelRequest) =>

@@ -1,7 +1,8 @@
-import type { ActivityInfo, Channel, Message, WSServerEventOf } from "@/types/shared.js";
+import type { ActivityInfo, Channel, MemberWithUser, Message, WSServerEventOf } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { isUserMentioned } from "@/lib/mention.js";
+import { namesById } from "@/lib/names.js";
 import { playMessageSound, showDesktopNotification, shouldNotifyChannel } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
@@ -9,7 +10,7 @@ import { useDMStore } from "@/stores/dm/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
 // Join/leave cues and soundboard playback belong to the voice store.
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
-import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
+import { channelSnapshots, serverSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
 import { handleMessagePin } from "./pins.js";
 import { handlePollResults, handlePollUpdate, notificationText } from "./polls.js";
 import { handleStickersChanged } from "./stickers.js";
@@ -54,7 +55,7 @@ function handleMessage({ message, attachments }: WSServerEventOf<"message">) {
   if (isFromSelf || (msg.channelId === state.activeChannelId && document.hasFocus())) return;
   if (shouldNotifyChannel(msg.channelId, msg.content, channel?.parentId, self?.username)) {
     playMessageSound();
-    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", notificationText(msg));
+    showDesktopNotification(namesById(state.members).get(msg.senderId) ?? "Someone", notificationText(msg));
   }
 }
 
@@ -150,6 +151,19 @@ function handleMemberJoined({ type: _type, ...member }: WSServerEventOf<"member_
   set((s) => ({ members: [...s.members, { ...member, joinedAt: new Date().toISOString(), bannerCss: null }] }));
 }
 
+/** A nickname changed: the open server's members take it, and a server kept for later (store.ts) too. */
+function handleMemberNicknameUpdated({ serverId, userId, nickname }: WSServerEventOf<"member_nickname_updated">) {
+  const rename = (members: MemberWithUser[]) => (members.some((m) => m.userId === userId && m.serverId === serverId)
+    ? members.map((m) => (m.userId === userId && m.serverId === serverId ? { ...m, nickname } : m))
+    : members);
+  set((s) => {
+    const members = rename(s.members);
+    return members === s.members ? s : { members };
+  });
+  const kept = serverSnapshots.get(serverId);
+  if (kept) kept.members = rename(kept.members);
+}
+
 function handleMemberRoleUpdated({ serverId, userId, role }: WSServerEventOf<"member_role_updated">) {
   const isSelf = userId === useAuthStore.getState().user?.id;
   set((s) => ({
@@ -213,9 +227,9 @@ function handleRoomKnock({ channelId, userId, username }: WSServerEventOf<"room_
   setTimeout(() => get().dismissKnock(timestamp), TOAST_TTL_MS);
 }
 
-function handleRoomInvite({ channelId, channelName, inviterUsername, serverId }: WSServerEventOf<"room_invite">) {
+function handleRoomInvite({ channelId, channelName, inviterId, inviterUsername, serverId }: WSServerEventOf<"room_invite">) {
   const timestamp = Date.now();
-  set((s) => ({ roomInvites: [...s.roomInvites, { channelId, channelName, inviterUsername, serverId, timestamp }] }));
+  set((s) => ({ roomInvites: [...s.roomInvites, { channelId, channelName, inviterId, inviterUsername, serverId, timestamp }] }));
   setTimeout(() => get().dismissRoomInvite(timestamp), TOAST_TTL_MS);
 }
 
@@ -287,6 +301,7 @@ gateway.on((event) => {
     case "member_joined": return handleMemberJoined(event);
     case "member_left": return handleMemberLeft(event);
     case "member_role_updated": return handleMemberRoleUpdated(event);
+    case "member_nickname_updated": return handleMemberNicknameUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
     case "server_updated": return set((s) => ({
       servers: s.servers.map((sv) => (sv.id === event.serverId

@@ -3,20 +3,23 @@ import { DoorOpen, UserPlus } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import * as api from "@/lib/api/index.js";
+import { namesById } from "@/lib/names.js";
 import { Button } from "@/components/ui/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
 import { Toast, ToastPortal, TOAST_EXIT_MS } from "@/layouts/Toasts.js";
 
 type RoomNotice =
   | { key: string; kind: "knock"; timestamp: number; channelId: string; userId: string; username: string }
-  | { key: string; kind: "invite"; timestamp: number; channelId: string; channelName: string; inviterUsername: string };
+  | { key: string; kind: "invite"; timestamp: number; channelId: string; channelName: string; inviterId?: string; inviterUsername: string };
 
 /** Someone knocking on a room you can open, and invitations to rooms, as toasts. */
 export function RoomToasts() {
-  const { roomKnocks, roomInvites, dismissKnock, dismissRoomInvite, activeServerId, channels } = useChatStore(useShallow((s) => ({
+  const { roomKnocks, roomInvites, dismissKnock, dismissRoomInvite, activeServerId, channels, members } = useChatStore(useShallow((s) => ({
     roomKnocks: s.roomKnocks, roomInvites: s.roomInvites, dismissKnock: s.dismissKnock,
-    dismissRoomInvite: s.dismissRoomInvite, activeServerId: s.activeServerId, channels: s.channels,
+    dismissRoomInvite: s.dismissRoomInvite, activeServerId: s.activeServerId, channels: s.channels, members: s.members,
   })));
+  // People by the names the server shows (their nicknames there).
+  const names = namesById(members);
 
   const notices: RoomNotice[] = [
     ...roomKnocks.map((k) => ({ key: `knock-${k.timestamp}`, kind: "knock" as const, ...k })),
@@ -40,7 +43,7 @@ export function RoomToasts() {
                 key={notice.key}
                 state={state}
                 icon={<DoorOpen />}
-                title={<><strong>{notice.username}</strong> is knocking on <strong>{roomName}</strong></>}
+                title={<><strong>{names.get(notice.userId) ?? notice.username}</strong> is knocking on <strong>{roomName}</strong></>}
                 actions={(
                   <>
                     <Button size="sm" variant="ghost" onClick={() => dismissKnock(notice.timestamp)}>Ignore</Button>
@@ -59,7 +62,7 @@ export function RoomToasts() {
               key={notice.key}
               state={state}
               icon={<UserPlus />}
-              title={<><strong>{notice.inviterUsername}</strong> invited you to <strong>{notice.channelName}</strong></>}
+              title={<><strong>{(notice.inviterId && names.get(notice.inviterId)) || notice.inviterUsername}</strong> invited you to <strong>{notice.channelName}</strong></>}
               actions={(
                 <>
                   <Button size="sm" variant="ghost" onClick={() => dismissRoomInvite(notice.timestamp)}>Dismiss</Button>

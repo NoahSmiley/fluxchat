@@ -343,6 +343,9 @@ pub struct MemberWithUser {
     pub username: String,
     pub image: Option<String>,
     pub banner_css: Option<String>,
+    /// What this server calls them instead of their username; left out when they have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

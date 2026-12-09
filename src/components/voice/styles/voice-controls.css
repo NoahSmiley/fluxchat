@@ -60,7 +60,7 @@
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  max-width: 560px;
+  max-width: 640px;
   min-height: 48px;
   padding: var(--space-2);
   background: var(--bg-secondary);
@@ -133,15 +133,50 @@
   text-decoration-thickness: 1px;
 }
 
-.call-strip-next {
-  overflow: hidden;
+/* The cover says whether the room's track plays: paused, it dims under a pause mark; while the
+   server gets it ready, a spinner. Playing, it is just the cover. */
+.call-strip-cover {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+.call-strip-mark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  border-radius: var(--radius-sm);
+}
+.call-strip-mark svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  fill: currentColor;
+}
+.call-strip[data-state="paused"] .call-strip-title {
+  color: var(--text-secondary);
+}
+
+/* Who is behind the track: who queued (or played) it over its last start, pause or resume, set
+   against the title and artist; each line its own sentence. */
+.call-strip-credits {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 180px;
+}
+.call-strip-credit {
+  max-width: 100%;
+  overflow: hidden;
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   color: var(--text-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
-  flex-shrink: 1;
 }
 
 .call-strip-controls {
@@ -149,6 +184,13 @@
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
+}
+
+.call-strip-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 var(--space-1);
+  background: var(--border);
 }
 
 .call-strip-slider {

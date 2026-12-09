@@ -1,4 +1,12 @@
 import { useLayoutEffect } from "react";
+import { liftOf } from "@/lib/glide.js";
+
+/** Where `el` sits on screen without the motions on it and its ancestors up to `stop`. */
+function restingTop(el: HTMLElement, stop: HTMLElement): number {
+  let top = el.getBoundingClientRect().top;
+  for (let n: HTMLElement | null = el; n && n !== stop; n = n.parentElement) top -= liftOf(n);
+  return top;
+}
 
 /** A view's bottom bar, among its own children: the composer, or the call's controls. */
 function bottomBarOf(view: Element | null): HTMLElement | null {
@@ -33,8 +41,9 @@ export function useMainFloor(main: HTMLElement | null) {
         root.style.removeProperty("--main-floor");
         return;
       }
-      // The tallest, so nothing covers any of them.
-      const floor = Math.max(...bars.map((bar) => main.getBoundingClientRect().bottom - bar.getBoundingClientRect().top));
+      // The tallest, so nothing covers any of them; where each rests, not where a motion has it
+      // (the call's controls rising into place as the call opens).
+      const floor = Math.max(...bars.map((bar) => main.getBoundingClientRect().bottom - restingTop(bar, main)));
       root.style.setProperty("--main-floor", `${Math.max(0, Math.round(floor))}px`);
     };
     const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;

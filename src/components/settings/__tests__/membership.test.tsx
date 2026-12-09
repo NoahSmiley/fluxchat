@@ -33,7 +33,7 @@ const server = (role: MemberRole): ServerWithRole => ({ id: "s1", name: "flux", 
 function actions() {
   return Object.fromEntries([...container.querySelectorAll(".member-row")].map((row) => [
     row.querySelector(".settings-row-label")!.firstChild!.textContent,
-    [...row.querySelectorAll("button")].map((b) => b.textContent),
+    [...row.querySelectorAll(".member-row-end button")].map((b) => b.textContent),
   ]));
 }
 const rowOf = (name: string) => [...container.querySelectorAll(".member-row")]
@@ -55,21 +55,25 @@ describe("Members: removing someone", () => {
   it("lets the owner remove anyone else, and an admin only members", () => {
     useAuthStore.setState({ user: { id: "u0", email: "", username: "noah" } });
     render(<ServerMembersTab server={server("owner")} />);
+    // Nicknames go by removal's rules, and everyone has their own.
     expect(actions()).toEqual({
-      noah: [], tim: ["Demote", "Remove"], maya: ["Demote", "Remove"], jordan: ["Promote", "Remove"],
+      noah: ["Nickname"],
+      tim: ["Nickname", "Demote", "Remove"],
+      maya: ["Nickname", "Demote", "Remove"],
+      jordan: ["Nickname", "Promote", "Remove"],
     });
 
     act(() => root.unmount());
     container.remove();
     useAuthStore.setState({ user: { id: "u1", email: "", username: "tim" } });
     render(<ServerMembersTab server={server("admin")} />);
-    expect(actions()).toEqual({ noah: [], tim: [], maya: ["Demote"], jordan: ["Promote", "Remove"] });
+    expect(actions()).toEqual({ noah: [], tim: ["Nickname"], maya: ["Demote"], jordan: ["Nickname", "Promote", "Remove"] });
   });
 
-  it("offers a member nothing to do to anyone", () => {
+  it("offers a member nothing to do to anyone but their own nickname", () => {
     useAuthStore.setState({ user: { id: "u3", email: "", username: "jordan" } });
     render(<ServerMembersTab server={server("member")} />);
-    expect(Object.values(actions()).flat()).toEqual([]);
+    expect(actions()).toEqual({ noah: [], tim: [], maya: [], jordan: ["Nickname"] });
   });
 
   it("asks first, says they can't come back, and removes them on Remove", async () => {

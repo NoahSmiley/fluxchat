@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api/base.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { isUserMentioned } from "@/lib/mention.js";
+import { namesById } from "@/lib/names.js";
 import { playMessageSound, shouldNotifyThread, showDesktopNotification } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useNotifStore } from "@/stores/notifications.js";
@@ -477,7 +478,7 @@ export function handleThreadMessage({ message, attachments }: WSServerEventOf<"m
   if (!open) markUnread(thread.id, thread.parentChannelId, categoryId, followed, msg.content, self?.username);
   if (open && document.hasFocus()) return true;
   if (shouldNotifyThread(thread.parentChannelId, categoryId, msg.content, followed, self?.username)) {
-    const sender = useChatStore.getState().members.find((m) => m.userId === msg.senderId)?.username ?? "Someone";
+    const sender = namesById(useChatStore.getState().members).get(msg.senderId) ?? "Someone";
     playMessageSound();
     showDesktopNotification(`${sender} in ${thread.name}`, msg.content);
   }

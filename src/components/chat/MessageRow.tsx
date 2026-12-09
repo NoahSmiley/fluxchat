@@ -15,6 +15,7 @@ import { ThreadNudge } from "./threads/ThreadNudge.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 import { PinMark } from "./pins/PinMark.js";
 import { ForwardFrame } from "./forward/ForwardFrame.js";
+import { profileTrigger } from "@/components/profile/cardStore.js";
 
 /** For messages without reactions: one array, so rows memoized on it stay put. */
 export const NO_REACTIONS: ReactionGroup[] = [];
@@ -46,8 +47,13 @@ export interface MessageRowProps {
   body: RenderedMessage;
   /** First of its group: avatar, name and time. Otherwise compact, with the time in the gutter on hover. */
   head: boolean;
+  /** Whose it is: their avatar and name open their profile card (in a DM, the account's). */
+  authorId?: string;
+  /** As the conversation shows them: in a server, their nickname there. */
   authorName: string;
   authorImage: string | null | undefined;
+  /** The reply quote's author as the conversation shows them; the quote's own name when absent. */
+  replyAuthorName?: string;
   /** The reply quote's author, for its small avatar. */
   replyAuthorImage: string | null | undefined;
   mentionsMe: boolean;
@@ -103,7 +109,7 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
  * list (the lists pass stable callbacks for that).
  */
 export const MessageRow = memo(function MessageRow({
-  message: msg, serverPreviews, dm, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
+  message: msg, serverPreviews, dm, body, head, authorId, authorName, authorImage, replyAuthorName, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
   focusTarget, editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
   onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit, onOpenThread, nudge, onContinueInThread,
 }: MessageRowProps) {
@@ -120,6 +126,8 @@ export const MessageRow = memo(function MessageRow({
   }, [id, body.html]);
   // The chips' motion watches only rows with chips (Reactions.tsx).
   const glide = useReactionGlide(!!reactions?.length);
+  // The author's avatar and name open their card beside the avatar, as Discord's do.
+  const card = profileTrigger(authorId, dm ? "account" : "server", { side: "right", align: "start" });
   return (
     <div
       ref={glide.ref}
@@ -145,16 +153,27 @@ export const MessageRow = memo(function MessageRow({
     >
       {body.reply && (
         <button type="button" className="msg-reply" onClick={() => onReplyClick?.(id)} tabIndex={-1}>
-          <Avatar name={body.reply.author} src={replyAuthorImage} size={16} decorative />
-          <span className="msg-reply-author">{body.reply.author}</span>
-          <span className="msg-reply-text">{body.reply.text}</span>
+          <Avatar name={replyAuthorName ?? body.reply.author} src={replyAuthorImage} size={16} decorative />
+          <span className="msg-reply-author">{replyAuthorName ?? body.reply.author}</span>
+          <span className="msg-reply-text">{body.reply.shown ?? body.reply.text}</span>
         </button>
       )}
       {head ? (
         <>
-          <Avatar name={authorName} src={authorImage} size={40} decorative className="msg-avatar" />
+          {authorId ? (
+            // Out of the rows' roving focus, as the reply quote is: the message's menu has the rest.
+            <button type="button" className="msg-avatar profile-trigger" tabIndex={-1} aria-label={`${authorName}'s profile`} {...card}>
+              <Avatar name={authorName} src={authorImage} size={40} decorative />
+            </button>
+          ) : (
+            <Avatar name={authorName} src={authorImage} size={40} decorative className="msg-avatar" />
+          )}
           <div className="msg-header">
-            <span className="msg-author">{authorName}</span>
+            {authorId ? (
+              <button type="button" className="msg-author profile-trigger" data-name="" tabIndex={-1} {...card}>{authorName}</button>
+            ) : (
+              <span className="msg-author">{authorName}</span>
+            )}
             {searchResult && <span className="msg-channel">in {channelLabel}</span>}
             <Time createdAt={msg.createdAt} full={searchResult} className="msg-time" />
           </div>

@@ -110,7 +110,14 @@ labels. No emoji in UI copy, no exclamation marks.
   is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
   from behind it, covering "Create room"; leaving, both slide back down out of the edge and
   uncover it. Opening your connected room slides the panel away the same way, and looking
-  elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
+  elsewhere brings it back up. Nothing in that swap fades. The panel's comings and goings are a
+  handoff with the call's controls, so they move on the handoff's timing instead (`--dur-handoff`
+  240ms, `--ease-handoff` `cubic-bezier(0.2, 0, 0, 1)`, HANDOFF in glide.ts): the main view
+  changes at once, and a curve that eases in would leave the sidebar a beat behind it, so this one
+  moves from the first frame and settles. Opening your room, the call view's control tray rises
+  from the main view's foot as the panel sinks, both started in the same frame: the controls leave
+  one edge as they arrive at the other, and never show in both places. The toast stack follows the
+  view's bottom bar on the same timing, by transform. Elsewhere new pieces fade in rising
   8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
   surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
@@ -353,13 +360,38 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   The rail rings people in your room only in the DM view, where no room card shows them. It lists
   you first, then who is online, with the offline people together at its far end: the bottom of a
   column, the right end of a bar (they follow straight on once the list fills and scrolls).
+- **Profile card**: anyone's face, wherever it shows (the rail, a message's avatar and name, a mention,
+  a room's rows, call tiles, Members in settings, a DM's header), opens their card: pointing at it
+  for 450ms, or a click, which pins it (a second click closes it). Pointing never moves focus; the
+  pointer has 200ms to cross into the card, and pointing at the next face while one is open
+  switches at once. It doesn't open over a menu or picker, scrolling closes one opened by pointing,
+  and pressing in it or opening its menu pins it. One card at a time, 340px, on the popover
+  surface: their header across the top at 3:1 (a 64px `--bg-hover` band without one), an 80px face
+  over its lower edge cut out of the card with its presence dot, the name the server calls them
+  (18/24 semibold, wrapping to two lines) with their role as a badge, the username under it in
+  `--text-secondary` only when that is a nickname, their status (yours a status Select), then on
+  hairlines what they're doing (the room they're in, Live while they stream, a game or a song)
+  and "Member since" over the date, and last Message (on yours Message yourself, your notes, and
+  Edit profile) beside More: Change nickname, and for admins by the server's rules Make admin or
+  Remove admin, Server mute and Server deafen while they're in a call, and Remove from server in
+  the danger color. In direct messages the card is the account's: the username, no role, date or
+  More. Settings, Profile shows your own as others see it, under it Server profile with your
+  nickname.
+- **Nicknames** are Discord's: what a server calls someone, wherever it shows them (messages and
+  their reply quotes, mentions, the rail and its order, rooms, call tiles and streams, typing,
+  thread faces, pins, room music and soundboard credits, notifications, Members). A mention still
+  writes `@username` and shows `@nickname`; the mention suggestions match either and show the
+  username after the nickname, a step quieter, as Members does. Change nickname is a small dialog:
+  the field (placeholder the username), "Up to 32 characters. Leave it empty to go by the
+  username.", Reset nickname (ghost, on the left, when there is one), Cancel and Save.
 - **Notes to yourself**: the DM list starts with them, always there: your avatar (no status dot),
   your name and a quiet "You" right after it (12px, muted); opening it the first time makes the
   conversation. The conversations with people follow, by name. Its header says "Notes to yourself"
   where a person's status goes, with no Verify (there's nobody to compare a code with); its start
   says only your computers can read them, with the end-to-end lock; the composer says "Note to
-  yourself". Your own profile card offers Message yourself above Edit profile, and the Forward dialog
-  marks your notes "You" as it marks a channel's category.
+  yourself". Your own profile card offers Message yourself beside Edit profile, wherever it opens,
+  and the Forward dialog marks your notes "You" as it marks a channel's category. Direct messages
+  keep account names, so your notes show your username, never a server's nickname.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
@@ -400,8 +432,17 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Opus comes, a few words say why ("upload full", "screen share on", "your connection" with Try
   lossless in the accent). The Lossless switch sits quietly between the buttons and the volume, its
   track the accent only when on, and the same choice is in Settings, Voice & Audio, "Room music". A
-  queued row says where it plays from (the badge or the mark) and who added it. What went wrong
-  lately ("Skipped ...") is one line in `--danger` under the title.
+  queued row says where it plays from (the badge or the mark) and who added it. Under the artist,
+  one line says who is behind the track: who queued it ("Added by maya", or "Played by maya" when
+  she also started it), whoever else started it (a skip), and its last pause or resume ("paused by
+  tim"); you are "you". Paused, the cover dims. What went wrong lately ("Skipped ...") is one line in
+  `--danger` under the title.
+- **The call's music strip** (under the Voice tab's tiles) is a small player: the cover, which
+  holds a solid pause mark while the room's track is paused (a spinner while the server gets it
+  ready), the title and artist, then two short lines of credits set right (who queued or played
+  it over its latest start, pause or resume; the whole story in their title), Play or Pause, Skip
+  (its tooltip names what comes next), and the music volume. The cover and title open the Music tab;
+  only the buttons play, pause or skip.
 - **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
   the choices, so every choice shows without scrolling.
 - **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's

@@ -93,6 +93,39 @@ pub struct Current {
     /// Waiting for its audio (a YouTube fetch); starts when it is ready.
     #[serde(default)]
     pub loading: bool,
+    /// Who started it: played it now, added it to a quiet room, or skipped to it. None when it
+    /// came up in turn (the one before ended, or couldn't be played). Older states have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<By>,
+    /// Its last pause or resume, and whose; None until there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toggled: Option<Toggle>,
+}
+
+/// Someone who did something to a room's music.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct By {
+    pub user_id: String,
+    pub username: String,
+}
+
+impl By {
+    /// Whoever added `entry`.
+    pub fn adder(entry: &Entry) -> Self {
+        Self { user_id: entry.added_by.clone(), username: entry.added_by_name.clone() }
+    }
+}
+
+/// The current track's last pause or resume.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Toggle {
+    /// A pause; false for a resume.
+    pub paused: bool,
+    /// Who; None when Flux paused it (nobody was left to hear it, the library stopped answering).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<By>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -146,18 +179,21 @@ impl RoomState {
         self.queue.first()
     }
 
-    fn start(entry: Entry, at: i64, readiness: &Readiness) -> Current {
+    fn start(entry: Entry, at: i64, readiness: &Readiness, by: Option<By>) -> Current {
         let ready = *readiness == Readiness::Ready;
         Current {
             entry,
             started_at: ready.then_some(at),
             paused_at: None,
             loading: !ready,
+            started_by: by,
+            toggled: None,
         }
     }
 
-    /// Adds `entry` to the end of the queue, or plays it now: on `play_now`, or when nothing is
-    /// playing. A track playing now that is replaced is gone, as with a skip.
+    /// Adds `entry` to the end of the queue, or plays it now, started by whoever added it: on
+    /// `play_now`, or when nothing is playing. A track playing now that is replaced is gone, as
+    /// with a skip.
     pub fn add(&mut self, entry: Entry, play_now: bool, now: i64, readiness: &Readiness) -> Result<(), Refusal> {
         if self.queue.len() >= MAX_QUEUE {
             return Err(Refusal::QueueFull);
@@ -167,17 +203,18 @@ impl RoomState {
             return Err(Refusal::TooManyOfYours);
         }
         if play_now || self.current.is_none() {
-            self.current = Some(Self::start(entry, now + START_LEAD_MS, readiness));
+            let by = By::adder(&entry);
+            self.current = Some(Self::start(entry, now + START_LEAD_MS, readiness, Some(by)));
         } else {
             self.queue.push(entry);
         }
         Ok(())
     }
 
-    /// Takes an entry out: the current one is skipped.
-    pub fn remove(&mut self, entry_id: &str, now: i64, next_readiness: &Readiness) -> bool {
+    /// Takes an entry out: the current one is skipped, by `by`.
+    pub fn remove(&mut self, entry_id: &str, now: i64, next_readiness: &Readiness, by: Option<By>) -> bool {
         if self.current.as_ref().is_some_and(|c| c.entry.id == entry_id) {
-            self.skip(now, next_readiness);
+            self.skip(now, next_readiness, by);
             return true;
         }
         let before = self.queue.len();
@@ -185,18 +222,22 @@ impl RoomState {
         self.queue.len() != before
     }
 
-    pub fn pause(&mut self, now: i64) {
+    /// Pauses what plays, noting who did (None: Flux itself).
+    pub fn pause(&mut self, now: i64, by: Option<By>) {
         let position = self.position(now);
         if let Some(current) = self.current.as_mut().filter(|c| c.started_at.is_some()) {
             current.paused_at = position.map(|p| p.min(current.entry.duration_ms as i64));
             current.started_at = None;
+            current.toggled = Some(Toggle { paused: true, by });
         }
     }
 
-    pub fn resume(&mut self, now: i64) {
+    /// Plays on from where it paused, noting who did.
+    pub fn resume(&mut self, now: i64, by: Option<By>) {
         if let Some(current) = self.current.as_mut().filter(|c| c.started_at.is_none() && !c.loading) {
             let position = current.paused_at.take().unwrap_or(0);
             current.started_at = Some(now + RESUME_LEAD_MS - position);
+            current.toggled = Some(Toggle { paused: false, by });
         }
     }
 
@@ -213,11 +254,12 @@ impl RoomState {
         }
     }
 
-    /// The next entry plays now (a moment ahead), or nothing does.
-    pub fn skip(&mut self, now: i64, next_readiness: &Readiness) {
+    /// The next entry plays now (a moment ahead), started by `by` (None: it came up in turn), or
+    /// nothing does.
+    pub fn skip(&mut self, now: i64, next_readiness: &Readiness, by: Option<By>) {
         self.current = (!self.queue.is_empty())
             .then(|| self.queue.remove(0))
-            .map(|entry| Self::start(entry, now + START_LEAD_MS, next_readiness));
+            .map(|entry| Self::start(entry, now + START_LEAD_MS, next_readiness, by));
     }
 
     pub fn say(&mut self, text: impl Into<String>, now: i64) {
@@ -249,7 +291,7 @@ impl RoomState {
                     Readiness::Failed(why) => {
                         let title = current.entry.title.clone();
                         let next = self.next().map(&readiness).unwrap_or(Readiness::Waiting);
-                        self.skip(now, &next);
+                        self.skip(now, &next, None);
                         self.say(format!("Skipped {title}: {why}"), now);
                         changed = true;
                         continue;
@@ -264,7 +306,7 @@ impl RoomState {
                 break;
             }
             let next = self.next().map(&readiness).unwrap_or(Readiness::Waiting);
-            self.skip(now, &next);
+            self.skip(now, &next, None);
             // Gapless: the next track's 0 is the instant the last one ended, unless that was long
             // ago (the server was away), when it starts afresh.
             if let Some(c) = self.current.as_mut().filter(|c| c.started_at.is_some()) {
@@ -435,17 +477,17 @@ mod tests {
     fn pause_resume_and_seek_move_the_timeline() {
         let mut room = RoomState::default();
         room.add(entry("a", "u1", 200), false, 0, &READY).unwrap(); // position 0 at 1000
-        room.pause(31_000);
+        room.pause(31_000, None);
         assert_eq!(room.current.as_ref().unwrap().paused_at, Some(30_000));
         assert!(!room.is_playing());
         assert_eq!(room.position(99_000), Some(30_000), "paused holds its place");
-        room.resume(50_000);
+        room.resume(50_000, None);
         assert_eq!(room.position(50_300), Some(30_000), "resumes where it paused, 300 ms ahead");
         room.seek(120_000, 60_000);
         assert_eq!(room.position(60_300), Some(120_000));
         room.seek(500_000, 61_000);
         assert_eq!(room.position(61_300), Some(199_000), "a second short of the end at most");
-        room.pause(70_000);
+        room.pause(70_000, None);
         room.seek(-5, 71_000);
         assert_eq!(room.position(80_000), Some(0));
     }
@@ -483,7 +525,7 @@ mod tests {
         assert!(room.current.as_ref().unwrap().loading);
         assert_eq!(room.position(5_000), Some(0));
         assert!(!room.tick(5_000, |_| Readiness::Waiting));
-        room.pause(5_100);
+        room.pause(5_100, None);
         assert!(room.current.as_ref().unwrap().loading, "a pause doesn't start it");
         assert!(room.tick(6_000, |_| READY));
         assert_eq!(room.current.as_ref().unwrap().started_at, Some(7_000));
@@ -506,11 +548,11 @@ mod tests {
         for id in ["a", "b", "c"] {
             room.add(entry(id, "u1", 100), false, 0, &READY).unwrap();
         }
-        assert!(room.remove("c", 5_000, &READY));
-        assert!(room.remove("a", 5_000, &READY));
+        assert!(room.remove("c", 5_000, &READY, None));
+        assert!(room.remove("a", 5_000, &READY, None));
         assert_eq!(room.current.as_ref().unwrap().entry.id, "b");
         assert!(room.queue.is_empty());
-        assert!(!room.remove("zzz", 5_000, &READY));
+        assert!(!room.remove("zzz", 5_000, &READY, None));
     }
 
     #[test]
@@ -528,6 +570,63 @@ mod tests {
         }
         assert_eq!(room.queue.len(), MAX_QUEUE);
         assert_eq!(room.add(entry("late", "u9", 100), false, 0, &READY), Err(Refusal::QueueFull));
+    }
+
+    fn by(id: &str) -> Option<By> {
+        Some(By { user_id: id.into(), username: id.into() })
+    }
+
+    #[test]
+    fn the_track_playing_says_who_started_paused_and_resumed_it() {
+        let mut room = RoomState::default();
+        room.add(entry("a", "u1", 100), false, 0, &READY).unwrap();
+        room.add(entry("b", "u2", 100), false, 0, &READY).unwrap();
+        room.add(entry("c", "u2", 100), false, 0, &READY).unwrap();
+        let current = room.current.as_ref().unwrap();
+        assert_eq!(current.started_by, by("u1"), "added to a quiet room: its adder started it");
+        assert_eq!(current.toggled, None);
+
+        room.pause(10_000, by("u3"));
+        assert_eq!(room.current.as_ref().unwrap().toggled, Some(Toggle { paused: true, by: by("u3") }));
+        room.pause(11_000, by("u4"));
+        assert_eq!(room.current.as_ref().unwrap().toggled.as_ref().unwrap().by, by("u3"), "a pause of a paused track is no pause");
+        room.resume(12_000, by("u4"));
+        assert_eq!(room.current.as_ref().unwrap().toggled, Some(Toggle { paused: false, by: by("u4") }));
+        assert_eq!(room.current.as_ref().unwrap().started_by, by("u1"), "a resume doesn't change who started it");
+
+        // A skip starts the next one, by whoever skipped; its pauses start afresh.
+        room.skip(20_000, &READY, by("u4"));
+        let current = room.current.as_ref().unwrap();
+        assert_eq!((current.entry.id.as_str(), &current.started_by, &current.toggled), ("b", &by("u4"), &None));
+        // One that ends hands over to the next, which came up in turn.
+        assert!(room.tick(21_000 + 100_000, |_| READY));
+        let current = room.current.as_ref().unwrap();
+        assert_eq!((current.entry.id.as_str(), &current.started_by), ("c", &None));
+        // Played now: by whoever added it. Flux's own pause names nobody.
+        room.add(entry("d", "u5", 100), true, 130_000, &READY).unwrap();
+        assert_eq!(room.current.as_ref().unwrap().started_by, by("u5"));
+        room.pause(140_000, None);
+        assert_eq!(room.current.as_ref().unwrap().toggled, Some(Toggle { paused: true, by: None }));
+        // Taking out the one playing is a skip by whoever took it out.
+        room.add(entry("e", "u1", 100), false, 141_000, &READY).unwrap();
+        assert!(room.remove("d", 142_000, &READY, by("u2")));
+        assert_eq!(room.current.as_ref().unwrap().started_by, by("u2"));
+    }
+
+    #[test]
+    fn a_state_stored_before_attribution_still_reads() {
+        let stored = r#"{"current":{"entry":{"id":"a","source":"library","sourceId":"t1","title":"A","artist":"B",
+            "durationMs":1000,"addedBy":"u1","addedByName":"maya"},"startedAt":5,"pausedAt":null,"loading":false},"queue":[]}"#;
+        let state: RoomState = serde_json::from_str(stored).unwrap();
+        let current = state.current.unwrap();
+        assert_eq!((current.started_by, current.toggled), (None, None));
+        // And nothing new is written for a track nobody started or paused.
+        let mut room = RoomState::default();
+        room.skip(0, &READY, None);
+        room.queue.push(entry("x", "u1", 10));
+        room.skip(0, &READY, None);
+        let json = serde_json::to_value(&room).unwrap();
+        assert!(json["current"].get("startedBy").is_none() && json["current"].get("toggled").is_none(), "{json}");
     }
 
     #[test]

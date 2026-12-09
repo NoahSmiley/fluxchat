@@ -8,6 +8,7 @@ import { mayPin, setPinned } from "@/stores/chat/pins.js";
 import { newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { namesById, nicknamesByUsername } from "@/lib/names.js";
 import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
 import EmojiPicker from "@/components/EmojiPicker.js";
 import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
@@ -112,12 +113,18 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const membersById = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members]);
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
   const membersByName = useMemo(() => new Map(members.map((m) => [m.username, m])), [members]);
+  // The server shows people by their nicknames there: authors, reply quotes, mentions.
+  const displayNames = namesById(members);
+  const nicknames = nicknamesByUsername(members);
   const selfUsername = self?.username;
   const selfId = self?.id;
 
   // Rendering (twemoji, regexes) is the expensive part; keep it out of hover and keystroke renders,
   // and render each message once: a new message or an older page renders only those.
-  const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername }), [customEmojis, memberNames, selfUsername]);
+  const renderCtx = useMemo(
+    () => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername, nicknames }),
+    [customEmojis, memberNames, selfUsername, nicknames],
+  );
   // Search results mark the words that matched.
   const terms = useMemo(() => (searching ? searchTerms(searchQuery) : []), [searching, searchQuery]);
   // Each message's body, looked up through the renderer's own memory (by message object): nothing
@@ -138,7 +145,12 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     };
   }, [renderCtx, terms]);
 
+  /** Someone as the server shows them: their nickname, else their username. */
   const nameOf = useCallback((userId: string) => (
+    displayNames.get(userId) ?? (userId === selfId ? (selfUsername ?? "You") : userId.slice(0, 8))
+  ), [displayNames, selfId, selfUsername]);
+  /** Their username, which a reply's quote names (so a ping mentions them whatever they're called). */
+  const usernameOf = useCallback((userId: string) => (
     membersById.get(userId)?.username ?? (userId === selfId ? (selfUsername ?? "You") : userId.slice(0, 8))
   ), [membersById, selfId, selfUsername]);
 
@@ -350,7 +362,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
           startThread(msg);
           focusComposer(msg.thread ? msg.thread.id : newThreadDraftKey(msg.id));
         } else if (action === "reply" && caps.canReply && activeChannelId) {
-          startReply({ channelId: activeChannelId, messageId: id, author: nameOf(msg.senderId), content: msg.content });
+          startReply({ channelId: activeChannelId, messageId: id, author: usernameOf(msg.senderId), authorName: nameOf(msg.senderId), content: msg.content });
         }
         return;
       case "edit":
@@ -363,7 +375,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         if (!caps.canDelete) return;
         setDeleting({ message: msg, authorName: nameOf(msg.senderId), authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null) });
     }
-  }, [byId, capsFor, activeChannelId, startReply, startThread, focusComposer, nameOf, startEditing, membersById, selfId, self?.image]);
+  }, [byId, capsFor, activeChannelId, startReply, startThread, focusComposer, nameOf, usernameOf, startEditing, membersById, selfId, self?.image]);
 
   /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
   const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; linkMasked?: boolean; imageSrc?: string | null }) => (
@@ -538,8 +550,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
                 serverPreviews
                 body={body}
                 head={item.head}
+                authorId={msg.senderId}
                 authorName={nameOf(msg.senderId)}
                 authorImage={membersById.get(msg.senderId)?.image ?? (own ? self?.image : null)}
+                replyAuthorName={body.reply ? (nicknames.get(body.reply.author) ?? body.reply.author) : undefined}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
                 // Your own @here or @everyone doesn't mention you.
                 mentionsMe={body.mentionsMe && !own}

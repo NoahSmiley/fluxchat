@@ -1,8 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
+import { memo, useEffect, useMemo, useRef, type DragEvent, type ReactNode, type WheelEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { MessagesSquare, Settings } from "lucide-react";
 import type { MemberWithUser, PresenceStatus } from "@/types/shared.js";
-import { Avatar, IconButton, Popover, Tooltip, type Side } from "@/components/ui/index.js";
+import { Avatar, IconButton, Tooltip, type Side } from "@/components/ui/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -10,9 +10,11 @@ import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useScrollMore } from "@/hooks/useScrollMore.js";
 import { glideFlow } from "@/lib/glideFlow.js";
+import { namesById } from "@/lib/names.js";
 import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
-import { STATUS_LABELS, UserCard } from "./MemberList.js";
+import { STATUS_LABELS } from "@/components/profile/ProfileCard.js";
+import { profileTrigger, toggleProfile, useProfileCard } from "@/components/profile/cardStore.js";
 import { MEMBER_DRAG_TYPE, useVoiceRooms } from "./voicePresence.js";
 
 /** How long after the members load their presence is still arriving (the server sends it person by person). */
@@ -22,11 +24,14 @@ const PRESENCE_SETTLE_MS = 1500;
 const FACING: Record<SidebarPosition, Side> = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
 /**
- * You first, then online members, then offline members, each alphabetically. The offline ones sit
- * at the far end of the list (sidebar-server.css), apart from the online ones while it has room.
+ * You first, then online members, then offline members, each alphabetically by the name the server
+ * shows (a nickname, else the username). The offline ones sit at the far end of the list
+ * (sidebar-server.css), apart from the online ones while it has room.
  */
 function sortMembers(members: MemberWithUser[], onlineUsers: Set<string>, selfId: string | undefined) {
-  const others = members.filter((m) => m.userId !== selfId).sort((a, b) => a.username.localeCompare(b.username));
+  const names = namesById(members);
+  const nameOf = (m: MemberWithUser) => names.get(m.userId) ?? m.username;
+  const others = members.filter((m) => m.userId !== selfId).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   const self = members.find((m) => m.userId === selfId);
   return [
     ...(self ? [self] : []),
@@ -58,9 +63,15 @@ function RailItem({ label, active, side, onClick, children }: {
   );
 }
 
-/** Memoized, with callbacks that take the member's id: a presence change re-renders that member alone. */
-const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, firstOffline, room, speaking, selected, side, onOpen, onCard }: {
+/**
+ * Someone on the rail: their face, with their presence and (in your room, in the DM view) a ring
+ * while they talk. Pointing at it opens their profile card, a click pins it (Message is on it), and
+ * so does a right-click. Memoized: a presence change re-renders that member alone.
+ */
+const RailMember = memo(function RailMember({ member, name, status, isSelf, isOnline, firstOffline, room, speaking, selected, side }: {
   member: MemberWithUser;
+  /** As the server shows them: their nickname, else their username. */
+  name: string;
   status: PresenceStatus;
   isSelf: boolean;
   isOnline: boolean;
@@ -70,10 +81,9 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
   room: string | null;
   /** In your room, while its card is off screen: their avatar rings while they talk. */
   speaking: boolean;
+  /** Their card is open from here. */
   selected: boolean;
   side: Side;
-  onOpen: (userId: string, anchor: HTMLElement) => void;
-  onCard: (userId: string, anchor: HTMLElement) => void;
 }) {
   // Offline members are dimmed instead of dotted; only you see that you're invisible.
   const shown: PresenceStatus = status === "invisible" && !isSelf ? "offline" : status;
@@ -93,35 +103,31 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
       data-offline-start={firstOffline || undefined}
       data-glide=""
     >
-      <Tooltip
-        side={side}
-        describe={false}
-        content={<span className="rail-tooltip">{member.username}<span className="rail-tooltip-detail">{detail}</span></span>}
+      <button
+        type="button"
+        className="rail-member"
+        aria-label={`${name}${isSelf ? " (you)" : ""}, ${detail}`}
+        aria-haspopup="dialog"
+        aria-expanded={selected}
+        data-offline={!isOnline && !isSelf ? "" : undefined}
+        data-selected={selected || undefined}
+        draggable={!isSelf}
+        onDragStart={isSelf ? undefined : startDrag}
+        {...profileTrigger(member.userId, "server", { side, align: "start" })}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          toggleProfile({ userId: member.userId, anchor: e.currentTarget, scope: "server", side, align: "start" });
+        }}
       >
-        <button
-          type="button"
-          className="rail-member"
-          aria-label={`${member.username}${isSelf ? " (you)" : ""}, ${detail}`}
-          data-offline={!isOnline && !isSelf ? "" : undefined}
-          data-selected={selected || undefined}
-          draggable={!isSelf}
-          onDragStart={isSelf ? undefined : startDrag}
-          onClick={(e) => onOpen(member.userId, e.currentTarget)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            onCard(member.userId, e.currentTarget);
-          }}
-        >
-          <Avatar
-            name={member.username}
-            src={member.image}
-            size={32}
-            status={dot}
-            level={speaking ? speakingLevelOf(member.userId) : undefined}
-            decorative
-          />
-        </button>
-      </Tooltip>
+        <Avatar
+          name={name}
+          src={member.image}
+          size={32}
+          status={dot}
+          level={speaking ? speakingLevelOf(member.userId) : undefined}
+          decorative
+        />
+      </button>
     </div>
   );
 });
@@ -133,9 +139,9 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
  * ring while they speak.
  */
 export function ServerSidebar() {
-  const { servers, selectServer, members, onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
+  const { servers, selectServer, members, onlineUsers, userStatuses } = useChatStore(useShallow((s) => ({
     servers: s.servers, selectServer: s.selectServer, members: s.members,
-    onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, userActivities: s.userActivities,
+    onlineUsers: s.onlineUsers, userStatuses: s.userStatuses,
   })));
   const selfId = useAuthStore((s) => s.user?.id);
   const showingDMs = useDMStore((s) => s.showingDMs);
@@ -164,28 +170,12 @@ export function ServerSidebar() {
     return membersIn && list ? glideFlow(list, { settle: PRESENCE_SETTLE_MS }) : undefined;
   }, [membersIn]);
 
-  const [card, setCard] = useState<{ userId: string; anchor: HTMLElement } | null>(null);
-  const [cardOpen, setCardOpen] = useState(false);
   const sortedMembers = useMemo(() => sortMembers(members, onlineUsers, selfId), [members, onlineUsers, selfId]);
+  const names = namesById(members);
   const firstOfflineId = sortedMembers.find((m) => m.userId !== selfId && !onlineUsers.has(m.userId))?.userId;
-  const cardMember = card && members.find((m) => m.userId === card.userId);
+  // Whose card is open from the rail: their face stays marked while it shows.
+  const carded = useProfileCard((s) => (s.open?.anchor.classList.contains("rail-member") ? s.open.userId : null));
   const homeServer = servers[0];
-
-  const openCard = useCallback((userId: string, anchor: HTMLElement) => {
-    setCard({ userId, anchor });
-    setCardOpen(true);
-  }, []);
-
-  const openDM = useCallback((userId: string) => {
-    setCardOpen(false);
-    const dms = useDMStore.getState();
-    dms.showDMs();
-    dms.openDM(userId);
-  }, []);
-  // Clicking yourself opens your card; anyone else, a conversation with them.
-  const openMember = useCallback((userId: string, anchor: HTMLElement) => (
-    userId === selfId ? openCard(userId, anchor) : openDM(userId)
-  ), [selfId, openCard, openDM]);
 
   // A vertical wheel scrolls the bar sideways when the rail runs along the top or bottom.
   const scrollSideways = (e: WheelEvent<HTMLDivElement>) => {
@@ -219,16 +209,15 @@ export function ServerSidebar() {
             <RailMember
               key={m.userId}
               member={m}
+              name={names.get(m.userId) ?? m.username}
               status={userStatuses[m.userId] ?? (onlineUsers.has(m.userId) ? "online" : "offline")}
               isSelf={isSelf}
               isOnline={onlineUsers.has(m.userId)}
               firstOffline={m.userId === firstOfflineId}
               room={room?.name ?? null}
               speaking={ringing.has(m.userId)}
-              selected={cardOpen && card?.userId === m.userId}
+              selected={carded === m.userId}
               side={side}
-              onOpen={openMember}
-              onCard={openCard}
             />
           );
         })}
@@ -243,33 +232,6 @@ export function ServerSidebar() {
           onClick={() => useUIStore.getState().openSettings()}
         />
       </div>
-
-      <Popover
-        open={cardOpen && !!cardMember}
-        onOpenChange={(open) => { if (!open) setCardOpen(false); }}
-        anchor={card?.anchor}
-        side={side}
-        align="start"
-        offset={8}
-        flush
-        aria-label={cardMember ? `${cardMember.username}'s profile` : "Profile"}
-      >
-        {cardMember && (
-          <UserCard
-            member={cardMember}
-            activity={userActivities[cardMember.userId]}
-            isOnline={onlineUsers.has(cardMember.userId)}
-            status={userStatuses[cardMember.userId]}
-            voiceRoom={roomOf.get(cardMember.userId)?.name}
-            onDM={() => openDM(cardMember.userId)}
-            onEditProfile={() => {
-              setCardOpen(false);
-              useUIStore.getState().openSettings();
-            }}
-            isSelf={cardMember.userId === selfId}
-          />
-        )}
-      </Popover>
     </nav>
   );
 }

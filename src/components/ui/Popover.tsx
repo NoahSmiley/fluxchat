@@ -2,7 +2,7 @@ import {
   Children, cloneElement, useEffect, useId, useLayoutEffect, useRef, useState,
   type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from "react";
-import { LayerPortal } from "./internal/LayerPortal.js";
+import { LayerPortal, layerHolding } from "./internal/LayerPortal.js";
 import { pushLayer } from "./internal/layers.js";
 import { focusables, focusWithoutScroll, mergeRefs } from "./internal/focus.js";
 import { rectOf, type Align, type Rect, type Side } from "./internal/position.js";
@@ -36,6 +36,12 @@ export interface PopoverProps {
   anchorInside?: boolean;
   /** No inner padding, for content that runs to the edges (a banner, a list). */
   flush?: boolean;
+  /**
+   * Open in the layer that holds the anchor element (a dialog, another popover) rather than the
+   * one the Popover is rendered in: one popover rendered at the app's root can then hang from
+   * anything, stacked above it and counted inside it. Only applies to an element anchor.
+   */
+  anchorLayer?: boolean;
   className?: string;
 }
 
@@ -96,7 +102,7 @@ export function Popover({ open: openProp, onOpenChange, trigger, anchor, ...rest
 
 function PopoverPanel({
   id, anchor, trigger, closing, panelRef, onDismiss, side = "bottom", align = "start", offset = 6, children,
-  autoFocus = "panel", anchorInside = false, flush = false, className, "aria-label": ariaLabel,
+  autoFocus = "panel", anchorInside = false, flush = false, anchorLayer = false, className, "aria-label": ariaLabel,
 }: Omit<PopoverProps, "open" | "onOpenChange" | "trigger" | "anchor"> & {
   id: string;
   anchor: HTMLElement | Rect;
@@ -146,7 +152,12 @@ function PopoverPanel({
   }, [closing, panelRef, trigger, returnTo]);
 
   return (
-    <LayerPortal kind="popover" closing={closing} containerRef={layerRef}>
+    <LayerPortal
+      kind="popover"
+      closing={closing}
+      containerRef={layerRef}
+      within={anchorLayer && anchor instanceof Element ? layerHolding(anchor) : undefined}
+    >
       <div
         ref={panelRef}
         id={id}

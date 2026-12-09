@@ -8,6 +8,7 @@ import { type ThreadConversation } from "@/stores/chat/threads.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { stickerLabel } from "@/lib/stickers.js";
+import { namesById } from "@/lib/names.js";
 import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
 import { fileIcon, formatFileSize, photoSrcSet } from "./MessageAttachments.js";
@@ -20,17 +21,19 @@ const TYPING_RESEND_MS = 2_500;
 const TYPING_IDLE_MS = 3_000;
 
 /**
- * Who is typing in the channel (or thread), other than you: "noah is typing", with the dots, the
- * one continuous motion chat allows besides speaking.
+ * Who is typing in the channel (or thread), other than you, by the names the server shows (their
+ * nicknames there): "noah is typing", with the dots, the one continuous motion chat allows
+ * besides speaking.
  */
 function TypingIndicator({ channelId }: { channelId: string | null }) {
   const selfId = useAuthStore((s) => s.user?.id);
   const names = useChatStore(useShallow((s) => {
     const typers = channelId ? s.typingUsers[channelId] : undefined;
     if (!typers) return [];
+    const known = namesById(s.members);
     return [...typers]
       .filter((id) => id !== selfId)
-      .map((id) => s.members.find((m) => m.userId === id)?.username ?? id.slice(0, 8));
+      .map((id) => known.get(id) ?? id.slice(0, 8));
   }));
   if (names.length === 0) return null;
   const text = names.length === 1
@@ -134,7 +137,7 @@ export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
   const mentionables = useMemo((): Mentionable[] => members
     .filter((m) => m.userId !== selfId)
-    .map((m) => ({ userId: m.userId, username: m.username, image: m.image })), [members, selfId]);
+    .map((m) => ({ userId: m.userId, username: m.username, nickname: m.nickname ?? undefined, image: m.image })), [members, selfId]);
 
   function stopTyping() {
     clearTimeout(typingTimer.current);
