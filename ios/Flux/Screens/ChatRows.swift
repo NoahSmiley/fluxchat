@@ -105,6 +105,8 @@ struct NewThreadScreen: View {
     @Environment(Navigator.self) private var nav
     @State private var name = ""
     @State private var draft = ""
+    /// Bumped when the saved draft is put back, so the caret goes to its end.
+    @State private var filled = 0
     @State private var mode = ComposerMode.writing
     @State private var problem: String?
     @State private var starting = false
@@ -160,11 +162,15 @@ struct NewThreadScreen: View {
                 source: SuggestionSource(members: Array(chat.members.values), presence: chat.presence,
                                          customEmoji: chat.customEmojis, emojiImages: [:]),
                 send: start,
-                focusOnAppear: true
+                focusOnAppear: true,
+                filled: filled
             )
         }
         .background(Theme.bgPrimary)
-        .task { draft = session.drafts[key] ?? "" }
+        .task {
+            draft = session.drafts[key] ?? ""
+            filled += 1
+        }
         .onChange(of: draft) { _, text in session.drafts[key] = text }
     }
 

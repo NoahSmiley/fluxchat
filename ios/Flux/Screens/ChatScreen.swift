@@ -19,6 +19,8 @@ struct ChatScreen: View {
     @State private var mode = ComposerMode.writing
     /// What was being written before an edit took the field.
     @State private var savedDraft = ""
+    /// Bumped whenever the draft is put in from here, so the composer's caret goes to its end.
+    @State private var filled = 0
     @State private var acting: Message?
     /// What the actions sheet asked for that needs it gone first (an alert or another sheet has
     /// nothing to present from while it leaves).
@@ -160,7 +162,8 @@ struct ChatScreen: View {
                 expressions: ComposerExpressions(
                     sendSticker: { sendExpression("<sticker:\($0.id)>") },
                     sendGif: { gif, query in sendGif(gif, query: query) }
-                )
+                ),
+                filled: filled
             )
             }
             if switching {
@@ -195,7 +198,7 @@ struct ChatScreen: View {
             ImageViewer(items: gallery.items, index: gallery.index)
         }
         .task(id: channelId) {
-            draft = session.drafts[channelId] ?? ""
+            fill(session.drafts[channelId] ?? "")
             nav.focusComposer = false
             openedAt = Date()
             liveUnreadId = nil
@@ -223,6 +226,12 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: history?.messages.last?.id) { _, _ in arrived(history) }
+        // Out of editing, saved or closed with its x: what was being written before comes back.
+        .onChange(of: mode) { old, new in
+            guard case .editing = old, !new.isEditing else { return }
+            fill(savedDraft)
+            savedDraft = ""
+        }
         #if DEBUG
         // For looking at screens: the channel menu (`-FluxMenu YES`), the people sheet
         // (`-FluxPeople YES`), pins (`-FluxPins YES`), threads (`-FluxThreads YES`) or Create
@@ -339,6 +348,12 @@ struct ChatScreen: View {
         return names.isEmpty ? .none : .typing(names)
     }
 
+    /// The draft, put in from here: the composer's caret goes to its end.
+    private func fill(_ text: String) {
+        draft = text
+        filled += 1
+    }
+
     private func send() -> Bool {
         let uploads = session.uploads(for: channelId)
         switch mode {
@@ -355,9 +370,8 @@ struct ChatScreen: View {
             if !text.isEmpty {
                 guard chat.edit(message, to: text) else { return false }
             }
+            // The draft from before the edit comes back (onChange of the mode).
             mode = .writing
-            draft = savedDraft
-            savedDraft = ""
             return false
         }
         session.drafts[channelId] = nil
@@ -425,7 +439,7 @@ struct ChatScreen: View {
             Task { await chat.setFollowing(thread.id, !chat.isFollowing(thread.id)) }
         case .edit:
             savedDraft = draft
-            draft = Replies.parse(message.content, memberNames: chat.memberNames).body
+            fill(Replies.parse(message.content, memberNames: chat.memberNames).body)
             mode = .editing(message)
         case .forward:
             afterSheet = .forward(message)

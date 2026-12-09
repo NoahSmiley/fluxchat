@@ -33,6 +33,9 @@ struct Composer: View {
     var createPoll: (() -> Void)?
     /// Stickers and GIFs; without them the picker has emoji alone.
     var expressions: ComposerExpressions?
+    /// Counts the times the owner put text in (a message to edit, a draft back): each puts the
+    /// caret at the end, where typing goes on, as the desktop's editor does.
+    var filled = 0
 
     @State private var photos: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
@@ -115,6 +118,9 @@ struct Composer: View {
         .onChange(of: mode) { _, mode in
             if mode != .writing { focused = true }
         }
+        // Text put in from outside keeps whatever caret the field had (after the first letter of
+        // a message being edited, say): it goes to the end.
+        .onChange(of: filled) { caretToEnd() }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, picked in
             for pick in picked { uploads.add(pick) }
@@ -133,6 +139,10 @@ struct Composer: View {
                 sendGif: { expressions?.sendGif($0, $1) }
             )
         }
+    }
+
+    private func caretToEnd() {
+        selection = TextSelection(insertionPoint: text.endIndex)
     }
 
     /// An emoji where the caret is (at the end when the field never had it), as the desktop's
@@ -181,6 +191,7 @@ struct Composer: View {
                         ForEach(options) { option in
                             Button {
                                 text = Suggest.complete(text, trigger, with: option.value)
+                                caretToEnd()
                             } label: {
                                 SuggestionRow(option: option)
                             }
