@@ -95,6 +95,9 @@ export interface KeyNotice {
  */
 export type UnlockResult = { ok: true } | { ok: false; reason: "format" | "mismatch" | "older" | "stale"; replacedAt?: string };
 
+/** What unlocking for a rejoin answers: as unlock(), and whether it joined by the rotation. */
+type Unlocked = UnlockResult | { ok: true; rotated: true };
+
 export type AccountDevice = RingDevice & { lastSeen: string | null; current: boolean };
 
 export const KEY_UNAVAILABLE = "[encrypted message - key unavailable]";
@@ -2122,13 +2125,14 @@ export class DMKeyAccount {
    * Unlocks as unlock() does where that answers `stale`: joins the line the vault key opens by a
    * rotation, a new account key, backup key and vault key (the prepared ones, prepareKeyChange),
    * approved by `grant`, so nothing is ever sealed with the key it was handed. The vault key the new
-   * backup key is sealed with, which the app puts in the vault (src/stores/crypto.ts changeKeys).
+   * backup key is sealed with, which the app puts in the vault (src/stores/crypto.ts changeKeys);
+   * null where it joined without the rotation (see below), and the vault keeps the key it has.
    */
-  rejoin(vaultKey: string, grant: string): Promise<string> {
+  rejoin(vaultKey: string, grant: string): Promise<string | null> {
     return this.serial(async () => {
       // Another computer wrote first (409): all again, from the new latest, as write() does. The
       // server refuses on the version before it takes the grant, so the grant still holds.
-      let result: UnlockResult | null = null;
+      let result: Unlocked | null = null;
       for (let attempt = 0; attempt < WRITE_ATTEMPTS && !result; attempt++) {
         result = await this.unlockWith(vaultKey, grant).catch((e: unknown) => {
           if (e instanceof RejoinRaced && attempt < WRITE_ATTEMPTS - 1) return null;
@@ -2136,6 +2140,11 @@ export class DMKeyAccount {
         });
       }
       if (!result?.ok) throw new Error("This computer couldn't bring its keys into your account's backup. Try again.");
+      // The write that came first put the latest back on this computer's own line (its own version,
+      // put back): it joined as unlock() does, sealing nothing with the prepared vault key, which
+      // must not go in the vault then (the vault would open nothing, and new computers couldn't
+      // join). The prepared keys stay for the next change.
+      if (!("rotated" in result)) return null;
       const vault = this.pendingVault;
       if (!vault) throw new Error("Something went wrong. Try again.");
       this.pendingKey = null;
@@ -2161,7 +2170,7 @@ export class DMKeyAccount {
     return !!mine && (await this.diverged(latest, mine));
   }
 
-  private async unlockWith(vaultKey: string, rotating?: string): Promise<UnlockResult> {
+  private async unlockWith(vaultKey: string, rotating?: string): Promise<Unlocked> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(vaultKey)) return { ok: false, reason: "format" };
     const latest = (await this.api.getKeyBackup()).backup;
     if (!latest) return { ok: false, reason: "mismatch" };
@@ -2195,7 +2204,7 @@ export class DMKeyAccount {
       if ((await this.offOwnLine(latest, vaultKey)) && this.lostRemovals(latest, caught.trusted.ring).length === 0) {
         if (!rotating) return { ok: false, reason: "stale" };
         await this.joinRotating(caught, rotating);
-        return { ok: true };
+        return { ok: true, rotated: true };
       }
       await this.joinFrom(caught);
       return { ok: true };

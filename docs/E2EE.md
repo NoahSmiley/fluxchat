@@ -842,7 +842,9 @@ keys, before they are dropped:
   answers, and for anchoring. Unless that line seals again a computer this one removed: then it
   refuses as before, and writes nothing but that removal again, under new keys. Another computer's
   write in first (409) has it try again from the new latest with the same approval (the server takes
-  an approval only with the write it approves). The cost: the rotation is followed at once by the
+  an approval only with the write it approves); a latest back on its own line then joins as
+  unlocking does, with no rotation, and the vault keeps its key (nothing was sealed with the new one,
+  which in the vault would open nothing, and new computers couldn't join). The cost: the rotation is followed at once by the
   computers that count the rejoining one in; one that doesn't (it started over after the restore,
   dropping the others) can't check the new key and sends nothing until its "couldn't check" alert
   takes the password there too (found at scale, seed 100021);

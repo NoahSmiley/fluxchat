@@ -565,7 +565,13 @@ describe("DM keys, hardened", () => {
     expect({ pc: pc.account.mode, removed: pc.account.local!.removedDevices }).toEqual({ pc: "ready", removed: [laptopId] });
   });
 
-  it("doesn't take a server whose copy names a key it never held for one gone back: it sends nothing, writes nothing and offers its recovery key, not Put mine back", async () => {
+  /**
+   * A PC off its own line: it writes once more and sleeps, the Mac removes the laptop (a new vault
+   * key), and the server goes back to before the PC's write; the Mac puts its version back, under a
+   * lower number than the PC's. `ownLine` is the server as it was before it went back, the PC's
+   * own line (its write, then the removal).
+   */
+  async function pcOffItsLine() {
     const server = setting();
     const mac = new Computer(server, "Mac");
     const pc = new Computer(server, "PC");
@@ -583,7 +589,11 @@ describe("DM keys, hardened", () => {
     await mac.send(DM, "bob", "hi");
     await server.settle();
     const alice = server.user("alice");
-    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    const copy = () => ({
+      backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers),
+      removedDevices: new Set(alice.removedDevices),
+    });
+    const snapshot = copy();
     // The PC writes once more (it meets Carol), then sleeps; the Mac removes the laptop.
     server.dm("dm-a-carol", "alice", "carol");
     await new Computer(server, "Carol's PC").signIn("carol");
@@ -594,6 +604,7 @@ describe("DM keys, hardened", () => {
     const newRecovery = mac.account.preparedVaultKey!;
     await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
+    const ownLine = copy();
     // The server goes back; the Mac puts its version back (under a lower number than the PC's).
     Object.assign(alice, snapshot);
     alice.removedDevices.clear();
@@ -601,6 +612,11 @@ describe("DM keys, hardened", () => {
     await mac.account.restoreServer(server.approve("alice"));
     await server.settle();
     await pc.signIn("alice");
+    return { server, mac, pc, alice, newRecovery, ownLine };
+  }
+
+  it("doesn't take a server whose copy names a key it never held for one gone back: it sends nothing, writes nothing and offers its recovery key, not Put mine back", async () => {
+    const { server, mac, pc, alice, newRecovery } = await pcOffItsLine();
     expect({ alert: pc.account.alert, offer: await pc.account.restoreChange() }).toEqual({ alert: "untrusted-backup", offer: null });
     await expect(pc.send(DM, "bob", "from the PC")).rejects.toThrow(/newer encryption key/);
     await expect(rewrite(pc)).rejects.toThrow(/can't check/);
@@ -610,6 +626,7 @@ describe("DM keys, hardened", () => {
     // seals nothing with it (the vault key the server hands it may be a retired one).
     expect(await pc.account.unlock(newRecovery)).toEqual({ ok: false, reason: "stale" });
     await pc.account.prepareKeyChange();
+    const next = pc.account.preparedVaultKey!;
     // The Mac writes meanwhile (it meets Dave), and its write goes in first: the PC's is refused
     // (409), and it tries again from the Mac's with the same approval (the server takes an
     // approval only with the write it approves).
@@ -623,13 +640,56 @@ describe("DM keys, hardened", () => {
     await server.writesWaiting(2);
     server.releaseWrites();
     await macWrites;
-    await rejoined;
+    // Still off its own line on the retry: it joined by the rotation, sealed with the new vault key.
+    expect(await rejoined).toBe(next);
     await server.settle();
     expect(server.conflicts).toBeGreaterThan(conflicts);
     expect(pc.account.ring!.current).toBe(mac.account.ring!.current);
     expect(mac.account.ring!.current).toBe(await keyId_(alice.current!));
     const latest = alice.backups[alice.backups.length - 1];
-    expect(await openBackupKey(latest.sealedKey, newRecovery, "alice").then(() => true, () => false)).toBe(false);
+    const opens = (vault: string) => openBackupKey(latest.sealedKey, vault, "alice").then(() => true, () => false);
+    expect(await opens(newRecovery)).toBe(false);
+    expect(await opens(next)).toBe(true);
+  });
+
+  it("a rejoin whose retry finds the latest back on its own line joins without the rotation, and hands no vault key to put in the vault", async () => {
+    const { server, pc, alice, newRecovery, ownLine } = await pcOffItsLine();
+    expect(await pc.account.unlock(newRecovery)).toEqual({ ok: false, reason: "stale" });
+    await pc.account.prepareKeyChange();
+    const next = pc.account.preparedVaultKey!;
+    // The rotation's write is refused (409): meanwhile the server came back to the PC's own line (its
+    // version, then the Mac's removal), which the retry finds.
+    const ownLatest = ownLine.backups[ownLine.backups.length - 1].version;
+    const put = pc.api.putKeyBackup;
+    let refused = 0;
+    pc.api.putKeyBackup = async (write, grant) => {
+      if (refused++ === 0) {
+        Object.assign(alice, {
+          ...ownLine, backups: [...ownLine.backups], history: new Map(ownLine.history), verifiers: new Map(ownLine.verifiers),
+          removedDevices: new Set(ownLine.removedDevices),
+        });
+        throw new ApiError(409, { error: "The key backup changed meanwhile", version: ownLatest });
+      }
+      return put(write, grant);
+    };
+    // Nothing sealed with the new vault key: rejoin answers null, so the app leaves the vault as it is.
+    expect(await pc.account.rejoin(newRecovery, server.approve("alice"))).toBeNull();
+    await server.settle();
+    expect(refused).toBeGreaterThan(0);
+    // It joined as unlock does: the removal's key, which the vault's key still opens.
+    expect(alice.current).toBe(ownLine.current);
+    expect(pc.account.ring!.current).toBe(await keyId_(alice.current!));
+    const latest = alice.backups[alice.backups.length - 1];
+    const opens = (vault: string) => openBackupKey(latest.sealedKey, vault, "alice").then(() => true, () => false);
+    expect(await opens(newRecovery)).toBe(true);
+    expect(await opens(next)).toBe(false);
+    // Its write followed its own line's latest (the removal).
+    expect(latest.writer).toBe(pc.account.local!.deviceId);
+    expect(latest.version).toBe(ownLatest + 1);
+    // So a new computer still joins with the vault's key.
+    const fresh = new Computer(server, "New PC");
+    await fresh.signIn("alice");
+    expect(await fresh.account.unlock(newRecovery)).toEqual({ ok: true });
   });
 
   it("shows a contact's v1 message sealed to a replaced key only while they aren't set up: not one from a set-up contact, nor one from the account itself", async () => {

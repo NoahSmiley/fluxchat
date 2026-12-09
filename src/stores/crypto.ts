@@ -241,16 +241,20 @@ async function putVault(a: DMKeyAccount, keys: PasswordKeys, read: api.DmVault, 
  * holds opens nothing new; the next time the password is entered on a computer that has the keys,
  * that computer sees so and makes a new one (finishKeys). The vault's epoch.
  */
-async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyChange, run: (grant: string) => Promise<string>): Promise<number> {
+async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyChange, run: (grant: string) => Promise<string | null>): Promise<number> {
   const next = a.preparedVaultKey;
   if (!next) throw new Error("Something went wrong. Try again.");
   let read: api.DmVault | null = null;
+  let sealed: string | null = null;
   await withGrant(keys, binding, async (grant, vault) => {
     read = vault;
-    await run(grant);
+    sealed = await run(grant);
   });
   const confirmed = read as api.DmVault | null;
   if (!confirmed) throw new Error("Something went wrong. Try again.");
+  // Nothing was sealed with the new vault key (a rejoin that found its own line again joined
+  // without the change): the vault keeps the key it has, which still opens the account's keys.
+  if (!(sealed as string | null)) return confirmed.epoch;
   try {
     return await putVault(a, keys, confirmed, next);
   } catch (e) {
@@ -259,6 +263,16 @@ async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyC
     dbg("crypto", "Putting the new vault key in the vault failed:", e);
     return confirmed.epoch;
   }
+}
+
+/**
+ * Joins the line `vaultKey` opens by a rotation, where unlocking with it alone would seal this
+ * computer's keys on a line it can't vouch for (UnlockResult `stale`): a new account key and vault
+ * key, confirmed with the password, so nothing is sealed with the key it was handed. Where the
+ * account's rejoin joined without the rotation after all (null), the vault stays as it is.
+ */
+async function rejoin(a: DMKeyAccount, keys: PasswordKeys, vaultKey: string): Promise<void> {
+  await changeKeys(a, keys, { action: "rotate", keyId: await a.prepareKeyChange() }, (grant) => a.rejoin(vaultKey, grant));
 }
 
 /**
@@ -275,15 +289,6 @@ async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyC
  *   them, reads nothing sent from now on (review 8, R8-1 and R8-2). V from the vault is never used
  *   to seal anything then.
  */
-/**
- * Joins the line `vaultKey` opens by a rotation, where unlocking with it alone would seal this
- * computer's keys on a line it can't vouch for (UnlockResult `stale`): a new account key and vault
- * key, confirmed with the password, so nothing is sealed with the key it was handed.
- */
-async function rejoin(a: DMKeyAccount, keys: PasswordKeys, vaultKey: string): Promise<void> {
-  await changeKeys(a, keys, { action: "rotate", keyId: await a.prepareKeyChange() }, (grant) => a.rejoin(vaultKey, grant));
-}
-
 async function finishKeys(a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVault, again = false): Promise<"done" | "stuck"> {
   if (a.mode === "unset") {
     try {

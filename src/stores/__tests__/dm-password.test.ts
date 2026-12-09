@@ -156,6 +156,35 @@ describe("signing in with the password finishes the DM keys with the same keys",
     expect(useCryptoStore.getState().stuck).toBe(true);
   });
 
+  it("locked, a line it can't vouch for (stale): joins it by a rotation confirmed with the password; then the new vault key is the vault", async () => {
+    mode = "locked";
+    unlock.mockResolvedValue({ ok: false, reason: "stale" });
+    const rejoin = vi.spyOn(DMKeyAccount.prototype, "rejoin").mockResolvedValue(NEXT_V);
+    const vault = await vaultFor(V, PASSWORD);
+    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: vault, epoch: 0 }, grant: "grant-rotate" });
+    vi.mocked(api.passwordVaultReplace).mockResolvedValue({ epoch: 0 });
+    await signInAndStart({ dmVault: vault, epoch: 0 });
+    expect(confirmations()).toEqual([{ authKey: await authKey(), binding: { action: "rotate", keyId: NEW_KEY } }]);
+    expect(rejoin).toHaveBeenCalledWith(V, "grant-rotate");
+    const replaced = vi.mocked(api.passwordVaultReplace).mock.calls[0][0];
+    expect(replaced.current).toBe(vault);
+    expect(await openFor(replaced.dmVault, PASSWORD, SALT)).toBe(NEXT_V);
+    expect(useCryptoStore.getState().stuck).toBe(false);
+  });
+
+  it("locked, stale, but the rejoin joined without the rotation (its retry found its own line again): the vault stays as it is", async () => {
+    mode = "locked";
+    unlock.mockResolvedValue({ ok: false, reason: "stale" });
+    const rejoin = vi.spyOn(DMKeyAccount.prototype, "rejoin").mockResolvedValue(null);
+    const vault = await vaultFor(V, PASSWORD);
+    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: vault, epoch: 0 }, grant: "grant-rotate" });
+    await signInAndStart({ dmVault: vault, epoch: 0 });
+    expect(rejoin).toHaveBeenCalledWith(V, "grant-rotate");
+    expect(api.passwordVaultReplace).not.toHaveBeenCalled();
+    expect(api.passwordVault).not.toHaveBeenCalled();
+    expect(useCryptoStore.getState().stuck).toBe(false);
+  });
+
   it("ready, the vault's V seals the latest version: only a newer version it didn't take in is taken in (anchor with V)", async () => {
     mode = "ready";
     await signInAndStart({ dmVault: await vaultFor(V, PASSWORD), epoch: 0 });

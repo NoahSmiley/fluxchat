@@ -586,14 +586,23 @@ class World {
    * changeKeys): the change, sealed with its new vault key (prepareKeyChange), and then that key put
    * in the vault in place of the one she confirmed against; if another change replaced that
    * meanwhile, only while this change is the newest. A change that fails leaves the vault as it
-   * was. Null when it was made, else what went wrong.
+   * was, and so does one that sealed nothing with the new key (a rejoin that joined without the
+   * rotation answers null). Null when it was made, else what went wrong.
    */
-  private async keyChange(c: Comp, grant: () => Promise<string>, run: (grant: string) => Promise<string>): Promise<string | null> {
+  private async keyChange(c: Comp, grant: () => Promise<string>, run: (grant: string) => Promise<string | null>): Promise<string | null> {
     await c.c.account.prepareKeyChange();
     const next = c.c.account.preparedVaultKey!;
     const [read, approval] = await this.confirmed(grant());
-    const failed = await run(approval).then(() => null, (e: Error) => e.message);
+    let sealed: string | null = null;
+    const failed = await run(approval).then((s) => {
+      sealed = s;
+      return null;
+    }, (e: Error) => e.message);
     if (failed) return failed;
+    if (!(sealed as string | null)) {
+      if (c.user === "alice") this.entered(c, read);
+      return null;
+    }
     if (c.user === "bob") {
       this.bobKey = next;
     } else if (this.vault() === read || (await c.c.account.sealedWith(next).catch(() => false))) {
