@@ -1,5 +1,6 @@
 import FluxChat
 import FluxProtocol
+import Intents
 import Observation
 import UIKit
 import UserNotifications
@@ -112,6 +113,8 @@ final class PushCenter {
         let center = UNUserNotificationCenter.current()
         center.removeAllDeliveredNotifications()
         try? await center.setBadgeCount(0)
+        // The people and conversations the notifications donated to the system go too.
+        try? await INInteraction.deleteAll()
     }
 
     // MARK: The badge

@@ -1,6 +1,7 @@
 import FluxChat
 import FluxDM
 import FluxProtocol
+import ImageIO
 import Intents
 import UIKit
 import UserNotifications
@@ -26,7 +27,10 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         // Notification contents are immutable copies, read by one task at a time here.
         let handed = Unchecked((service: self, original: request.content, fallback: fallback))
         work = Task {
-            let filled = await Fill.message(handed.value.original, push: push, as: Keychain.load())
+            // Nothing of the Keychain until the app has run in this install (it clears what an
+            // earlier install left there).
+            let stored = InstallCheck.extensionMayRead ? Keychain.load() : nil
+            let filled = await Fill.message(handed.value.original, push: push, as: stored)
             handed.value.service.finish(filled ?? handed.value.fallback)
         }
     }
@@ -66,7 +70,7 @@ protocol DMOpening: Sendable {
 /// one sealed after its key was replaced), isn't put in the notification.
 struct KeychainDMKeys: DMOpening {
     func text(of message: DirectMessage, in conversation: DirectConversation, for me: User, api: APIClient) async -> String? {
-        let account = DMKeyAccount(userId: me.id, api: api, store: KeychainDMKeyStore(),
+        let account = DMKeyAccount(userId: me.id, api: api, store: KeychainDMKeyStore(role: .reader),
                                    device: { DeviceInfo(name: "iPhone", platform: "iOS", fingerprint: nil) }, readOnly: true)
         await account.startOffline()
         let text = await account.decrypt(conversation.id, conversation.otherUser.id, SealedMessage(message))
@@ -114,7 +118,7 @@ enum Fill {
             content.categoryIdentifier = PushCategory.message
             note(content, sentAt: view.message.createdAt, place: view.channel.name)
             let mentioned = Replies.mentionsMe(view.message.content, username: stored.user.username)
-            let sender = await person(id: view.sender.id, name: view.sender.username, image: view.sender.image)
+            let sender = await person(id: view.sender.id, name: view.sender.username, image: view.sender.image, server: server)
             return await communication(content, from: sender, in: channelId, named: view.channel.name, mentioned: mentioned)
         case .dm:
             guard let conversation = try? await api.directConversations().first(where: { $0.id == channelId }) else { return nil }
@@ -122,6 +126,9 @@ enum Fill {
             let other = conversation.otherUser
             var text: String?
             if let dm = try? await api.directMessages(in: channelId).items.first(where: { $0.id == messageId }) {
+                // Only theirs is told as theirs: the desktop never notifies of a message of your
+                // own (src/stores/dm/events.ts), and a push for one isn't the other person's.
+                guard dm.senderId == other.id else { return nil }
                 text = await dms.text(of: dm, in: conversation, for: stored.user, api: api)
                 note(content, sentAt: dm.createdAt, place: nil)
             }
@@ -129,7 +136,7 @@ enum Fill {
             content.body = text ?? "New direct message"
             content.threadIdentifier = channelId
             content.categoryIdentifier = PushCategory.dm
-            let sender = await person(id: other.id, name: other.username, image: other.image)
+            let sender = await person(id: other.id, name: other.username, image: other.image, server: server)
             return await communication(content, from: sender, in: channelId, named: nil, mentioned: false)
         case .read, .badge:
             return nil
@@ -147,13 +154,8 @@ enum Fill {
 
     /// Someone as a notification shows them: their picture, or their initials as the app draws
     /// them without one.
-    private static func person(id: String, name: String, image: String?) async -> INPerson {
-        var picture: Data?
-        if let image, let url = URL(string: image),
-           let (data, response) = try? await URLSession.shared.data(from: url),
-           (response as? HTTPURLResponse)?.statusCode == 200, UIImage(data: data) != nil {
-            picture = data
-        }
+    private static func person(id: String, name: String, image: String?, server: URL) async -> INPerson {
+        let picture = await Avatars.picture(image, server: server)
         let avatar = (picture ?? MonogramImage.png(for: name)).map { INImage(imageData: $0) }
         return INPerson(personHandle: INPersonHandle(value: id, type: .unknown), nameComponents: nil, displayName: name,
                         image: avatar, contactIdentifier: nil, customIdentifier: id)
@@ -164,8 +166,10 @@ enum Fill {
     /// them. Without the Communication Notifications entitlement it stays as it was.
     private static func communication(_ content: UNMutableNotificationContent, from sender: INPerson, in conversation: String,
                                       named place: String?, mentioned: Bool) async -> UNNotificationContent {
+        // Who and where, never what: a donated interaction is the system's to keep, so the text
+        // (a DM's opened here) stays in the notification alone.
         let intent = INSendMessageIntent(
-            recipients: nil, outgoingMessageType: .outgoingMessageText, content: content.body,
+            recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
             speakableGroupName: place.map { INSpeakableString(spokenPhrase: $0) }, conversationIdentifier: conversation,
             serviceName: nil, sender: sender, attachments: nil
         )
@@ -228,4 +232,71 @@ enum MonogramImage {
         let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
         CTFontManagerRegisterFontsForURL(app.appending(path: "InterVariable.ttf") as CFURL, .process, nil)
     }()
+}
+
+/// A notification's pictures, which the extension fetches and decodes with nobody looking: only
+/// the Flux server's own profile pictures (`/api/profile-images/` on the address the app signed
+/// in to, as crates/server/src/profile_images.rs serves them), never through a redirect, at most
+/// `maxBytes`, and only as the types the server takes, decoded straight to a small thumbnail.
+enum Avatars {
+    static let maxBytes = 2_000_000
+    static let maxPixels = 256
+    static let path = "/api/profile-images/"
+    private static let types: Set<String> = ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp"]
+    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+
+    static func picture(_ image: String?, server: URL) async -> Data? {
+        guard let image, let url = URL(string: image), allowed(url, server: server) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = Fill.timeout
+        guard let (bytes, response) = try? await session.bytes(for: request), let http = response as? HTTPURLResponse,
+              http.statusCode == 200, http.expectedContentLength <= Int64(maxBytes), let final = http.url,
+              allowed(final, server: server) else { return nil }
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maxBytes { return nil }
+            }
+        } catch {
+            return nil
+        }
+        return thumbnail(data)
+    }
+
+    /// The server's own address (scheme, host and port as the app signed in to it), and its
+    /// profile pictures' path.
+    static func allowed(_ url: URL, server: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == server.scheme?.lowercased(),
+              let host = url.host()?.lowercased(), host == server.host()?.lowercased(),
+              port(url) == port(server), url.user() == nil, url.password() == nil else { return false }
+        let path = url.path(percentEncoded: false)
+        return path.hasPrefix(Self.path) && path.count > Self.path.count && !path.split(separator: "/").contains("..")
+    }
+
+    private static func port(_ url: URL) -> Int? {
+        let scheme = url.scheme?.lowercased()
+        return url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
+    }
+
+    /// PNG of the picture at most `maxPixels` across, decoded at that size: never the whole image.
+    static func thumbnail(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0, let type = CGImageSourceGetType(source) as String?, types.contains(type) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image).pngData()
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            nil
+        }
+    }
 }
