@@ -1,15 +1,22 @@
 //! The capture-side voice engine.
 //!
 //! ```text
-//! mic ──► sanitize ──► [HPF + AEC3] ──► [noise model] ──► [AGC2] ──► limiter ──► VAD ──► out
-//!                          ▲  (WebRTC APM)  (DPDFNet-2 or     (APM)               (Silero, on
-//! far end (playback) ──────┘                 off, crossfaded)                      what is sent)
+//! mic ──► sanitize ──► [HPF + AEC3] ──► [AGC2] ──► [noise model] ──► limiter ──► VAD ──► out
+//!                          ▲  (WebRTC APM)  (APM)   (DPDFNet-2 or                (Silero, on
+//! far end (playback) ──────┘                         off, crossfaded)               what is sent)
 //! ```
 //!
-//! AGC2 runs after the noise model. In front of it (the order some apps
-//! use), the 38 DNS5 headset clips scored DNSMOS OVRL 2.621 against 2.626
-//! with DPDFNet-2 (BAK 3.72 against 3.77), and left the same noise between
-//! words relative to the speech (about 70 dB down) at a 2 dB lower level.
+//! AGC2 runs in front of the noise model, as in Discord's chain (AGC2, then
+//! Krisp). AGC2 caps its gain by the noise it hears (at most -50 dBFS less
+//! the noise floor), so it has to hear the room: behind the noise model it
+//! heard none and raised every voice to its target, about -21 dBFS of active
+//! speech. Against the same chain built Discord's way, that made a mic 20 dB
+//! above its room noise 4 dB louder and one 10 dB above it 14 dB louder; a
+//! clean headset came out the same. In this order Flux matches it within a
+//! dB, and a quiet clean voice is still raised to the target. The cost on
+//! the 38 DNS5 headset clips is negligible: DNSMOS OVRL 2.621 against 2.626
+//! with DPDFNet-2 (BAK 3.72 against 3.77), the same noise between words
+//! relative to the speech (about 70 dB down).
 //!
 //! Threading model (the usual one for real-time audio):
 //! * [`VoiceEngine`] lives on the capture/audio thread and is driven one
@@ -496,10 +503,11 @@ impl VoiceEngine {
             Front::HighPass(h) => h.process(frame),
             Front::Apm(apm) => apm.process_capture(frame),
         }
-        self.ns.process(frame);
+        // The gain control first, hearing the room's noise (see the top of this file).
         if let Some(agc) = &mut self.agc {
             agc.process_capture(frame);
         }
+        self.ns.process(frame);
         if let Some(l) = &mut self.limiter {
             l.process(frame, &mut []);
         }

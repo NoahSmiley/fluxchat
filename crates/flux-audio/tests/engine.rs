@@ -249,6 +249,55 @@ impl NoiseSuppressor for Recorded {
     }
 }
 
+/// A stand-in model that keeps the loudest frame it is handed.
+struct Loudest(Arc<Mutex<f32>>);
+
+impl NoiseSuppressor for Loudest {
+    fn model(&self) -> NsModel {
+        NsModel::DpdfNet2
+    }
+    fn latency_samples(&self) -> usize {
+        0
+    }
+    fn process_frame(&mut self, frame: &mut Frame) {
+        let mut loudest = self.0.lock().unwrap();
+        *loudest = loudest.max(power_db(frame));
+    }
+}
+
+/// AGC2 runs in front of the noise model, as Discord's chain has it, so it
+/// hears the room's noise, which caps how far it raises a voice. Behind the
+/// model it heard none and raised every voice to its target: everyone
+/// sounded louder than in Discord, by up to 15 dB on a noisy mic. Here the
+/// model is handed AGC2's output: a quiet voice arrives already raised.
+#[test]
+fn the_gain_control_hears_the_room_before_the_noise_model() {
+    let mut input = noisy_speech(3.0, 41);
+    let rms = (input.iter().map(|s| s * s).sum::<f32>() / input.len() as f32).sqrt();
+    // About -45 dBFS: a quiet mic, which AGC2 (starting at +15 dB) raises.
+    let scale = 10f32.powf(-45.0 / 20.0) / rms.max(1e-9);
+    input.iter_mut().for_each(|s| *s *= scale);
+    let input_loudest = input
+        .chunks_exact(FRAME_SIZE)
+        .map(|chunk| power_db(&Frame::try_from(chunk).unwrap()))
+        .fold(f32::MIN, f32::max);
+
+    let config = EngineConfig {
+        echo_cancellation: false,
+        auto_gain: true,
+        limiter: false,
+        ..Default::default()
+    };
+    let loudest = Arc::new(Mutex::new(f32::MIN));
+    let mut engine = VoiceEngine::with_suppressor(config, Box::new(Loudest(loudest.clone())));
+    run_engine(&mut engine, &input);
+    let handed = *loudest.lock().unwrap();
+    assert!(
+        handed > input_loudest + 6.0,
+        "the model was handed {handed:.1} dBFS at most, the input peaked at {input_loudest:.1}"
+    );
+}
+
 /// A call (or the mic test) starts with its noise model heard from the
 /// first frame, settled or not: what the engine sends is the model's own
 /// output, frame for frame, with nothing standing in for it.
