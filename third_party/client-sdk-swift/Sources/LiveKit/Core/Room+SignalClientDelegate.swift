@@ -109,9 +109,9 @@ extension Room: SignalClientDelegate {
         if case let .join(joinResponse) = connectResponse {
             log("\(joinResponse.serverInfo)", .info)
 
-            if e2eeManager != nil, !joinResponse.sifTrailer.isEmpty {
-                e2eeManager?.keyProvider.setSifTrailer(trailer: joinResponse.sifTrailer)
-            }
+            // Flux: the server's trailer for "server-injected frames" is never installed. A frame
+            // ending with it would pass the decryptor undecrypted, so whoever chose it (the
+            // server) could put cleartext on any encrypted track.
 
             _state.mutate {
                 $0.apply(roomInfo: joinResponse.room)

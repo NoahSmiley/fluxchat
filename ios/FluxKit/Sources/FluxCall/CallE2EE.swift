@@ -50,10 +50,11 @@ public protocol FrameKeySink: AnyObject, Sendable {
 ///   does. An `e2ee_execute` for an older epoch than the one held is ignored (the deadline keeps
 ///   running); one for an epoch this device never entered means it missed a commit: it resets.
 /// - **Which keys stay.** On entering epoch E, every other member keeps only its keys at X and
-///   E; every key of anyone not in E is overwritten. After executing E, X's keys go too: 2 s later
-///   (frames in flight), or, if a shrink happened since X, no later than 1.5 s after the epoch that
-///   showed it was entered, so a departed member can neither listen nor forge frames for longer.
-///   Two keys per member are live during a change, one at rest.
+///   E (an X before that one, still retiring, goes at once); every key of anyone not in E is
+///   overwritten. After executing E, X's keys go too: 2 s later (frames in flight), or, if a shrink
+///   happened since X, no later than 1.5 s after the epoch that showed it was entered, so a
+///   departed member can neither listen nor forge frames for longer. Two keys per member are live
+///   during a change, one at rest.
 /// - A commit or welcome this device can't process sends `e2ee_reset` with a fresh KeyPackage;
 ///   the server takes it out and adds it back. Three in a row without reaching a working epoch
 ///   and the call is "failed": it can neither hear nor be heard.
@@ -344,8 +345,11 @@ public final class CallE2EE {
             // `held` has the only copy, so dropping it can zero it.
             own.removeAll()
         }
-        // Who left has no key here any more, and of those who stay only the keys of X and this epoch
-        // (and of an epoch still in its grace).
+        // Who left has no key here any more, and of those who stay only the keys of X and this
+        // epoch: an X before it, still retiring, goes now.
+        outgoing = []
+        outgoingTimer?.cancel()
+        outgoingTimer = nil
         retainKeys()
         // A failed install shows up as frames that don't decrypt; it must not hold up the group.
         let sink = keys
@@ -419,8 +423,8 @@ public final class CallE2EE {
         }
     }
 
-    /// The keys frames of the group may still use: X's, the held epoch's, and those of epochs in
-    /// their grace, for the members as of the latest epoch.
+    /// The keys frames of the group may still use: X's, the held epoch's, and the X before X while
+    /// it retires, for the members as of the latest epoch.
     private func retainKeys() {
         var keep = Set(outgoing.map { frameKeyIndex($0.epoch) })
         if let executed { keep.insert(frameKeyIndex(executed.epoch)) }

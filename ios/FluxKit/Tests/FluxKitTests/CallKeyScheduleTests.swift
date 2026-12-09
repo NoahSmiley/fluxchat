@@ -115,6 +115,26 @@ extension CallE2EETests {
         #expect(Set(bob.sink.remote.keys.filter { $0.hasPrefix("voice|") }) == ["voice|alice|\(frameKeyIndex(e))", "voice|carol|\(frameKeyIndex(e))"])
     }
 
+    /// An X still retiring goes at once when the next epoch is entered: only X and the new one
+    /// stay live.
+    @Test func enteringAnEpochEndsTheRetiringOnesGrace() async throws {
+        let relay = TestRelay(channelId: Self.channel)
+        let alice = try Client(relay, "alice")
+        let bob = try Client(relay, "bob", timing: CallE2EE.Timing(oldKeyGrace: .seconds(3)))
+        try await settle(relay, [alice, bob])
+        let first = try #require(bob.e2ee.status.epoch)
+        let carol = try Client(relay, "carol")
+        try await settle(relay, [alice, bob, carol])
+        #expect(bob.sink.remote["voice|alice|\(frameKeyIndex(first))"] != nil, "retiring, for 3 s")
+        relay.churn()
+        try await settle(relay, [alice, bob, carol])
+        let now = try #require(bob.e2ee.status.epoch)
+        #expect(now == first + 2)
+        #expect(bob.sink.remote["voice|alice|\(frameKeyIndex(first))"] == nil, "the X before X goes when an epoch is entered")
+        let live = Set(bob.sink.remote.keys.filter { $0.hasPrefix("voice|alice|") })
+        #expect(live == ["voice|alice|\(frameKeyIndex(first + 1))", "voice|alice|\(frameKeyIndex(now))"])
+    }
+
     // MARK: The warnings
 
     static let me = CallRosterEntry(userId: "me", fingerprint: "m1")

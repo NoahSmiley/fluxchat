@@ -51,8 +51,14 @@ final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
             // Keys come from the group, never from ratcheting: a frame that doesn't decrypt is
             // dropped, not a reason to derive a different key.
             ratchetWindowSize: 0,
+            // No frame passes undecrypted: libwebrtc forwards a frame that ends with these bytes
+            // (or the trailer a server names, which the SDK no longer takes) as it is, so a
+            // server could put cleartext on a member's track (third_party/client-sdk-swift, patch 6).
+            uncryptedMagicBytes: Data(),
             failureTolerance: Self.failureTolerance,
             keyRingSize: Int32(frameKeyRingSize),
+            // A cryptor that isn't ready drops what it gets instead of passing it through.
+            discardFrameWhenCryptorNotReady: true,
             keyDerivationAlgorithm: .pbkdf2,
             keySize: .bits128
         ))
@@ -189,8 +195,11 @@ final class VoiceRoom: NSObject {
     var onDisconnected: ((LiveKitError?) -> Void)?
     /// The room was given up for something LiveKit didn't end (CallFailure).
     var onFailed: ((CallFailure) -> Void)?
-    /// Each remote microphone as it is subscribed (the test probe listens to them).
-    var onRemoteAudio: ((String, RemoteAudioTrack) -> Void)?
+    /// Each remote microphone as it is subscribed, with its identity and sid (the test probe
+    /// listens to them).
+    var onRemoteAudio: ((String, String, RemoteAudioTrack) -> Void)?
+    /// The microphone's source gate, each time it opens or closes (the test probe).
+    var onMicSource: ((Bool) -> Void)?
 
     /// Remote microphones by track sid.
     private var tracks: [String: (identity: String, publication: RemoteTrackPublication, track: RemoteAudioTrack)] = [:]
@@ -198,6 +207,8 @@ final class VoiceRoom: NSObject {
     private var volumes: [String: Double] = [:]
     /// Tracks a frame of which has decrypted.
     private var decrypted: Set<String> = []
+    /// What each remote track's decryptor last said.
+    private var decryptorStates: [String: E2EEState] = [:]
     /// When each participant's frames started failing to decrypt.
     private var failingSince: [String: Date] = [:]
     /// Our publications whose encryptor has reported a state.
@@ -280,6 +291,7 @@ final class VoiceRoom: NSObject {
         room.remove(delegate: self)
         micSourceOpen = false
         Self.setSource(open: false)
+        onMicSource?(false)
         for entry in tracks.values { entry.track.volume = 0 }
         await room.disconnect()
     }
@@ -300,6 +312,7 @@ final class VoiceRoom: NSObject {
         guard open != micSourceOpen else { return }
         micSourceOpen = open
         Self.setSource(open: open)
+        onMicSource?(open)
         onChange?()
     }
 
@@ -382,11 +395,12 @@ final class VoiceRoom: NSObject {
         volumes[sid] = 0
         decrypted.remove(sid)
         if let old = tracks[sid]?.track { dropMeter(sid, old) }
+        decryptorStates[sid] = nil
         tracks[sid] = (identity, publication, track)
         let meter = LevelMeter()
         meters[sid] = meter
         track.add(audioRenderer: meter)
-        onRemoteAudio?(identity, track)
+        onRemoteAudio?(identity, sid, track)
         refresh()
     }
 
@@ -412,6 +426,7 @@ final class VoiceRoom: NSObject {
             applyMicSource()
             return
         }
+        decryptorStates[sid] = state
         switch state {
         case .ok:
             decrypted.insert(sid)
@@ -458,6 +473,7 @@ final class VoiceRoom: NSObject {
         guard identityIsOurs else {
             micSourceOpen = false
             Self.setSource(open: false)
+            onMicSource?(false)
             onFailed?(.wrongIdentity)
             return
         }
@@ -469,6 +485,22 @@ final class VoiceRoom: NSObject {
         // until the new publication's encryptor has reported in.
         if full { encryptorReported.removeAll() }
         applyMicSource()
+    }
+
+    /// Each remote microphone as the room holds it (the test probe): marked encrypted, decrypted
+    /// yet, its volume, its decryptor's last state.
+    func trackReport() -> [[String: Any]] {
+        tracks.map { sid, entry in
+            ["sid": sid, "identity": entry.identity, "marked": entry.publication.encryptionType == .gcm,
+             "decrypted": decrypted.contains(sid), "volume": volumes[sid] ?? 0,
+             "decryptor": decryptorStates[sid]?.toString() ?? ""]
+        }
+    }
+
+    /// Our microphone's publication, if any, and the identity it went out under.
+    var publishedMicrophone: (sid: String, identity: String?)? {
+        guard let publication = room.localParticipant.localAudioTracks.first(where: { $0.source == .microphone }) else { return nil }
+        return (publication.sid.stringValue, room.localParticipant.identity?.stringValue)
     }
 
     /// Viewers and stream publishers (`<userId>-viewer`, `<userId>-stream`) belong in the screen

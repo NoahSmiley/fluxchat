@@ -356,4 +356,28 @@ extension MixerEngineObserver {
             appNode.play()
         }
     }
+
+    /// Flux: audio into the microphone's own path (mic player -> micMixer -> main mixer), where a
+    /// device microphone enters, for calls that run without an audio device (manual rendering, as
+    /// the app's voice test runs). `micVolume` gates it as it gates a real microphone.
+    public func capture(micAudio inputBuffer: AVAudioPCMBuffer) {
+        guard let converter = converter(for: inputBuffer.format) else {
+            log("Failed to get converter for input buffer format: \(inputBuffer.format)", .warning)
+            return
+        }
+
+        let buffer = converter.convert(from: inputBuffer)
+
+        let (isInputConnected, micNode) = _state.read {
+            ($0.isInputConnected, $0.micNode)
+        }
+
+        guard isInputConnected, let engine = micNode.engine, engine.isRunning else { return }
+
+        micNode.scheduleBuffer(buffer)
+
+        if !micNode.isPlaying {
+            micNode.play()
+        }
+    }
 }

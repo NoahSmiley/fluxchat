@@ -11,10 +11,11 @@
 
 ## Patches
 
-Flux's calls are end-to-end encrypted (docs/E2EE.md). Upstream trusts the server in three places
+Flux's calls are end-to-end encrypted (docs/E2EE.md). Upstream trusts the server in four places
 where Flux can't: whether a track is encrypted is the server's word (its `TrackInfo`), the
 encryptor and decryptors attach a moment after media can flow, and libwebrtc plays every audio
-stream it receives, including ones the SDK never maps to a participant. So:
+stream it receives, including ones the SDK never maps to a participant, and frames that carry the
+server's trailer skip decryption. So:
 
 1. **Every remote audio track starts silent** (`Core/Transport.swift`, `peerConnection(_:didAdd:
    streams:)`). Its source volume is set to 0 on the signaling thread as the receiver appears,
@@ -38,6 +39,15 @@ stream it receives, including ones the SDK never maps to a participant. So:
    that encrypts at once (the republish after a full reconnect, with the key already in) changes
    before its publication exists; upstream drops that report, and the app, which opens the
    microphone only once the current publication's encryptor has reported, would stay silent.
+6. **No "server-injected frames"** (`Core/Room+SignalClientDelegate.swift`): the join's
+   `sifTrailer` is never handed to the key provider. libwebrtc's decryptor forwards a frame that
+   ends with the trailer (or the provider's "uncrypted magic bytes", which the app sets empty)
+   without decrypting it, and the server picks the trailer: it could put cleartext on a member's
+   track, which the app plays once that track has decrypted.
+7. **A way into the microphone's own path** (`Audio/MixerEngineObserver.swift`,
+   `capture(micAudio:)`), the twin of upstream's `capture(appAudio:)`: the voice test's calls run
+   without an audio device, and their tone goes in where a device microphone would, through
+   `micVolume`, the gate the app holds the microphone with.
 
 Whatever the SDK does, the app also holds the microphone silent at its source until the current
 publication is known to be encrypted, and plays a remote track only once it has decrypted
