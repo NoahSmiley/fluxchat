@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "FluxProtocol", targets: ["FluxProtocol"]),
         .library(name: "FluxChat", targets: ["FluxChat"]),
         .library(name: "FluxCall", targets: ["FluxCall"]),
+        .library(name: "FluxDM", targets: ["FluxDM"]),
     ],
     targets: [
         .target(name: "FluxProtocol"),
@@ -20,9 +21,12 @@ let package = Package(
         // and this Mac.
         .binaryTarget(name: "FluxE2EEFFI", path: "Binaries/FluxE2EEFFI.xcframework"),
         .target(name: "FluxCall", dependencies: ["FluxProtocol", "FluxE2EEFFI"]),
+        // Direct messages' end-to-end encryption: src/lib/dm-keys and src/lib/crypto.ts ported rule
+        // for rule (docs/E2EE.md, "Direct messages"), on CryptoKit.
+        .target(name: "FluxDM", dependencies: ["FluxProtocol"]),
         .testTarget(
             name: "FluxKitTests",
-            dependencies: ["FluxProtocol", "FluxChat", "FluxCall"],
+            dependencies: ["FluxProtocol", "FluxChat", "FluxCall", "FluxDM"],
             resources: [.copy("Fixtures")]
         ),
     ]
