@@ -60,7 +60,8 @@ fn valid_message_id(id: &str) -> bool {
 /// that is one of its computers sealed in the latest version sends (`sealed_computer`);
 /// anything else is dropped, and the connection is told (an `error` naming the message's id). It is stored under the id the app chose (its encryption
 /// names it, so the apps can tell a copy under another id), or a new one for an app
-/// from before; a malformed id, or one already used, stores nothing.
+/// from before; a malformed id, or one already used, stores nothing. A note to yourself (the DM
+/// whose two people are the sender) has its own rules (`send_note`).
 pub(super) async fn send_dm(
     state: &Arc<AppState>,
     conn: &Connection,
@@ -93,6 +94,9 @@ pub(super) async fn send_dm(
     } else {
         return Ok(());
     };
+    if recipient == *sender {
+        return send_note(state, conn, dm_channel_id, ciphertext, mls_epoch, id).await;
+    }
 
     let message = DmMessage {
         id: id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
@@ -120,20 +124,104 @@ pub(super) async fn send_dm(
         return Ok(());
     }
 
-    if recipient != *sender {
-        // Ids only: the phone fetches and decrypts it (crate::push).
-        crate::push::Push::dm_message(state, &message, &recipient);
+    // Ids only: the phone fetches and decrypts it (crate::push).
+    crate::push::Push::dm_message(state, &message, &recipient);
+    let dm_channel_id = message.dm_channel_id.clone();
+    let event = ServerEvent::DmMessage { message };
+    state.gateway.broadcast_dm(&dm_channel_id, &event).await;
+    if !state
+        .gateway
+        .is_user_subscribed_to_dm(&recipient, &dm_channel_id)
+        .await
+    {
+        state.gateway.send_to_user(&recipient, &event).await;
+    }
+    Ok(())
+}
+
+/// What a note to yourself names in its v2 header (`v2:id:from:to:set up:body`, src/lib/crypto.ts):
+/// its id and the two keys it is sealed with, if it is one.
+fn note_header(ciphertext: &str) -> Option<(&str, &str, &str)> {
+    let parts: Vec<&str> = ciphertext.split(':').collect();
+    match parts.as_slice() {
+        ["v2", id, from, to, "1", body] if !body.is_empty() => Some((id, from, to)),
+        _ => None,
+    }
+}
+
+/// A note to yourself: a DM whose two people are the sender (docs/E2EE.md, "Notes to yourself").
+/// The apps seal it with the account's current key to that same key, so every computer of the
+/// account reads it and nothing else does. The server takes one only as that: v2, under the id it
+/// names, sealed from and to the key the latest key backup version names; nothing before the
+/// account set up. So a computer that hasn't yet heard of a new account key (a rotation or a
+/// removal elsewhere) doesn't store a note sealed with the old one, which the account's computers
+/// hide as sealed with a replaced key once they know: it is refused, and told so, and sends again.
+/// The check and the store are one transaction, dated inside it, after any version written
+/// before it (routes::keys put_backup dates versions inside its own). Nobody is notified of their
+/// own note, and only the connections that have it open hear of it.
+async fn send_note(
+    state: &Arc<AppState>,
+    conn: &Connection,
+    dm_channel_id: String,
+    ciphertext: String,
+    mls_epoch: i64,
+    id: Option<String>,
+) -> sqlx::Result<()> {
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT public_key FROM dm_key_backups WHERE user_id = ? ORDER BY version DESC LIMIT 1",
+    )
+    .bind(&conn.user.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let current = latest.as_deref().map(crate::routes::keys::key_id);
+    let sealed_now = |(named, from, to): (&str, &str, &str)| {
+        id.as_deref() == Some(named)
+            && current
+                .as_deref()
+                .is_some_and(|c| !c.is_empty() && from == c && to == c)
+    };
+    let refusal = match &current {
+        None => "Not sent: notes to yourself are sealed with your account's key, which isn't set up yet. Enter your password first.",
+        Some(_) => "Not sent: your account's key changed just now. Send it again.",
+    };
+    let taken = note_header(&ciphertext).is_some_and(sealed_now);
+    let (true, Some(id)) = (taken, id.clone()) else {
+        drop(tx);
+        let refused = ServerEvent::Error {
+            message: refusal.into(),
+            nonce: id,
+        };
+        state.gateway.send_to(conn.id, &refused).await;
+        return Ok(());
+    };
+    let message = DmMessage {
+        id,
+        dm_channel_id,
+        sender_id: conn.user.id.clone(),
+        ciphertext,
+        mls_epoch,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        from_old_app: false,
+    };
+    let stored = sqlx::query(
+        "INSERT OR IGNORE INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at, from_old_app)
+         VALUES (?, ?, ?, ?, ?, ?, 0)",
+    )
+    .bind(&message.id)
+    .bind(&message.dm_channel_id)
+    .bind(&message.sender_id)
+    .bind(&message.ciphertext)
+    .bind(message.mls_epoch)
+    .bind(&message.created_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if stored.rows_affected() == 0 {
+        return Ok(());
     }
     let dm_channel_id = message.dm_channel_id.clone();
     let event = ServerEvent::DmMessage { message };
     state.gateway.broadcast_dm(&dm_channel_id, &event).await;
-    if recipient != *sender
-        && !state
-            .gateway
-            .is_user_subscribed_to_dm(&recipient, &dm_channel_id)
-            .await
-    {
-        state.gateway.send_to_user(&recipient, &event).await;
-    }
     Ok(())
 }

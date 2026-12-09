@@ -97,7 +97,7 @@ fn public_point(wire: &str) -> Option<[u8; 65]> {
 
 /// A public key's id, as the apps make it: base64url (no padding) of SHA-256 over the point's
 /// coordinates. Empty if it isn't a key.
-fn key_id(wire: &str) -> String {
+pub(crate) fn key_id(wire: &str) -> String {
     public_point(wire).map_or_else(String::new, |p| URL_SAFE_NO_PAD.encode(Sha256::digest(&p[1..])))
 }
 
@@ -1166,6 +1166,11 @@ pub async fn share_keys(
     Json(body): Json<ShareKeysRequest>,
 ) -> AppResult<StatusCode> {
     let recipient = other_participant(&state.db, &dm_channel_id, &user.id).await?;
+    // Notes to yourself open only with the account's own keys, never a shared one (docs/E2EE.md,
+    // "Notes to yourself"): there is nobody to share with.
+    if recipient == user.id {
+        return Err(AppError::bad_request("There are no keys to share with yourself"));
+    }
     // Once set up, keys are shared only from one of the account's computers, as DMs are sent.
     let session = auth::session_token(&headers).unwrap_or_default();
     if !acts_for_keys(&state.db, &user.id, session).await? {

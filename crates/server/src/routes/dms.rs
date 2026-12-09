@@ -76,7 +76,9 @@ pub async fn list_dms(
     Ok(Json(dms))
 }
 
-/// POST /api/dms. Returns the existing channel with this user if there is one.
+/// POST /api/dms. Returns the existing channel with this user if there is one. With the caller's
+/// own id, their notes to themselves: a DM whose two people are the same, one per person, which
+/// lists and reads like any DM with `otherUser` the caller (docs/E2EE.md, "Notes to yourself").
 pub async fn create_dm(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -93,7 +95,8 @@ pub async fn create_dm(
             })
             .ok_or_else(|| AppError::not_found("User not found"))?;
 
-    // Each pair is stored once, lowest id first; idx_dm_channels_pair keeps it unique.
+    // Each pair is stored once, lowest id first; idx_dm_channels_pair keeps it unique. A person's
+    // notes are the pair (them, them), so they too have one.
     let (user1, user2) = if user.id < body.user_id {
         (&user.id, &body.user_id)
     } else {
