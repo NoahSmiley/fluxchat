@@ -1085,7 +1085,9 @@ encrypted as on the desktop); DMs come later.
   - `CallBar` hangs above the tab bar and under a conversation's header: the room, the time, the
     faces (the one talking ringed green, mute and deafen marked), Mute, Deafen and Leave, and a line
     for what needs saying (a moderator's mute, listen-only, someone who can't be heard, a device
-    key not seen before for someone).
+    key not seen before for someone). The room's name opens the desktop's call security panel
+    (`CallDetails`): the call code, who can hear the call with their device fingerprints, and a
+    warning when someone holds the call's keys without being shown in it.
 - **Opening offline.** Going to the background saves the community, its channels, members, emoji,
   read state and each open channel's newest 50 messages to the caches folder; the next launch shows
   them at once and the server's answers replace them. The file is the account's own and is deleted
