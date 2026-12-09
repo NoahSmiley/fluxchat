@@ -349,7 +349,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
   room is on screen the panel slides away, since the call's header and controls say the same.
-  The rail rings people in your room only in the DM view, where no room card shows them.
+  The rail rings people in your room only in the DM view, where no room card shows them. It lists
+  you first, then who is online, with the offline people together at its far end: the bottom of a
+  column, the right end of a bar (they follow straight on once the list fills and scrolls).
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,

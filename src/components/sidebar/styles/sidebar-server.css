@@ -89,6 +89,16 @@
 .rail-member-slot {
   flex-shrink: 0;
 }
+/* Offline members sit at the far end: the bottom of a column, the right of a bar. The first of
+   them takes the free space before it, so online people stay at the start; once the list fills
+   and scrolls there is none, and they follow on. */
+.rail-member-slot[data-offline-start] {
+  margin-top: auto;
+}
+.rail:is([data-rail="top"], [data-rail="bottom"]) .rail-member-slot[data-offline-start] {
+  margin-top: 0;
+  margin-left: auto;
+}
 /* You stay in view at the start of the list. */
 .rail-member-slot[data-self] {
   position: sticky;
