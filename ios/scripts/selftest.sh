@@ -59,6 +59,14 @@ xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock
 xcrun simctl spawn "$simulator" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool YES
 xcrun simctl spawn "$simulator" defaults write com.apple.Preferences KeyboardContinuousPathEnabled -bool NO
 
+echo "== Argon2 is upstream's reference code, byte for byte"
+if ! "$here/vendor-argon2.sh" >"$build/argon2.out" 2>&1; then
+  tail -5 "$build/argon2.out"
+  failures=$((failures + 1))
+else
+  tail -1 "$build/argon2.out"
+fi
+
 echo "== FluxKit"
 # The desktop's node_modules: the DM vectors' test has the desktop's own code open what the phone sealed.
 FLUX_TEST_SERVER=http://127.0.0.1:5250 FLUX_NODE_MODULES=${FLUX_NODE_MODULES:-$ios/../node_modules} \

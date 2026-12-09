@@ -275,11 +275,16 @@ import Testing
     }
 
     /// The other way: what the phone seals, signs and works out, opened and checked by the desktop's
-    /// own code (ios/scripts/dm-vectors.mjs check). Runs where the desktop's node_modules are
-    /// (FLUX_NODE_MODULES, which selftest.sh sets).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["FLUX_NODE_MODULES"].map { FileManager.default.fileExists(atPath: "\($0)/esbuild") } ?? false,
-                   "set FLUX_NODE_MODULES to the desktop's node_modules to check with the desktop's code"))
-    func whatThePhoneMakesOpensOnTheDesktop() throws {
+    /// own code (ios/scripts/dm-vectors.mjs check), with the desktop's node_modules
+    /// (FLUX_NODE_MODULES, which selftest.sh and dmtest.sh set). Without them it fails: a check
+    /// that can't run isn't a pass.
+    @Test func whatThePhoneMakesOpensOnTheDesktop() throws {
+        guard let modules = ProcessInfo.processInfo.environment["FLUX_NODE_MODULES"],
+              FileManager.default.fileExists(atPath: "\(modules)/esbuild") else {
+            Issue.record("set FLUX_NODE_MODULES to the desktop's node_modules (with esbuild): the desktop's code checks what the phone makes")
+            return
+        }
+        _ = modules
         var out: [String: Any] = [:]
         out["conversationKeys"] = try Self.list("conversationKeys").map { e in
             var entry = e

@@ -47,11 +47,23 @@ esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/vendor-argon2.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-curl -fsSL -o "$work/argon2.tar.gz" "$url"
+# A tarball fetched before is used again (selftest.sh runs this each time), but only with the
+# pinned SHA-256, checked here each time, as a downloaded one is.
+cache=${FLUX_ARGON2_CACHE:-$HOME/Library/Caches/flux}
+cached="$cache/phc-winner-argon2-$tag.tar.gz"
+if [ -f "$cached" ]; then
+  cp "$cached" "$work/argon2.tar.gz"
+else
+  curl -fsSL -o "$work/argon2.tar.gz" "$url"
+fi
 got=$(shasum -a 256 "$work/argon2.tar.gz" | cut -d' ' -f1)
 if [ "$got" != "$sha256" ]; then
   echo "The tarball's SHA-256 is $got, not the pinned $sha256: not using it." >&2
+  [ -f "$cached" ] && rm -f "$cached"
   exit 1
+fi
+if [ ! -f "$cached" ]; then
+  mkdir -p "$cache" && cp "$work/argon2.tar.gz" "$cached"
 fi
 mkdir "$work/src"
 tar -xzf "$work/argon2.tar.gz" -C "$work/src"

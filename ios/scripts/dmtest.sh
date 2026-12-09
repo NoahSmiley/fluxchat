@@ -128,17 +128,20 @@ xcrun simctl boot "$simulator" 2>/dev/null || true
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds keyboard -bool NO
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock-sound -bool NO
 
-echo "== The phone's DM keys through this stack's server (FluxKit's LiveDMTests)"
+echo "== The phone's DM keys in FluxKit: every DM suite, LiveDMTests through this stack's server"
 # Here, not on selftest's dev stack: their key backups and sign-ups would crowd the other live
-# suites' writes there (SQLite takes one writer at a time).
+# suites' writes there (SQLite takes one writer at a time). Every DM suite runs, and none may be
+# skipped or disabled: a check that doesn't run isn't a pass.
 dm_unit=0
-FLUX_DM_TEST_SERVER=http://127.0.0.1:$flux_port swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" \
-  --filter LiveDMTests >"$build/dm-swift.log" 2>&1
-if grep -q "Test run with .* passed" "$build/dm-swift.log"; then
+FLUX_DM_TEST_SERVER=http://127.0.0.1:$flux_port FLUX_NODE_MODULES=$node_modules \
+  swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" \
+  --filter 'DM|Password' >"$build/dm-swift.log" 2>&1
+skipped=$(grep -cE "^➜ (Suite|Test) .* skipped" "$build/dm-swift.log")
+if grep -qE "Test run with [1-9][0-9]* tests? .*passed" "$build/dm-swift.log" && [ "$skipped" -eq 0 ]; then
   grep "Test run with" "$build/dm-swift.log"
 else
-  grep -E "✘|error:" "$build/dm-swift.log" | head -10
-  dm_unit=$(grep -c "✘ Test .* failed" "$build/dm-swift.log")
+  grep -E "✘|error:|^➜ .* skipped" "$build/dm-swift.log" | head -10
+  dm_unit=$(( $(grep -c "✘ Test .* failed" "$build/dm-swift.log") + skipped ))
   [ "$dm_unit" -eq 0 ] && dm_unit=1
 fi
 
@@ -150,6 +153,8 @@ TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:$flux_port TEST_RUNNER_FLUX_DM_HAR
   -only-testing:FluxUITests/DMTests COMPILER_INDEX_STORE_ENABLE=NO test >"$build/dm.log" 2>&1
 passed=$(grep -c "^Test Case .* passed" "$build/dm.log")
 failed=$(grep -c "^Test Case .* failed" "$build/dm.log")
+# XCTSkip (no harness, say) is a failure here too.
+failed=$((failed + $(grep -c "^Test Case .* skipped" "$build/dm.log")))
 echo "$passed passed, $failed failed"
 if grep -q "TEST SUCCEEDED" "$build/dm.log" && [ "$passed" -gt 0 ] && [ "$failed" -eq 0 ]; then
   failures=0
