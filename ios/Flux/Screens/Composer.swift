@@ -18,8 +18,11 @@ struct Composer: View {
     /// Who an @mention can name, and the emoji a :name can be.
     let source: SuggestionSource
     let send: () -> Bool
+    /// Takes the keyboard once it shows (Reply in thread opens a thread with its composer ready).
+    var focusOnAppear = false
 
     @State private var photos: [PhotosPickerItem] = []
+    @FocusState private var focused: Bool
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var usingCamera = false
@@ -31,9 +34,13 @@ struct Composer: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             suggestions
+                .padding(.bottom, 4)
+            // Who is typing: a reserved line between the list and the field, so nothing jumps.
             statusLine
+                .padding(.horizontal, 4)
+                .frame(height: 22, alignment: .leading)
             VStack(spacing: 0) {
                 bar
                 if !uploads.isEmpty, !mode.isEditing {
@@ -45,8 +52,10 @@ struct Composer: View {
                         .lineLimit(1...6)
                         .type(.lg)
                         .foregroundStyle(Theme.textPrimary)
-                        .padding(.vertical, 7)
-                        .padding(.leading, mode.isEditing ? 12 : 0)
+                        .tint(Theme.accent)
+                        .focused($focused)
+                        .padding(.vertical, 10)
+                        .padding(.leading, mode.isEditing ? 14 : 2)
                         .accessibilityIdentifier("composer")
                     Button {
                         if send() { text = "" }
@@ -60,13 +69,25 @@ struct Composer: View {
                     .accessibilityLabel(mode.isEditing ? "Save" : "Send")
                     .accessibilityIdentifier("send")
                 }
+                .padding(.horizontal, 2)
             }
             .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+            // The border takes the accent line while the field has the keyboard.
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(focused ? Theme.accentLine : Theme.border))
+            .animation(.easeOut(duration: 0.09), value: focused)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
         .background(Theme.bgPrimary)
+        .task {
+            guard focusOnAppear else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            focused = true
+        }
+        // Replying and editing take the keyboard, as the desktop's composer takes the focus.
+        .onChange(of: mode) { _, mode in
+            if mode != .writing { focused = true }
+        }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, picked in
             for pick in picked { uploads.add(pick) }
@@ -88,7 +109,8 @@ struct Composer: View {
             }
             Button { pickingFiles = true } label: { Label { Text("Files") } icon: { Image(Icon.file.rawValue) } }
         } label: {
-            IconView(icon: .attach, size: 20)
+            // The desktop's "+": the field's left edge stays as it is, and the menu has room.
+            IconView(icon: .plus, size: 20)
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -240,11 +262,14 @@ struct TypingDots: View {
     }
 }
 
-/// What a long press on a message offers: a reaction; replying; editing and deleting your own;
-/// copying its text.
+/// What a long press on a message offers, as the desktop's message menu (messageActions.tsx): a
+/// reaction, then Reply in thread (in a channel, where a reply goes in the message's thread) or
+/// Reply (in a thread, quoting it), Edit message, Copy text, and Delete message last, in red.
 struct MessageActions: View {
     let message: Message
     let mine: Bool
+    /// In a channel: replying goes to the message's thread.
+    var inChannel = true
     let quick: [String]
     /// The reactions already yours, which a tap takes back.
     let chosen: Set<String>
@@ -258,7 +283,7 @@ struct MessageActions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 ForEach(quick, id: \.self) { emoji in
                     let isChosen = chosen.contains(emoji)
                     Button {
@@ -269,9 +294,10 @@ struct MessageActions: View {
                             .font(.system(size: 24))
                             .frame(width: 48, height: 48)
                             .background(Circle().fill(isChosen ? Theme.accentSoft : Theme.bgHover))
-                            .overlay(Circle().strokeBorder(isChosen ? Theme.accentLine : .clear))
+                            .overlay(Circle().strokeBorder(isChosen ? Theme.accentLine : Theme.border))
                     }
                     .accessibilityLabel(isChosen ? "Remove \(emoji)" : "React with \(emoji)")
+                    .frame(maxWidth: .infinity)
                 }
                 Button {
                     more()
@@ -281,52 +307,87 @@ struct MessageActions: View {
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 48, height: 48)
                         .background(Circle().fill(Theme.bgHover))
+                        .overlay(Circle().strokeBorder(Theme.border))
                 }
                 .accessibilityLabel("More reactions")
                 .accessibilityIdentifier("more-reactions")
+                .frame(maxWidth: .infinity)
             }
             .padding(.bottom, 12)
-            Rectangle().fill(Theme.border).frame(height: 1)
-            action(.reply, "Reply") { reply() }
-            if mine {
-                action(.edit, "Edit message") { edit() }
+            VStack(spacing: 0) {
+                if inChannel {
+                    // In a channel a reply goes in the message's thread: one entry for both.
+                    action(.reply, "Reply in thread") { reply() }
+                } else {
+                    action(.reply, "Reply") { reply() }
+                }
+                if mine {
+                    action(.edit, "Edit message") { edit() }
+                }
+                if hasText {
+                    separator
+                    action(.copy, "Copy text") { UIPasteboard.general.string = message.content }
+                }
+                if mine {
+                    separator
+                    action(.delete, "Delete message", danger: true) { delete() }
+                }
             }
-            if !message.content.trimmingCharacters(in: .whitespaces).isEmpty {
-                action(.copy, "Copy text") { UIPasteboard.general.string = message.content }
-            }
-            if mine {
-                action(.delete, "Delete message", danger: true) { delete() }
-            }
+            .padding(4)
+            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgSecondary))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
         }
         .padding([.horizontal, .top], 16)
         .presentationDetents([.height(height)])
         .presentationBackground(Theme.bgTertiary)
         .presentationCornerRadius(Theme.radiusLarge)
+        .presentationDragIndicator(.hidden)
     }
 
-    /// Its content, exactly: the reactions (16 + 48 + 12), the rule, and 44 a row. The sheet keeps
-    /// the home indicator's strip below that.
+    private var hasText: Bool { !message.content.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Its content, exactly: the reactions (16 + 48 + 12), then the menu's rows of 48, its
+    /// separators of 9 and its 8 of padding. The sheet keeps the home indicator's strip below.
     private var height: CGFloat {
         var rows = 1
-        if mine { rows += 2 }
-        if !message.content.trimmingCharacters(in: .whitespaces).isEmpty { rows += 1 }
-        return 16 + 48 + 12 + 1 + CGFloat(rows) * 44
+        var separators = 0
+        if mine { rows += 2; separators += 1 }
+        if hasText { rows += 1; separators += 1 }
+        return 16 + 48 + 12 + CGFloat(rows) * 48 + CGFloat(separators) * 9 + 8 + 8
     }
 
-    private func action(_ icon: Icon, _ label: String, danger: Bool = false, run: @escaping () -> Void) -> some View {
+    private var separator: some View {
+        Theme.border.frame(height: 1).padding(.vertical, 4).padding(.horizontal, -4)
+    }
+
+    private func action(_ icon: Icon, _ label: String, id: String? = nil, danger: Bool = false, run: @escaping () -> Void) -> some View {
         Button {
             dismiss()
             run()
         } label: {
             HStack(spacing: 12) {
                 IconView(icon: icon, size: 18)
+                    .foregroundStyle(danger ? Theme.danger : Theme.textSecondary)
                 Text(label).type(.md)
                 Spacer()
             }
             .foregroundStyle(danger ? Theme.danger : Theme.textPrimary)
-            .frame(height: 44)
+            .padding(.horizontal, 12)
+            .frame(height: 48)
             .contentShape(Rectangle())
         }
-        .accessibilityIdentifier("action-\(label)")
+        .buttonStyle(MenuRowStyle(danger: danger))
+        .accessibilityIdentifier("action-\(id ?? label)")
+    }
+
+    /// A menu row: the raised hover color while pressed (the danger tint on the red one).
+    private struct MenuRowStyle: ButtonStyle {
+        let danger: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .background(RoundedRectangle(cornerRadius: Theme.radiusSmall)
+                    .fill(configuration.isPressed ? (danger ? Theme.dangerSoft : Theme.bgHover) : .clear))
+        }
     }
 }

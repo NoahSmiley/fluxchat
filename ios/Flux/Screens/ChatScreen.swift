@@ -3,11 +3,14 @@ import FluxProtocol
 import SwiftUI
 import UIKit
 
-/// A channel: its history above the composer, newest at the bottom.
+/// A channel or a thread: the header, its history above the composer, newest at the bottom. A
+/// thread opens with the message it started from at its top, as the desktop's panel does, and its
+/// header has a back arrow to its channel.
 struct ChatScreen: View {
     let channelId: String
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
+    @Environment(Navigator.self) private var nav
     @State private var draft = ""
     @State private var mode = ComposerMode.writing
     /// What was being written before an edit took the field.
@@ -25,16 +28,27 @@ struct ChatScreen: View {
     @State private var viewing: Viewing?
     /// A file being fetched to open, by name.
     @State private var opening: String?
+    /// A thread's own description and the message it started from, from the server (a thread
+    /// opened from a notification may be one this phone hasn't listed).
+    @State private var fetchedThread: ChatThread?
+    @State private var starter: Message??
+
+    private var thread: ChatThread? { chat.thread(channelId) ?? fetchedThread }
+    private var isThread: Bool { chat.channel(channelId) == nil && (thread != nil || PushCenter.shared.placeNames[channelId] != nil) }
 
     var body: some View {
-        // A thread opened from a notification isn't in the channel list: the notification named it.
-        let name = chat.channel(channelId)?.name ?? PushCenter.shared.placeNames[channelId] ?? ""
+        // A thread opened from a notification may not be listed yet: the notification named it.
+        let name = chat.placeName(channelId) ?? fetchedThread?.name ?? PushCenter.shared.placeNames[channelId] ?? ""
         let history = chat.histories[channelId]
+        let rows = rows(history, channelName: name)
         VStack(spacing: 0) {
+            ChatHeader(title: name, thread: thread.map { thread in
+                (channel: chat.channel(thread.parentChannelId)?.name ?? "", channelId: thread.parentChannelId, archived: thread.archived)
+            })
             ZStack {
-                MessageList(rows: rows(history, channelName: name), actions: actions)
+                MessageList(rows: rows, actions: actions)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
-                if history?.messages.isEmpty ?? true {
+                if history?.messages.isEmpty ?? true, !isThread {
                     switch history?.firstPage {
                     case .failed(let message)?:
                         VStack(spacing: 12) {
@@ -42,7 +56,7 @@ struct ChatScreen: View {
                                 .type(.md)
                                 .foregroundStyle(Theme.textSecondary)
                             Button("Retry") { Task { await chat.loadNewest(channelId) } }
-                                .buttonStyle(FluxButtonStyle(variant: .secondary, height: 28, fullWidth: false))
+                                .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
                         }
                     case .loading?, nil:
                         DelayedSpinner()
@@ -60,27 +74,16 @@ struct ChatScreen: View {
                 uploads: session.uploads(for: channelId),
                 source: SuggestionSource(members: Array(chat.members.values), presence: chat.presence,
                                          customEmoji: chat.customEmojis, emojiImages: emojiImages),
-                send: send
+                send: send,
+                focusOnAppear: nav.focusComposer
             )
         }
         .background(Theme.bgPrimary)
         .overlay(alignment: .top) {
             if let opening {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(Theme.textSecondary)
-                    Text("Opening \(opening)")
-                        .type(.sm, .medium)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .background(Capsule().fill(Theme.bgHover))
-                .overlay(Capsule().strokeBorder(Theme.border))
-                .padding(.top, 8)
-                .padding(.horizontal, 32)
-                .transition(.opacity)
+                OpeningPill(name: opening)
+                    .padding(.top, Theme.headerHeight + 8)
+                    .transition(.opacity)
             }
         }
         .fullScreenCover(item: $viewing) { viewing in
@@ -88,11 +91,15 @@ struct ChatScreen: View {
                 ImageViewer(url: url, title: title)
             }
         }
-        .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: channelId) { await chat.open(channelId) }
+        .task(id: channelId) {
+            draft = session.drafts[channelId] ?? ""
+            nav.focusComposer = false
+            await chat.open(channelId)
+        }
+        .task(id: channelId) { await loadThread() }
         .task(id: chat.customEmojis.count) { await loadEmojiImages() }
         .onDisappear {
+            session.drafts[channelId] = mode.isEditing ? savedDraft : draft
             chat.stopTyping(in: channelId)
             chat.close(channelId)
         }
@@ -104,6 +111,15 @@ struct ChatScreen: View {
                 chat.noteTyping(in: channelId)
             }
         }
+        #if DEBUG
+        // For looking at screens: `-FluxActionsFor <words>` opens a message's actions once it's in.
+        .onChange(of: history?.messages.count ?? 0) {
+            guard acting == nil, !Self.openedActions, let words = UserDefaults.standard.string(forKey: "FluxActionsFor"),
+                  let message = history?.messages.last(where: { $0.content.contains(words) }) else { return }
+            Self.openedActions = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { acting = message }
+        }
+        #endif
         .sheet(item: $acting, onDismiss: {
             // Asked only once the sheet has gone: an alert raised while it is still leaving has
             // nothing to present from, and its buttons do nothing.
@@ -119,10 +135,18 @@ struct ChatScreen: View {
             MessageActions(
                 message: message,
                 mine: message.senderId == chat.me.id,
+                inChannel: !isThread,
                 quick: quickReactions,
                 chosen: Set(chat.reactions(of: message).filter { $0.userIds.contains(chat.me.id) }.map(\.emoji)),
                 react: { chat.toggleReaction($0, on: message) },
-                reply: { mode = .replying(message, ping: true) },
+                reply: {
+                    if isThread {
+                        mode = .replying(message, ping: true)
+                    } else {
+                        session.drafts[channelId] = draft
+                        nav.replyInThread(to: message, thread: chat.thread(startedBy: message))
+                    }
+                },
                 edit: {
                     savedDraft = draft
                     draft = Replies.parse(message.content, memberNames: chat.memberNames).body
@@ -145,6 +169,10 @@ struct ChatScreen: View {
             Text("It will be removed for everyone. This can't be undone.")
         }
     }
+
+    #if DEBUG
+    @MainActor private static var openedActions = false
+    #endif
 
     /// The line above the field: "Reconnecting…" while the socket is down, the server's last
     /// refusal, or who is typing.
@@ -176,6 +204,7 @@ struct ChatScreen: View {
             savedDraft = ""
             return false
         }
+        session.drafts[channelId] = nil
         chat.stopTyping(in: channelId)
         return true
     }
@@ -192,7 +221,8 @@ struct ChatScreen: View {
                 }
             },
             openFile: { file in open(file) },
-            vote: { [chat] answer, message in chat.vote(answer, in: message) }
+            vote: { [chat] answers, message in chat.vote(answers, in: message) },
+            openThread: { [nav] id in nav.open(id) }
         )
     }
 
@@ -204,18 +234,6 @@ struct ChatScreen: View {
             // Five, then the whole picker: what fits across the sheet.
             .prefix(5)
             .map { $0 }
-    }
-
-    /// The community's emoji pictures, for showing them in the line.
-    /// "maya in #general · Dec 7, 12:00 PM": who wrote a forwarded message, where and when; for one
-    /// the reader can't see, the forwarder's word for it, "according to" them.
-    private func forwardSource(_ forward: Forward, forwarder: String) -> String {
-        let author = forward.told?.authorName ?? chat.name(of: forward.authorId)
-        let place = forward.told.map { $0.place ?? "a direct message" } ?? chat.channel(forward.channelId).map { "#\($0.name)" }
-        let when = Timestamp.parse(forward.createdAt).map { $0.formatted(date: .abbreviated, time: .shortened) }
-        var source = author + (place.map { " in \($0)" } ?? "") + (when.map { " \u{00B7} \($0)" } ?? "")
-        if forward.told != nil, forwarder != author { source += " \u{00B7} according to \(forwarder)" }
-        return source
     }
 
     /// A file from a message, fetched once and shown in Quick Look.
@@ -239,53 +257,42 @@ struct ChatScreen: View {
         }
     }
 
+    /// A thread's description and starter: from its channel's history when it is loaded, else asked.
+    private func loadThread() async {
+        guard chat.channel(channelId) == nil else { return }
+        if let known = chat.thread(channelId), let id = known.starterMessageId,
+           let found = chat.histories[known.parentChannelId]?.messages.first(where: { $0.id == id }) {
+            starter = .some(found)
+            return
+        }
+        guard let answer = try? await session.api.thread(id: channelId) else { return }
+        fetchedThread = answer.thread
+        starter = .some(answer.starter)
+    }
+
+    private var builder: RowBuilder {
+        RowBuilder(chat: chat, session: session, cache: cache, emoji: emojiImages, width: listWidth)
+    }
+
     /// The list's rows, newest first: it is drawn upside down, so it starts at the bottom and
     /// older pages land above without moving what is on screen.
     private func rows(_ history: ChannelHistory?, channelName: String) -> [ChatRow] {
         guard let history else { return [] }
-        let context = chat.markupContext
-        let me = chat.name(of: chat.me.id)
-        let body = BodyContext(me: me, emoji: emojiImages, markup: context)
-        // The row's gutter: 16 each side, the 40-point avatar and 16 beside it.
-        let media = RowMedia(api: session.api, previews: session.previews, width: max(200, listWidth - 88))
+        let builder = builder
         var rows: [ChatRow] = []
         rows.reserveCapacity(history.messages.count + 8)
         var afterDivider = false
-        let items = Timeline.items(history.messages, forceHead: { cache.parsed($0, context, me: me).reply != nil })
+        let me = chat.name(of: chat.me.id)
+        let items = Timeline.items(history.messages, forceHead: { cache.parsed($0, chat.markupContext, me: me).reply != nil })
         for item in items {
             switch item.kind {
             case .day(let label):
                 rows.append(ChatRow(id: item.id, kind: .day(label)))
                 afterDivider = true
             case let .message(message, head):
-                let parsed = cache.parsed(message, context, me: me)
-                let time = Timestamp.parse(message.createdAt).map { Timeline.clock($0) } ?? ""
-                let replyAuthor = parsed.reply.flatMap { reply in chat.members.values.first { $0.username == reply.author } }
-                rows.append(ChatRow(id: message.id, kind: .message(MessageRowModel(
-                    message: message,
-                    head: head,
-                    afterDivider: afterDivider,
-                    author: chat.name(of: message.senderId),
-                    avatar: chat.image(of: message.senderId),
-                    time: time,
-                    reactions: history.reactions[message.id] ?? [],
-                    me: chat.me.id,
-                    files: message.attachments.map { AttachmentFile(attachment: $0, url: session.api.fileURL($0)) },
-                    parsed: parsed,
-                    replyAvatar: replyAuthor?.image,
-                    body: body,
-                    // Not one for a link a spoiler hides.
-                    embeds: message.embeds?.filter { parsed.visibleLinks.contains($0.url) }.compactMap(EmbedLayout.layout),
-                    media: media,
-                    sticker: parsed.sticker.flatMap { chat.stickers[$0] }.map { sticker in
-                        StickerArt(name: sticker.name, url: session.api.baseURL.appending(path: "api/files/\(sticker.attachmentId)/\(sticker.filename)"),
-                                   width: sticker.width, height: sticker.height)
-                    },
-                    forwardFiles: (message.forward?.attachments ?? []).map {
-                        AttachmentFile(attachment: $0.attachment, url: session.api.fileURL($0.attachment))
-                    },
-                    forwardSource: message.forward.map { forwardSource($0, forwarder: chat.name(of: message.senderId)) } ?? ""
-                ))))
+                var model = builder.model(message, head: head, afterDivider: afterDivider, reactions: history.reactions[message.id] ?? [])
+                model.highlighted = acting?.id == message.id
+                rows.append(ChatRow(id: message.id, kind: .message(model)))
                 afterDivider = false
             }
         }
@@ -295,10 +302,221 @@ struct ChatScreen: View {
         } else if history.olderFailed {
             rows.append(ChatRow(id: "older", kind: .olderFailed))
         } else if !history.hasMore, history.firstPage == .loaded {
-            // Said once the server has said there is nothing older.
-            rows.append(ChatRow(id: "start", kind: .start(channelName)))
+            if isThread {
+                // A thread begins with the message it started from, as it reads in the channel.
+                if let starter {
+                    var model = starter.map { builder.model($0, head: true, afterDivider: true, reactions: chat.reactions(of: $0)) }
+                    model?.thread = nil
+                    model?.interactive = false
+                    rows.append(ChatRow(id: "starter", kind: .starter(model)))
+                }
+            } else {
+                // Said once the server has said there is nothing older.
+                rows.append(ChatRow(id: "start", kind: .start(channelName)))
+            }
         }
         return rows
+    }
+}
+
+/// A message's row model, worked out from the store: who wrote it, its parsed text, its files,
+/// embeds and the card of the thread it started.
+@MainActor
+struct RowBuilder {
+    let chat: ChatStore
+    let session: Session
+    let cache: ParseCache
+    let emoji: [String: UIImage]
+    let width: CGFloat
+
+    func model(_ message: Message, head: Bool, afterDivider: Bool, reactions: [ReactionGroup]) -> MessageRowModel {
+        let context = chat.markupContext
+        let me = chat.name(of: chat.me.id)
+        let parsed = cache.parsed(message, context, me: me)
+        let time = Timestamp.parse(message.createdAt).map { Timeline.clock($0) } ?? ""
+        let replyAuthor = parsed.reply.flatMap { reply in chat.members.values.first { $0.username == reply.author } }
+        // The row's gutter: 16 each side, the 40-point avatar and 16 beside it.
+        let media = RowMedia(api: session.api, previews: session.previews, width: max(200, width - 88))
+        return MessageRowModel(
+            message: message,
+            head: head,
+            afterDivider: afterDivider,
+            author: chat.name(of: message.senderId),
+            avatar: chat.image(of: message.senderId),
+            time: time,
+            reactions: reactions,
+            me: chat.me.id,
+            files: message.attachments.map { AttachmentFile(attachment: $0, url: session.api.fileURL($0)) },
+            parsed: parsed,
+            replyAvatar: replyAuthor?.image,
+            body: BodyContext(me: me, emoji: emoji, markup: context),
+            // Not one for a link a spoiler hides.
+            embeds: message.embeds?.filter { parsed.visibleLinks.contains($0.url) }.compactMap(EmbedLayout.layout),
+            media: media,
+            sticker: parsed.sticker.flatMap { chat.stickers[$0] }.map { sticker in
+                StickerArt(name: sticker.name, url: session.api.baseURL.appending(path: "api/files/\(sticker.attachmentId)/\(sticker.filename)"),
+                           width: sticker.width, height: sticker.height)
+            },
+            forwardFiles: (message.forward?.attachments ?? []).map {
+                AttachmentFile(attachment: $0.attachment, url: session.api.fileURL($0.attachment))
+            },
+            forwardSource: message.forward.map { forwardSource($0, forwarder: chat.name(of: message.senderId)) } ?? "",
+            thread: chat.thread(startedBy: message).map { card($0, starter: message) }
+        )
+    }
+
+    private func card(_ thread: ChatThread, starter: Message) -> ThreadCardModel {
+        let state = chat.readState(thread.id)
+        let when: String? = thread.messageCount > 0 ? Timestamp.parse(thread.lastMessageAt).map { date in
+            Calendar.current.isDateInToday(date) ? Timeline.clock(date) : Timeline.dayLabel(date)
+        } : nil
+        return ThreadCardModel(
+            id: thread.id,
+            name: thread.name == ThreadCardModel.defaultName(starter.content) ? nil : thread.name,
+            fullName: thread.name,
+            count: thread.messageCount,
+            faces: thread.recentSenderIds.prefix(3).compactMap { id in
+                chat.members[id].map { ThreadCardModel.Face(name: $0.username, image: $0.image) }
+            },
+            when: when,
+            archived: thread.archived,
+            unread: state.unread || state.mentions > 0
+        )
+    }
+
+    /// "maya in #general · Dec 7, 12:00 PM": who wrote a forwarded message, where and when; for one
+    /// the reader can't see, the forwarder's word for it, "according to" them.
+    private func forwardSource(_ forward: Forward, forwarder: String) -> String {
+        let author = forward.told?.authorName ?? chat.name(of: forward.authorId)
+        let place = forward.told.map { $0.place ?? "a direct message" } ?? chat.channel(forward.channelId).map { "#\($0.name)" }
+        let when = Timestamp.parse(forward.createdAt).map { $0.formatted(date: .abbreviated, time: .shortened) }
+        var source = author + (place.map { " in \($0)" } ?? "") + (when.map { " \u{00B7} \($0)" } ?? "")
+        if forward.told != nil, forwarder != author { source += " \u{00B7} according to \(forwarder)" }
+        return source
+    }
+}
+
+/// "Opening plan.pdf", over the list while a file is fetched.
+private struct OpeningPill: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).tint(Theme.textSecondary)
+            Text("Opening \(name)")
+                .type(.sm, .medium)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 36)
+        .background(Capsule().fill(Theme.bgTertiary))
+        .overlay(Capsule().strokeBorder(Theme.border))
+        .padding(.horizontal, 32)
+    }
+}
+
+/// Starting a thread from a channel's message, as the desktop's panel does: the message, the
+/// thread's name (its start, unless you give one), and the composer for its first message. The
+/// thread exists once that is sent.
+struct NewThreadScreen: View {
+    let starter: Message
+    @Environment(ChatStore.self) private var chat
+    @Environment(Session.self) private var session
+    @Environment(Navigator.self) private var nav
+    @State private var name = ""
+    @State private var draft = ""
+    @State private var mode = ComposerMode.writing
+    @State private var problem: String?
+    @State private var starting = false
+    @State private var cache = ParseCache()
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let channel = chat.channel(starter.channelId)?.name ?? ""
+        VStack(spacing: 0) {
+            ChatHeader(title: "New thread", thread: (channel: channel, channelId: starter.channelId, archived: false))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    MessageRowView(model: starterModel, actions: MessageListActions())
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Thread name")
+                            .type(.label)
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("", text: $name, prompt: Text(ThreadCardModel.defaultName(starter.content)).foregroundStyle(Theme.textMuted))
+                            .type(.md)
+                            .foregroundStyle(Theme.textPrimary)
+                            .tint(Theme.accent)
+                            .submitLabel(.next)
+                            .padding(.horizontal, 12)
+                            .frame(height: 40)
+                            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(problem == nil ? Theme.border : Theme.danger))
+                            .accessibilityIdentifier("thread-name")
+                        if let problem {
+                            Text(problem).type(.sm).foregroundStyle(Theme.danger)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            Composer(
+                placeholder: "Message the new thread",
+                text: $draft,
+                mode: $mode,
+                status: problem.map { .notice($0) } ?? .none,
+                author: { [chat] in chat.name(of: $0.senderId) },
+                uploads: session.uploads(for: "new-thread-\(starter.id)"),
+                source: SuggestionSource(members: Array(chat.members.values), presence: chat.presence,
+                                         customEmoji: chat.customEmojis, emojiImages: [:]),
+                send: start,
+                focusOnAppear: true
+            )
+        }
+        .background(Theme.bgPrimary)
+    }
+
+    /// The message, as it reads in the channel, without its actions or its card.
+    private var starterModel: MessageRowModel {
+        var model = RowBuilder(chat: chat, session: session, cache: cache, emoji: [:], width: width)
+            .model(starter, head: true, afterDivider: true, reactions: chat.reactions(of: starter))
+        model.interactive = false
+        model.thread = nil
+        return model
+    }
+
+    /// Starts the thread, then sends its first message in it, and opens it.
+    private func start() -> Bool {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let uploads = session.uploads(for: "new-thread-\(starter.id)")
+        guard !starting, !text.isEmpty || !uploads.isEmpty, uploads.isReady else { return false }
+        starting = true
+        problem = nil
+        Task {
+            defer { starting = false }
+            do {
+                let thread = try await chat.startThread(from: starter, name: name)
+                // Subscribed first: the first message comes back here.
+                await chat.open(thread.id)
+                guard chat.send(text, to: thread.id, attachmentIds: uploads.uploadedIds) else {
+                    problem = "Couldn't send. Check your connection and try again."
+                    return
+                }
+                uploads.clear()
+                draft = ""
+                nav.open(thread.id)
+            } catch {
+                problem = (error as? APIError)?.message ?? "Couldn't start the thread. Try again."
+            }
+        }
+        return false
     }
 }
 
@@ -333,7 +551,6 @@ final class ParseCache {
         entries[message.id] = (message.content, key, parsed)
         return parsed
     }
-
 }
 
 enum ComposerMode: Equatable {

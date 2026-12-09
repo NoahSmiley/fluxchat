@@ -5,10 +5,19 @@ import UIKit
 enum Icon: String {
     case alert = "circle-alert"
     case attach = "paperclip"
+    /// Someone talking in a room, as their card says it.
+    case inRoom = "audio-lines"
+    case back = "arrow-left"
+    case bell
+    case bellOff = "bell-off"
     case camera
+    case check
+    case chevronDown = "chevron-down"
+    case chevronRight = "chevron-right"
     case close = "x"
     case copy
     case delete = "trash-2"
+    case directMessages = "messages-square"
     case edit = "pencil"
     case file
     case fileArchive = "file-archive"
@@ -17,17 +26,27 @@ enum Icon: String {
     case fileText = "file-text"
     case fileVideo = "file-video"
     case folder
+    case home = "house"
+    case lock
+    case menu
     case mention = "at-sign"
     case members = "users"
     case photo = "image"
+    case pin
     case play
+    case plus
     case reply
     case search
+    case settings
     case share
     case signOut = "log-out"
+    case smile
     case channelStart = "message-square-text"
     case send = "send-horizontal"
     case react = "smile-plus"
+    /// Threads' own mark (lucide's Workflow), wherever a thread shows, as on the desktop.
+    case thread = "workflow"
+    case voice = "volume-2"
 }
 
 struct IconView: View {
@@ -74,7 +93,8 @@ struct FluxMark: View {
     }
 }
 
-/// A person: their picture, or their initials on graphite (identity is not cyan's job).
+/// A person: their picture, or their initials on graphite (identity is not cyan's job), with the
+/// desktop's status dot cut out of the surface behind it (Avatar.css).
 struct Avatar: View {
     let name: String
     let url: String?
@@ -88,7 +108,7 @@ struct Avatar: View {
         ZStack {
             Circle().fill(Theme.avatarFace)
             if let url, let address = URL(string: url) {
-                RemoteImage(url: address) { initials }
+                RemoteImage(url: address, maxPixel: size * 3) { initials }
             } else {
                 initials
             }
@@ -100,12 +120,14 @@ struct Avatar: View {
         .overlay(alignment: .bottomTrailing) {
             if let color = Self.statusColor(status) {
                 let dot = min(max(10, size * 0.3), 18)
+                let cut = min(max(2, size * 0.06), 3)
                 Circle()
                     .fill(color)
                     .frame(width: dot, height: dot)
-                    .padding(2)
+                    .padding(cut)
                     .background(Circle().fill(surface))
-                    .offset(x: 2, y: 2)
+                    // Centered on the point 15% in from the corner, as the desktop places it.
+                    .offset(x: dot / 2 + cut - size * 0.15, y: dot / 2 + cut - size * 0.15)
             }
         }
         .accessibilityHidden(true)
@@ -114,10 +136,21 @@ struct Avatar: View {
     /// DESIGN.md's presence colors.
     static func statusColor(_ status: String?) -> Color? {
         switch status {
-        case "online": Color(hex: 0x3ECF8E)
-        case "idle": Color(hex: 0xF5B544)
-        case "dnd": Color(hex: 0xF2555A)
+        case "online": Theme.statusOnline
+        case "idle": Theme.statusIdle
+        case "dnd": Theme.statusDnd
         default: nil
+        }
+    }
+
+    /// The desktop's words for a status (MemberList.tsx, STATUS_LABELS).
+    nonisolated static func statusLabel(_ status: String?) -> String {
+        switch status {
+        case "online": "Online"
+        case "idle": "Idle"
+        case "dnd": "Do not disturb"
+        case "invisible": "Invisible"
+        default: "Offline"
         }
     }
 
@@ -130,6 +163,81 @@ struct Avatar: View {
 
     static func initials(of name: String) -> String {
         Monogram.initials(of: name)
+    }
+}
+
+/// The desktop's Badge: a count (a pill, a circle for one digit) or a label ("Owner").
+struct Badge: View {
+    enum Tone {
+        case neutral
+        case accent
+        case mention
+        case danger
+    }
+
+    var count: Int?
+    var label: String?
+    var tone = Tone.neutral
+
+    var body: some View {
+        if let count {
+            Text(count > 99 ? "99+" : "\(count)")
+                .font(Inter.font(12, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(on)
+                .padding(.horizontal, 5)
+                .frame(minWidth: 20, minHeight: 20)
+                .background(Capsule().fill(color))
+        } else if let label {
+            Text(label)
+                .type(.xs, .medium)
+                .foregroundStyle(tone == .neutral ? Theme.textSecondary : color)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 20)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusXS).fill(tone == .neutral ? Theme.modifierActive : color.opacity(0.14)))
+        }
+    }
+
+    private var color: Color {
+        switch tone {
+        case .neutral: Theme.bgHover
+        case .accent: Theme.accent
+        case .mention: Theme.mention
+        case .danger: Theme.danger
+        }
+    }
+
+    private var on: Color {
+        switch tone {
+        case .neutral: Theme.textPrimary
+        case .accent: Theme.onAccent
+        case .mention: Theme.onMention
+        case .danger: Color(hex: 0x1D0A0B)
+        }
+    }
+}
+
+/// The desktop's IconButton at a touch's size: the icon in the secondary text color on nothing,
+/// the active tint under it while pressed.
+struct IconButtonStyle: ButtonStyle {
+    var size: CGFloat = 40
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.isPressed ? Theme.textPrimary : Theme.textSecondary)
+            .frame(width: size, height: size)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(configuration.isPressed ? Theme.modifierActive : .clear))
+            .contentShape(Rectangle())
+    }
+}
+
+/// A row that tints while pressed, as rows on the desktop do while pointed at.
+struct RowButtonStyle: ButtonStyle {
+    var radius: CGFloat = 0
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: radius).fill(configuration.isPressed ? Theme.pressed : .clear))
     }
 }
 

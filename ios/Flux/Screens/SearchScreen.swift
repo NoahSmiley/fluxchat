@@ -2,12 +2,14 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// Search across the community's channels: the server's full-text search, newest first, as you
-/// type. A result opens its channel; Back comes back to the results.
+/// Search across the community's channels, over everything (a swipe from the left edge or the
+/// back arrow closes it): the server's full-text search, newest first, as you type. The bar over
+/// the results says how many there are, as the desktop's does; each result is the message as it
+/// reads, the words that matched in the selection tint, and opens its channel.
 struct SearchScreen: View {
-    let open: (String) -> Void
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
+    @Environment(Navigator.self) private var nav
     @State private var query = ""
     @State private var results: [Message] = []
     @State private var phase = Phase.idle
@@ -22,12 +24,22 @@ struct SearchScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            field
+            header
+            if phase == .done || !results.isEmpty {
+                banner
+            }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.bgPrimary)
-        .navigationTitle("Search")
-        .navigationBarTitleDisplayMode(.inline)
+        // A swipe in from the left edge goes back, as a pushed screen's does.
+        .overlay(alignment: .leading) {
+            Color.clear
+                .frame(width: 20)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
+                    if drag.translation.width > 60 { close() }
+                })
+        }
         .task(id: query) { await search() }
         .onAppear {
             #if DEBUG
@@ -37,33 +49,66 @@ struct SearchScreen: View {
         }
     }
 
-    private var field: some View {
-        HStack(spacing: 8) {
-            IconView(icon: .search, size: 16).foregroundStyle(Theme.textMuted)
-            TextField("", text: $query, prompt: Text("Search messages").foregroundStyle(Theme.textMuted))
-                .type(.lg)
-                .foregroundStyle(Theme.textPrimary)
-                .focused($focused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .accessibilityIdentifier("search-field")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    IconView(icon: .close, size: 14)
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+    private func close() {
+        focused = false
+        withAnimation(Navigator.slide) { nav.searching = false }
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            Button(action: close) { IconView(icon: .back, size: 20) }
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("search-back")
+            HStack(spacing: 8) {
+                IconView(icon: .search, size: 16).foregroundStyle(Theme.textMuted)
+                TextField("", text: $query, prompt: Text("Search \(chat.community?.name ?? "messages")").foregroundStyle(Theme.textMuted))
+                    .type(.md)
+                    .foregroundStyle(Theme.textPrimary)
+                    .tint(Theme.accent)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("search-field")
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        IconView(icon: .close, size: 14)
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Clear")
                 }
-                .accessibilityLabel("Clear")
             }
+            .padding(.leading, 12)
+            .frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(focused ? Theme.accentLine : Theme.border))
         }
-        .padding(.leading, 12)
-        .frame(height: 44)
-        .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+        .padding(.leading, 4)
+        .padding(.trailing, 12)
+        .frame(height: Theme.headerHeight)
+        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+    }
+
+    /// "4 results", or "No results" once.
+    private var banner: some View {
+        HStack(spacing: 4) {
+            if results.isEmpty {
+                Text("No results").type(.sm).foregroundStyle(Theme.textSecondary)
+            } else {
+                Text("\(Text("\(results.count)").foregroundStyle(Theme.textPrimary).fontWeight(.semibold)) \(results.count == 1 ? "result" : "results")")
+                    .type(.sm)
+                    .foregroundStyle(Theme.textSecondary)
+                    .monospacedDigit()
+            }
+            Spacer()
+        }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .frame(height: 40)
+        .background(Theme.bgSecondary)
+        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
     }
 
     @ViewBuilder
@@ -72,9 +117,17 @@ struct SearchScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(results) { message in
-                        Button { open(message.channelId) } label: { SearchResultRow(message: message) }
-                            .buttonStyle(RowButtonStyle())
-                            .accessibilityIdentifier("result-\(message.id)")
+                        Button {
+                            focused = false
+                            nav.open(message.channelId)
+                        } label: {
+                            ResultRow(message: message, query: query,
+                                      mentionsYou: Replies.mentionsMe(message.content, username: chat.name(of: chat.me.id),
+                                                                      memberNames: chat.memberNames))
+                        }
+                        .buttonStyle(RowButtonStyle())
+                        .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+                        .accessibilityIdentifier("result-\(message.id)")
                     }
                 }
                 .padding(.bottom, 16)
@@ -132,51 +185,105 @@ struct SearchScreen: View {
     }
 }
 
-/// One message found: where and when, who, and its text as the channel shows it.
-private struct SearchResultRow: View {
+/// A message found (search, mentions): its author's face, name, where and when, then its text as
+/// plain words, the words searched for in the selection tint.
+struct ResultRow: View {
     let message: Message
+    var query = ""
+    /// It mentions you: the mention bar and tint.
+    var mentionsYou = false
     @Environment(ChatStore.self) private var chat
 
     var body: some View {
-        let context = chat.markupContext
-        let body = Replies.parse(message.content, memberNames: context.memberNames).body
-        let blocks = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? [] : Markdown.parse(body) { context.customEmoji.contains($0) }
-        let when = Timestamp.parse(message.createdAt).map(relativeTime) ?? ""
-        VStack(alignment: .leading, spacing: 6) {
-            Text("#\(chat.channel(message.channelId)?.name ?? "channel")\(when.isEmpty ? "" : " \u{00B7} \(when)")")
-                .type(.xs, .medium)
-                .foregroundStyle(Theme.textMuted)
-            HStack(alignment: .top, spacing: 12) {
-                Avatar(name: chat.name(of: message.senderId), url: chat.image(of: message.senderId), size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(chat.name(of: message.senderId))
-                        .type(.md, .semibold)
-                        .foregroundStyle(Theme.textPrimary)
-                    if !blocks.isEmpty {
-                        MessageBlocks(
-                            blocks: blocks,
-                            context: BodyContext(me: chat.name(of: chat.me.id), markup: context),
-                            edited: message.editedAt != nil,
-                            emojiOnly: false
-                        )
-                        .lineLimit(6)
-                    }
-                    if !message.attachments.isEmpty {
-                        Text(message.attachments.map(\.filename).joined(separator: ", "))
-                            .type(.sm)
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let author = chat.name(of: message.senderId)
+        // "Dec 9, 2026, 1:07 AM", as the desktop dates a result.
+        let when = Timestamp.parse(message.createdAt).map {
+            "\($0.formatted(.dateTime.month(.abbreviated).day().year())), \($0.formatted(date: .omitted, time: .shortened))"
+        } ?? ""
+        let reply = Replies.parse(message.content, memberNames: chat.memberNames).reply
+        VStack(alignment: .leading, spacing: 2) {
+            if let reply {
+                ReplyLine(reply: reply, avatar: chat.members.values.first { $0.username == reply.author }?.image)
             }
+        HStack(alignment: .top, spacing: 16) {
+            Avatar(name: author, url: chat.image(of: message.senderId), size: 40)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(author)
+                        .type(.lg, .semibold)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text(place)
+                        .type(.xs, .medium)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                    Text(when)
+                        .type(.xs)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                }
+                Text(highlighted)
+                    .type(.lg)
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(6)
+                    .multilineTextAlignment(.leading)
+                if !message.attachments.isEmpty, !message.content.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text(message.attachments.map(\.filename).joined(separator: ", "))
+                        .type(.sm)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if mentionsYou {
+                Theme.mentionSoft.overlay(alignment: .leading) { Theme.mention.frame(width: 2) }
+            }
+        }
         .contentShape(Rectangle())
+    }
+
+    /// "in general", or in a thread's name.
+    private var place: String {
+        chat.placeName(message.channelId).map { "in \($0)" } ?? ""
+    }
+
+    private var highlighted: AttributedString {
+        var text = AttributedString(NotificationText.body(of: message, memberNames: chat.memberNames))
+        // Mentions as the message draws them: yours in the mention blue, anyone else's in the accent.
+        let me = chat.name(of: chat.me.id).lowercased()
+        let source = String(text.characters)
+        for match in source.matches(of: /@([A-Za-z0-9_-]+)/) {
+            let name = String(match.output.1)
+            let yours = [me, "everyone", "here"].contains(name.lowercased())
+            guard yours || chat.memberNames.contains(name) else { continue }
+            let lower = text.index(text.startIndex, offsetByCharacters: source.distance(from: source.startIndex, to: match.range.lowerBound))
+            let range = lower..<text.index(lower, offsetByCharacters: source[match.range].count)
+            text[range].foregroundColor = yours ? Theme.mention : Theme.accent
+            text[range].backgroundColor = yours ? Theme.mention.opacity(0.18) : Theme.accentSoft
+            text[range].font = Inter.font(TypeStep.lg.size, .medium)
+        }
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count > 1 }
+        let plain = String(text.characters).lowercased()
+        for word in words {
+            var from = plain.startIndex
+            while let found = plain.range(of: word, range: from..<plain.endIndex) {
+                let start = plain.distance(from: plain.startIndex, to: found.lowerBound)
+                let lower = text.index(text.startIndex, offsetByCharacters: start)
+                let upper = text.index(lower, offsetByCharacters: word.count)
+                text[lower..<upper].backgroundColor = Theme.selection
+                from = found.upperBound
+            }
+        }
+        return text
     }
 }
 

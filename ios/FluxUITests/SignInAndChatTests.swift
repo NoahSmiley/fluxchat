@@ -76,8 +76,10 @@ final class SignInAndChatTests: XCTestCase {
         keep(app, "5 chat")
     }
 
-    /// Replying from the long-press sheet, then editing and deleting your own message.
-    func testReplyEditAndDelete() async throws {
+    /// Replying to a channel's message goes into its thread, as on the desktop: the long-press
+    /// sheet's Reply in thread starts one from the message, whose first message is the reply. In
+    /// the thread, Reply quotes inline; then editing and deleting your own message.
+    func testReplyInThreadEditAndDelete() async throws {
         let tag = String(UUID().uuidString.prefix(6))
         let maya = try await Peer.signIn("maya", server: server)
         defer { maya.gateway.stop() }
@@ -85,6 +87,7 @@ final class SignInAndChatTests: XCTestCase {
         let general = try await maya.channel(named: "general")
         let question = "Who has the keys \(tag)?"
         try await maya.say(question, in: general)
+        let asked = try await maya.message(containing: question, in: general)
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
@@ -92,19 +95,30 @@ final class SignInAndChatTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 15))
 
-        // Reply: the sheet's Reply puts a bar over the field; what is sent quotes the question.
+        // Reply in thread: the new thread's page, with the message at its top and the composer ready.
         app.staticTexts[question].press(forDuration: 0.6)
-        app.buttons["action-Reply"].tap()
-        XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "the reply bar shows")
+        app.buttons["action-Reply in thread"].tap()
+        XCTAssertTrue(app.textFields["thread-name"].waitForExistence(timeout: 5), "the new thread opens")
+        keep(app, "6 new thread")
         let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
         composer.tap()
         composer.typeText("I do")
         app.buttons["send"].tap()
-        let sent = try await maya.message(containing: "> @maya: \(question)\nI do", in: general)
-        XCTAssertTrue(app.staticTexts["I do"].waitForExistence(timeout: 10))
-        keep(app, "6 reply")
+        // The thread starts from the question, and the reply is its first message.
+        var thread: ChatThread?
+        try await waitUntil {
+            thread = try await maya.api.threads(serverId: general.serverId).first { $0.starterMessageId == asked.id }
+            return thread != nil
+        }
+        let started = try XCTUnwrap(thread)
+        XCTAssertEqual(started.name, "Who has the keys \(tag)?")
+        let first = try await maya.message(containing: "I do", inChannel: started.id)
+        XCTAssertEqual(first.senderId, me.user.id)
+        XCTAssertTrue(app.staticTexts["I do"].waitForExistence(timeout: 10), "the thread shows its first message")
+        XCTAssertTrue(app.buttons["thread-back"].exists, "the thread has its way back to general")
+        keep(app, "7 thread")
 
-        // Edit: the field takes the reply's own text, without its quote.
+        // Edit: the field takes the message's own text.
         app.staticTexts["I do"].press(forDuration: 0.6)
         app.buttons["action-Edit message"].tap()
         XCTAssertEqual(composer.value as? String, "I do")
@@ -115,24 +129,100 @@ final class SignInAndChatTests: XCTestCase {
         XCTAssertTrue(edited.waitForExistence(timeout: 10))
         XCTAssertTrue(edited.label.hasSuffix("(edited)"))
         try await waitUntil {
-            let page = try await maya.api.messages(channelId: general.id)
-            return page.items.first { $0.id == sent.id }?.content == "> @maya: \(question)\nI do, by the door"
+            try await maya.api.messages(channelId: started.id).items.first { $0.id == first.id }?.content == "I do, by the door"
         }
 
-        // Delete: asked first, then gone for everyone.
+        // In a thread, Reply quotes inline.
         edited.press(forDuration: 0.6)
+        app.buttons["action-Reply"].tap()
+        XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "the reply bar shows")
+        composer.tap()
+        composer.typeText("and the spare")
+        app.buttons["send"].tap()
+        let reply = try await maya.message(containing: "> @rae\(tag.lowercased()): I do, by the door\nand the spare", inChannel: started.id)
+
+        // Delete: asked first, then gone for everyone.
+        let spare = app.staticTexts["and the spare"]
+        XCTAssertTrue(spare.waitForExistence(timeout: 10))
+        spare.press(forDuration: 0.6)
         app.buttons["action-Delete message"].tap()
         let confirm = app.alerts["Delete message"].buttons["Delete"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "deleting asks first")
-        keep(app, "7 delete")
+        keep(app, "8 delete")
         for _ in 0..<20 where !confirm.isHittable { try await Task.sleep(for: .milliseconds(100)) }
         confirm.tap()
-        keep(app, "8 deleted")
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: edited)
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: spare)
         await fulfillment(of: [gone], timeout: 10)
         try await waitUntil {
-            try await !maya.api.messages(channelId: general.id).items.contains { $0.id == sent.id }
+            try await !maya.api.messages(channelId: started.id).items.contains { $0.id == reply.id }
         }
+
+        // Back to general, where the question carries the thread's card.
+        app.buttons["thread-back"].tap()
+        XCTAssertTrue(app.buttons["thread-card-Who has the keys \(tag)?"].waitForExistence(timeout: 10), "the card hangs under the question")
+        keep(app, "8b card")
+    }
+
+    /// The columns: a swipe right shows the channels, with Home, Mentions and You under them; a
+    /// swipe left the members. A tap on the conversation beside them comes back to it.
+    func testTheDrawerMembersAndTabs() async throws {
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let maya = try await Peer.signIn("maya", server: server)
+        defer { maya.gateway.stop() }
+        let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag)")
+        let general = try await maya.channel(named: "general")
+        try await maya.say("@rae\(tag) the drawer \(tag)", in: general)
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
+                                "-FluxDevToken", me.token, "-FluxOpen", "general"]
+        app.launch()
+        let line = app.staticTexts["@rae\(tag) the drawer \(tag)"]
+        try require(line, timeout: 15)
+
+        // Right: the channels.
+        line.swipeRight(velocity: .fast)
+        let channel = app.buttons["channel-general"]
+        try await hittable(channel, "a swipe right shows the channels")
+        XCTAssertTrue(app.buttons["tab-mentions"].isHittable, "the bar is under the drawer")
+        keep(app, "14 drawer")
+        // Left, back to the conversation, and on to the members.
+        app.swipeLeft(velocity: .fast)
+        try await hittable(app.buttons["open-members"], "a swipe left comes back")
+        app.swipeLeft(velocity: .fast)
+        try await hittable(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'maya'")).firstMatch, "a swipe left shows the members")
+        keep(app, "15 members")
+        app.swipeRight(velocity: .fast)
+        try await hittable(app.buttons["open-drawer"], "a swipe right comes back")
+
+        // The header's menu opens the drawer too; Mentions lists the message; You has sign-out.
+        app.buttons["open-drawer"].tap()
+        try await hittable(app.buttons["tab-mentions"], "the menu opens the drawer")
+        app.buttons["tab-mentions"].tap()
+        let mention = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "the drawer \(tag)")).firstMatch
+        try require(mention, "Mentions lists it", timeout: 10)
+        keep(app, "16 mentions")
+        app.buttons["tab-you"].tap()
+        try require(app.buttons["sign-out"], "You has sign-out", timeout: 5)
+        keep(app, "17 you")
+        app.buttons["tab-mentions"].tap()
+        mention.tap()
+        try await hittable(line, "a mention opens its channel")
+    }
+
+    private func hittable(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 5) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists, element.isHittable {
+                // The columns settle before the next touch: a tap mid-slide lands where the
+                // button is going, not where it is.
+                try await Task.sleep(for: .milliseconds(600))
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail(what)
+        throw Missing()
     }
 
     /// Files open where they should: a photo full screen, a document in Quick Look, a video in
@@ -216,8 +306,7 @@ final class SignInAndChatTests: XCTestCase {
         suggestion.tap()
         XCTAssertEqual(composer.value as? String, "@maya ")
 
-        // Search finds the plan and opens its channel.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // Search, from the header, finds the plan and opens its channel.
         app.buttons["search"].tap()
         let field = app.textFields["search-field"]
         try require(field, timeout: 5)
@@ -345,9 +434,14 @@ struct Peer {
     }
 
     func message(containing text: String, in channel: Channel) async throws -> Message {
+        try await message(containing: text, inChannel: channel.id)
+    }
+
+    /// In a channel or a thread, by its id.
+    func message(containing text: String, inChannel channelId: String) async throws -> Message {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
-            if let found = try await api.messages(channelId: channel.id).items.first(where: { $0.content == text }) {
+            if let found = try await api.messages(channelId: channelId).items.first(where: { $0.content == text }) {
                 return found
             }
             try await Task.sleep(for: .milliseconds(100))
