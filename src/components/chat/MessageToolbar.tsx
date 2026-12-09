@@ -2,7 +2,6 @@ import type { MouseEvent } from "react";
 import { Ellipsis, Pencil, Reply, SmilePlus } from "lucide-react";
 import { IconButton } from "@/components/ui/index.js";
 import { MESSAGE_SHORTCUTS, type MessageCapabilities } from "./messageActions.js";
-import { ThreadIcon } from "./threads/ThreadIcon.js";
 
 /**
  * The floating toolbar on a hovered message: react, reply, thread (a channel's messages: start
@@ -27,17 +26,11 @@ export function MessageToolbar({ caps, menuOpen, onReact, onReply, onThread, onE
       {caps.canReact && onReact && (
         <IconButton label="Add reaction" shortcut={MESSAGE_SHORTCUTS.react} icon={<SmilePlus />} size="sm" onClick={anchor(onReact)} />
       )}
-      {caps.canReply && (
-        <IconButton label="Reply" shortcut={MESSAGE_SHORTCUTS.reply} icon={<Reply />} size="sm" onClick={onReply} />
-      )}
-      {caps.canThread && onThread && (
-        <IconButton
-          label={caps.hasThread ? "Open thread" : "Create thread"}
-          shortcut={MESSAGE_SHORTCUTS.thread}
-          icon={<ThreadIcon />}
-          size="sm"
-          onClick={onThread}
-        />
+      {caps.canThread && onThread ? (
+        // In a channel a reply goes in the message's thread, so the one button is both.
+        <IconButton label="Reply in thread" shortcut={MESSAGE_SHORTCUTS.reply} icon={<Reply />} size="sm" onClick={onThread} />
+      ) : (
+        caps.canReply && <IconButton label="Reply" shortcut={MESSAGE_SHORTCUTS.reply} icon={<Reply />} size="sm" onClick={onReply} />
       )}
       {caps.canEdit && onEdit && (
         <IconButton label="Edit" shortcut={MESSAGE_SHORTCUTS.edit} icon={<Pencil />} size="sm" onClick={onEdit} />

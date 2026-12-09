@@ -25,23 +25,29 @@ describe("threads in the message's actions", () => {
   const toggleFollow = vi.fn();
   const channelMessage: MessageCapabilities = { ...own, canThread: true };
 
-  it("starts a thread next to Reply, as the toolbar does, with T, and leaves it out of More", () => {
-    const menu = messageMenuEntries(channelMessage, { ...handlers, thread, toggleFollow });
-    expect(labels(menu)).toEqual(["Add reaction", "Reply", "Create thread", "Edit message", "—", "Copy text", "—", "Delete message"]);
-    expect(menu.find((e) => "label" in e && e.label === "Create thread")).toMatchObject({ shortcut: "T" });
+  it("replies in a channel message's thread, as the toolbar does, with R, and leaves it out of More", () => {
+    const reply = vi.fn();
+    const menu = messageMenuEntries(channelMessage, { ...handlers, reply, thread, toggleFollow });
+    expect(labels(menu)).toEqual(["Add reaction", "Reply in thread", "Edit message", "—", "Copy text", "—", "Delete message"]);
+    const entry = menu.find((e) => "label" in e && e.label === "Reply in thread");
+    expect(entry).toMatchObject({ shortcut: "R" });
+    (entry as { onClick: () => void }).onClick();
+    expect(thread).toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
     expect(labels(messageMenuEntries(channelMessage, { ...handlers, thread, toggleFollow }, { besideToolbar: true })))
       .toEqual(["Copy text", "—", "Delete message"]);
   });
 
-  it("opens the thread a message started, and follows or unfollows it, from the right-click menu and More", () => {
+  it("follows or unfollows the thread a message started, from the right-click menu and More", () => {
     const started = { ...channelMessage, hasThread: true };
-    expect(labels(messageMenuEntries(started, { ...handlers, thread, toggleFollow })).slice(0, 5))
-      .toEqual(["Add reaction", "Reply", "Open thread", "Follow thread", "Edit message"]);
+    expect(labels(messageMenuEntries(started, { ...handlers, thread, toggleFollow })).slice(0, 4))
+      .toEqual(["Add reaction", "Reply in thread", "Follow thread", "Edit message"]);
     expect(labels(messageMenuEntries({ ...started, followingThread: true }, { ...handlers, thread, toggleFollow }, { besideToolbar: true })))
       .toEqual(["Unfollow thread", "—", "Copy text", "—", "Delete message"]);
-    // A message without a thread has nothing to follow; a thread's own messages start none.
+    // A message without a thread has nothing to follow; a thread's own messages reply inline.
     expect(labels(messageMenuEntries(channelMessage, { ...handlers, thread, toggleFollow }))).not.toContain("Follow thread");
-    expect(labels(messageMenuEntries(own, { ...handlers, thread, toggleFollow }))).not.toContain("Create thread");
+    expect(labels(messageMenuEntries(own, { ...handlers, thread, toggleFollow }))).toContain("Reply");
+    expect(labels(messageMenuEntries(own, { ...handlers, thread, toggleFollow }))).not.toContain("Reply in thread");
   });
 
   it("maps T on a focused message to its thread", () => {

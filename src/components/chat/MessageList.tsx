@@ -5,7 +5,7 @@ import type { Message } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { mayPin, setPinned } from "@/stores/chat/pins.js";
-import { useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
+import { newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
@@ -342,11 +342,16 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         if (el) setOverlay({ kind: "picker", messageId: id, anchor: el });
         return;
       }
+      // In a channel, replying is the message's thread: opened (or started on your first message)
+      // with its composer ready. In a thread, where threads don't nest, a reply quotes inline.
       case "reply":
-        if (caps.canReply && activeChannelId) startReply({ channelId: activeChannelId, messageId: id, author: nameOf(msg.senderId), content: msg.content });
-        return;
       case "thread":
-        if (caps.canThread) startThread(msg);
+        if (caps.canThread) {
+          startThread(msg);
+          focusComposer(msg.thread ? msg.thread.id : newThreadDraftKey(msg.id));
+        } else if (action === "reply" && caps.canReply && activeChannelId) {
+          startReply({ channelId: activeChannelId, messageId: id, author: nameOf(msg.senderId), content: msg.content });
+        }
         return;
       case "edit":
         if (caps.canEdit) startEditing(id);
@@ -358,7 +363,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         if (!caps.canDelete) return;
         setDeleting({ message: msg, authorName: nameOf(msg.senderId), authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null) });
     }
-  }, [byId, capsFor, activeChannelId, startReply, startThread, nameOf, startEditing, membersById, selfId, self?.image]);
+  }, [byId, capsFor, activeChannelId, startReply, startThread, focusComposer, nameOf, startEditing, membersById, selfId, self?.image]);
 
   /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
   const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; linkMasked?: boolean; imageSrc?: string | null }) => (
