@@ -10,7 +10,7 @@
 //! occupants (`VoiceParticipant::server_muted`, `server_deafened`); the member's own app also
 //! learns it from LiveKit and says so.
 
-use livekit_api::services::room::{RoomClient, UpdateParticipantOptions};
+use livekit_api::services::room::UpdateParticipantOptions;
 use livekit_api::services::{ServiceError, TwirpError, TwirpErrorCode};
 use livekit_protocol::{ParticipantPermission, TrackSource};
 use sqlx::SqlitePool;
@@ -62,18 +62,6 @@ pub fn permission(moderation: Moderation) -> ParticipantPermission {
     }
 }
 
-/// LIVEKIT_URL (what clients connect to) as the HTTP address of its API.
-fn http_url(livekit_url: &str) -> String {
-    let url = livekit_url.trim_end_matches('/');
-    if let Some(rest) = url.strip_prefix("wss://") {
-        format!("https://{rest}")
-    } else if let Some(rest) = url.strip_prefix("ws://") {
-        format!("http://{rest}")
-    } else {
-        url.to_string()
-    }
-}
-
 /// Tells LiveKit what `identity` may do in `room` now. Someone LiveKit doesn't have in the room
 /// (their app hasn't connected, or has left) gets it with their next token instead.
 pub async fn tell_livekit(
@@ -82,14 +70,9 @@ pub async fn tell_livekit(
     identity: &str,
     moderation: Moderation,
 ) -> Result<(), String> {
-    if config.livekit_api_key.is_empty() || config.livekit_api_secret.is_empty() {
+    let Some(client) = crate::voice_access::room_client(config) else {
         return Err("LiveKit isn't configured".into());
-    }
-    let client = RoomClient::with_api_key(
-        &http_url(&config.livekit_url),
-        &config.livekit_api_key,
-        &config.livekit_api_secret,
-    );
+    };
     let options = UpdateParticipantOptions {
         permission: Some(permission(moderation)),
         ..Default::default()
@@ -114,12 +97,5 @@ mod tests {
         assert!(!muted.can_publish && muted.can_subscribe);
         let deafened = permission(Moderation { muted: false, deafened: true });
         assert!(!deafened.can_publish && !deafened.can_subscribe, "deafened is muted too");
-    }
-
-    #[test]
-    fn the_api_is_on_http() {
-        assert_eq!(http_url("wss://flux.example/rtc/"), "https://flux.example/rtc");
-        assert_eq!(http_url("ws://localhost:7880"), "http://localhost:7880");
-        assert_eq!(http_url("http://localhost:7880"), "http://localhost:7880");
     }
 }

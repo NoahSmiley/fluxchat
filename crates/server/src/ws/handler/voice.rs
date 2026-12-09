@@ -175,8 +175,16 @@ async fn sound_urls(state: &AppState, user_id: &str) -> (Option<String>, Option<
 
 /// Tells everyone a user left a voice channel. A room they ran passes on; an
 /// empty channel pauses its music and, if it is a room, is scheduled for
-/// deletion.
+/// deletion. Their identities are removed from the call's LiveKit rooms
+/// (crate::voice_access), unless they are back by then.
 pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: LeftVoice) {
+    crate::voice_access::left_call(
+        &state.config,
+        &state.gateway,
+        &state.voice_access,
+        &left.channel_id,
+        &user.id,
+    );
     let participants = state
         .gateway
         .voice_channel_participants(&left.channel_id)

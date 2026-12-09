@@ -336,8 +336,10 @@ pub async fn delete_channel(
 
     if channel.channel_type == "voice" {
         // Occupied voice channels can be deleted: drop their participants and
-        // call, including stale entries left behind by WebSocket reconnect races.
+        // call, including stale entries left behind by WebSocket reconnect races,
+        // and LiveKit's rooms for it with everyone still in them.
         state.gateway.clear_voice_channel(&channel_id).await;
+        crate::voice_access::channel_deleted(&state.config, &channel_id);
     }
 
     state

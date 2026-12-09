@@ -103,6 +103,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     // Threads without a message for a while are archived (crate::threads).
     flux_server::threads::spawn_archiver(state.clone());
+    // Whoever is in a call's LiveKit rooms without being in the call is taken out
+    // (crate::voice_access).
+    flux_server::voice_access::spawn_sweeper(state.clone());
     let app = routes::build_router(state)
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(

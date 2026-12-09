@@ -53,6 +53,11 @@ pub fn stream_identity(user_id: &str) -> String {
     format!("{user_id}-stream")
 }
 
+/// A screen share pop-out's identity in the screen room: it watches, never publishes.
+pub fn viewer_identity(user_id: &str) -> String {
+    format!("{user_id}-viewer")
+}
+
 /// LiveKit room carrying a channel's screen shares.
 pub fn screen_room(channel_id: &str) -> String {
     format!("{channel_id}:screen")
@@ -73,6 +78,9 @@ fn livekit_token(
     who: &Participant,
 ) -> Result<String, AccessTokenError> {
     AccessToken::with_api_key(api_key, api_secret)
+        // For connecting, not for the whole call: LiveKit refreshes a connected participant's
+        // token itself (crate::voice_access).
+        .with_ttl(crate::voice_access::TOKEN_TTL)
         .with_identity(who.identity)
         .with_name(who.name)
         .with_grants(VideoGrants {
@@ -87,7 +95,10 @@ fn livekit_token(
         .to_jwt()
 }
 
-/// POST /api/voice/token
+/// POST /api/voice/token. Every token lasts [`crate::voice_access::TOKEN_TTL`] (ten minutes):
+/// ask for a fresh one for every connection, an app's own reconnects included (LiveKit's SDKs
+/// reconnect with the tokens LiveKit refreshes during the call). Someone who leaves the call is
+/// removed from its rooms.
 pub async fn get_token(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -124,8 +135,10 @@ pub async fn get_token(
     };
 
     let screen_room = screen_room(&body.channel_id);
+    // On the way in: entitled to the rooms while the token lasts, before the gateway hears the join.
+    state.voice_access.issued(&body.channel_id, &user.id);
     if body.viewer.unwrap_or(false) {
-        let identity = format!("{}-viewer", user.id);
+        let identity = viewer_identity(&user.id);
         let name = format!("{} (viewer)", user.username);
         let token = sign(&Participant {
             identity: &identity,

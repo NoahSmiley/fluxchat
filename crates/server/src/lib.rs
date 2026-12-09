@@ -22,6 +22,7 @@ pub mod routes;
 pub mod sending;
 pub mod threads;
 pub mod validation;
+pub mod voice_access;
 pub mod voice_moderation;
 pub mod ws;
 
@@ -64,6 +65,8 @@ pub struct AppState {
     pub sent_nonces: sending::Nonces,
     /// Notifications to the iPhone app through Apple's push service (crate::push).
     pub push: push::Push,
+    /// Who may be in the calls' LiveKit rooms (crate::voice_access).
+    pub voice_access: voice_access::VoiceAccess,
 }
 
 impl AppState {
@@ -94,6 +97,7 @@ impl AppState {
             key_announcements: routes::keys::Announcements::default(),
             limits: limits::Limits::default(),
             sent_nonces: sending::Nonces::default(),
+            voice_access: voice_access::VoiceAccess::default(),
         })
     }
 }
