@@ -72,6 +72,24 @@ public struct RingDevice: Codable, Equatable, Sendable {
             throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "not a computer"))
         }
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, platform, fingerprint, publicKey, signingKey, addedAt, proof
+    }
+
+    /// As the desktop writes an entry: the fingerprint always there (null without one), the
+    /// optional parts only when present.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(fingerprint, forKey: .fingerprint)
+        try c.encode(publicKey, forKey: .publicKey)
+        try c.encodeIfPresent(signingKey, forKey: .signingKey)
+        try c.encodeIfPresent(addedAt, forKey: .addedAt)
+        try c.encodeIfPresent(proof, forKey: .proof)
+    }
 }
 
 /// The key last accepted for someone (ring.ts ContactKey).

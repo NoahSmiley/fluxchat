@@ -60,7 +60,9 @@ xcrun simctl spawn "$simulator" defaults write com.apple.Preferences DidShowCont
 xcrun simctl spawn "$simulator" defaults write com.apple.Preferences KeyboardContinuousPathEnabled -bool NO
 
 echo "== FluxKit"
-FLUX_TEST_SERVER=http://127.0.0.1:5250 swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" >"$build/fluxkit.log" 2>&1
+# The desktop's node_modules: the DM vectors' test has the desktop's own code open what the phone sealed.
+FLUX_TEST_SERVER=http://127.0.0.1:5250 FLUX_NODE_MODULES=${FLUX_NODE_MODULES:-$ios/../node_modules} \
+  swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" >"$build/fluxkit.log" 2>&1
 if grep -q "Test run with .* passed" "$build/fluxkit.log"; then
   grep "Test run with" "$build/fluxkit.log"
 else
