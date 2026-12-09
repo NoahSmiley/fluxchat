@@ -241,6 +241,8 @@ struct MusicArt: View {
             RoundedRectangle(cornerRadius: size > 60 ? Theme.radius : Theme.radiusSmall).fill(Theme.bgTertiary)
             if let url = session.api.musicArt(art, pixels: pixels) {
                 RemoteImage(url: url, maxPixel: CGFloat(pixels)) { Color.clear }
+                    // A new track's cover, not the last one's kept in the view's state.
+                    .id(url)
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: size > 60 ? Theme.radius : Theme.radiusSmall))
             } else {

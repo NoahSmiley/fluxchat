@@ -141,7 +141,7 @@ struct StreamViewer: View {
                 Slider(value: Binding(get: { screen.streamVolume.squareRoot() }, set: { screen.streamVolume = $0 * $0 }), in: 0...1)
                     .tint(Theme.accent)
                     .frame(maxWidth: 220)
-                    .accessibilityLabel("Stream volume")
+                    .accessibilityLabel("Volume for \(name)")
                     .accessibilityIdentifier("stream-volume")
             }
             Spacer(minLength: 8)
