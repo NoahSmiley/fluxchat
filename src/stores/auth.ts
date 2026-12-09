@@ -72,8 +72,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const keys = await passwordKeys(login, password);
       const result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
-      pinKdf(login, keys.kdf);
-      pinKdf(result.user.email ?? login, keys.kdf);
+      pinKdf(result.user, keys.kdf, login);
       const { kdf: _kdf, ...derived } = keys;
       holdSignInKeys({ userId: result.user.id, keys: derived, vault: result.vault });
       set({ user: (await api.getSession()) ?? result.user, signingIn: false });

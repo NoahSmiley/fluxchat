@@ -1073,13 +1073,27 @@ is 16 random bytes per account; Athion's prelogin serves it and the cost (issued
 secret, so the answer doesn't say whether the account exists. Each client refuses a cost below 64
 MiB and 3 passes (a server serving a cheap cost would make the key it receives cheap to guess the
 password from) or above 1 GiB, 10 passes, 4 lanes, and the Flux app also refuses a cost lower than
-the one it last derived that login's keys with and Athion took (kept no higher than the cost it
-issues, so a server's made-up success can't pin one that locks it out, and forgotten when the vault's
-epoch moves on, as a new password's cost may differ). In the browser and the app,
+one it pinned (the **cost pin**, below). In the browser and the app,
 Argon2id is hash-wasm 4.12.0 (WebAssembly; the Content Security Policy allows `'wasm-unsafe-eval'`);
 on the iPhone it is the reference implementation, P-H-C/phc-winner-argon2 at tag 20190702 (its
 portable `ref.c`, vendored in `ios/FluxKit/Sources/CArgon2` and checked against the release's
 SHA-256 by `ios/scripts/vendor-argon2.sh`), held to the same vectors.
+
+**The cost pin** (`src/stores/password.ts`; the phone keeps the same rule). Once Athion takes keys a
+computer derived with a cost (signing in, entering, choosing or changing the password, confirming a
+change), the computer pins that cost, each of `m`, `t`, `p` capped at the cost it issues (so a server's
+made-up success can't pin one that locks it out):
+
+- for the account, by its user id (`flux-kdf-user:<user id>`), and for each of its logins: its email
+  and username as the server gives them, and the login as typed (`flux-kdf:<login>`, trimmed and
+  lowercased, as Athion matches it). A pin made per login before this rule still holds.
+- It only goes up: a new cost raises each of the three to the higher of the two, and nothing lowers,
+  clears or forgets it. Not the vault's epoch moving on: the server reports the epoch and could make
+  one up, and a password changed or reset is issued the same cost, which the pin never exceeds. Not
+  signing out. Only clearing the app's data.
+- Before deriving, a computer refuses (WeakKdf, nothing derived or sent) a cost lower in any of the
+  three than a pin that holds: signing in, the typed login's; signed in, the account's and its email's
+  and username's.
 
 **What leaves the computer.** The Flux app sends Flux's key, and only to Flux's server, which passes
 it on to Athion; athion.me's pages send athion.me's key, and only to athion.me. Athion keeps a
@@ -1213,8 +1227,8 @@ can't choose the member's password.
   since it can't seal one the password opens, and a vault it puts back is never sealed with). It
   could also guess passwords online through Athion, up to Athion's caps per account (100 wrong keys
   every 15 minutes on checks it calls a keyholder's, and 50 on all others), since it can name any
-  address and call any session sealed or proven. The app refuses a lower Argon2 cost than it last
-  used for a login; pinning the salt too wouldn't help, since a server that answers "wrong
+  address and call any session sealed or proven. The app refuses a lower Argon2 cost than it pinned
+  for the account or the login (the cost pin), whatever epoch the server reports; pinning the salt too wouldn't help, since a server that answers "wrong
   password" to the pinned salt makes the app try the one it serves, as a real password change would.
 - Online guessing, and holding a member off (review 9, R9-2). Anyone who knows a member's email can
   try passwords through Flux's sign-in, 10 per address every 15 minutes. Wrong ones fill the

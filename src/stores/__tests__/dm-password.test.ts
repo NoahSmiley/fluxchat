@@ -761,13 +761,35 @@ describe("the Argon2 cost kept per login (review 7 and 8 notes)", () => {
     await expect(passwordKeys("noah", PASSWORD)).resolves.toMatchObject({ kdf: KDF });
   });
 
-  it("starts over when the vault's epoch moves on (a password changed or reset)", async () => {
+  it("stays when the server says the vault's epoch moved on, and is never lowered: only a higher cost replaces it", async () => {
     useAuthStore.setState({ user: noah });
     mode = "ready";
-    pinKdf("noah", KDF);
-    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: false });
-    await useCryptoStore.getState().initialize();
+    pinKdf(noah, KDF);
+    // A server that makes up a password change or reset, every check, epoch after epoch.
+    for (const epoch of [1, 2, 7]) {
+      vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch, vault: false });
+      await useCryptoStore.getState().initialize();
+    }
     vi.mocked(api.passwordPrelogin).mockResolvedValue({ salt: SALT, kdf: LOWER });
-    await expect(passwordKeys("noah", PASSWORD)).resolves.toMatchObject({ kdf: LOWER });
+    for (const who of [noah, "noah", noah.email, ` ${noah.email.toUpperCase()} `]) await expect(passwordKeys(who, PASSWORD)).rejects.toBeInstanceOf(WeakKdf);
+    // The password entered with the lower cost, as a server's made-up success would have it: the pin stays.
+    pinKdf(noah, LOWER, "noah");
+    await expect(passwordKeys(noah, PASSWORD)).rejects.toBeInstanceOf(WeakKdf);
+    await expect(useCryptoStore.getState().enterPassword(PASSWORD)).resolves.toBe(new WeakKdf().message);
+    expect(derivePasswordKeys).not.toHaveBeenCalled();
+    vi.mocked(api.passwordPrelogin).mockResolvedValue({ salt: SALT, kdf: KDF });
+    await expect(passwordKeys(noah, PASSWORD)).resolves.toMatchObject({ kdf: KDF });
+  });
+
+  it("is kept for the account, by its user id: its email changed, or signed in by username, the cost still holds", async () => {
+    vi.mocked(api.passwordLogin).mockResolvedValue({ user: noah, token: "session", vault: { dmVault: null, epoch: 0 } });
+    expect(await useAuthStore.getState().passwordSignIn(noah.email, PASSWORD)).toBe(true);
+    vi.mocked(api.passwordPrelogin).mockResolvedValue({ salt: SALT, kdf: LOWER });
+    // Signing in again by username, or the email as typed: held to what the account took.
+    for (const login of ["noah", " Noah@Example.com "]) await expect(passwordKeys(login, PASSWORD)).rejects.toBeInstanceOf(WeakKdf);
+    // Its email changed on Athion: the account's own pin still holds in the app.
+    await expect(passwordKeys({ ...noah, email: "noah@elsewhere.example", username: "noah2" }, PASSWORD)).rejects.toBeInstanceOf(WeakKdf);
+    // Another account on this computer isn't held to it.
+    await expect(passwordKeys({ id: "u-tim", email: "tim@example.com", username: "tim" }, PASSWORD)).resolves.toMatchObject({ kdf: LOWER });
   });
 });

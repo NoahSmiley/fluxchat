@@ -17,56 +17,66 @@ const reasonOf = (e: unknown) => (statusOf(e) !== undefined ? (e as { body?: { r
 export const needsUpgrade = (e: unknown) => statusOf(e) === 409 && reasonOf(e) === "upgrade";
 
 const KDF_PIN = "flux-kdf:";
+const ACCOUNT_PIN = "flux-kdf-user:";
+
+/**
+ * Whose Argon2 cost a pin holds: a login as typed (an email or a username), or a signed-in account,
+ * by its user id, with its email and username.
+ */
+export type KdfFor = string | { id: string; email?: string | null; username?: string | null };
 
 /** A login as Athion and the server match it: the ends trimmed (as JavaScript trims), lowercased. */
 const loginKey = (login: string) => KDF_PIN + login.trim().toLowerCase();
 
-/**
- * The Argon2 cost this computer last derived `login`'s keys with and Athion took: a server can't
- * make it derive with a lower one (whose authKey would be cheaper to guess the password from).
- */
-function pinnedKdf(login: string): Kdf | null {
+/** Where the pins that hold for `who` are kept: its account's (by user id), and each of its logins'. */
+function pinKeys(who: KdfFor): string[] {
+  if (typeof who === "string") return [loginKey(who)];
+  const logins = [who.email, who.username].filter((l): l is string => typeof l === "string" && l.trim() !== "");
+  return [ACCOUNT_PIN + who.id, ...logins.map(loginKey)];
+}
+
+function readPin(key: string): Kdf | null {
   try {
-    const pinned = JSON.parse(localStorage.getItem(loginKey(login)) ?? "null") as unknown;
+    const pinned = JSON.parse(localStorage.getItem(key) ?? "null") as unknown;
     return acceptableKdf(pinned) ? pinned : null;
   } catch {
     return null;
   }
 }
 
+/** Whether `kdf` is lower than `pin` in any of its costs. */
+const below = (kdf: Kdf, pin: Kdf) => kdf.m < pin.m || kdf.t < pin.t || kdf.p < pin.p;
+
 /**
- * Athion took keys derived with `kdf` for `login`: a lower cost is refused from now on. Pinned no
- * higher than the cost this app issues, so a server's made-up success can't pin a cost that locks
- * this computer out.
+ * Athion took keys derived with `kdf` for `who` (and the logins in `also`, as typed): a lower cost
+ * is refused from now on, for its account and each of its logins. Each of the costs kept only ever
+ * goes up, and nothing forgets them: not a newer vault epoch, which the server reports (a password
+ * changed or reset is issued the same cost: docs/E2EE.md, "The password"). Kept no higher than the
+ * cost this app issues, so a server's made-up success can't pin a cost that locks this computer out.
  */
-export function pinKdf(login: string, kdf: Kdf): void {
+export function pinKdf(who: KdfFor, kdf: Kdf, ...also: string[]): void {
   const capped = { alg: kdf.alg, m: Math.min(kdf.m, ISSUED_KDF.m), t: Math.min(kdf.t, ISSUED_KDF.t), p: Math.min(kdf.p, ISSUED_KDF.p) };
-  const pinned = pinnedKdf(login);
-  const higher = !pinned || capped.m >= pinned.m && capped.t >= pinned.t && capped.p >= pinned.p;
-  try {
-    if (higher) localStorage.setItem(loginKey(login), JSON.stringify(capped));
-  } catch {
-    // Not kept: the floor still holds.
-  }
-}
-
-/** A password changed or reset (the vault's epoch moved on): the kept costs start over. */
-export function forgetKdfPins(): void {
-  try {
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(KDF_PIN)) localStorage.removeItem(key);
+  for (const key of new Set([...pinKeys(who), ...also.filter((l) => l.trim() !== "").map(loginKey)])) {
+    const pinned = readPin(key);
+    const next = pinned ? { alg: capped.alg, m: Math.max(capped.m, pinned.m), t: Math.max(capped.t, pinned.t), p: Math.max(capped.p, pinned.p) } : capped;
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Not kept: the floor still holds.
     }
-  } catch {
-    // Nothing kept.
   }
 }
 
-/** The password's keys for the account `login` names (an email or a username), with the cost they took. The password isn't sent. */
-export async function passwordKeys(login: string, password: string): Promise<PasswordKeys & { kdf: Kdf }> {
+/**
+ * The password's keys for `who` (a login, or the signed-in account, whose email is the login), with
+ * the cost they took. A cost below the floor, or below one pinned for the account or any of its
+ * logins, is refused before anything is derived. The password isn't sent.
+ */
+export async function passwordKeys(who: KdfFor, password: string): Promise<PasswordKeys & { kdf: Kdf }> {
+  const login = typeof who === "string" ? who : (who.email ?? "");
   const { salt, kdf } = await api.passwordPrelogin(login.trim());
-  const pinned = pinnedKdf(login);
-  if (!acceptableKdf(kdf) || (pinned && (kdf.m < pinned.m || kdf.t < pinned.t || kdf.p < pinned.p))) throw new WeakKdf();
+  const pinned = pinKeys(who).map(readPin);
+  if (!acceptableKdf(kdf) || pinned.some((pin) => !!pin && below(kdf, pin))) throw new WeakKdf();
   return { ...(await derivePasswordKeys(password, salt, kdf)), kdf };
 }
 
