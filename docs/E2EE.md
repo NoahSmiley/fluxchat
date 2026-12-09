@@ -826,9 +826,12 @@ can't choose the member's password.
   never hold off one Athion has seen pass a check: while 50 are counted, a keyholder that already
   failed in the window waits it out, and a keyholder that hasn't still gets its check; at 100, which
   bounds a leaked app secret that invents computers, only keyholders seen passing get through (a
-  stolen computer would need about 100 computers planted in one window, at ten new ones a day, each
-  announced to the member; review 10, R10-1). So the member can always remove a stolen computer or
-  change the password from a computer of hers. Sessions minted from a stolen athion.me sign-in share the
+  stolen computer would need at least 55 computers planted and failing in one window: five that fill
+  the 50, then one wrong key each from 50 more; at ten new ones a day, each announced to the member,
+  about six days of planting; review 10, R10-1). The member's own wrong keys count toward those caps
+  too. Athion keeps who passed in memory: after it restarts, a computer counts as seen once it next
+  passes. So the member can always remove a stolen computer or change the password from a computer
+  of hers. Sessions minted from a stolen athion.me sign-in share the
   account's ten new computers a day; one that proved the password claims on its own. A password
   changed or reset ends athion.me's own sessions (a generation on the account, checked on every
   request), so a stolen athion.me sign-in stops minting Flux sessions.
