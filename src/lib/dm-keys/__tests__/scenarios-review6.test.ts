@@ -319,6 +319,26 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "reinstall", a: 750, b: 123 },
       ],
     ],
+    [
+      // Review 8 (R8-1), as a run: the Mac removes the laptop (a new vault key), then the server
+      // hands the Mac the vault from before and she enters her password there. Flow D rotates; the
+      // old vault key never seals anything again (old-vault-sealed), and after the quiet period no
+      // replaced vault key opens the latest version (stale-vault).
+      "an old vault handed back after a removal: the app rotates and never seals with it",
+      [{ op: "remove", a: 0, b: 1 }, { op: "oldVault", a: 0, b: 0 }, { op: "aliceSends", a: 0, b: 0 }, { op: "bobSends", a: 0, b: 0 }],
+    ],
+    [
+      // Found at scale under review 8 (extended seed 100091, 60 steps): a password reset (rotated at
+      // once), a thief, its removal, then a second reset racing a send. The send went to the key
+      // the account had as it began, which the second reset's loot holds; the rotation landed while
+      // it was on its way. Not an old password reading anything after the rotation: the run now
+      // judges a message by the account's key when its send began.
+      "a send racing a rotation went to the key before it: not one sent after",
+      [
+        { op: "newRecoveryKey", a: 340, b: 294 }, { op: "steal", a: 377, b: 662 }, { op: "hostileWrite", a: 314, b: 914 }, { op: "remove", a: 319, b: 804 },
+        { op: "race", a: 688, b: 936 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

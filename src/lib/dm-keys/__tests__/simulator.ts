@@ -22,7 +22,7 @@ import type { DMKeyAccount, DMKeysApi } from "../account.js";
 import { generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url, toWireKey } from "../primitives.js";
 import { newVaultKey } from "@/lib/password/vault.js";
 import { openBackupKey } from "../vault-key.js";
-import { contactStatement, deviceStatement, newStoredKey, type ContactKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
+import { contactStatement, deviceStatement, newStoredKey, storedKeyId, type ContactKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
 import { Computer, joinWithBackupKey } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ordinaryWrite } from "./hostile.js";
@@ -50,9 +50,10 @@ const WEIGHTS = {
 /**
  * Review 6's runs (`extended`): the original steps, plus a computer reinstalled (its data cleared,
  * then unlocked by the person), two of the person's operations at once, Bob removing one of his
- * computers, and either person accepting the other's key change as the notice offers.
+ * computers, and either person accepting the other's key change as the notice offers; and since
+ * review 8, the server handing a computer of hers a vault she replaced (oldVault).
  */
-export const EXTENDED_WEIGHTS = { ...WEIGHTS, reinstall: 3, race: 4, bobRemoves: 2, aliceAccepts: 2, bobAccepts: 3, forgeSwap: 2 } as const;
+export const EXTENDED_WEIGHTS = { ...WEIGHTS, reinstall: 3, race: 4, bobRemoves: 2, aliceAccepts: 2, bobAccepts: 3, forgeSwap: 2, oldVault: 2 } as const;
 type OpName = keyof typeof EXTENDED_WEIGHTS;
 export interface Step {
   op: OpName;
@@ -150,6 +151,8 @@ interface Sent {
   forged?: boolean;
   /** Computers whose removal stood (the server had it) when it was sent: they must not read it. */
   removedWhenSent: string[];
+  /** Alice's account key as the server named it when the send began (a rotation may land meanwhile). */
+  aliceKey?: string | null;
 }
 
 interface Snapshot {
@@ -192,6 +195,14 @@ class World {
   readonly aliceKeys: string[] = [];
   /** How many times her vault was dropped (a password reset or changed): Athion's epoch. */
   aliceEpoch = 0;
+  /** Her account keys as they were at each password change or reset, by id: what the old password could have taken. */
+  private readonly passwordLoot = new Map<string, StoredKey>();
+  /**
+   * Keys of Alice's that Bob accepted from a notice while her computers had replaced them (the
+   * server went back to one, a restore): comparing codes shows that, and sealing to it is his to
+   * answer for, as accepting a key the server swapped in is hers (todo.md).
+   */
+  private readonly bobAcceptedReplaced = new Set<string>();
   /** The epoch each of her vault keys was made at (a key change's keeps the epoch). */
   private readonly vaultEpochs = new Map<string, number>();
   /**
@@ -285,6 +296,12 @@ class World {
   private async startOverGrant(c: Comp): Promise<string> {
     if (!this.options.extended) return this.server.approve(c.user);
     return this.server.approve(c.user, { action: "start-over", keyId: await c.c.account.prepareKeyChange() });
+  }
+
+  /** The approval for a new account key on `c`, every computer kept (as removalGrant). */
+  private async rotateGrant(c: Comp): Promise<string> {
+    if (!this.options.extended) return this.server.approve(c.user);
+    return this.server.approve(c.user, { action: "rotate", keyId: await c.c.account.prepareKeyChange() });
   }
 
   /** The approval Put mine back asks for (restoreChange's), if any (as removalGrant). */
@@ -403,6 +420,7 @@ class World {
     // Took the server's key at first sight (it met Bob through the lie) and still seals to it.
     const fooled = (!!this.swap && from.firstBobKey === this.swap.id && kept?.keyId === this.swap.id) || !!from.acceptedSwap;
     const knewSetUp = !!kept?.setUp && !fooled;
+    const aliceKey = this.server.user("alice").current;
     let message: DMMessage;
     try {
       message = await from.c.send(DM, to, text);
@@ -414,7 +432,7 @@ class World {
     if (this.options.extended && !this.options.ignore?.includes("send-dropped") && !this.realServerStores(from)) {
       throw new Violation("send-dropped", `${from.name} (${from.c.account.mode}, alert ${from.c.account.alert}) sent "${text}" without an error; the real server drops it`);
     }
-    const sent: Sent = { message, text, from: from.user, removedWhenSent: this.removedNow() };
+    const sent: Sent = { message, text, from: from.user, removedWhenSent: this.removedNow(), aliceKey };
     this.sent.push(sent);
     // A set-up Bob, known as such here, never gets a message sealed to a key the server swapped in
     // (unless the person accepted it here, perhaps while this was being sent: a race).
@@ -492,6 +510,15 @@ class World {
    * honest computer holding her keys, what was sent before may be lost (lostBefore).
    */
   async newRecoveryKey(a: number, b: number): Promise<void> {
+    // Whoever had the old password could have taken the account's keys with it (a session that
+    // opened the vault and the backup): what they hold is noted, and once a computer of hers gives
+    // the account a new key, nothing sent opens with them (review 8, R8-2; checkNew).
+    for (const c of this.honest()) {
+      for (const key of c.c.account.ring?.keys ?? []) {
+        const id = await storedKeyId(key);
+        if (!this.passwordLoot.has(id)) this.passwordLoot.set(id, key);
+      }
+    }
     this.aliceEpoch++;
     this.putVault(newVaultKey());
     if (!this.honest().some((x) => x.c.account.mode === "ready")) {
@@ -522,51 +549,74 @@ class World {
 
   /**
    * A key change on `c`, confirmed with her password as the app makes it (src/stores/crypto.ts
-   * changeKeys): the change's new vault key (prepareKeyChange) replaces the vault Athion held when
-   * she confirmed, unless it changed since (a compare and swap); then the change, which seals the
-   * new backup key with it. If the change fails after the vault was replaced (and didn't land after
-   * all), the old vault goes back. Null when it was made, else what went wrong.
+   * changeKeys): the change, sealed with its new vault key (prepareKeyChange), and then that key put
+   * in the vault in place of the one she confirmed against; if another change replaced that
+   * meanwhile, only while this change is the newest. A change that fails leaves the vault as it
+   * was. Null when it was made, else what went wrong.
    */
   private async keyChange(c: Comp, grant: () => Promise<string>, run: (grant: string) => Promise<string>): Promise<string | null> {
     await c.c.account.prepareKeyChange();
     const next = c.c.account.preparedVaultKey!;
     const [read, approval] = await this.confirmed(grant());
+    const failed = await run(approval).then(() => null, (e: Error) => e.message);
+    if (failed) return failed;
     if (c.user === "bob") {
       this.bobKey = next;
-    } else if (this.vault() !== next) {
-      // Put there already by an attempt that failed after it: nothing to do.
-      if (this.vault() !== read) return "the vault changed meanwhile";
-      this.putVault(next);
+    } else if (this.vault() === read || (await c.c.account.sealedWith(next).catch(() => false))) {
+      if (this.vault() !== next) this.putVault(next);
+      this.entered(c, next);
     }
-    const failed = await run(approval).then(() => null, (e: Error) => e.message);
-    if (failed) {
-      // Unless it landed after all (its answer lost), the old vault goes back.
-      if (c.user === "alice" && this.vault() === next && !(await c.c.account.sealedWith(next).catch(() => false))) this.putVault(read);
-      return failed;
-    }
-    if (c.user === "alice") this.entered(c, next);
     return null;
   }
 
   /**
-   * She enters her new password where a computer asks for it, as the app's flow D does on one that
-   * is ready: a newer version it couldn't trust that the vault opens is taken in, else its keys
-   * move to the vault (anchor). In extended runs she tries again once ("Check your connection and
-   * try again"). Whether it stopped asking.
+   * Flow D on a ready computer of hers, given `vault` (what the server hands over with her
+   * password): src/stores/crypto.ts finishKeys. A newer version it couldn't trust that the vault
+   * opens is taken in; where the vault seals the latest version, a newer one it didn't take in is
+   * (anchor); otherwise (the vault dropped by a reset, an old one served again, a change cut short)
+   * a new account key and vault key, every computer kept (rotate). Whether it is done.
+   */
+  private async flowD(c: Comp, vault: string): Promise<boolean> {
+    const account = c.c.account;
+    if (account.alert === "untrusted-backup" && (await account.unlock(vault).catch(() => ({ ok: false }))).ok) {
+      this.entered(c, vault);
+      return true;
+    }
+    if (await account.sealedWith(vault).catch(() => false)) {
+      const taken = await account.anchor(vault).then(() => true, () => false);
+      if (taken) this.entered(c, vault);
+      return taken;
+    }
+    return !(await this.keyChange(c, () => this.rotateGrant(c), (grant) => account.rotateKey(grant)));
+  }
+
+  /**
+   * She enters her new password where a computer asks for it (flow D). In extended runs she tries
+   * again once ("Check your connection and try again"). Whether it stopped asking.
    */
   private async answer(c: Comp): Promise<boolean> {
     if (!this.asks(c)) return true;
     if (!c.online) return false;
-    const vault = this.vault();
-    const once = async () => {
-      const account = c.c.account;
-      if (account.alert === "untrusted-backup" && (await account.unlock(vault).catch(() => ({ ok: false }))).ok) return true;
-      return account.anchor(vault).then(() => true, () => false);
-    };
-    const done = (await once()) || (this.options.extended && (await once()));
+    const done = (await this.flowD(c, this.vault())) || (this.options.extended && (await this.flowD(c, this.vault())));
     this.note(`${c.name} takes her new password: ${done ? "done" : "failed"}`);
-    if (done) this.entered(c, vault);
     return !this.asks(c);
+  }
+
+  /**
+   * Review 8 (R8-1): the server hands one of her computers a vault she replaced (it kept it, or
+   * wrote it back with the authKey it saw), and she enters her password there. That old vault key
+   * must never seal anything again: the app's flow D gives the account a new key and vault key
+   * instead (and the account's anchor refuses it where the computer can tell it is an old one).
+   */
+  async oldVault(a: number, b: number): Promise<void> {
+    const c = this.pick(this.honest().filter((x) => this.ready(x)), a);
+    const old = this.pick([...new Set(this.aliceKeys.filter((k) => k !== this.vault()))], b);
+    if (!c || !old) return;
+    const before = await c.c.account.sealedWith(old).catch(() => true);
+    await this.flowD(c, old);
+    if (!before && (await c.c.account.sealedWith(old).catch(() => false))) {
+      throw new Violation("old-vault-sealed", `${c.name} sealed the account's keys with a vault she replaced`);
+    }
   }
 
   /**
@@ -922,7 +972,10 @@ class World {
   async bobAccepts(a: number, _b: number): Promise<void> {
     const c = this.pick(this.named("bob").filter((x) => x.in && x.online && x.c.account.notices.get("alice")?.kind === "changed"), a);
     const notice = c?.c.account.notices.get("alice");
-    if (c && notice) await c.c.account.acknowledge("alice", notice.contact.keyId).catch(() => false);
+    if (!c || !notice) return;
+    const id = notice.contact.keyId;
+    const replacedOnHers = this.honest().some((x) => x.c.account.ring?.current !== id && !!x.c.account.local?.replacedKeys?.[id]);
+    if ((await c.c.account.acknowledge("alice", id).catch(() => false)) && replacedOnHers) this.bobAcceptedReplaced.add(id);
   }
 
   /** The server, holding a removed computer's keys, stores messages it made: as Bob's to Alice. */
@@ -1001,7 +1054,10 @@ class World {
       const shown = await this.read(c, sent);
       const own = shown === sent.text;
       // A computer removed (as the server holds it) reads nothing sent after; nor do the keys it held.
-      if (sent.removedWhenSent.includes(c.name)) {
+      // Unless Bob sealed it to a key of hers he accepted after her computers had replaced it
+      // (bobAcceptedReplaced): codes compared would have shown it.
+      const toReplaced = sent.from === "bob" && this.bobAcceptedReplaced.has(messageHeader(sent.message.ciphertext)?.to ?? "");
+      if (sent.removedWhenSent.includes(c.name) && !toReplaced) {
         if (own) throw new Violation("removed-reads", `${c.name}, removed, reads "${sent.text}"`);
         for (const key of c.loot) {
           if (await this.sealedTo(key, sent.message)) {
@@ -1017,6 +1073,16 @@ class World {
         if (used && replaced[used]) throw new Violation("forged-shown", `${c.name} shows the server's "${sent.text}" as Bob's`);
       }
       if (own && !sent.forged && (c.in || c.user === "bob") && !c.stolen) c.readable.add(sent.message.id);
+    }
+    // Once the account's key is none of those an old password could have taken (a computer of hers
+    // gave it a new one after the change), what is sent opens with none of them (review 8, R8-2).
+    // The key as the send began counts: one sent while a rotation was landing went to the old key.
+    const current = sent.aliceKey ?? this.server.user("alice").current;
+    const currentId = current ? await keyId(parseWireKey(current)!) : null;
+    if (!sent.forged && currentId && this.passwordLoot.size && !this.passwordLoot.has(currentId)) {
+      for (const key of this.passwordLoot.values()) {
+        if (await this.sealedTo(key, sent.message)) throw new Violation("old-password-reads", `keys an old password could have taken open "${sent.text}"`);
+      }
     }
   }
 
@@ -1094,14 +1160,18 @@ class World {
         await this.answer(c);
         await this.server.settle();
       }
-      // A version her password's vault doesn't open (a version put back from before a reset): she
-      // enters her password on a computer that has her messages (Settings, Privacy, as a computer
-      // that can't open them says), which moves them to the vault.
-      for (const c of this.honest().filter((x) => x.c.account.mode === "ready")) {
-        if (await c.c.account.anchor(this.vault()).then((wrote) => wrote, () => false)) {
-          this.note(`${c.name} moves her keys to the vault`);
-          await this.server.settle();
-          break;
+      // A version her password's vault doesn't open (a version put back from before a reset, a
+      // change whose vault never went in): she enters her password on a computer that has her
+      // messages (Settings, Privacy, as a computer that can't open them says): flow D.
+      const backups = this.server.user("alice").backups;
+      const newest = backups[backups.length - 1];
+      if (newest && !(await openBackupKey(newest.sealedKey, this.vault(), "alice").then(() => true, () => false))) {
+        for (const c of this.honest().filter((x) => x.c.account.mode === "ready" && x.online)) {
+          if (await this.flowD(c, this.vault())) {
+            this.note(`${c.name} gives her keys a vault her password opens`);
+            await this.server.settle();
+            break;
+          }
         }
       }
       for (const c of this.honest()) {
