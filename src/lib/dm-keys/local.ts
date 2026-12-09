@@ -41,6 +41,11 @@ export interface LocalAccount {
    * number (written after a restore) is told apart by it (account.ts sameVersion).
    */
   versionData?: string;
+  /**
+   * When the server took that version, by its clock: a version dated before it doesn't follow it,
+   * whatever its number (a restore, and the version under this number gone; account.ts catchUp).
+   */
+  versionAt?: string;
   /** Keys seen for other people that no version holds yet (they go into the next one). */
   contacts: Record<string, ContactKey>;
   /** Conversation keys others re-shared that no version holds yet, by DM channel id. */

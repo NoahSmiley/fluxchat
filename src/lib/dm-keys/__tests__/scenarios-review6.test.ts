@@ -354,6 +354,20 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "bobAccepts", a: 548, b: 710 }, { op: "putBack", a: 26, b: 314 }, { op: "bobSends", a: 66, b: 901 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100397, 60 steps). PC-5 puts its version back as version 4 on
+      // a restored server; a second restore takes the server back to an older copy, and the prune
+      // drops that copy's own version 4. Walking from its version 4, PC-5 judged the copy's version
+      // 5, written long before, as the one that removed it, and dated its account key's replacement
+      // before that key was made: the Mac's message sealed with it since showed as "replaced before
+      // it was sent". A version dated before the one a computer trusts no longer follows it.
+      "a version dated before the one a computer trusts doesn't replace its key: what was sealed with it since still reads",
+      [
+        { op: "snapshot", a: 680, b: 501 }, { op: "addByKey", a: 448, b: 808 }, { op: "race", a: 543, b: 577 }, { op: "race", a: 913, b: 929 },
+        { op: "remove", a: 618, b: 489 }, { op: "snapshot", a: 196, b: 524 }, { op: "oldVault", a: 487, b: 438 }, { op: "restore", a: 466, b: 816 },
+        { op: "putBack", a: 750, b: 784 }, { op: "newRecoveryKey", a: 850, b: 157 }, { op: "restore", a: 827, b: 78 }, { op: "aliceSends", a: 396, b: 944 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

@@ -638,7 +638,12 @@ versions between are gone (the server keeps eight): a change it missed can't be 
 it keeps its keys and says so. A version older than the newest trusted here is never taken: an old one
 could undo a removal. A computer joining with the password starts from the version its vault key
 opens and walks the same way. Each version's number must be the one asked for: one the server answers
-under another number counts as missing.
+under another number counts as missing. Nor does a version dated before the one this computer trusts
+(by the server's clock, kept with it as `versionAt`) follow it, whatever its number: it is from a line
+the server went back to (a restore, the version under this computer's own number pruned since). The
+walk passes it over as missing, and a latest so dated means the server went back ("A server gone
+back"). Judged, such a version could pass for the change that replaced this computer's key, dated
+before that key was made, and hide every message sealed with it since (found at scale, seed 100397).
 
 ## Writing a version
 

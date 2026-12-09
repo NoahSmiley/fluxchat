@@ -285,6 +285,8 @@ interface Trusted extends Written {
   version: number;
   /** The version's sealed data as the server holds it, when known: tells this version from another under its number. */
   data?: string;
+  /** When the server took it, when known: a version dated before it doesn't follow it (catchUp). */
+  createdAt?: string;
 }
 
 /** A removal on a server gone back (removeDevice): the computer, and the new keys it is removed under. */
@@ -574,6 +576,9 @@ export class DMKeyAccount {
     const serverKey = await wireKeyId(latest.publicKey);
     if (serverKey && this.state.replacedKeys?.[serverKey]) return true;
     if (latest.version < from.version) return true;
+    // Dated before the version this computer trusts, whatever its number: a restore from before it
+    // (the version under its own number gone, pruned, nothing else would tell).
+    if (from.createdAt && latest.createdAt < from.createdAt) return true;
     if (latest.version === from.version) return !(await this.sameVersion(latest)) && (await this.offLine(latest, from));
     // Newer, but the server's version under this computer's number isn't its own, and is off its
     // line: the server went back to before it (a restore) and was written to since, past its
@@ -826,7 +831,7 @@ export class DMKeyAccount {
     if (!local.ring || !local.backupKey) return null;
     if (!local.sealedKey) local.sealedKey = (await this.fetchVersion(local.version).catch(() => null))?.sealedKey ?? null;
     if (!local.sealedKey) return null;
-    return { ring: local.ring, backupKey: fromBase64(local.backupKey), sealedKey: local.sealedKey, version: local.version };
+    return { ring: local.ring, backupKey: fromBase64(local.backupKey), sealedKey: local.sealedKey, version: local.version, createdAt: local.versionAt };
   }
 
   /** A version's ring with `backupKey`, if that opens it and it is sound. */
@@ -1115,7 +1120,11 @@ export class DMKeyAccount {
     let replacedAt: string | undefined;
     for (let v = from.version + 1; v <= latest.version; v++) {
       const backup = v === latest.version ? latest : await this.fetchVersion(v);
-      if (!backup) {
+      // One dated before the version trusted so far doesn't follow it, whatever its number: it is
+      // from a line the server went back to (a restore, the versions under this computer's numbers
+      // gone). Judged, it could pass for the change that replaced this computer's key, dated before
+      // that key was even made, and hide what it sealed since. As one missing.
+      if (!backup || (trusted.createdAt && backup.createdAt < trusted.createdAt)) {
         gap = true;
         continue;
       }
@@ -1142,7 +1151,7 @@ export class DMKeyAccount {
         }
         const before = trusted;
         const screened = await this.screen(verdict.ring, backup, walk, false, wroteItselfIn, trusted.ring, () => sealsOf(before));
-        trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v, data: backup.data };
+        trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v, data: backup.data, createdAt: backup.createdAt };
         seals = backup.deviceKeys;
         unverified = screened.unverified;
         gap = false;
@@ -1183,6 +1192,7 @@ export class DMKeyAccount {
     local.sealedKey = trusted.sealedKey;
     local.version = trusted.version;
     local.versionData = trusted.data ? await dataHash(trusted.data) : undefined;
+    local.versionAt = trusted.createdAt;
     // Kept apart only until a version holds them.
     local.contacts = Object.fromEntries(Object.entries(local.contacts).filter(([id, c]) => (trusted.ring.contacts[id]?.seenAt ?? "") < c.seenAt));
     local.conversationKeys = Object.fromEntries(Object.entries(local.conversationKeys)
@@ -2018,7 +2028,7 @@ export class DMKeyAccount {
     // A new account key (a removal, starting over) replaces the one this computer had.
     const before = local.ring?.current;
     if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
-    const adopted = await this.adoptVersion({ ...next, version, data: write.data });
+    const adopted = await this.adoptVersion({ ...next, version, data: write.data, createdAt });
     this.serverCurrent = next.ring.current;
     this.sealedHere = !!deviceKeys[local.deviceId];
     await this.useRing(this.withPending(adopted.ring), "ready");
@@ -2101,7 +2111,7 @@ export class DMKeyAccount {
       // One that leaves out a computer it seals for was tampered with: it is walked to from an
       // older one the key opens, which brings that computer along.
       if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
-      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data }, false, backup);
+      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data, createdAt: backup.createdAt }, false, backup);
       // Replaced by a computer of the account, or the key changed in ways this can't check: an
       // older vault (one a reset by email replaced). And never back to an account key this computer
       // saw replaced (a removal, starting over): that is a server gone back, which Put mine back
