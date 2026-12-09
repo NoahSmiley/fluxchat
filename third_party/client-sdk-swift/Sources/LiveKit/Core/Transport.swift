@@ -781,6 +781,14 @@ extension Transport: LKRTCPeerConnectionDelegate {
         }
 
         log("type: \(type(of: track)), track.id: \(track.trackId), streams: \(streams.map { "Stream(hash: \($0.hash), id: \($0.streamId), videoTracks: \($0.videoTracks.count), audioTracks: \($0.audioTracks.count))" })")
+        // Flux: every remote audio track starts silent. libwebrtc plays a receiving audio stream
+        // the moment it exists: before the SDK has mapped it to a participant (one it can't map,
+        // it never looks at again) and before a decryptor is attached. The app raises a track's
+        // volume (RemoteAudioTrack.volume) only once it has decrypted with the call's keys and its
+        // sender is in the call. Set here, on the signaling thread, before any frame is played.
+        if let audio = track as? LKRTCAudioTrack {
+            audio.source.volume = 0
+        }
         let receiver = RTCReceiver(rtpReceiver)
         let mediaTrack = RTCMediaTrack(track)
         // Only the ids travel on: the streams' blocking proxy destructors run here, on the

@@ -81,6 +81,8 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         var trackPublications = [LKRTCFrameCryptor: TrackPublication]()
         var dataCryptor: LKRTCDataPacketCryptor?
         var keyIndexGeneration: UInt64 = 0
+        /// Flux: encryptors made with their sender, before its publication exists, by sender.
+        var earlySenderCryptors = [ObjectIdentifier: LKRTCFrameCryptor]()
     }
 
     typealias CryptorKey = [Participant.Identity: Track.Sid]
@@ -219,8 +221,21 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         }
     }
 
+    /// Flux: an encryptor made as its sender was (LocalParticipant's publish), so nothing the sender
+    /// sends goes out before it has one. It is installed for the publication when that exists.
+    func adoptEarly(senderCryptor frameCryptor: LKRTCFrameCryptor, for sender: LKRTCRtpSender) {
+        frameCryptor.delegate = delegateAdapter
+        _state.mutate {
+            frameCryptor.enabled = $0.enabled
+            frameCryptor.keyIndex = keyProvider.getCurrentKeyIndex()
+            $0.earlySenderCryptors[ObjectIdentifier(sender)] = frameCryptor
+        }
+    }
+
     func addRtpSender(publication: LocalTrackPublication, participantIdentity: Participant.Identity) async {
-        guard publication.encryptionType != .none else {
+        // Flux: an encryptor whenever this room encrypts, whatever the server's TrackInfo says of
+        // the track: a server that answers "unencrypted" doesn't get the microphone in clear.
+        guard frameEncryptionType != .none else {
             log("encryptionType is .none, skipping creating frame cryptor...", .warning)
             return
         }
@@ -233,11 +248,13 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         // The raw sender is `@RTC`-confined and `LKRTCFrameCryptor` is not `Sendable`, so build
         // and install it entirely on the RTC executor.
         await RTC.run {
-            guard let frameCryptor = LKRTCFrameCryptor(factory: RTC.peerConnectionFactory,
-                                                       rtpSender: sender.raw,
-                                                       participantId: participantIdentity.stringValue,
-                                                       algorithm: .aesGcm,
-                                                       keyProvider: keyProvider.rtcKeyProvider)
+            // Flux: the one made with the sender, if there is one.
+            let early = _state.mutate { $0.earlySenderCryptors.removeValue(forKey: ObjectIdentifier(sender.raw)) }
+            guard let frameCryptor = early ?? LKRTCFrameCryptor(factory: RTC.peerConnectionFactory,
+                                                                rtpSender: sender.raw,
+                                                                participantId: participantIdentity.stringValue,
+                                                                algorithm: .aesGcm,
+                                                                keyProvider: keyProvider.rtcKeyProvider)
             else {
                 log("frameCryptor is nil, skipping creating frame cryptor...", .warning)
                 return
@@ -248,7 +265,10 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
     }
 
     func addRtpReceiver(publication: RemoteTrackPublication, participantIdentity: Participant.Identity) async {
-        guard publication.encryptionType != .none else {
+        // Flux: a decryptor on every remote track whenever this room encrypts, whatever the
+        // server says of it: frames a track marked "unencrypted" carries in clear fail to decrypt
+        // and are dropped, never played.
+        guard frameEncryptionType != .none else {
             log("encryptionType is .none, skipping creating frame cryptor...", .warning)
             return
         }
@@ -292,6 +312,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
             }
             $0.frameCryptors.removeAll()
             $0.trackPublications.removeAll()
+            $0.earlySenderCryptors.removeAll()
             // The data cryptor is key-provider-scoped (not bound to a transport), and its users —
             // encrypted data payloads and the data-track subsystem — survive a full reconnect, so
             // keep it: nothing re-runs setup() until the next explicit connect.
