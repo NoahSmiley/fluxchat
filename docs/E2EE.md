@@ -704,8 +704,12 @@ if the key that page derives is the one the link was asked for: Flux's server, w
 but neither the mailbox nor the password, can't set it, nor make a link the member opens set a key
 of its own. (Chosen over encrypting to a key of Athion's pinned in the
 app: nothing to pin, ship and rotate in every build, and email is already what a reset trusts; the
-cost is one email after a password set in Flux.) `unlockKey` never leaves the computer and is never
-stored.
+cost is one email after a password set in Flux.) If the email doesn't come (mail down or not set
+up), whoever runs the Athion server prints the waiting link there (`npm run web-key:link --
+<email>`, with shell access only; the emailed copy stops working), so a password set in Flux can't
+lock the founder out of athion.me; the link still asks for the password. (Review 9 chose this over
+keeping athion.me's verifier while mail isn't set up, which would keep a changed password opening
+athion.me.) `unlockKey` never leaves the computer and is never stored.
 
 **The vault.** V, 32 random bytes the app makes the first time an account sets up its DM keys, seals
 every key backup version's backup key (`sealedKey`: `"vault1."` then AES-256-GCM under
@@ -798,9 +802,25 @@ can't choose the member's password.
   receives can be guessed at together, and it sees Flux's key at every sign-in (which signs in to
   nothing on athion.me, and with which it could replace the account's vault: a denial of service,
   since it can't seal one the password opens, and a vault it puts back is never sealed with). It
-  could also guess passwords online through Athion, up to Athion's overall cap per account. The app refuses a lower Argon2 cost than it last
+  could also guess passwords online through Athion, up to Athion's caps per account (100 wrong keys
+  every 15 minutes on checks it calls a keyholder's, and 100 on all others), since it can name any
+  address and call any session sealed or proven. The app refuses a lower Argon2 cost than it last
   used for a login; pinning the salt too wouldn't help, since a server that answers "wrong
   password" to the pinned salt makes the app try the one it serves, as a real password change would.
+- Online guessing, and holding a member off (review 9, R9-2). Anyone who knows a member's email can
+  try passwords through Flux's sign-in, 10 per address every 15 minutes. Wrong ones fill the
+  account's shared budget (25), which never refuses a correct key by itself: while it is full, each
+  address (/64; two per /48) gets one more wrong try, and a correct password from any address that
+  hasn't failed gets in. Only 100 wrong ones in a window, which takes 75 more networks after the 25,
+  hold off sign-ins and sessions that haven't proved the password until the window ends: that cap
+  stays so a leaked app secret, which can name any address, still gets at most 100 guesses there.
+  A computer that holds the keys, and a session that proved the password (signed in with it, or
+  entered it since), has its own budget nobody else can use up (the sessions minted on one stolen
+  computer share that computer's), so the member can always remove a stolen computer or change the
+  password from a computer of hers. Sessions minted from a stolen athion.me sign-in share the
+  account's ten new computers a day; one that proved the password claims on its own. A password
+  changed or reset ends athion.me's own sessions (a generation on the account, checked on every
+  request), so a stolen athion.me sign-in stops minting Flux sessions.
 
 ## A password changed or reset
 
@@ -835,6 +855,23 @@ the old V, which no new computer can now get. So:
   comes before a reinstall there could lose anything. What remains lost is what was only on
   computers that didn't run the app again (a disk that died, a computer wiped without opening Flux),
   or whose person never entered the new password, as the accepted risk says.
+- The window. A change made in Flux on a computer that has the keys rotates there at once. One made
+  anywhere else (on athion.me, a reset by email, in Flux on a computer without the keys) leaves the
+  account key as it was until a computer that has the keys gets the new password: contacts go on
+  sealing to it meanwhile, and whoever had the old password and took the keys with it before the
+  change (a session that opened the vault and then the backup) reads what they send until then. The
+  change itself stops any new taking: the vault is dropped, so the old password opens no V from then
+  on, and the account's other Flux sessions (and athion.me's) end. The window lasts until the first
+  computer with the keys runs the app and the new password is entered there, which each such
+  computer asks for at once (on start, every reconnect and every ten minutes).
+- Rotations can be forced, as noise. A hostile Flux server can answer a computer that enters the
+  password with a vault that doesn't open the latest version, or none, and that computer rotates:
+  contacts are told the account's key changed. Nothing is exposed (a rotation seals nothing with the
+  vault it was handed), and each rotation takes the password entered on a computer that has the
+  keys, so a stolen computer can't make one without the password (and with it, the person's
+  password change ends its session). The app neither refuses nor rate-limits rotations: a rotation
+  answers a dropped vault, and refusing one would keep in use a key the old password may have
+  taken. A server set on denying service has simpler ways (not relaying messages at all).
 
 ## Setting up
 
