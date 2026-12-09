@@ -120,6 +120,8 @@ struct MessagesScreen: View {
 
     /// The newest message as a line: its text without marks, yours said so.
     private func previewText(_ preview: DMPreview, notes: Bool) -> String {
+        // Locked, the card above says why: the row says only what opens it.
+        if preview.text == DMText.keyUnavailable { return "Encrypted message. Unlock to read it." }
         let message = Message(id: preview.messageId, channelId: "", senderId: preview.senderId, content: preview.text, createdAt: preview.createdAt)
         let text = DMText.unreadable.contains(preview.text) ? preview.text : NotificationText.body(of: message, memberNames: chat.memberNames)
         return !notes && preview.senderId == session.me.id ? "You: \(text)" : text

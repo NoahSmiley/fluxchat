@@ -26,11 +26,26 @@ private struct DialogFrame<Content: View, Buttons: View>: View {
             }
             .padding(.top, 4)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.bgSecondary)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .padding(.bottom, 12)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .modifier(FittedSheet())
+    }
+}
+
+/// A sheet as tall as what it holds: no empty half-screen under a short dialog.
+struct FittedSheet: ViewModifier {
+    @State private var height: CGFloat = 320
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Theme.bgSecondary)
+            .presentationDetents([.height(height)])
+            .presentationDragIndicator(.visible)
     }
 }
 

@@ -1,3 +1,4 @@
+import FluxDM
 import FluxProtocol
 import UIKit
 import UserNotifications
@@ -152,6 +153,59 @@ final class NotificationServiceTests: XCTestCase {
         let message = try XCTUnwrap(communication(content))
         XCTAssertEqual(message.sender, "maya")
         XCTAssertNil(message.group)
+    }
+
+    /// With the phone's DM keys in the shared Keychain, the extension opens a DM on the phone: the
+    /// push carries ids only, the server holds the sealed text only, and what opens is shown. What no
+    /// key here opens says who wrote, not what.
+    func testADirectMessageOpensOnThePhoneWithItsKeys() async throws {
+        let people = try await people()
+        // A sender new to the stack, whose keys this test makes.
+        let mayaUser = try await APIClient(baseURL: server).signInLocally(username: "sam\(String(UUID().uuidString.prefix(6)).lowercased())")
+        let mayaAPI = APIClient(baseURL: server, token: mayaUser.token)
+        let meAPI = APIClient(baseURL: server, token: people.me.token)
+        let device: @Sendable () async -> DeviceInfo = { DeviceInfo(name: "Test", platform: "iOS", fingerprint: nil) }
+        // Maya's computer and this phone, each set up (as the password sets an account up).
+        let mayaKeys = DMKeyAccount(userId: mayaUser.user.id, api: mayaAPI, store: MemoryDMKeyStore(), device: device)
+        let mine = DMKeyAccount(userId: people.me.user.id, api: meAPI, store: KeychainDMKeyStore(), device: device)
+        defer { KeychainDMKeyStore.wipe() }
+        for (account, api) in [(mayaKeys, mayaAPI), (mine, meAPI)] {
+            try await account.start()
+            if await account.mode == .unset {
+                let grant = try await api.testReauth(KeyChange(action: .setup, keyId: try await account.prepareSetup()))
+                try await account.setUp(vaultKey: Password.newVaultKey(), grant: grant)
+            }
+        }
+        let dm = try await mayaAPI.createDirectConversation(with: people.me.user.id)
+        let sealed = try await mayaKeys.encrypt(dm.id, people.me.user.id, "a secret for **you**")
+        // DMs travel over the gateway only, as the apps send them.
+        let gateway = await MainActor.run {
+            let gateway = Gateway(url: mayaAPI.gatewayURL, token: mayaUser.token)
+            gateway.start()
+            return gateway
+        }
+        for _ in 0..<50 where !(await MainActor.run { gateway.isConnected }) { try await Task.sleep(for: .milliseconds(100)) }
+        let id = DMMessageCrypto.header(sealed)?.id
+        let sent = await MainActor.run { gateway.send(.sendDM(dmChannelId: dm.id, ciphertext: sealed, id: id)) }
+        XCTAssertTrue(sent)
+        var stored: DirectMessage?
+        for _ in 0..<50 where stored == nil {
+            stored = try await meAPI.directMessages(in: dm.id).items.first { $0.ciphertext == sealed }
+            if stored == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let message = try XCTUnwrap(stored, "the server stored the sealed message")
+        XCTAssertFalse(message.ciphertext.contains("secret"), "the server holds the sealed form only")
+
+        let content = await filled(push("dm", in: dm.id, message: message.id))
+        XCTAssertEqual(content.title, mayaUser.user.username)
+        XCTAssertEqual(content.body, "a secret for you", "opened on the phone, its marks gone")
+        XCTAssertEqual(content.categoryIdentifier, "dm")
+
+        await MainActor.run { gateway.stop() }
+        // Without the phone's keys (signed out), it says who wrote, not what.
+        KeychainDMKeyStore.wipe()
+        let locked = await filled(push("dm", in: dm.id, message: message.id))
+        XCTAssertEqual(locked.body, "New direct message")
     }
 
     private func mayaToken() throws -> String {
