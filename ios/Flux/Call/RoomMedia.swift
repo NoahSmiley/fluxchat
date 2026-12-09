@@ -28,9 +28,9 @@ final class CallKeySink: FrameKeySink, @unchecked Sendable {
         if purpose == .voice { voice.setOwnKey(.voice, index: index, key: key) }
     }
 
-    func forgetKeys(identity: String) {
-        voice.forgetKeys(identity: identity)
-        screen.forget(identity)
+    func retain(indices: Set<Int32>, members: Set<String>) {
+        voice.retain(indices: indices, members: members)
+        screen.retain(indices: indices, members: members)
     }
 
     func stopSending() {

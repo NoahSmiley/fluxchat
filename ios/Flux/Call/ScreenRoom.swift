@@ -8,15 +8,18 @@ import LiveKit
 /// the call's group, under both of their screen room identities (`<userId>` and the desktop's
 /// native `<userId>-stream`), handled as the voice room's are (VoiceRoomKeys): the same derivation,
 /// every change on one serial queue in the order asked, the desktop's failure tolerance with the
-/// latest key installed again while a sender's frames fail (`rearm`), and a leaver's keys replaced
-/// with random bytes at every index (`forget`). The phone never shares its screen, so it has no
-/// sending key here.
+/// latest key installed again while a sender's frames fail (`rearm`), the keys nobody may use any
+/// more replaced with random bytes (`retain`, CallE2EE's key schedule; `forget` for a leaver), and
+/// no frame let past decryption (no magic bytes, no server trailer). The phone never shares its
+/// screen, so it has no sending key here.
 final class ScreenRoomKeys: @unchecked Sendable {
     let provider: BaseKeyProvider
     private let queue = DispatchQueue(label: "me.athion.flux.screen-keys")
     private let lock = NSLock()
     /// The latest key per member, to install again while their frames fail.
     private var latest: [String: (index: Int32, key: Data)] = [:]
+    /// Ring slots holding a real key, per member (under both identities). On `queue`.
+    private var installed: [String: Set<Int32>] = [:]
 
     init() {
         provider = BaseKeyProvider(options: KeyProviderOptions(
@@ -24,8 +27,11 @@ final class ScreenRoomKeys: @unchecked Sendable {
             ratchetSalt: Data(defaultRatchetSalt.utf8),
             // Keys come from the group, never from ratcheting.
             ratchetWindowSize: 0,
+            // No frame passes undecrypted (VoiceRoomKeys): a blank frame with these bytes would.
+            uncryptedMagicBytes: Data(),
             failureTolerance: VoiceRoomKeys.failureTolerance,
             keyRingSize: Int32(frameKeyRingSize),
+            discardFrameWhenCryptorNotReady: true,
             keyDerivationAlgorithm: .pbkdf2,
             keySize: .bits128
         ))
@@ -38,6 +44,7 @@ final class ScreenRoomKeys: @unchecked Sendable {
                 for identity in ScreenIdentity.keyIdentities(member) {
                     provider.setKey(keyData: key, participantId: identity, index: index)
                 }
+                installed[member, default: []].insert(index)
                 lock.withLock { latest[member] = (index, key) }
                 done.resume()
             }
@@ -46,12 +53,33 @@ final class ScreenRoomKeys: @unchecked Sendable {
 
     /// `member` left the group: nothing they send from now on decrypts here.
     func forget(_ member: String) {
+        queue.async { [self] in overwrite(member, installed[member] ?? []) }
+    }
+
+    /// As FrameKeySink.retain: of the keys installed, for each of `members` only those at
+    /// `indices` stay; every key of anyone else goes.
+    func retain(indices: Set<Int32>, members: Set<String>) {
         queue.async { [self] in
-            lock.withLock { latest[member] = nil }
-            for identity in ScreenIdentity.keyIdentities(member) {
-                for index in 0..<Int32(frameKeyRingSize) {
-                    provider.setKey(keyData: Self.random(), participantId: identity, index: index)
-                }
+            for (member, slots) in installed {
+                overwrite(member, members.contains(member) ? slots.subtracting(indices) : slots)
+            }
+        }
+    }
+
+    /// Random bytes at `slots` of `member`, under both identities. On `queue`.
+    private func overwrite(_ member: String, _ slots: Set<Int32>) {
+        guard !slots.isEmpty else { return }
+        for identity in ScreenIdentity.keyIdentities(member) {
+            for index in slots.sorted() {
+                provider.setKey(keyData: Self.random(), participantId: identity, index: index)
+            }
+        }
+        let left = (installed[member] ?? []).subtracting(slots)
+        installed[member] = left.isEmpty ? nil : left
+        lock.withLock {
+            if let entry = latest[member], slots.contains(entry.index) {
+                var key = latest.removeValue(forKey: member)!.key
+                key.wipe()
             }
         }
     }
@@ -214,6 +242,12 @@ final class ScreenRoom: NSObject, ObservableObject {
 
     func connect(url: String, token: String) async throws {
         try await room.connect(url: url, token: token)
+        // The screen room's identity is ours, as the voice room's is (docs/E2EE.md, "Whose
+        // connection it is"): under anyone else's, the phone leaves it.
+        guard room.localParticipant.identity?.stringValue == selfId else {
+            await room.disconnect()
+            throw CallFailure.wrongIdentity
+        }
         // Streams already there when the phone joins start with no cue (watching.ts).
         for participant in room.remoteParticipants.values {
             for publication in participant.videoTracks where publication.source == .screenShareVideo {
@@ -252,7 +286,7 @@ final class ScreenRoom: NSObject, ObservableObject {
     /// them, and streams that didn't decrypt are tried again with the new keys.
     func setMembers(_ roster: Set<String>) {
         guard roster != members else { return }
-        // Whoever left: their keys go, at every index (VoiceRoomKeys.forgetKeys does the same).
+        // Whoever left: their keys go (CallE2EE's retain does the same at its epochs).
         for member in members.subtracting(roster) { keys.forget(member) }
         members = roster
         failed = []
@@ -668,6 +702,13 @@ extension ScreenRoom: RoomDelegate {
     nonisolated func room(_ room: Room, trackPublication: TrackPublication, didUpdateE2EEState state: E2EEState) {
         guard !(trackPublication is LocalTrackPublication) else { return }
         Task { @MainActor in self.encryption(trackPublication, state) }
+    }
+
+    nonisolated func room(_ room: Room, didCompleteReconnectWithMode reconnectMode: ReconnectMode) {
+        Task { @MainActor in
+            guard self.room.localParticipant.identity?.stringValue != self.selfId else { return }
+            await self.room.disconnect()
+        }
     }
 
     nonisolated func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
