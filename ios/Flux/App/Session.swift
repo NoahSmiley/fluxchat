@@ -1,3 +1,4 @@
+import CryptoKit
 import FluxCall
 import FluxChat
 import FluxDM
@@ -49,7 +50,7 @@ final class Session {
         let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
         let chat = ChatStore(me: signedIn.user, service: api, gateway: gateway)
         let call = CallController(me: signedIn.user, api: api, chat: chat, gateway: gateway,
-                                  knownKeysFile: Self.knownKeysFile)
+                                  knownKeysFile: Self.knownKeysFile(server: serverURL, userId: signedIn.user.id))
         let user = signedIn.user
         let client = api
         let keys = DMKeysModel(user: user, api: client, memory: PhonePasswordMemory()) { changed in
@@ -95,9 +96,23 @@ final class Session {
         }
     }
 
-    /// The device keys seen in calls: the device's record, as the desktop's, kept across
-    /// sign-outs so a server that ends a session can't wipe it (docs/E2EE.md, "Identity").
-    private static let knownKeysFile = URL.applicationSupportDirectory.appending(path: "call-known-keys.json")
+    /// The device keys seen in calls by this account on this server, kept across sign-outs so a
+    /// server that ends a session can't wipe them (docs/E2EE.md, "Identity"), and apart from any
+    /// other account's: the next person to sign in doesn't see the last one's notices. The
+    /// device-wide file of earlier builds goes to the first account to open after the update.
+    private static func knownKeysFile(server: URL, userId: String) -> URL {
+        let folder = URL.applicationSupportDirectory.appending(path: "call-known-keys")
+        let name = SHA256.hash(data: Data("\(server.absoluteString)\n\(userId)".utf8)).prefix(16)
+            .map { String(format: "%02x", $0) }.joined()
+        let file = folder.appending(path: "\(name).json")
+        let legacy = URL.applicationSupportDirectory.appending(path: "call-known-keys.json")
+        let files = FileManager.default
+        if !files.fileExists(atPath: file.path), files.fileExists(atPath: legacy.path) {
+            try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? files.moveItem(at: legacy, to: file)
+        }
+        return file
+    }
 
     /// How this phone appears in the account's list of computers: "iPhone", iOS, and its call
     /// identity's fingerprint, which people also see in a call's "Who can hear this call".

@@ -44,7 +44,6 @@ enum CallIdentity {
 
     /// Runs `body` with the seed (made and stored the first time), then wipes the seed from memory.
     static func withSeed<T>(for userId: String, _ body: (Data) throws -> T) throws -> T {
-        forgetEarlierInstalls()
         var seed = try load(userId)
         defer { seed.wipe() }
         return try body(seed)
@@ -74,9 +73,10 @@ enum CallIdentity {
         return seed
     }
 
-    /// Once per install: every call identity an earlier install left in the Keychain goes, in any
-    /// group this app can reach (the first builds kept them in the group the extension shares).
-    private static func forgetEarlierInstalls() {
+    /// Once per install, at launch (FluxApp): every call identity an earlier install left in the
+    /// Keychain goes, in any group this app can reach (the first builds kept them in the group the
+    /// extension shares), before anything could use one.
+    static func forgetEarlierInstalls() {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: installedKey) else { return }
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)

@@ -12,6 +12,9 @@ struct FluxApp: App {
     init() {
         // Before anything reads the Keychain: what an earlier install left there goes.
         InstallCheck.run()
+        // A reinstall starts with new call identities too (InstallCheck leaves those to the call):
+        // an earlier install's never signs anything.
+        CallIdentity.forgetEarlierInstalls()
         // Profile pictures and uploads come with long cache lifetimes: keep them across launches.
         URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 200 << 20)
         // GIFs play muted in the list and must never stop someone's music: ambient mixes in.
