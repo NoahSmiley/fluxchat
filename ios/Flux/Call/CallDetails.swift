@@ -36,6 +36,12 @@ struct CallDetails: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("call-alert")
                 }
+                if call.security.hasProblem {
+                    // The warnings stay until seen; one whose cause is still there stays after.
+                    Button("Got it") { call.acknowledgeSecurity() }
+                        .font(Inter.font(14, .semibold))
+                        .accessibilityIdentifier("call-security-seen")
+                }
                 if let code = status.callCode {
                     section("Call code") {
                         let groups = code.split(separator: " ").map(String.init)
@@ -123,9 +129,13 @@ struct CallDetails: View {
 
     private var alerts: [String] {
         var out: [String] = []
-        let hidden = call.hiddenHolders
+        let former = call.formerlyHidden
+        let hidden = call.hiddenHolders.filter { !former.contains($0) }
         if !hidden.isEmpty {
             out.append("\(names(hidden)) \(hidden.count == 1 ? "holds" : "hold") this call's keys but \(hidden.count == 1 ? "isn't" : "aren't") shown in the call. Someone may be listening in.")
+        }
+        if !former.isEmpty {
+            out.append("\(names(former)) held this call's keys without being shown in the call. Someone may have been listening in.")
         }
         let duplicated = call.security.duplicated
         if !duplicated.isEmpty {

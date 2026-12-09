@@ -61,12 +61,14 @@ final class CallController: ObservableObject {
     @Published private(set) var newDeviceKeys: [KnownKeys.NewKey] = []
     /// People this phone can't hear: their microphone isn't encrypted, or doesn't decrypt.
     @Published private(set) var unheard: Set<String> = []
-    /// What the call's group says that people need to know, each finding there for 4 seconds
-    /// straight (group changes trail the occupants by a moment): key holders the call doesn't
-    /// show, two devices for one person, other devices of this account.
+    /// What the call's group says that people need to know (CallSecurityWatch): key holders the
+    /// call doesn't show, two devices for one person, other devices of this account. Each stays
+    /// until acknowledged (`acknowledgeSecurity`), even once its cause is gone.
     @Published private(set) var security = CallSecurityAssessment()
     /// Key holders the call doesn't show: the server added a listener (CallSecurity.tsx).
     var hiddenHolders: [String] { security.hidden }
+    /// Of those, the ones who no longer hold keys unshown: someone may have been listening.
+    @Published private(set) var formerlyHidden: [String] = []
     /// Key holders whose audio hasn't decrypted here for a while.
     @Published private(set) var unreadableHolders: [String] = []
     /// The microphone reaches the encoder (the room's source gate is open).
@@ -99,6 +101,12 @@ final class CallController: ObservableObject {
         newDeviceKeys = []
     }
 
+    /// The person has seen the security warnings: those whose cause is gone are cleared.
+    func acknowledgeSecurity() {
+        securityWatch.acknowledge()
+        refreshSecurity()
+    }
+
     private let me: User
     private let api: APIClient
     private let chat: ChatStore
@@ -115,10 +123,9 @@ final class CallController: ObservableObject {
     /// This person showed up in the room's occupants since the join was said.
     private var seenInRoom = false
     private var mutedBeforeDeafen = false
-    /// When each finding of the security check was first seen.
-    private var findingSince: [String: Date] = [:]
+    /// The security check through this call.
+    private var securityWatch = CallSecurityWatch()
     private var securityRecheck: Task<Void, Never>?
-    private static let findingGrace: TimeInterval = 4
     /// This device's fingerprint in the call (its identity's).
     private var ownFingerprint = ""
     private var interruption: AnyCancellable?
@@ -293,6 +300,11 @@ final class CallController: ObservableObject {
             self.end(announce: true)
             self.problem = Self.whyItEnded(error)
         }
+        voice.onFailed = { [weak self, weak voice] failure in
+            guard let self, let voice, self.voice === voice, self.phase != .idle else { return }
+            self.end(announce: true)
+            self.problem = failure.errorDescription
+        }
         #if DEBUG
         probe?.attach(voice, controller: self)
         #endif
@@ -305,6 +317,8 @@ final class CallController: ObservableObject {
         do {
             try CallAudio.start(silent: silentCall)
             try await voice.connect(url: token.url, token: token.token)
+        } catch let failure as CallFailure {
+            return fail(attempt, failure.errorDescription ?? "Couldn't connect to the call.")
         } catch {
             return fail(attempt, "Couldn't connect to the call: \(error.localizedDescription)")
         }
@@ -362,11 +376,6 @@ final class CallController: ObservableObject {
         voice?.canSend = status.canSend
         media.setMembers(Set(status.roster.map(\.userId)).subtracting([me.id]))
         refreshSecurity()
-        let fresh = knownKeys.observe(status.roster.filter { $0.userId != me.id })
-        if !fresh.isEmpty {
-            newDeviceKeys = knownKeys.pending
-            notifyOffScreen(fresh)
-        }
     }
 
     /// A new device key while the app is off screen (a call goes on with the phone locked): a
@@ -508,8 +517,11 @@ final class CallController: ObservableObject {
         unheard = []
         security = CallSecurityAssessment()
         unreadableHolders = []
+        formerlyHidden = []
         micSourceOpen = false
-        findingSince = [:]
+        securityWatch = CallSecurityWatch()
+        securityRecheck?.cancel()
+        securityRecheck = nil
         if wasInCall, !silentCall { CallAudio.stop() }
         if wasInCall { onEnded?() }
     }
@@ -551,33 +563,29 @@ final class CallController: ObservableObject {
         refreshSecurity()
     }
 
-    /// The roster against who the call shows (CallSecurity). Group changes trail the occupants by
-    /// a moment (a leaver is out of the call before the group drops them), so each finding takes 4
-    /// seconds straight to count.
+    /// The roster against who the call shows (CallSecurityWatch), and the device keys to remember:
+    /// only those of people shown in the call and not flagged (a hidden or duplicate holder's key
+    /// must never become a known one).
     private func refreshSecurity() {
-        guard let status = encryption, status.epoch != nil, inCall else {
-            findingSince = [:]
-            if security != CallSecurityAssessment() { security = CallSecurityAssessment() }
-            return
-        }
-        let found = CallSecurity.assess(roster: status.roster, shown: Set(faces.map(\.id)), selfId: me.id, ownFingerprint: ownFingerprint)
-        let now = Date()
-        let keys = found.hidden.map { "hidden:\($0)" } + found.duplicated.map { "duplicated:\($0)" }
-            + found.otherOwnDevices.map { "own:\($0)" }
-        findingSince = Dictionary(uniqueKeysWithValues: keys.map { ($0, findingSince[$0] ?? now) })
-        let lasting = { (key: String) in now.timeIntervalSince(self.findingSince[key] ?? now) >= Self.findingGrace }
-        var shown = found
-        shown.hidden = found.hidden.filter { lasting("hidden:\($0)") }
-        shown.duplicated = found.duplicated.filter { lasting("duplicated:\($0)") }
-        shown.otherOwnDevices = found.otherOwnDevices.filter { lasting("own:\($0)") }
-        if shown != security { security = shown }
-        let waiting = shown.hidden.count + shown.duplicated.count + shown.otherOwnDevices.count < keys.count
-        if waiting, securityRecheck == nil {
+        guard let status = encryption, inCall else { return }
+        let shown = Set(faces.map(\.id))
+        let roster = status.epoch == nil ? [] : status.roster
+        let (found, recheck) = securityWatch.update(roster: roster, shown: shown, selfId: me.id, ownFingerprint: ownFingerprint, now: Date())
+        if found != security { security = found }
+        let former = securityWatch.formerlyHidden
+        if former != formerlyHidden { formerlyHidden = former }
+        securityRecheck?.cancel()
+        securityRecheck = nil
+        if let recheck {
             securityRecheck = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Self.findingGrace))
-                self?.securityRecheck = nil
+                guard (try? await Task.sleep(for: .seconds(max(0.05, recheck.timeIntervalSinceNow)))) != nil else { return }
                 self?.refreshSecurity()
             }
+        }
+        let fresh = knownKeys.observe(securityWatch.recordable(roster: roster, shown: shown, selfId: me.id))
+        if !fresh.isEmpty {
+            newDeviceKeys = knownKeys.pending
+            notifyOffScreen(fresh)
         }
     }
 

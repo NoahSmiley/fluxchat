@@ -12,12 +12,17 @@ import LiveKit
 /// The sender encrypts with the provider's current key index, which installing a key never moves
 /// (per-participant keys): our own key for a new epoch goes in, and is sent with, only at
 /// `e2ee_execute`. Before our first key LiveKit has none to send with and drops every frame.
-/// `stopSending` replaces the key we send with by random bytes; `retireKeys` does the same for
-/// keys nobody in the group may use any more (every index of someone who left, a member's older
-/// than the epoch before).
+/// `stopSending` replaces the key we send with by random bytes; `retain` does the same for every
+/// key it installed that nobody in the group may use any more (CallE2EE's rules), so a former
+/// member's frames, or frames forged under an old epoch's keys, don't decrypt here.
 ///
 /// Every key change runs on one serial queue, in the order asked: each is a PBKDF2 run (off the
-/// main thread), and a retirement must never land after a later key for the same person.
+/// main thread), and a retirement must never land after a later key for the same person. Only
+/// slots that hold a real key are overwritten, so someone leaving costs one or two runs, not 16.
+///
+/// What stays in memory: the latest key of each member (to re-arm them) until it is retired, when
+/// it is zeroed; LiveKit and libwebrtc keep their own copies of a key until its slot is
+/// overwritten, and free them without zeroing.
 final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
     let provider: BaseKeyProvider
     private let selfId: String
@@ -25,6 +30,8 @@ final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
     private let lock = NSLock()
     /// The latest key per remote participant, to install again (re-arm) while their frames fail.
     private var latest: [String: (index: Int32, key: Data)] = [:]
+    /// Ring slots holding a real key, per remote participant. On `queue`.
+    private var installed: [String: Set<Int32>] = [:]
     /// The index we send with, once we have a key.
     private var ownIndex: Int32?
 
@@ -57,6 +64,7 @@ final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async { [self] in
                 provider.setKey(keyData: key, participantId: identity, index: index)
+                installed[identity, default: []].insert(index)
                 lock.withLock { latest[identity] = (index, key) }
                 done.resume()
             }
@@ -72,15 +80,29 @@ final class VoiceRoomKeys: FrameKeySink, @unchecked Sendable {
         }
     }
 
-    func retireKeys(identity: String, indices: [Int32]) {
+    func retain(indices: Set<Int32>, members: Set<String>) {
         queue.async { [self] in
-            lock.withLock {
-                if let latest = latest[identity], indices.contains(latest.index) { self.latest[identity] = nil }
-            }
-            for index in indices {
-                provider.setKey(keyData: Self.random(), participantId: identity, index: index)
+            for (identity, slots) in installed {
+                let gone = members.contains(identity) ? slots.subtracting(indices) : slots
+                guard !gone.isEmpty else { continue }
+                for index in gone.sorted() {
+                    provider.setKey(keyData: Self.random(), participantId: identity, index: index)
+                }
+                let left = slots.subtracting(gone)
+                installed[identity] = left.isEmpty ? nil : left
+                lock.withLock {
+                    if let entry = latest[identity], gone.contains(entry.index) {
+                        var key = latest.removeValue(forKey: identity)!.key
+                        key.wipe()
+                    }
+                }
             }
         }
+    }
+
+    /// The slots holding a real key now, per participant (for the test probe).
+    func liveSlots() -> [String: [Int32]] {
+        queue.sync { installed.mapValues { $0.sorted() } }
     }
 
     func stopSending() {
@@ -165,6 +187,8 @@ final class VoiceRoom: NSObject {
 
     var onChange: (() -> Void)?
     var onDisconnected: ((LiveKitError?) -> Void)?
+    /// The room was given up for something LiveKit didn't end (CallFailure).
+    var onFailed: ((CallFailure) -> Void)?
     /// Each remote microphone as it is subscribed (the test probe listens to them).
     var onRemoteAudio: ((String, RemoteAudioTrack) -> Void)?
 
@@ -179,10 +203,15 @@ final class VoiceRoom: NSObject {
     /// Our publications whose encryptor has reported a state.
     private var encryptorReported: Set<String> = []
     private var subscribing: Set<String> = []
+    /// One per remote microphone, by track sid: only one that plays counts as its sender talking.
     private var meters: [String: LevelMeter] = [:]
     private let localMeter = LevelMeter()
     private var ticker: Timer?
     private var ticks = 0
+    /// When each failing participant was last re-armed. A re-arm is a PBKDF2 run under the key
+    /// provider's lock, so they are spread out: one a second, each at most every `rearmEvery`.
+    private var rearmedAt: [String: Date] = [:]
+    private static let rearmEvery: TimeInterval = 3
 
     init(selfId: String) {
         self.selfId = selfId
@@ -201,8 +230,10 @@ final class VoiceRoom: NSObject {
         )
         super.init()
         room.add(delegate: self)
-        // Nothing reaches the encoder until the microphone's publication is checked.
-        applyMicSource()
+        // Nothing reaches the encoder until the microphone's publication is checked. The mixer is
+        // the app's for good, so a call starts by closing it, whatever came before.
+        micSourceOpen = false
+        Self.setSource(open: false)
         AudioManager.shared.add(localAudioRenderer: localMeter)
         ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -217,7 +248,18 @@ final class VoiceRoom: NSObject {
 
     func connect(url: String, token: String) async throws {
         try await room.connect(url: url, token: token)
+        // LiveKit's identity is the server's word (its token). Under someone else's, our sender
+        // would encrypt with their key, which we hold as one of theirs: never as anyone but us.
+        if !identityIsOurs {
+            await room.disconnect()
+            throw CallFailure.wrongIdentity
+        }
         refresh()
+    }
+
+    /// LiveKit knows us by our user id.
+    private var identityIsOurs: Bool {
+        room.localParticipant.identity?.stringValue == selfId
     }
 
     /// Sends the microphone, or holds it back (muted: LiveKit stops sending and tells the others).
@@ -247,13 +289,14 @@ final class VoiceRoom: NSObject {
     /// The current publication of our microphone, as the gate reads it.
     private var currentMicrophone: MicSourceGate.Publication? {
         guard let publication = room.localParticipant.localAudioTracks.first(where: { $0.source == .microphone }) else { return nil }
-        return MicSourceGate.Publication(sid: publication.sid.stringValue, markedEncrypted: publication.encryptionType == .gcm)
+        return MicSourceGate.Publication(sid: publication.sid.stringValue, markedEncrypted: publication.encryptionType == .gcm,
+                                         identity: room.localParticipant.identity?.stringValue)
     }
 
     private func applyMicSource() {
         let current = currentMicrophone
         if let current { localEncrypted = current.markedEncrypted }
-        let open = MicSourceGate.isOpen(current: current, encryptorReported: encryptorReported, canSend: canSend)
+        let open = MicSourceGate.isOpen(current: current, selfId: selfId, encryptorReported: encryptorReported, canSend: canSend)
         guard open != micSourceOpen else { return }
         micSourceOpen = open
         Self.setSource(open: open)
@@ -322,6 +365,7 @@ final class VoiceRoom: NSObject {
     private func letGo(_ publication: RemoteTrackPublication, sid: String) {
         let track = publication.track as? RemoteAudioTrack ?? tracks[sid]?.track
         track?.volume = 0
+        if let track { dropMeter(sid, track) }
         tracks[sid] = nil
         volumes[sid] = nil
         decrypted.remove(sid)
@@ -337,9 +381,10 @@ final class VoiceRoom: NSObject {
         track.volume = 0
         volumes[sid] = 0
         decrypted.remove(sid)
+        if let old = tracks[sid]?.track { dropMeter(sid, old) }
         tracks[sid] = (identity, publication, track)
-        let meter = meters[identity] ?? LevelMeter()
-        meters[identity] = meter
+        let meter = LevelMeter()
+        meters[sid] = meter
         track.add(audioRenderer: meter)
         onRemoteAudio?(identity, track)
         refresh()
@@ -347,10 +392,16 @@ final class VoiceRoom: NSObject {
 
     fileprivate func unsubscribed(_ publication: RemoteTrackPublication) {
         let sid = publication.sid.stringValue
+        if let track = tracks[sid]?.track { dropMeter(sid, track) }
         tracks[sid] = nil
         volumes[sid] = nil
         decrypted.remove(sid)
         refresh()
+    }
+
+    private func dropMeter(_ sid: String, _ track: RemoteAudioTrack) {
+        guard let meter = meters.removeValue(forKey: sid) else { return }
+        track.remove(audioRenderer: meter)
     }
 
     fileprivate func encryption(_ publication: TrackPublication, identity: String, local: Bool, _ state: E2EEState) {
@@ -377,21 +428,40 @@ final class VoiceRoom: NSObject {
     /// failing senders re-armed.
     private func tick() {
         ticks += 1
-        var talking = Set(remote.filter(\.value.playing).keys.filter { meters[$0]?.isTalking == true })
+        var talking: Set<String> = []
+        for (sid, entry) in tracks where volumes[sid] == 1 && meters[sid]?.isTalking == true { talking.insert(entry.identity) }
         if micSourceOpen, localMeter.isTalking { talking.insert(selfId) }
         if talking != speaking {
             speaking = talking
             onChange?()
         }
         if ticks % 4 == 0 {
-            for identity in failingSince.keys where group.contains(identity) { keys.rearm(identity) }
-            if failingSince.values.contains(where: { Date().timeIntervalSince($0) > 2 }) { refresh() }
+            let now = Date()
+            let due = failingSince.keys.filter { group.contains($0) && now.timeIntervalSince(rearmedAt[$0] ?? .distantPast) >= Self.rearmEvery }
+            if let next = due.min(by: { (rearmedAt[$0] ?? .distantPast) < (rearmedAt[$1] ?? .distantPast) }) {
+                rearmedAt[next] = now
+                keys.rearm(next)
+            }
+            rearmedAt = rearmedAt.filter { failingSince[$0.key] != nil }
+            if failingSince.values.contains(where: { now.timeIntervalSince($0) > 2 }) { refresh() }
         }
     }
 
-    fileprivate func localPublicationsChanged() {
+    fileprivate func localPublicationsChanged(unpublished sid: String? = nil) {
+        if let sid { encryptorReported.remove(sid) }
         applyMicSource()
         onChange?()
+    }
+
+    /// After any reconnect: still ourselves to LiveKit, or the call is given up.
+    fileprivate func reconnected() {
+        guard identityIsOurs else {
+            micSourceOpen = false
+            Self.setSource(open: false)
+            onFailed?(.wrongIdentity)
+            return
+        }
+        localPublicationsChanged()
     }
 
     fileprivate func reconnecting(full: Bool) {
@@ -454,10 +524,13 @@ final class LevelMeter: NSObject, AudioRenderer, @unchecked Sendable {
 
 enum CallFailure: LocalizedError {
     case unencryptedMicrophone
+    /// LiveKit knows this phone by someone else's id (the server's token said so).
+    case wrongIdentity
 
     var errorDescription: String? {
         switch self {
         case .unencryptedMicrophone: "The server didn't take an encrypted microphone, so you can't be heard."
+        case .wrongIdentity: "The server put you in the call as someone else, so you left it."
         }
     }
 }
@@ -496,7 +569,8 @@ extension VoiceRoom: RoomDelegate {
     }
 
     nonisolated func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
-        Task { @MainActor in self.localPublicationsChanged() }
+        let sid = publication.sid.stringValue
+        Task { @MainActor in self.localPublicationsChanged(unpublished: sid) }
     }
 
     nonisolated func room(_ room: Room, didStartReconnectWithMode reconnectMode: ReconnectMode) {
@@ -505,7 +579,7 @@ extension VoiceRoom: RoomDelegate {
     }
 
     nonisolated func room(_ room: Room, didCompleteReconnectWithMode reconnectMode: ReconnectMode) {
-        Task { @MainActor in self.localPublicationsChanged() }
+        Task { @MainActor in self.reconnected() }
     }
 
     nonisolated func room(_ room: Room, participant: Participant, trackPublication: TrackPublication, didUpdateIsMuted isMuted: Bool) {

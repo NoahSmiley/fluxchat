@@ -12,12 +12,13 @@ import Testing
 
     @Test func brings4MembersInAnd1OutWithTheSameEpochCodeAndKeys() async throws {
         let relay = TestRelay(channelId: Self.channel)
-        let alice = try Client(relay, "alice")
+        let quick = CallE2EE.Timing(oldKeyGrace: .milliseconds(100))
+        let alice = try Client(relay, "alice", timing: quick)
         try await settle(relay, [alice])
         #expect(alice.e2ee.status.state == .encrypted && alice.e2ee.status.epoch == 0)
         #expect(alice.sink.ownSets.map(\.during) == ["e2ee_create", "e2ee_create"])
 
-        let joiners = try ["bob", "carol", "dave"].map { try Client(relay, $0) }
+        let joiners = try ["bob", "carol", "dave"].map { try Client(relay, $0, timing: quick) }
         let all = [alice] + joiners
         try await settle(relay, all)
         try expectAgreement(all)
@@ -33,18 +34,17 @@ import Testing
         try expectAgreement(stay)
         expectOwnKeysOnlyAtExecute(all)
         #expect(!all.flatMap(\.states).contains(.failed))
-        // Everyone who stayed replaced dave's keys at every index, and of those who stay, only
-        // keys older than the epoch before; the current and previous keys stay.
+        // Everyone who stayed has no key of dave's left, and, once the grace is over, only the
+        // current epoch's key of each of the others.
+        try await Task.sleep(for: .milliseconds(300))
+        for client in stay { await client.idle() }
         let epoch = alice.e2ee.status.epoch!
-        let live: Set = [frameKeyIndex(epoch), frameKeyIndex(epoch - 1)]
         for client in stay {
-            #expect(client.sink.retired["dave"] == Set(0..<16), "\(client.userId) retired \(client.sink.retired)")
+            #expect(client.sink.retired["dave"] != nil, "\(client.userId) retired \(client.sink.retired)")
             #expect(!client.sink.remote.keys.contains { $0.contains("|dave|") })
-            for (identity, indices) in client.sink.retired where identity != "dave" {
-                #expect(indices.isDisjoint(with: live), "\(client.userId) kept \(identity)'s current keys")
-            }
+            let indices = Set(client.sink.remote.keys.map { $0.split(separator: "|")[2] })
+            #expect(indices == ["\(frameKeyIndex(epoch))"], "\(client.userId) holds \(client.sink.remote.keys.sorted())")
         }
-        #expect(alice.sink.retired["bob"]?.contains(frameKeyIndex(epoch - 2)) == true, "a key two epochs old goes")
     }
 
     /// The desktop's rule: an e2ee_execute that doesn't come within the deadline is taken as
@@ -53,7 +53,7 @@ import Testing
     @Test func sendsWithTheEpochsKeyWhenExecuteDoesNotCome() async throws {
         let relay = TestRelay(channelId: Self.channel)
         let alice = try Client(relay, "alice")
-        let bob = try Client(relay, "bob", executeDeadline: .milliseconds(150))
+        let bob = try Client(relay, "bob", timing: CallE2EE.Timing(executeDeadline: .milliseconds(150)))
         try await settle(relay, [alice, bob])
         relay.tamper = { to, event in
             if to == "bob", case .e2eeExecute = event { return nil }
@@ -269,14 +269,17 @@ import Testing
     }
 
     @Test func theMicrophoneSourceOpensOnlyForTheCurrentEncryptedPublication() {
-        let current = MicSourceGate.Publication(sid: "TR_2", markedEncrypted: true)
-        #expect(MicSourceGate.isOpen(current: current, encryptorReported: ["TR_2"], canSend: true))
-        #expect(!MicSourceGate.isOpen(current: nil, encryptorReported: ["TR_2"], canSend: true), "nothing published")
-        #expect(!MicSourceGate.isOpen(current: current, encryptorReported: ["TR_1"], canSend: true),
+        let current = MicSourceGate.Publication(sid: "TR_2", markedEncrypted: true, identity: "me")
+        #expect(MicSourceGate.isOpen(current: current, selfId: "me", encryptorReported: ["TR_2"], canSend: true))
+        #expect(!MicSourceGate.isOpen(current: nil, selfId: "me", encryptorReported: ["TR_2"], canSend: true), "nothing published")
+        #expect(!MicSourceGate.isOpen(current: current, selfId: "me", encryptorReported: ["TR_1"], canSend: true),
                 "a republish whose encryptor hasn't reported (the old one had)")
-        #expect(!MicSourceGate.isOpen(current: MicSourceGate.Publication(sid: "TR_2", markedEncrypted: false),
-                                      encryptorReported: ["TR_2"], canSend: true), "the server answered unencrypted")
-        #expect(!MicSourceGate.isOpen(current: current, encryptorReported: ["TR_2"], canSend: false), "no key of the group")
+        #expect(!MicSourceGate.isOpen(current: MicSourceGate.Publication(sid: "TR_2", markedEncrypted: false, identity: "me"),
+                                      selfId: "me", encryptorReported: ["TR_2"], canSend: true), "the server answered unencrypted")
+        #expect(!MicSourceGate.isOpen(current: current, selfId: "me", encryptorReported: ["TR_2"], canSend: false), "no key of the group")
+        #expect(!MicSourceGate.isOpen(current: MicSourceGate.Publication(sid: "TR_2", markedEncrypted: true, identity: "dana"),
+                                      selfId: "me", encryptorReported: ["TR_2"], canSend: true),
+                "LiveKit knows this device as someone else, whose key it would encrypt with")
     }
 
     // MARK: Helpers
@@ -353,6 +356,7 @@ final class RecordingSink: FrameKeySink, @unchecked Sendable {
         let index: Int32
         let during: String?
         let duringEpoch: UInt64?
+        let at: ContinuousClock.Instant
     }
 
     private let lock = NSLock()
@@ -367,6 +371,7 @@ final class RecordingSink: FrameKeySink, @unchecked Sendable {
     private var _processing: (String, UInt64?)?
 
     private var _retired: [String: Set<Int32>] = [:]
+    private var _retiredAt: [String: ContinuousClock.Instant] = [:]
     private var _stops = 0
 
     var remote: [String: Data] { lock.withLock { _remote } }
@@ -374,13 +379,21 @@ final class RecordingSink: FrameKeySink, @unchecked Sendable {
     var ownSets: [OwnSet] { lock.withLock { _ownSets } }
     /// Who had keys retired, at which indices.
     var retired: [String: Set<Int32>] { lock.withLock { _retired } }
+    /// When `identity|index` was last retired.
+    var retiredAt: [String: ContinuousClock.Instant] { lock.withLock { _retiredAt } }
     var stops: Int { lock.withLock { _stops } }
 
-    func retireKeys(identity: String, indices: [Int32]) {
+    /// As VoiceRoomKeys: of the keys installed, each one not kept goes.
+    func retain(indices: Set<Int32>, members: Set<String>) {
+        let now = ContinuousClock.now
         lock.withLock {
-            _retired[identity, default: []].formUnion(indices)
-            for index in indices {
-                for purpose in FramePurpose.allCases { _remote["\(purpose)|\(identity)|\(index)"] = nil }
+            for slot in Array(_remote.keys) {
+                let parts = slot.split(separator: "|").map(String.init)
+                let (identity, index) = (parts[1], Int32(parts[2])!)
+                guard !members.contains(identity) || !indices.contains(index) else { continue }
+                _remote[slot] = nil
+                _retired[identity, default: []].insert(index)
+                _retiredAt["\(identity)|\(index)"] = now
             }
         }
     }
@@ -396,7 +409,8 @@ final class RecordingSink: FrameKeySink, @unchecked Sendable {
     func setOwnKey(_ purpose: FramePurpose, index: Int32, key: Data) {
         lock.withLock {
             _own["\(purpose)|\(index)"] = key
-            _ownSets.append(OwnSet(purpose: purpose, index: index, during: _processing?.0, duringEpoch: _processing?.1))
+            _ownSets.append(OwnSet(purpose: purpose, index: index, during: _processing?.0, duringEpoch: _processing?.1,
+                                   at: ContinuousClock.now))
         }
     }
 }
@@ -412,18 +426,22 @@ final class Client {
     private(set) var states: [CallE2EE.State] = []
     /// `canSend` at every status change.
     private(set) var sending: [Bool] = []
+    /// When each epoch first showed in the status (its keys in, `e2ee_ready` sent).
+    private(set) var entered: [UInt64: ContinuousClock.Instant] = [:]
     private var chain: Task<Void, Never>?
 
-    init(_ relay: TestRelay, _ userId: String, executeDeadline: Duration = .seconds(5)) throws {
+    init(_ relay: TestRelay, _ userId: String, timing: CallE2EE.Timing = CallE2EE.Timing()) throws {
         self.userId = userId
         identity = try DeviceKey.generate()
         fingerprint = try DeviceKey.fingerprint(of: identity)
         let send = relay.connect(userId) { [weak self] event in self?.deliver(event) }
         e2ee = try CallE2EE(channelId: relay.channelId, selfUserId: userId, identity: identity, keys: sink,
-                            executeDeadline: executeDeadline, send: send)
+                            timing: timing, send: send)
         e2ee.onStatus = { [weak self] status in
-            self?.states.append(status.state)
-            self?.sending.append(status.canSend)
+            guard let self else { return }
+            self.states.append(status.state)
+            self.sending.append(status.canSend)
+            if let epoch = status.epoch, self.entered[epoch] == nil { self.entered[epoch] = ContinuousClock.now }
         }
     }
 
@@ -487,6 +505,14 @@ final class TestRelay {
 
     var idle: Bool { change == nil && waitingAdds.isEmpty && waitingRemoves.isEmpty && inTransit == 0 }
 
+    /// A change with nothing to add or remove: a member commits a self-update and the epoch moves
+    /// on, as a server can make it do at will.
+    func churn() {
+        guard change == nil, !members.isEmpty else { return }
+        change = Change(epoch: epoch, add: [], remove: [])
+        propose()
+    }
+
     func connect(_ userId: String, deliver: @escaping (VoiceEvent) -> Void) -> (ClientEvent) -> Void {
         clients[userId] = deliver
         return { [weak self] event in
@@ -522,6 +548,9 @@ final class TestRelay {
                 epoch = 0
                 send(from, .e2eeCreate(channelId: channelId))
             } else {
+                // A member's new connection takes their place, as the server's takeover: the old
+                // leaf goes in the same change that adds the new one.
+                if members.contains(from) { waitingRemoves.insert(from) }
                 waitingAdds.removeAll { $0.0 == from }
                 waitingAdds.append((from, keyPackage))
             }
