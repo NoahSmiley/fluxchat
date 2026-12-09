@@ -50,6 +50,16 @@ export class Computer {
     this.disconnect = null;
   }
 
+  /**
+   * Waits until the keys' queued work is done (a write started in the background, as for a key of
+   * someone's just learned, which server.settle() can miss under load: it runs between the calls it
+   * waits for), and then the server's events. Before counting versions a step mustn't add.
+   */
+  async idle(): Promise<void> {
+    await (this.account as unknown as { serial<T>(run: () => Promise<T>): Promise<T> }).serial(async () => {});
+    await this.server.settle();
+  }
+
   /** The app's data is cleared: a fresh IndexedDB, signed out. */
   clearData() {
     this.disconnect?.();

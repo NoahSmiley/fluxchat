@@ -59,6 +59,7 @@ describe("the vault key", () => {
     const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
     expect(await legacyOpens(latest.sealedKey, digits, "alice")).toBe(false);
     // Again with the same vault key, nothing more is written.
+    await mac.idle();
     const versions = server.user("alice").backups.length;
     expect(await mac.account.anchor(vault)).toBe(false);
     expect(server.user("alice").backups.length).toBe(versions);
@@ -84,7 +85,9 @@ describe("the vault key", () => {
 
     // The reset drops the vault at Athion; she enters her new password on the Mac, which doesn't
     // seal with a vault key that doesn't open the latest version: it rotates (stores/crypto.ts
-    // finishKeys), and puts the new vault key in the vault.
+    // finishKeys), and puts the new vault key in the vault. (Counted once the Mac's write for Bob's
+    // key, which it just learned, is done.)
+    await mac.idle();
     const versions = server.user("alice").backups.length;
     expect(await mac.account.anchor(newVaultKey())).toBe(false);
     expect(server.user("alice").backups.length).toBe(versions);
@@ -150,6 +153,8 @@ describe("the vault key", () => {
     await desk.signIn("alice");
     expect(await desk.account.unlock(V2)).toEqual({ ok: true });
     await server.settle();
+    await mac.idle();
+    await desk.idle();
     const versions = server.user("alice").backups.length;
     expect(await mac.account.anchor(V1)).toBe(false);
     expect(await desk.account.anchor(V1)).toBe(false);
@@ -253,6 +258,7 @@ describe("the vault key", () => {
         return real.getKeyBackup(v);
       },
     };
+    await mac.idle();
     const before = server.user("alice").backups.length;
     expect(await mac.account.anchor(newVaultKey())).toBe(false);
     inside.api = real;
