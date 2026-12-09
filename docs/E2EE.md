@@ -39,11 +39,14 @@ messages", below).
 | Relay | `crates/server/src/e2ee.rs` | Orders group changes, relays opaque MLS messages. Never sees a key. |
 | Client | `src/lib/e2ee/` (TS + the WASM build) | Runs the call's MLS member, hands frame keys to LiveKit |
 | Native voice | `crates/flux-voice` | Encrypts and decrypts voice frames with the keys it is given |
+| iPhone | `crates/flux-e2ee-ffi` (the core behind a C interface), `ios/FluxKit/Sources/FluxCall` (CallE2EE, a port of the client's call.ts), `ios/Flux/Call/VoiceRoom.swift` (LiveKit's Swift SDK) | The same member and frame keys on the phone, voice room only |
 
 ## Identity
 
 - Each device has an Ed25519 signing key, made on first use and kept on the device (IndexedDB
-  in the app's webview). It never leaves the device.
+  in the app's webview; on the iPhone the Keychain, this device only, readable after the first
+  unlock, never synced, one per account and deleted at sign-out). It never leaves the device.
+  Calls need nothing else: not the Athion password, not the DM vault.
 - In the call's MLS group, a member's credential is a BasicCredential whose identity is the
   user id (the same string as their LiveKit identity), signed with that device key.
 - The key's fingerprint (first 16 bytes of SHA-256 of the public key, shown as hex in groups)
@@ -81,6 +84,13 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
   index each frame carries, so old and new keys both work during a change.
 - A sender with no key sends nothing that can be heard (LiveKit drops the frame). Calls fail
   closed.
+- The iPhone sets the same keys through LiveKit's Swift SDK (`BaseKeyProvider`, per-participant
+  keys, raw bytes, PBKDF2 with the default salt, AES-128, a ring of 16, no ratcheting). Its own new
+  key goes in, and becomes the sender's key index, only at `e2ee_execute`; before its first key the
+  sender's index has no key, so libwebrtc drops every frame. It keeps trying a sender's keys however
+  many frames failed (a negative failure tolerance), where the desktop's native engine counts to 10
+  and re-arms. It subscribes only to microphones LiveKit marks encrypted, never plays one sent in
+  clear, and checks the server took its own microphone as encrypted.
 
 ## Call code
 

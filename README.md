@@ -18,6 +18,7 @@ How the pieces fit together, the encryption design and the deployment model are 
 | `crates/flux-voice` | The desktop app's native voice client: devices, mixing, the LiveKit transport |
 | `crates/flux-stream` | Go Live: native screen capture and hardware video encoding on macOS and Windows |
 | `crates/flux-e2ee` | Call encryption: the MLS group every call member shares |
+| `crates/flux-e2ee-ffi` | The same call encryption behind a C interface, for the iPhone app |
 | `src/` | Web client: React 19, TypeScript, Zustand, Vite |
 | `src-tauri/` | Desktop shell: Tauri 2 config plus the native commands the client calls |
 | `scripts/` | Dev launcher, and the build of the call encryption's WebAssembly |
@@ -83,7 +84,11 @@ cargo test -p flux-server   # server integration tests
 cargo test -p flux-tauri    # desktop shell unit tests
 cargo test -p flux-voice    # native voice client (playout, concealment, stretching, limiter, settings)
 cargo test -p flux-audio    # voice processing (models, switching, latency, echo cancellation)
+cargo test -p flux-e2ee -p flux-e2ee-ffi   # call encryption, and its C interface for the iPhone
 ```
+
+The iPhone app's checks are `ios/scripts/selftest.sh` (docs/ARCHITECTURE.md, "iPhone app"), the last
+of them a call between the app and the desktop's call encryption (`ios/scripts/voicetest.sh`).
 
 The native voice and stream paths were measured end to end with harnesses (a LiveKit server, simulated
 devices, Chromium receivers) that were removed once the work was done;

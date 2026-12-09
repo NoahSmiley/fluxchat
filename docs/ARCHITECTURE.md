@@ -1010,8 +1010,9 @@ SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bu
 its notification extension `me.athion.flux.notifications`, team 8656625Z2P). It has Athion sign-in,
 the channel list with unread and mention counts, history and live messages, formatting, sending,
 uploads, link embeds, replies, editing and deleting, reactions, @ and :emoji: suggestions, search,
-typing, presence, status, notification settings, stickers, forwarded messages, polls, and push
-notifications with the app badge; voice and DMs come later.
+typing, presence, status, notification settings, stickers, forwarded messages, polls, push
+notifications with the app badge, and calls (joining a room, talking and listening, end-to-end
+encrypted as on the desktop); DMs come later.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -1061,6 +1062,30 @@ notifications with the app badge; voice and DMs come later.
   width shown, cards, GIFs muted on a loop, and YouTube, Vimeo, Spotify and SoundCloud players framed
   from the server's origin as the desktop frames them. Links from before embeds are asked for one by
   one (`/api/link-preview`).
+- **Calls** (`ios/Flux/Call`, `FluxCall` in FluxKit). Join (Home's live rooms, a room's sheet, the
+  people) goes through `Navigator.joining` to `CallController.join`, the one way into a call; a
+  locked room the person may not enter is knocked on instead, and they join when let in.
+  - The join is the desktop's: `POST /api/voice/token`, then the voice room (only that one: screen
+    shares are the desktop's), then the gateway's join with `e2ee: 1` and the call's MLS member.
+    The member is `crates/flux-e2ee` itself, built for the phone (`ios/scripts/build-e2ee.sh`, an
+    XCFramework that isn't committed) behind `crates/flux-e2ee-ffi`'s C interface, and `CallE2EE`
+    is `src/lib/e2ee/call.ts` ported rule for rule. docs/E2EE.md has the frame keys.
+  - LiveKit's Swift SDK, pinned to an exact release in `project.yml`: plain Opus, never RED, at the
+    channel's bitrate held to 96 kbps, DTX on, a peer connection each way, no auto-subscribe.
+  - Mute, deafen (silences everyone, holds the microphone back and says so in the participant's
+    metadata, as the desktop does) and leave, and a moderator's mute and deafen from the gateway's
+    occupants. An admin's move joins the room moved to.
+  - Audio: `.playAndRecord` in `.voiceChat` mode (Apple's echo cancellation and noise suppression),
+    out of the speaker unless headphones are in; `.ambient` again between calls. The background
+    audio mode keeps a call going on a locked phone, and in a call the gateway stays open in the
+    background (closed when the call ends there). After an interruption (a phone call) the session
+    and LiveKit's engine start again. Without the microphone permission a call is listen-only.
+  - After a gateway reconnect the join is said again and the encryption starts over as a
+    newcomer, as the desktop does (`resume` is not used).
+  - `CallBar` hangs above the tab bar and under a conversation's header: the room, the time, the
+    faces (the one talking ringed green, mute and deafen marked), Mute, Deafen and Leave, and a line
+    for what needs saying (a moderator's mute, listen-only, someone who can't be heard, a device
+    key not seen before for someone).
 - **Opening offline.** Going to the background saves the community, its channels, members, emoji,
   read state and each open channel's newest 50 messages to the caches folder; the next launch shows
   them at once and the server's answers replace them. The file is the account's own and is deleted
@@ -1120,6 +1145,15 @@ notifications with the app badge; voice and DMs come later.
   `content-available` push (it asks for a background fetch), so those two are run by hand in
   `FluxNotificationsTests`: the extension against the dev server, and the app's handling of a read
   push. Everything else of a push (delivery, the badge, taps, Reply) runs through the simulator.
+  Last, `ios/scripts/voicetest.sh` runs a call: the app in the simulator, through a private LiveKit
+  and flux-server (ports 5270, 5272, 7895), with the desktop's side in headless Chrome (the
+  desktop's own `CallE2EE` and `FluxKeyProvider` over the WASM core, with the LiveKit JS client;
+  `ios/scripts/voice-interop`). Each side sends a tone and measures what it decodes from whom: the
+  phone and the desktop must hear each other through every change of keys, people in the LiveKit
+  room without the call's keys must hear nothing, and the phone must never play a microphone sent
+  in clear. Mute, Deafen, Leave and rejoining are tapped on the call bar. In the test the app's call
+  has no audio device at all (LiveKit's manual rendering, `-FluxCallProbe`), so it opens no
+  microphone and plays nothing; Chrome runs with `--mute-audio`.
   Tests make no sound: the simulator's keyboard clicks and lock sound are off, the app runs with
   `-FluxSilent` (videos muted, web players unable to start), and the fake push service leaves out
   every push's sound. Debug builds talk to 127.0.0.1:5250 (`-FluxServerURL` points them elsewhere);
