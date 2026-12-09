@@ -18,6 +18,7 @@ mod hold_channel;
 mod idle;
 mod ipc_origin;
 mod logs;
+mod output_devices;
 mod popout;
 mod reach;
 mod updater;
@@ -89,6 +90,14 @@ pub fn run() -> tauri::Result<()> {
 
     let builder = builder.setup(|app| {
         voice::init(app.handle())?;
+        // The webview's sound follows the output device chosen for voice (output_devices.rs).
+        #[cfg(windows)]
+        {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                output_devices::let_pages_list_outputs(&window);
+            }
+        }
         // Development builds open the inspector on launch. Release builds have none, unless built
         // with the `devtools` feature (Cargo.toml) to diagnose one.
         #[cfg(debug_assertions)]
