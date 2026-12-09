@@ -1188,12 +1188,12 @@ async fn partners_hear_a_rotation() {
     assert_eq!(of_type(&events, "dm_key_changed"), [&json!({ "type": "dm_key_changed", "userId": alice_id })]);
 }
 
-/// A user claims at most three new computer ids a day that the latest key backup version doesn't
-/// seal (each such session gets a failure budget of its own at Athion). An id the user has, or one
-/// the latest version seals, always works; the count is in the database, so a restart doesn't
-/// forget it; it is per user, and a day long.
+/// A user claims at most ten new computer ids a day that the latest key backup version doesn't
+/// seal (keys.rs, NEW_DEVICES_PER_DAY): enough to set up every computer in a day, not unlimited.
+/// An id the user has, or one the latest version seals, always works; the count is in the
+/// database, so a restart doesn't forget it; it is per user, and a day long.
 #[tokio::test]
-async fn a_user_claims_at_most_three_new_computers_a_day() {
+async fn a_user_claims_at_most_ten_new_computers_a_day() {
     let pool = common::setup_test_db().await;
     let server = common::serve(pool.clone(), common::test_config());
     let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
@@ -1208,15 +1208,16 @@ async fn a_user_claims_at_most_three_new_computers_a_day() {
     }));
     first["writer"] = json!("mac");
     assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
-    // Two more new ids, each its own session's: the second and the third of the day.
-    for id in ["new-1", "new-2"] {
-        touch(&server, &session().await.unwrap(), id).await.assert_status(StatusCode::NO_CONTENT);
+    // Nine more new ids, each its own session's: the second to the tenth of the day.
+    for i in 1..=9 {
+        touch(&server, &session().await.unwrap(), &format!("new-{i}")).await.assert_status(StatusCode::NO_CONTENT);
     }
-    let res = touch(&server, &session().await.unwrap(), "new-3").await;
+    // The eleventh waits.
+    let res = touch(&server, &session().await.unwrap(), "new-10").await;
     assert_eq!((res.status_code(), res.json::<Value>()["reason"].clone()), (StatusCode::TOO_MANY_REQUESTS, json!("busy")));
     // A restart doesn't forget them.
     let server = common::serve(pool.clone(), common::test_config());
-    touch(&server, &session().await.unwrap(), "new-4").await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    touch(&server, &session().await.unwrap(), "new-11").await.assert_status(StatusCode::TOO_MANY_REQUESTS);
     // A computer she has, and one the latest version seals, still go.
     touch(&server, &mac, "mac").await.assert_status(StatusCode::NO_CONTENT);
     touch(&server, &session().await.unwrap(), "laptop").await.assert_status(StatusCode::NO_CONTENT);
@@ -1225,7 +1226,7 @@ async fn a_user_claims_at_most_three_new_computers_a_day() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(devices, 4, "mac, new-1, new-2 and laptop");
+    assert_eq!(devices, 11, "mac, new-1 to new-9, and laptop");
     // Another user's are their own.
     let (_, bob) = common::create_test_user(&pool, "bob").await;
     touch(&server, &bob, "bobs-pc").await.assert_status(StatusCode::NO_CONTENT);
@@ -1237,5 +1238,5 @@ async fn a_user_claims_at_most_three_new_computers_a_day() {
         .execute(&pool)
         .await
         .unwrap();
-    touch(&server, &session().await.unwrap(), "new-5").await.assert_status(StatusCode::NO_CONTENT);
+    touch(&server, &session().await.unwrap(), "new-12").await.assert_status(StatusCode::NO_CONTENT);
 }

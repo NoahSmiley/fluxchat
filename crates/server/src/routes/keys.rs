@@ -54,9 +54,11 @@ const KEPT_EARLIER_SEALS: i64 = 0;
 /// Key shares kept per DM and sender, the newest.
 const KEPT_SHARES: i64 = 16;
 /// New computer ids one user may claim a day that the latest key backup version doesn't seal
-/// (touch_device): each is a session with its own failure budget at Athion, so a stolen session
-/// can't mint them without end. One the user has, or one sealed in the latest, always works.
-const NEW_DEVICES_PER_DAY: i64 = 3;
+/// (touch_device): enough for someone setting up all their computers in a day (a Mac, a PC, a
+/// laptop, a new one, and more), few enough that a stolen session can't mint them without end.
+/// Guesses at the password are limited by Athion's budget shared by every unsealed session; this
+/// only stops the minting. One the user has, or one sealed in the latest, always works.
+const NEW_DEVICES_PER_DAY: i64 = 10;
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()

@@ -450,7 +450,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_i
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at);
 
 -- The new computer ids each user claimed in the last day that the latest key backup version
--- didn't seal (routes::keys, touch_device, at most 3 a day), kept here so a restart doesn't
+-- didn't seal (routes::keys, touch_device, at most 10 a day), kept here so a restart doesn't
 -- forget them. Older ones are cleared as the user claims more.
 CREATE TABLE IF NOT EXISTS "dm_device_claims" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
