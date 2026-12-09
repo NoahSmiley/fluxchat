@@ -27,7 +27,7 @@ pub mod vad;
 
 pub use engine::{
     CaptureStats, EchoSnapshot, EngineConfig, EngineController, EngineError, EngineStats,
-    RenderSink, StatsSnapshot, VoiceEngine,
+    KeptGain, RenderSink, StatsSnapshot, VoiceEngine,
 };
 pub use frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
 pub use ns::{NoiseSuppressor, NsError, NsModel, NsOptions};

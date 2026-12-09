@@ -140,6 +140,12 @@ fn build_front(echo_cancellation: bool, delay_ms: i32) -> Front {
     }
 }
 
+/// AGC2 as one stream left it, for the next: the gain it had settled on for this voice. A fresh
+/// AGC2 starts 15 dB up and comes down at most 6 dB a second, so without it every call opened
+/// louder than it went on (a loud mic by about 6 dB over its first 3 seconds); Discord keeps its
+/// gain control from call to call the same way.
+pub struct KeptGain(Apm);
+
 fn build_agc(on: bool) -> Option<Apm> {
     on.then(|| {
         Apm::new(ApmConfig {
@@ -369,6 +375,20 @@ impl VoiceEngine {
         };
         engine.publish_static();
         engine
+    }
+
+    /// Takes AGC2 as this stream leaves it, for the next stream (none with
+    /// gain control off). Before [`Self::into_suppressor`].
+    pub fn take_gain(&mut self) -> Option<KeptGain> {
+        self.agc.take().map(KeptGain)
+    }
+
+    /// Carries on with AGC2 as an earlier stream left it, in place of a fresh
+    /// one, when gain control is on here. Before the stream starts.
+    pub fn keep_gain(&mut self, gain: KeptGain) {
+        if self.agc.is_some() {
+            self.agc = Some(gain.0);
+        }
     }
 
     /// The engine's noise model, put back into its built state for another

@@ -12,7 +12,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use flux_audio::ns::{NoiseSuppressor, NsOptions, Passthrough};
-use flux_audio::NsModel;
+use flux_audio::{KeptGain, NsModel};
 use futures_util::StreamExt;
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{AudioEncoding, TrackPublishOptions};
@@ -232,6 +232,10 @@ struct Inner {
     /// the mic test starts without building it (DPDFNet-2: about 0.5 s).
     /// Dropped when noise suppression is turned on or off.
     kept_model: Mutex<Option<Box<dyn NoiseSuppressor>>>,
+    /// AGC2 as the last runtime left it, for the next (flux_audio::KeptGain):
+    /// a call starts at the level the last one ended at. Dropped when gain
+    /// control is turned off or on.
+    kept_gain: Mutex<Option<KeptGain>>,
     /// Building the noise model ahead of the next runtime; `prepared` wakes
     /// a runtime start waiting for that build. Taken before `kept_model` and
     /// the settings when held with them.
@@ -299,6 +303,7 @@ impl VoiceClient {
             ns_options: config.ns_options,
             audio: Mutex::new(None),
             kept_model: Mutex::new(None),
+            kept_gain: Mutex::new(None),
             prepare: Mutex::new(Prepare::default()),
             prepared: Condvar::new(),
             audio_lifecycle: Mutex::new(()),
@@ -892,7 +897,8 @@ impl Inner {
                 });
             }
         });
-        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, ns)?;
+        let gain = self.kept_gain.lock().take();
+        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, ns, gain)?;
         {
             // Under the gate's lock: a change made while the runtime started
             // either reaches it here or, once it is stored, by itself.
@@ -933,7 +939,8 @@ impl Inner {
             }
             let rt = self.audio.lock().take();
             if let Some(rt) = rt {
-                let model = rt.shutdown();
+                let (model, gain) = rt.shutdown();
+                *self.kept_gain.lock() = gain;
                 let replaced = std::mem::replace(&mut *self.kept_model.lock(), model);
                 drop(replaced);
                 self.emit(VoiceEvent::Stats {
@@ -1074,6 +1081,10 @@ impl Inner {
         let model_before = self.effective_model(&before);
         if after.noise_suppression != before.noise_suppression {
             self.clear_noise_off();
+        }
+        if after.auto_gain_control != before.auto_gain_control {
+            // Turned off or on: the next runtime starts a fresh gain control.
+            self.kept_gain.lock().take();
         }
         let model_after = self.effective_model(&after);
         if model_after != model_before {
@@ -2048,6 +2059,28 @@ mod tests {
         rt.block_on(client.configure(noise_suppression(false)))
             .unwrap();
         assert_eq!(kept(&client), None);
+    }
+
+    /// The gain control outlives the audio runtime as the noise model does,
+    /// so a call starts at the level the last one ended at; turning gain
+    /// control off or on starts it fresh.
+    #[test]
+    fn the_gain_control_is_kept_between_runs() {
+        let rt = runtime();
+        let client = client_with(false, NsOptions::default(), quiet());
+        assert!(client.inner.kept_gain.lock().is_none());
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert!(client.inner.kept_gain.lock().is_some(), "handed back");
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        assert!(client.inner.kept_gain.lock().is_none(), "in use");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        rt.block_on(client.configure(SettingsPatch {
+            auto_gain_control: Some(false),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert!(client.inner.kept_gain.lock().is_none(), "turned off: dropped");
     }
 
     /// Once asked (at launch), the client builds the settings' model before

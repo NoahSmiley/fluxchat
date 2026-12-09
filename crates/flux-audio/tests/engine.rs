@@ -298,6 +298,63 @@ fn the_gain_control_hears_the_room_before_the_noise_model() {
     );
 }
 
+/// The active level of `samples` (frames over -60 dBFS), in dBFS.
+fn active_level(samples: &[f32]) -> f32 {
+    let frames: Vec<f32> = samples
+        .chunks_exact(FRAME_SIZE)
+        .map(|chunk| power_db(&Frame::try_from(chunk).unwrap()))
+        .filter(|&db| db > -60.0)
+        .collect();
+    let mean = frames.iter().map(|db| 10f32.powf(db / 10.0)).sum::<f32>() / frames.len().max(1) as f32;
+    10.0 * mean.max(1e-12).log10()
+}
+
+/// A call starts at the level the last one ended at: AGC2 is kept from one
+/// stream for the next. A fresh one starts 15 dB up and comes down at most
+/// 6 dB a second, so a loud mic opened each call several dB louder than it
+/// went on.
+#[test]
+fn a_kept_gain_control_starts_where_the_last_call_ended() {
+    let mut speech = noisy_speech(6.0, 43);
+    let rms = (speech.iter().map(|s| s * s).sum::<f32>() / speech.len() as f32).sqrt();
+    // A loud mic, about -20 dBFS: AGC2 settles well under its starting gain.
+    let scale = 10f32.powf(-20.0 / 20.0) / rms.max(1e-9);
+    speech.iter_mut().for_each(|s| *s *= scale);
+    let config = || EngineConfig {
+        echo_cancellation: false,
+        auto_gain: true,
+        limiter: false,
+        noise_model: NsModel::Off,
+        ..Default::default()
+    };
+    let off = || NsModel::Off.build(&opts()).unwrap();
+    let first_second = SAMPLE_RATE as usize;
+
+    // The first call: its opening second, then the same speech again once settled (the level
+    // the opening should have had).
+    let mut first = VoiceEngine::with_suppressor(config(), off());
+    let opening = run_engine(&mut first, &speech);
+    let fresh_start = active_level(&opening[..first_second]);
+    let again = run_engine(&mut first, &speech[..first_second]);
+    let settled = active_level(&again);
+    assert!(fresh_start > settled + 3.0, "a fresh start: {fresh_start:.1} dBFS, settled {settled:.1}");
+
+    let gain = first.take_gain().expect("gain control on");
+    let mut second = VoiceEngine::with_suppressor(config(), off());
+    second.keep_gain(gain);
+    let next = run_engine(&mut second, &speech[..first_second]);
+    let kept_start = active_level(&next);
+    eprintln!("opening second: fresh {fresh_start:.1} dBFS, settled {settled:.1}, kept {kept_start:.1}");
+    assert!(
+        (kept_start - settled).abs() < 1.5,
+        "the next call opens at {kept_start:.1} dBFS, settled is {settled:.1}"
+    );
+
+    // With gain control off, nothing is kept or put back.
+    let mut plain = VoiceEngine::with_suppressor(EngineConfig { auto_gain: false, ..config() }, off());
+    assert!(plain.take_gain().is_none());
+}
+
 /// A call (or the mic test) starts with its noise model heard from the
 /// first frame, settled or not: what the engine sends is the model's own
 /// output, frame for frame, with nothing standing in for it.
