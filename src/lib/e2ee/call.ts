@@ -9,11 +9,19 @@
 //   (epoch 0, alone) sets the own key straight away.
 // - A commit or welcome this client can't process sends e2ee_reset with a fresh key package;
 //   the server takes it out and adds it back.
+// - Whenever this client is out of the group (resetting, failed, disposed to rejoin) its own key
+//   is dropped: nothing it sends can be heard under a key the group has moved on from, which
+//   whoever just left still holds. An e2ee_execute that doesn't come within
+//   EXECUTE_DEADLINE_MS of the epoch is taken as given: the epoch's own key goes in anyway.
+// - The sink hears the group of every epoch (who is in it, this client too) before its keys go
+//   in, and null while there is none: only members are heard and shown, and a key nobody in the
+//   group may use is destroyed (docs/E2EE.md, "Who is heard").
 import type { E2EEClientEvent, E2EEServerEvent } from "@/types/shared.js";
 import { dbg } from "@/lib/debug.js";
 import { CallMember, type E2eeMember, type E2eePurpose } from "./pkg/flux_e2ee.js";
 import { loadE2ee } from "./wasm";
 import { fromBase64, toBase64 } from "./base64.js";
+import type { FrameGroup } from "./verified-frames.js";
 
 export type FramePurpose = E2eePurpose;
 
@@ -33,8 +41,20 @@ export interface KeySink {
    * returned promise is awaited before e2ee_ready, so "ready" means the keys are in place.
    */
   setRemoteKey(purpose: FramePurpose, identity: string, index: number, key: Uint8Array): void | Promise<void>;
-  /** The key this client sends with. Sending switches to it as soon as it is set. */
-  setOwnKey(purpose: FramePurpose, index: number, key: Uint8Array): void;
+  /**
+   * The key this client sends with. Sending switches to it as soon as it is set. A returned
+   * promise that rejects means it didn't: the client resets.
+   */
+  setOwnKey(purpose: FramePurpose, index: number, key: Uint8Array): void | Promise<void>;
+  /**
+   * The group as of its latest epoch (every member's user id, this client's included), told
+   * before that epoch's keys go in; null while there is none (joining, resetting, failed). Only
+   * members' frames may be played or shown, and keys nobody in the group may use any more are
+   * destroyed: all of a departed member's, and a member's older than the epoch before.
+   */
+  setGroup?(group: FrameGroup | null): void | Promise<void>;
+  /** This client stops sending under its own key until the next setOwnKey. */
+  dropOwnKey?(): void | Promise<void>;
 }
 
 export type E2EEState = "securing" | "encrypted" | "failed";
@@ -63,10 +83,20 @@ export interface CallE2EEOptions {
   /** Sends a gateway event. */
   send(event: E2EEClientEvent): void;
   keys: KeySink;
+  /** How long to wait for e2ee_execute (EXECUTE_DEADLINE_MS); for tests. */
+  executeDeadlineMs?: number;
 }
 
 /** Resets in a row without reaching a working epoch before giving up ("failed"). */
 const MAX_RESETS_IN_A_ROW = 3;
+
+/**
+ * How long after entering an epoch this client waits for its e2ee_execute before sending with
+ * the epoch's key anyway. The server executes once everyone is ready or 1.5 s after the commit;
+ * past that, the group has moved on whatever the server says, and the old key is one a member
+ * who just left still has.
+ */
+const EXECUTE_DEADLINE_MS = 5000;
 
 const SECURING: E2EEStatus = { state: "securing", epoch: null, callCode: null, roster: [] };
 
@@ -83,9 +113,14 @@ export class CallE2EE {
   private readonly listeners = new Set<(status: E2EEStatus) => void>();
   /** This client's keys for an epoch whose e2ee_execute hasn't come yet. */
   private heldOwnKeys: { epoch: number; keys: Map<FramePurpose, Uint8Array> } | null = null;
+  /** Sends with the held keys if their e2ee_execute doesn't come in time. */
+  private executeDeadline: ReturnType<typeof setTimeout> | null = null;
   private resetsInARow = 0;
 
   constructor(private readonly opts: CallE2EEOptions) {
+    // Until this client is in a group, it is heard under no key and hears nobody (a client
+    // restarted to rejoin may still hold the last call's).
+    this.leaveKeys();
     this.enqueue(async () => {
       try {
         await loadE2ee();
@@ -120,11 +155,15 @@ export class CallE2EE {
     return this.queue;
   }
 
+  /**
+   * Leaves the call's encryption: this client's own key is dropped and the group is gone, so
+   * nothing it sends from here on can be heard, and nothing it receives is played.
+   */
   dispose(): void {
     if (this.disposed) return;
+    this.leaveKeys();
     this.disposed = true;
     this.listeners.clear();
-    this.heldOwnKeys = null;
     this.member?.free();
     this.member = null;
   }
@@ -145,7 +184,7 @@ export class CallE2EE {
       case "e2ee_welcome":
         return this.onWelcome(this.member, event);
       case "e2ee_execute":
-        return this.onExecute(event.epoch);
+        return this.onExecuteEvent(this.member, event.epoch);
     }
   }
 
@@ -215,12 +254,47 @@ export class CallE2EE {
     await this.enterEpoch(member, epoch, true);
   }
 
-  private onExecute(epoch: number): void {
+  private async onExecuteEvent(member: CallMember, epoch: number): Promise<void> {
+    const at = member.epoch();
+    // The group executed an epoch this client never entered: it missed a commit, and its own
+    // key is one the group has moved on from.
+    if (at !== undefined && epoch > at) return this.reset(member, `e2ee_execute for epoch ${epoch} at ${at}`);
+    await this.execute(member, epoch);
+  }
+
+  /** Starts sending with the held keys of `epoch` (its e2ee_execute, or the deadline for it). */
+  private async execute(member: CallMember, epoch: number): Promise<void> {
     const held = this.heldOwnKeys;
     if (!held || held.epoch !== epoch) return;
     this.heldOwnKeys = null;
-    for (const [purpose, key] of held.keys) this.opts.keys.setOwnKey(purpose, keyIndex(epoch), key);
+    this.clearExecuteDeadline();
+    try {
+      await Promise.all([...held.keys].map(([purpose, key]) => this.opts.keys.setOwnKey(purpose, keyIndex(epoch), key)));
+    } catch (err) {
+      // Not sending with the group's key is not being heard: start over rather than say otherwise.
+      return this.reset(member, `could not send with the key of epoch ${epoch}`, err);
+    }
+    if (this.disposed) return;
     this.setStatus({ ...this.current, state: "encrypted" });
+  }
+
+  private armExecuteDeadline(epoch: number): void {
+    this.clearExecuteDeadline();
+    const ms = this.opts.executeDeadlineMs ?? EXECUTE_DEADLINE_MS;
+    this.executeDeadline = setTimeout(() => {
+      this.executeDeadline = null;
+      this.enqueue(async () => {
+        const member = this.member;
+        if (this.disposed || !member || this.heldOwnKeys?.epoch !== epoch) return;
+        this.log(`no e2ee_execute for epoch ${epoch} in ${ms} ms: sending with its key`);
+        await this.execute(member, epoch);
+      });
+    }, ms);
+  }
+
+  private clearExecuteDeadline(): void {
+    if (this.executeDeadline) clearTimeout(this.executeDeadline);
+    this.executeDeadline = null;
   }
 
   /** Installs the keys for a new epoch. `holdOwn`: keep the own key until e2ee_execute. */
@@ -228,7 +302,9 @@ export class CallE2EE {
     const self = this.opts.selfUserId;
     const index = keyIndex(epoch);
     const roster = member.members().map(({ userId, fingerprint }: E2eeMember) => ({ userId, fingerprint }));
-    const installing: (void | Promise<void>)[] = [];
+    // Who may be heard changes first: someone this epoch removed is not, from now on.
+    const grouped = this.tellGroup({ epoch, members: roster.map((m) => m.userId) });
+    const installing: (void | Promise<void>)[] = [grouped];
     for (const { userId } of roster) {
       if (userId === self) continue;
       for (const purpose of PURPOSES) installing.push(this.opts.keys.setRemoteKey(purpose, userId, index, member.frameSecret(userId, purpose)));
@@ -241,12 +317,19 @@ export class CallE2EE {
     if (this.disposed) return;
     if (holdOwn) {
       this.heldOwnKeys = { epoch, keys: own };
+      this.armExecuteDeadline(epoch);
       // Until the first execute this client can hear but not be heard.
       this.setStatus({ ...next, state: this.current.state === "encrypted" ? "encrypted" : "securing" });
       this.send({ type: "e2ee_ready", channelId: this.opts.channelId, epoch });
     } else {
       this.heldOwnKeys = null;
-      for (const [purpose, key] of own) this.opts.keys.setOwnKey(purpose, index, key);
+      this.clearExecuteDeadline();
+      try {
+        await Promise.all([...own].map(([purpose, key]) => this.opts.keys.setOwnKey(purpose, index, key)));
+      } catch (err) {
+        return this.reset(member, `could not send with the key of epoch ${epoch}`, err);
+      }
+      if (this.disposed) return;
       this.setStatus({ ...next, state: "encrypted" });
     }
   }
@@ -254,7 +337,8 @@ export class CallE2EE {
   /** Drops the group and asks the server to take this client out and add it back. */
   private reset(member: CallMember, reason: string, err?: unknown): void {
     this.log(`reset: ${reason}`, err);
-    this.heldOwnKeys = null;
+    // Out of the group: not heard under the old key while the others move on, and nobody heard.
+    this.leaveKeys();
     member.leaveGroup();
     if (this.resetsInARow >= MAX_RESETS_IN_A_ROW) {
       this.setStatus({ ...SECURING, state: "failed" });
@@ -271,6 +355,27 @@ export class CallE2EE {
     }
     this.setStatus(SECURING);
     this.send({ type: "e2ee_reset", channelId: this.opts.channelId, keyPackage });
+  }
+
+  /** No group, no own key: this client is out (starting, resetting, failed, leaving). */
+  private leaveKeys(): void {
+    if (this.disposed) return;
+    this.heldOwnKeys = null;
+    this.clearExecuteDeadline();
+    this.tellGroup(null).catch((err: unknown) => this.log("clearing the group failed", err));
+    try {
+      void Promise.resolve(this.opts.keys.dropOwnKey?.()).catch((err: unknown) => this.log("dropping the own key failed", err));
+    } catch (err) {
+      this.log("dropping the own key failed", err);
+    }
+  }
+
+  private tellGroup(group: FrameGroup | null): Promise<void> {
+    try {
+      return Promise.resolve(this.opts.keys.setGroup?.(group));
+    } catch (err) {
+      return Promise.reject(err);
+    }
   }
 
   private send(event: E2EEClientEvent): void {

@@ -1,4 +1,8 @@
-import { ConnectionState, RoomEvent, Track, type Participant, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
+import {
+  ConnectionState, RoomEvent, Track,
+  type Participant, type RemoteTrack, type RemoteTrackPublication, type Room, type TrackPublication,
+} from "livekit-client";
+import type { VerifiedFrames } from "@/lib/e2ee/verified-frames.js";
 import { playStreamEndSound, playStreamStartSound } from "@/lib/sounds.js";
 import { syncScreenSharers } from "./participants.js";
 import { playScreenShareAtOnce } from "./playout.js";
@@ -39,15 +43,43 @@ function declineOwnStream(room: Room, publication: TrackPublication, participant
   return true;
 }
 
-/** The screen room: who shares, their video and audio, and whose frames don't decrypt. */
-export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: RemoteAudio, onDisconnected: () => void) {
+/**
+ * The screen room: who shares, their video and audio, and whose frames don't decrypt. Screen share
+ * audio plays only while verified (`frames`: decrypted under a current group key, from a member),
+ * whatever the server says about it; video is shown the same way (useScreenShareVideo).
+ */
+export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: RemoteAudio, frames: VerifiedFrames, onDisconnected: () => void) {
   const sharersChanged = () => syncScreenSharers(store);
   /** A stream starting or ending, ours included; not while the room connects or leaves. */
   const cue = (play: () => void) => {
     if (room.state === ConnectionState.Connected && cuesAllowed(store)) play();
   };
+  /** Screen share audio subscribed, by track SID, and whether it plays. */
+  const audio = new Map<string, { track: RemoteTrack; publication: RemoteTrackPublication; identity: string; playing: boolean }>();
+  const syncAudio = () => {
+    for (const [trackSid, entry] of audio) {
+      const verified = frames.isVerified(entry.identity, entry.track.mediaStreamID);
+      if (verified === entry.playing) continue;
+      entry.playing = verified;
+      if (!verified) {
+        remoteAudio.remove(trackSid);
+        continue;
+      }
+      if (entry.publication.source === Track.Source.ScreenShareAudio) playScreenShareAtOnce(entry.track);
+      const volume = store.getState().participantVolumes[entry.identity] ?? 1;
+      remoteAudio.add(trackSid, entry.track, entry.identity, volume);
+    }
+  };
+  // What may play, and who may be listed, follows the group and what the worker decrypts.
+  const stopFrames = frames.subscribe(() => {
+    syncAudio();
+    sharersChanged();
+  });
   room
-    .on(RoomEvent.Disconnected, onDisconnected)
+    .on(RoomEvent.Disconnected, () => {
+      stopFrames();
+      onDisconnected();
+    })
     .on(RoomEvent.EncryptionError, (_error, participant) => {
       if (participant && !participant.isLocal) setUnreadable(store, participant.identity, true);
     })
@@ -64,17 +96,16 @@ export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: Remot
         sharersChanged();
         return;
       }
-      // livekit-client plays a track the server marks unencrypted as it comes; calls fail closed.
-      if (!publication.isEncrypted) {
-        setUnreadable(store, participant.identity, true, { expires: false });
-        return;
-      }
-      if (publication.source === Track.Source.ScreenShareAudio) playScreenShareAtOnce(track);
-      const volume = store.getState().participantVolumes[participant.identity] ?? 1;
-      remoteAudio.add(publication.trackSid, track, participant.identity, volume);
+      // A track the server marks unencrypted is said to be unreadable; whatever the mark, it plays
+      // only once verified (syncAudio).
+      if (!publication.isEncrypted) setUnreadable(store, participant.identity, true, { expires: false });
+      audio.set(publication.trackSid, { track, publication, identity: participant.identity, playing: false });
+      syncAudio();
     })
     .on(RoomEvent.TrackUnsubscribed, (track, publication) => {
+      frames.forgetTrack(track.mediaStreamID);
       if (track.kind === Track.Kind.Audio) {
+        audio.delete(publication.trackSid);
         remoteAudio.remove(publication.trackSid);
         return;
       }

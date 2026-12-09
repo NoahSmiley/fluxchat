@@ -1,5 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
-import { RoomEvent, Track, type RemoteTrackPublication, type Room } from "livekit-client";
+import type { RemoteTrackPublication, Room, Track } from "livekit-client";
+import { verifiedFramesOf } from "@/lib/e2ee/verified-frames.js";
+import { followVerifiedScreenShare } from "@/stores/voice/verified-screen-share.js";
 import { noteFullView } from "@/stores/voice/watching.js";
 
 /** How a stream is shown: in full (the pinned tile, the pop-out) or small (thumbnails, picture in picture). */
@@ -7,8 +9,9 @@ export type StreamView = "full" | "preview";
 
 /**
  * Keeps `videoRef` showing the screen share `identity` publishes (a member, or a member's
- * `<userId>-stream`), picking up tracks that arrive later. Returns the publication shown, for its
- * stats.
+ * `<userId>-stream`), picking up tracks that arrive later. Only a verified track is shown: its
+ * frames decrypted under a current group key, from a member of the call's group
+ * (stores/voice/verified-screen-share.ts). Returns the publication shown, for its stats.
  */
 export function useScreenShareVideo(
   videoRef: RefObject<HTMLVideoElement | null>,
@@ -22,25 +25,16 @@ export function useScreenShareVideo(
     const video = videoRef.current;
     if (!room || !video) return;
     let shown: Track | undefined;
-
-    const show = () => {
-      const next = room.remoteParticipants.get(identity)?.getTrackPublication(Track.Source.ScreenShare);
+    const stop = followVerifiedScreenShare(room, identity, verifiedFramesOf(room), (next) => {
       const track = next?.track;
-      if (!next || !track || track === shown) return;
+      if (track === shown) return;
       shown?.detach(video);
-      track.attach(video);
+      track?.attach(video);
       shown = track;
       setPublication(next);
-    };
-
-    const onTrackSubscribed = (track: Track, _publication: unknown, participant: { identity: string }) => {
-      if (participant.identity === identity && track.kind === Track.Kind.Video) show();
-    };
-
-    show();
-    room.on(RoomEvent.TrackSubscribed, onTrackSubscribed);
+    });
     return () => {
-      room.off(RoomEvent.TrackSubscribed, onTrackSubscribed);
+      stop();
       shown?.detach(video);
       setPublication(null);
     };

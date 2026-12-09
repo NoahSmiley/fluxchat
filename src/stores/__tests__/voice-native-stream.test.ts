@@ -60,6 +60,7 @@ vi.mock("@/stores/chat/store.js", () => ({
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { uploadCapKbps, useGoLiveStore } from "@/stores/voice/native-stream.js";
 import type { CallKeys } from "@/stores/voice/e2ee.js";
+import { verifiedFramesOf } from "@/lib/e2ee/verified-frames.js";
 import type { NativeStreamCaps, NativeStreamTarget } from "@/stores/voice/native.js";
 
 /** The store loaded (and set up the native stream) with the imports above. */
@@ -87,6 +88,16 @@ function screenRoom(): FakeRoom {
 
 function keys(): CallKeys {
   return (FakeCallE2EE.created[0].options as unknown as { keys: CallKeys }).keys;
+}
+
+/** The call's group as its MLS member reports it. */
+function group(members: string[], epoch = 0) {
+  return keys().setGroup({ epoch, members });
+}
+
+/** The screen room's worker decrypted `track`'s frames from `identity` under the key at `index`. */
+function decrypted(identity: string, track: FakeRemoteTrack, index = 0) {
+  verifiedFramesOf(screenRoom())!.noteDecrypted(identity, track.mediaStreamID, index);
 }
 
 /** A member of the screen room who watches and says what they decode. */
@@ -125,7 +136,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   localStorage.clear();
   installMediaFakes();
-  vi.stubGlobal("Worker", class { terminate = vi.fn(); });
+  vi.stubGlobal("Worker", class { terminate = vi.fn(); addEventListener = vi.fn(); });
   FakeRoom.created = [];
   FakeCallE2EE.created = [];
   mocks.getVoiceToken.mockImplementation(async (_channelId: string, options?: { stream?: boolean }) => ({
@@ -378,6 +389,7 @@ describe("stopping", () => {
 describe("streams in the screen room", () => {
   it("never watches or plays our own native stream, and lists it as ours", async () => {
     await join();
+    await group(["me", "bob"]);
     const { participant, video, audio } = publisher("me-stream", "Me");
     expect(video.setSubscribed).toHaveBeenCalledWith(false);
     expect(audio.setSubscribed).toHaveBeenCalledWith(false);
@@ -385,6 +397,7 @@ describe("streams in the screen room", () => {
     // Subscribed anyway (it raced the unsubscribe): not played.
     const track = new FakeRemoteTrack("audio");
     screenRoom().emit("trackSubscribed", track, audio, participant);
+    decrypted("me-stream", track);
     expect(track.attach).not.toHaveBeenCalled();
 
     expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "me", identity: "me-stream", username: "Me" }]);
@@ -392,6 +405,7 @@ describe("streams in the screen room", () => {
 
   it("lists another member's native stream as that member", async () => {
     await join();
+    await group(["me", "bob"]);
     publisher("bob-stream", "Bob");
     expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "bob", identity: "bob-stream", username: "Bob" }]);
     expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
@@ -399,6 +413,7 @@ describe("streams in the screen room", () => {
 
   it("neither lists nor plays a stream the server says is unencrypted", async () => {
     await join();
+    await group(["me", "bob"]);
     const { participant, audio } = publisher("bob-stream", "Bob", false);
     const track = new FakeRemoteTrack("audio");
     screenRoom().emit("trackSubscribed", track, audio, participant);
@@ -408,14 +423,77 @@ describe("streams in the screen room", () => {
 
   it("plays screen share video and audio with no jitter buffer target", async () => {
     await join();
+    await group(["me", "bob"]);
     const { participant, video, audio } = publisher("bob-stream", "Bob");
     const videoTrack = new FakeRemoteTrack("video");
     const audioTrack = new FakeRemoteTrack("audio");
     screenRoom().emit("trackSubscribed", videoTrack, video, participant);
     screenRoom().emit("trackSubscribed", audioTrack, audio, participant);
     expect(videoTrack.receiver.jitterBufferTarget).toBe(0);
+    // Screen audio plays once its frames decrypt, and only then gets its playout hint.
+    expect(audioTrack.attach).not.toHaveBeenCalled();
+    decrypted("bob-stream", audioTrack);
     expect(audioTrack.receiver.jitterBufferTarget).toBe(0);
-    // And the screen audio plays.
     expect(audioTrack.attach).toHaveBeenCalled();
+  });
+
+  it("plays screen share audio only from a member, decrypted under a current key", async () => {
+    await join();
+    await group(["me", "bob"], 5);
+    const bob = publisher("bob-stream", "Bob");
+    const bobAudio = new FakeRemoteTrack("audio");
+    screenRoom().emit("trackSubscribed", bobAudio, bob.audio, bob.participant);
+    // Decrypted, but under a key two epochs old: not played.
+    decrypted("bob-stream", bobAudio, 3);
+    expect(bobAudio.attach).not.toHaveBeenCalled();
+    // The epoch before the current one still counts while a change goes round.
+    decrypted("bob-stream", bobAudio, 4);
+    expect(bobAudio.attach).toHaveBeenCalledTimes(1);
+
+    // Someone who isn't in the group (eve left, and came back with an old token): never played
+    // nor listed, whatever decrypts.
+    const eve = publisher("eve", "Eve");
+    const eveAudio = new FakeRemoteTrack("audio");
+    screenRoom().emit("trackSubscribed", eveAudio, eve.audio, eve.participant);
+    decrypted("eve", eveAudio, 5);
+    expect(eveAudio.attach).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().screenSharers.map((s) => s.participantId)).toEqual(["bob"]);
+    // A viewer identity never speaks for a member.
+    const viewerAudio = new FakeRemoteTrack("audio");
+    const popout = publisher("bob-viewer", "Bob");
+    screenRoom().emit("trackSubscribed", viewerAudio, popout.audio, popout.participant);
+    decrypted("bob-viewer", viewerAudio, 5);
+    expect(viewerAudio.attach).not.toHaveBeenCalled();
+
+    // bob leaves the group: his audio stops, he is no longer listed, and his keys are destroyed.
+    const playing = bobAudio.element;
+    await group(["me"], 6);
+    expect(playing.pause).toHaveBeenCalled();
+    expect(useVoiceStore.getState().screenSharers).toEqual([]);
+    const provider = (screenRoom().options.e2ee as { keyProvider: { retain: ReturnType<typeof vi.fn> } }).keyProvider;
+    expect(provider.retain).toHaveBeenLastCalledWith(6, ["me", "me-stream"]);
+    // And the engine plays only the group's members.
+    expect(calls("voice_set_e2ee_group").slice(-1)).toEqual([{ group: { epoch: 6, members: ["me"] } }]);
+  });
+
+  it("tells pop-outs the group with the keys, and drops our own key and the group on a reset", async () => {
+    await join();
+    await group(["me", "bob"], 2);
+    await keys().setRemoteKey("screen", "bob", 2, KEY);
+    const last = () => mocks.broadcastState.mock.calls.filter(([m]) => m.type === "screen-keys").map(([m]) => m).slice(-1)[0];
+    expect(last().group).toEqual({ epoch: 2, members: ["me", "bob"] });
+    keys().setOwnKey("screen", 2, KEY);
+    await flush();
+    expect(keys().ownScreenKey()).not.toBeNull();
+
+    mocks.invoke.mockClear();
+    await keys().dropOwnKey();
+    await keys().setGroup(null);
+    expect(commands()).toEqual(expect.arrayContaining(["voice_clear_send_key", "stream_clear_send_key", "voice_set_e2ee_group"]));
+    expect(calls("voice_set_e2ee_group")).toEqual([{ group: null }]);
+    // A stream started now waits for the next key rather than send with the old one.
+    expect(keys().ownScreenKey()).toBeNull();
+    expect(last().group).toBeNull();
+    expect(last().keys.map((k: { identity: string }) => k.identity)).toEqual(["bob", "bob-stream"]);
   });
 });

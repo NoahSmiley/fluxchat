@@ -127,8 +127,12 @@ export class FakeMediaElement {
   removeEventListener = vi.fn();
 }
 
+let nextMediaStream = 1;
+
 export class FakeRemoteTrack {
   readonly element = new FakeMediaElement();
+  /** What the e2ee worker names the track by when it reports decrypting it. */
+  readonly mediaStreamID = `MS_${nextMediaStream++}`;
   /** The WebRTC receiver, as Chromium has it (WebKit has no jitterBufferTarget). */
   readonly receiver = { jitterBufferTarget: null as number | null };
   /** The Web Audio nodes livekit-client routes the track through (with webAudioMix), as set. */
@@ -255,5 +259,10 @@ export const fakeE2EEModules = {
   call: () => ({ CallE2EE: FakeCallE2EE }),
   identity: () => ({ loadOrCreateIdentity: async () => ({ bytes: new Uint8Array(32) }) }),
   knownKeys: () => ({ KnownKeys: class { observe = async () => []; } }),
-  livekitKeys: () => ({ FluxKeyProvider: class { setKey = vi.fn(async () => {}); } }),
+  livekitKeys: () => ({
+    FluxKeyProvider: class {
+      setKey = vi.fn(async () => {});
+      retain = vi.fn(async () => {});
+    },
+  }),
 };

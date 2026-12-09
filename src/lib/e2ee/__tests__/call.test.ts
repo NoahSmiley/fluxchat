@@ -28,24 +28,35 @@ class Client {
   /** Every setOwnKey, with the event being processed when it happened. */
   readonly ownSets: { purpose: FramePurpose; index: number; during: E2EEServerEvent | null }[] = [];
   readonly states: E2EEState[] = [];
+  /** Everything the sink was told, in order: "group:<epoch>:<members>", "group:none", "drop", "own:<index>", "remote:<identity>:<index>". */
+  readonly trail: string[] = [];
   private processing: E2EEServerEvent | null = null;
   private chain: Promise<void> = Promise.resolve();
 
   constructor(
     relay: TestRelay,
     readonly userId: string,
+    options: { executeDeadlineMs?: number } = {},
   ) {
     const keys: KeySink = {
       setRemoteKey: (purpose, identity, index, key) => {
         this.remote.set(`${purpose}|${identity}|${index}`, hex(key));
+        if (purpose === "voice") this.trail.push(`remote:${identity}:${index}`);
       },
       setOwnKey: (purpose, index, key) => {
         this.own.set(`${purpose}|${index}`, hex(key));
         this.ownSets.push({ purpose, index, during: this.processing });
+        if (purpose === "voice") this.trail.push(`own:${index}`);
+      },
+      setGroup: (group) => {
+        this.trail.push(group ? `group:${group.epoch}:${[...group.members].sort().join(",")}` : "group:none");
+      },
+      dropOwnKey: () => {
+        this.trail.push("drop");
       },
     };
     const send = relay.connect(userId, (event) => this.deliver(event));
-    this.e2ee = new CallE2EE({ channelId: CHANNEL, selfUserId: userId, identity: this.identity, send, keys });
+    this.e2ee = new CallE2EE({ channelId: CHANNEL, selfUserId: userId, identity: this.identity, send, keys, ...options });
     this.e2ee.subscribe((status) => this.states.push(status.state));
   }
 
@@ -250,6 +261,103 @@ describe("CallE2EE through the relay", () => {
     expect(pair[0].e2ee.status.epoch).toBe(1);
     expect(r.received.some((e) => e.from === "alice" && e.event.type === "e2ee_commit")).toBe(false);
     expectOwnKeysOnlyAtExecute(pair);
+  });
+});
+
+describe("who is heard, and what this client sends with, as the group moves", () => {
+  it("tells the sink each epoch's group before its keys, and nobody while out of it", async () => {
+    const r = relay();
+    const all = ["alice", "bob", "carol"].map((u) => new Client(r, u));
+    await settle(r, all);
+    const [a] = all;
+    // Out of any group until the first epoch: no own key, nobody heard.
+    expect(a.trail.slice(0, 2)).toEqual(["group:none", "drop"]);
+    const epoch = a.e2ee.status.epoch!;
+    const told = a.trail.indexOf(`group:${epoch}:alice,bob,carol`);
+    expect(told).toBeGreaterThan(0);
+    expect(a.trail.indexOf(`remote:bob:${keyIndex(epoch)}`)).toBeGreaterThan(told);
+
+    // carol leaves: the next epoch's group is without her, before anyone's new key goes in.
+    r.leave("carol");
+    all[2].e2ee.dispose();
+    await settle(r, all.slice(0, 2));
+    const after = a.e2ee.status.epoch!;
+    expect(after).toBe(epoch + 1);
+    const without = a.trail.indexOf(`group:${after}:alice,bob`);
+    expect(without).toBeGreaterThan(told);
+    expect(a.trail.indexOf(`remote:bob:${keyIndex(after)}`)).toBeGreaterThan(without);
+    // Leaving drops carol's own key and clears her group.
+    expect(all[2].trail.slice(-2)).toEqual(["group:none", "drop"]);
+  });
+
+  it("drops its own key and hears nobody while it resets, then sends with the new group's key", async () => {
+    let breakCarol = false;
+    const r = relay({
+      tamper: (to, event) => {
+        if (breakCarol && to === "carol" && event.type === "e2ee_commit") {
+          breakCarol = false;
+          return { ...event, commit: corrupt(event.commit) };
+        }
+        return event;
+      },
+    });
+    const members = ["alice", "bob", "carol"].map((u) => new Client(r, u));
+    await settle(r, members);
+    const carol = members[2];
+    const before = carol.trail.length;
+    breakCarol = true;
+    const dave = new Client(r, "dave");
+    await settle(r, [...members, dave]);
+
+    const since = carol.trail.slice(before);
+    const out = since.indexOf("group:none");
+    expect(out).toBeGreaterThanOrEqual(0);
+    expect(since[out + 1]).toBe("drop");
+    // Back in: a group, then its own key at the epoch's index, and nothing sent with the old one between.
+    const epoch = carol.e2ee.status.epoch!;
+    expect(since.slice(out + 2)).toContain(`own:${keyIndex(epoch)}`);
+    expect(since.slice(out + 2).filter((t) => t.startsWith("own:"))).toEqual([`own:${keyIndex(epoch)}`]);
+    expectAgreement([...members, dave]);
+  });
+
+  it("sends with the epoch's key once its e2ee_execute is overdue", async () => {
+    let holdExecute = false;
+    const r = relay({ tamper: (to, event) => (holdExecute && to === "bob" && event.type === "e2ee_execute" ? null : event) });
+    const alice = new Client(r, "alice", { executeDeadlineMs: 200 });
+    const bob = new Client(r, "bob", { executeDeadlineMs: 200 });
+    await settle(r, [alice, bob]);
+    holdExecute = true;
+    const carol = new Client(r, "carol", { executeDeadlineMs: 200 });
+    await settle(r, [alice, bob, carol]);
+    const epoch = bob.e2ee.status.epoch!;
+    // No execute reached bob: he is still on the last epoch's key...
+    expect(bob.ownSets[bob.ownSets.length - 1]?.index).toBe(keyIndex(epoch - 1));
+    // ...until the deadline, when he moves to this one's on his own.
+    await sleep(300);
+    await bob.idle();
+    expect(bob.ownSets[bob.ownSets.length - 1]?.index).toBe(keyIndex(epoch));
+    expect(bob.e2ee.status.state).toBe("encrypted");
+  });
+
+  it("resets when the group executed an epoch it never entered (a lost commit)", async () => {
+    let loseCommit = false;
+    const r = relay({
+      tamper: (to, event) => {
+        if (loseCommit && to === "bob" && event.type === "e2ee_commit") {
+          loseCommit = false;
+          return null;
+        }
+        return event;
+      },
+    });
+    const pair = ["alice", "bob"].map((u) => new Client(r, u));
+    await settle(r, pair);
+    loseCommit = true;
+    const carol = new Client(r, "carol");
+    await settle(r, [...pair, carol]);
+    expect(r.received.filter((e) => e.event.type === "e2ee_reset").map((e) => e.from)).toEqual(["bob"]);
+    expect(pair[1].trail).toContain("drop");
+    expectAgreement([...pair, carol]);
   });
 });
 

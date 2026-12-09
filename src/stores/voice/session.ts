@@ -8,7 +8,8 @@ import { useAuthStore } from "@/stores/auth.js";
 import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
 import { useMusicStore } from "@/stores/music/store.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
-import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
+import { registerVerifiedFrames } from "@/lib/e2ee/verified-frames.js";
+import { CallEncryption, CallKeys, encryptedRoom, screenRoomFrames } from "./e2ee.js";
 import { rampLobbyMusic, stopLobbyMusic, updateLobbyMusic } from "./lobby.js";
 import {
   nativeVoice, useNativeVoiceStore,
@@ -51,6 +52,8 @@ class VoiceSession {
   readonly workers: Worker[] = [];
   /** Frame keys for the screen room. */
   readonly screenKeys = new FluxKeyProvider();
+  /** What the screen room may show and play: frames its worker decrypted, from the group's members. */
+  readonly screenFrames = screenRoomFrames();
   /** The call's end-to-end encryption, from the gateway voice join on. */
   encryption: CallEncryption | null = null;
 
@@ -60,7 +63,7 @@ class VoiceSession {
 
   /** Joins the call's encryption group; the gateway must already have heard the voice join. */
   startEncryption(selfId: string) {
-    this.encryption = new CallEncryption(this.channelId, selfId, new CallKeys(selfId, this.screenKeys), this.store);
+    this.encryption = new CallEncryption(this.channelId, selfId, new CallKeys(selfId, this.screenKeys, this.screenFrames), this.store);
     void this.encryption.start();
   }
 
@@ -74,12 +77,13 @@ class VoiceSession {
     const ctx = audioContext();
     const screenRoom = new Room({
       adaptiveStream: false,
-      e2ee: encryptedRoom(this.screenKeys, this.workers),
+      e2ee: encryptedRoom(this.screenKeys, this.workers, this.screenFrames),
       ...(ctx && { webAudioMix: { audioContext: ctx } }),
     });
     this.screenRoom = screenRoom;
+    registerVerifiedFrames(screenRoom, this.screenFrames);
     const store = this.store;
-    bindScreenRoom(screenRoom, store, this.remoteAudio, () => {
+    bindScreenRoom(screenRoom, store, this.remoteAudio, this.screenFrames, () => {
       if (this.screenRoom !== screenRoom) return;
       this.screenRoom = null;
       this.screenReady = false;

@@ -3,7 +3,10 @@ import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication }
 import { Maximize, Minimize } from "lucide-react";
 import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
-import { encryptedRoom } from "@/stores/voice/e2ee.js";
+import { registerVerifiedFrames } from "@/lib/e2ee/verified-frames.js";
+import { encryptedRoom, screenRoomFrames } from "@/stores/voice/e2ee.js";
+import { screenKeyIdentities } from "@/stores/voice/stream-identity.js";
+import { followVerifiedScreenShare } from "@/stores/voice/verified-screen-share.js";
 import { fromBase64 } from "@/lib/e2ee/base64.js";
 import { reportDecoders } from "@/stores/voice/decode-caps.js";
 import { playScreenShareAtOnce } from "@/stores/voice/playout.js";
@@ -73,7 +76,9 @@ function useFullscreen() {
  * measured video and full screen; Retry when the connection fails or drops. It joins the room on
  * its own connection as a viewer, since joining as the user would kick the main window out. A
  * native stream is published by `<userId>-stream`; the main window says which identity to watch
- * and passes every sender's `screen` key, under both identities.
+ * and passes every sender's `screen` key, under both identities, and the call's group. As in the
+ * main window, a stream shows only once its frames decrypt under a current key from a member of
+ * the group, whatever the server says (stores/voice/verified-screen-share.ts).
  */
 export function PopoutScreenShareView() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -88,23 +93,41 @@ export function PopoutScreenShareView() {
 
   useEffect(() => {
     let room: Room | null = null;
-    // Screen share is end-to-end encrypted; the main window passes the senders' keys along.
+    // Screen share is end-to-end encrypted; the main window passes the senders' keys along, and
+    // the group they must be from.
     const keys = new FluxKeyProvider();
+    const frames = screenRoomFrames();
     const workers: Worker[] = [];
     let watching: { channelId: string; identity: string } | null = null;
     let connecting = false;
     let hasWatched = false;
     let closeTimer: ReturnType<typeof setTimeout> | null = null;
+    let stopFollowing: (() => void) | null = null;
+    let shownTrack: RemoteTrack | null = null;
 
-    const show = (track: RemoteTrack, shown: RemoteTrackPublication) => {
-      if (!videoRef.current) return;
-      track.attach(videoRef.current);
-      playScreenShareAtOnce(track);
+    const show = (shown: RemoteTrackPublication | null) => {
+      const video = videoRef.current;
+      const track = shown?.track ?? null;
+      if (!video || track === shownTrack) return;
+      shownTrack?.detach(video);
+      shownTrack = track;
       setPublication(shown);
+      if (!track) {
+        // No longer from a member under a current key (they left, the group is being joined
+        // again): nothing is shown until it is.
+        setPhase((phase) => (phase === "live" ? "waiting" : phase));
+        return;
+      }
+      track.attach(video);
+      playScreenShareAtOnce(track);
       setPhase("live");
     };
 
     const disconnect = () => {
+      stopFollowing?.();
+      stopFollowing = null;
+      if (shownTrack && videoRef.current) shownTrack.detach(videoRef.current);
+      shownTrack = null;
       room?.disconnect();
       room = null;
       setPublication(null);
@@ -117,15 +140,15 @@ export function PopoutScreenShareView() {
       setPhase("connecting");
       try {
         const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId, { viewer: true });
-        const next = new Room({ adaptiveStream: false, e2ee: encryptedRoom(keys, workers) });
+        const next = new Room({ adaptiveStream: false, e2ee: encryptedRoom(keys, workers, frames) });
+        registerVerifiedFrames(next, frames);
         room = next;
         next
-          .on(RoomEvent.TrackSubscribed, (track, shown, participant) => {
-            if (participant.identity === identity && track.source === Track.Source.ScreenShare) show(track, shown);
-          })
           .on(RoomEvent.TrackUnsubscribed, (track) => {
+            frames.forgetTrack(track.mediaStreamID);
             if (track.source !== Track.Source.ScreenShare || !videoRef.current) return;
             track.detach(videoRef.current);
+            if (track === shownTrack) shownTrack = null;
             setPublication(null);
             setPhase("ended");
           })
@@ -139,8 +162,7 @@ export function PopoutScreenShareView() {
         // This window watches too: streamers pick a codec it decodes.
         void reportDecoders(next);
         hasWatched = true;
-        const existing = next.remoteParticipants.get(identity)?.getTrackPublication(Track.Source.ScreenShare);
-        if (existing?.track) show(existing.track, existing);
+        if (room === next) stopFollowing = followVerifiedScreenShare(next, identity, frames, show);
       } catch (err) {
         setPhase("failed");
         dbg("voice", "Popout screen share connection failed", err);
@@ -156,6 +178,10 @@ export function PopoutScreenShareView() {
 
     const stopListening = onStateUpdate((message) => {
       if (message.type === "screen-keys") {
+        const group = message.group ?? null;
+        // Who left goes first (their keys destroyed), then the current keys.
+        frames.setGroup(group);
+        if (group) void keys.retain(group.epoch, group.members.flatMap((m) => screenKeyIdentities(m)));
         for (const { identity, index, key } of message.keys) void keys.setKey(identity, index, fromBase64(key));
         return;
       }

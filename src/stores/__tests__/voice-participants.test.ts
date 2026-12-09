@@ -15,7 +15,9 @@ vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me" } }) } }));
 vi.mock("@/stores/music/store.js", () => ({ useMusicStore: { getState: () => ({ attach: vi.fn(), detach: vi.fn(), room: null }) } }));
 
+import { registerVerifiedFrames } from "@/lib/e2ee/verified-frames.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { screenRoomFrames } from "@/stores/voice/e2ee.js";
 import { syncScreenSharers } from "@/stores/voice/participants.js";
 
 const initialState = useVoiceStore.getState();
@@ -25,8 +27,12 @@ function voiceState(channelId: string, userIds: string[]) {
   handleGatewayEvent({ type: "voice_state", channelId, participants: userIds.map((userId) => ({ userId, username: userId })) });
 }
 
+/** The screen room of a call whose group is everyone these tests name. */
 function connectedRoom() {
   const room = new FakeRoom();
+  const frames = screenRoomFrames();
+  frames.setGroup({ epoch: 0, members: ["me", "bob", "carol", "dave"] });
+  registerVerifiedFrames(room, frames);
   useVoiceStore.setState({ screenRoom: room as unknown as Room, connectedChannelId: "ch1", localIdentity: "me" });
   return room;
 }
@@ -107,6 +113,17 @@ describe("screen sharers", () => {
     syncScreenSharers(useVoiceStore);
 
     expect(useVoiceStore.getState().pinnedScreenShare).toBe("carol");
+  });
+
+  it("lists only members of the call's group", () => {
+    const room = connectedRoom();
+    share(room, "bob");
+    // erin left the call, and is back in the LiveKit room with an old token.
+    share(room, "erin");
+    share(room, "erin-stream");
+    // A pop-out's identity never publishes as its member.
+    share(room, "carol-viewer");
+    expect(useVoiceStore.getState().screenSharers.map((s) => s.identity)).toEqual(["bob"]);
   });
 
   it("leaves theatre mode once nobody shares", () => {

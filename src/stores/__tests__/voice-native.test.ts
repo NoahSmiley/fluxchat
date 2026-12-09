@@ -60,6 +60,7 @@ vi.mock("@/stores/chat/store.js", () => ({
 }));
 
 import { audioContext } from "@/lib/audioContext.js";
+import { verifiedFramesOf } from "@/lib/e2ee/verified-frames.js";
 import { resetAudioOutput } from "@/lib/audioOutput.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore } from "@/stores/voice/native.js";
@@ -68,6 +69,7 @@ import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
 class FakeWorker {
   static created: FakeWorker[] = [];
   terminate = vi.fn();
+  addEventListener = vi.fn();
   constructor() {
     FakeWorker.created.push(this);
   }
@@ -165,7 +167,8 @@ describe("native voice in the desktop app", () => {
     expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: "ch1", connecting: false, screenRoom: null });
     expect(mocks.playPresenceSound).toHaveBeenCalledWith("join", undefined);
 
-    // Someone already sharing shows once the room is in.
+    // Someone already sharing shows once the room is in: a member of the call's group.
+    verifiedFramesOf(screenRoom)!.setGroup({ epoch: 0, members: ["me", "bob"] });
     screenRoom.addRemote("bob").videoTrackPublications.set("TV", { source: "screen_share", isEncrypted: true });
     connected();
     await flush();
@@ -435,6 +438,10 @@ describe("deafen", () => {
     await join();
     const room = FakeRoom.created[0];
     const track = room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
+    // bob is in the call's group, and his stream's audio decrypts.
+    const frames = verifiedFramesOf(room)!;
+    frames.setGroup({ epoch: 0, members: ["me", "bob"] });
+    frames.noteDecrypted("bob-stream", track.mediaStreamID, 0);
     const gain = () => (track.plugins[0] as FakeGain).gain.value;
     const { updateAudioSetting, toggleDeafen } = useVoiceStore.getState();
     updateAudioSetting("speakerVolume", 0.5);

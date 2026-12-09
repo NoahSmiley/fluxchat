@@ -5,6 +5,10 @@ const mocks = vi.hoisted(() => ({
   listener: null as ((message: unknown) => void) | null,
   getVoiceToken: vi.fn(),
   setTitle: vi.fn(async (_title: string) => {}),
+  /** The pop-out's verified frames, as its room's worker would feed them. */
+  frames: null as import("@/lib/e2ee/verified-frames.js").VerifiedFrames | null,
+  /** The last room the pop-out made. */
+  room: null as { emit(event: string, ...args: unknown[]): void; remoteParticipants: Map<string, unknown> } | null,
 }));
 
 vi.mock("@/lib/broadcast.js", () => ({
@@ -15,8 +19,15 @@ vi.mock("@/lib/broadcast.js", () => ({
   sendCommand: vi.fn(),
 }));
 vi.mock("@/lib/api/index.js", () => ({ getVoiceToken: mocks.getVoiceToken }));
-vi.mock("@/stores/voice/e2ee.js", () => ({ encryptedRoom: () => undefined }));
-vi.mock("@/lib/e2ee/livekit-keys.js", () => ({ FluxKeyProvider: class { async setKey() {} } }));
+vi.mock("@/stores/voice/e2ee.js", async () => {
+  const { VerifiedFrames } = await import("@/lib/e2ee/verified-frames.js");
+  const { screenSenderOf } = await import("@/stores/voice/stream-identity.js");
+  return {
+    encryptedRoom: () => undefined,
+    screenRoomFrames: () => (mocks.frames = new VerifiedFrames(screenSenderOf)),
+  };
+});
+vi.mock("@/lib/e2ee/livekit-keys.js", () => ({ FluxKeyProvider: class { async setKey() {} async retain() {} } }));
 vi.mock("@/stores/voice/decode-caps.js", () => ({ reportDecoders: vi.fn(async () => {}) }));
 vi.mock("@/stores/voice/playout.js", () => ({ playScreenShareAtOnce: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -25,14 +36,32 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("livekit-client", () => {
   class Room {
     remoteParticipants = new Map();
-    on() { return this; }
+    private handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+    constructor() {
+      mocks.room = this;
+    }
+    on(event: string, handler: (...args: unknown[]) => void) {
+      if (!this.handlers.has(event)) this.handlers.set(event, new Set());
+      this.handlers.get(event)!.add(handler);
+      return this;
+    }
+    off(event: string, handler: (...args: unknown[]) => void) {
+      this.handlers.get(event)?.delete(handler);
+      return this;
+    }
+    emit(event: string, ...args: unknown[]) {
+      for (const handler of this.handlers.get(event) ?? []) handler(...args);
+    }
     async setE2EEEnabled() {}
     async connect() {}
     disconnect() {}
   }
   return {
     Room,
-    RoomEvent: { TrackSubscribed: "trackSubscribed", TrackUnsubscribed: "trackUnsubscribed", Disconnected: "disconnected" },
+    RoomEvent: {
+      TrackSubscribed: "trackSubscribed", TrackUnsubscribed: "trackUnsubscribed", Disconnected: "disconnected",
+      ParticipantDisconnected: "participantDisconnected",
+    },
     Track: { Source: { ScreenShare: "screen_share" } },
   };
 });
@@ -60,7 +89,46 @@ beforeEach(() => {
   mocks.setTitle.mockClear();
 });
 
+/** maya's native stream in the pop-out's room, subscribed. */
+function mayaStreams() {
+  const track = { mediaStreamID: "MS_maya", source: "screen_share", attach: vi.fn(), detach: vi.fn() };
+  const publication = { trackSid: "TR_maya", source: "screen_share", isEncrypted: true, track };
+  mocks.room!.remoteParticipants.set("maya-stream", { identity: "maya-stream", getTrackPublication: () => publication });
+  mocks.room!.emit("trackSubscribed", track, publication, { identity: "maya-stream" });
+  return track;
+}
+
+function group(members: string[] | null, epoch = 4) {
+  mocks.listener?.({ type: "screen-keys", keys: [], group: members && { epoch, members } });
+}
+
 describe("the pop-out viewer", () => {
+  it("shows a stream only once it decrypts under a current key, from a member", async () => {
+    mocks.getVoiceToken.mockResolvedValue({ token: "t", url: "ws://lk" });
+    render(<PopoutScreenShareView />);
+    await act(async () => showMaya());
+    await vi.waitFor(() => expect(mocks.room).not.toBeNull());
+    const track = mayaStreams();
+    // The server says it is encrypted; nothing has decrypted, and there is no group yet.
+    await act(async () => {});
+    expect(track.attach).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("Live");
+
+    await act(async () => group(["me", "maya"]));
+    expect(track.attach).not.toHaveBeenCalled();
+    // Decrypted under a key from long ago: still nothing.
+    await act(async () => mocks.frames!.noteDecrypted("maya-stream", "MS_maya", 1));
+    expect(track.attach).not.toHaveBeenCalled();
+    await act(async () => mocks.frames!.noteDecrypted("maya-stream", "MS_maya", 4));
+    expect(track.attach).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Live");
+
+    // maya left the group: taken down at once.
+    await act(async () => group(["me"], 5));
+    expect(track.detach).toHaveBeenCalled();
+    expect(container.textContent).not.toContain("Live");
+  });
+
   it("is titled after whose screen it shows", async () => {
     mocks.getVoiceToken.mockResolvedValue({ token: "t", url: "ws://lk" });
     render(<PopoutScreenShareView />);

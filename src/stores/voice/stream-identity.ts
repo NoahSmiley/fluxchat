@@ -30,6 +30,15 @@ export function memberOf(identity: string): string {
   return identity;
 }
 
+/**
+ * The member whose frames a screen room identity sends: `<userId>` and `<userId>-stream` are that
+ * member. Anything else (a pop-out's `<userId>-viewer`, which never publishes) stands for itself,
+ * so it never passes as a member.
+ */
+export function screenSenderOf(identity: string): string {
+  return isStreamIdentity(identity) ? identity.slice(0, -STREAM_SUFFIX.length) : identity;
+}
+
 /** The screen room identities whose frames a member's `screen` key decrypts. */
 export function screenKeyIdentities(memberId: string): [string, string] {
   return [memberId, streamIdentity(memberId)];

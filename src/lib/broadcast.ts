@@ -14,6 +14,12 @@ export interface ScreenKeysMessage {
   type: "screen-keys";
   /** The latest key per sender: LiveKit identity, key index, base64 key bytes. */
   keys: { identity: string; index: number; key: string }[];
+  /**
+   * The call's group as of its latest epoch (member user ids), or null while there is none: the
+   * pop-out shows a stream only from a member, decrypted under a current key, and destroys the
+   * keys of anyone who left (src/lib/e2ee/verified-frames.ts).
+   */
+  group: { epoch: number; members: string[] } | null;
 }
 
 export type StateMessage = VoiceStateMessage | ScreenKeysMessage;

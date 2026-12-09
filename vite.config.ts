@@ -1,9 +1,29 @@
-import { defineConfig, searchForWorkspaceRoot } from "vite";
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { resolve } from "path";
+import { dirname, resolve } from "path";
 import { existsSync, readFileSync, realpathSync } from "fs";
+import { isE2eeWorker, patchE2eeWorker } from "./src/lib/e2ee/worker-patch";
 
 const { version } = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")) as { version: string };
+
+/**
+ * livekit-client's frame encryption worker, patched as it is bundled (src/lib/e2ee/worker-patch.ts):
+ * every remote frame is decrypted, whatever the server says. A version or worker the patch doesn't
+ * fit fails the build. Workers are bundled with their own plugins in release builds, so this goes
+ * in both lists below.
+ */
+function patchLivekitWorker(): Plugin {
+  return {
+    name: "flux-livekit-e2ee-worker",
+    enforce: "pre",
+    transform(code, id) {
+      if (!isE2eeWorker(id)) return null;
+      const pkg = resolve(dirname(id.split("?")[0]), "../package.json");
+      const { version: livekit } = JSON.parse(readFileSync(pkg, "utf8")) as { version: string };
+      return { code: patchE2eeWorker(code, livekit), map: null };
+    },
+  };
+}
 
 // A git worktree may symlink node_modules to the main checkout's; let the dev server read files
 // (the bundled Inter font, for one) through that link.
@@ -26,7 +46,8 @@ const devCspHeader = Object.entries(devCsp)
   .replace(/:3001/g, `:${process.env.VITE_API_PORT || process.env.API_PORT || "3001"}`);
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), patchLivekitWorker()],
+  worker: { plugins: () => [patchLivekitWorker()] },
   resolve: {
     alias: {
       "@": resolve(__dirname, "./src"),
