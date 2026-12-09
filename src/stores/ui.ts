@@ -30,6 +30,8 @@ function migratePersistedUI(persisted: unknown, version: number): Partial<UIStat
 
 interface UIState {
   settingsOpen: boolean;
+  /** The page the sheet was last asked to open at ("voice"); the sheet takes it as it opens. */
+  settingsPage: string | null;
   sidebarPosition: SidebarPosition;
   highlightOwnMessages: boolean;
   spellcheck: boolean;
@@ -39,6 +41,8 @@ interface UIState {
   customThemes: CustomTheme[];
 
   openSettings: () => void;
+  /** Opens the sheet at one page (a key in SettingsModal's tabs, such as "voice"). */
+  openSettingsAt: (page: string) => void;
   closeSettings: () => void;
   setSidebarPosition: (pos: SidebarPosition) => void;
   setHighlightOwnMessages: (val: boolean) => void;
@@ -55,6 +59,7 @@ export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
       settingsOpen: false,
+      settingsPage: null,
       sidebarPosition: "right",
       highlightOwnMessages: true,
       spellcheck: true,
@@ -64,7 +69,8 @@ export const useUIStore = create<UIState>()(
       customThemes: [],
 
       openSettings: () => set({ settingsOpen: true }),
-      closeSettings: () => set({ settingsOpen: false }),
+      openSettingsAt: (page) => set({ settingsOpen: true, settingsPage: page }),
+      closeSettings: () => set({ settingsOpen: false, settingsPage: null }),
       setSidebarPosition: (sidebarPosition) => set({ sidebarPosition }),
       setHighlightOwnMessages: (highlightOwnMessages) => set({ highlightOwnMessages }),
       setSpellcheck: (spellcheck) => set({ spellcheck }),
@@ -85,7 +91,7 @@ export const useUIStore = create<UIState>()(
       version: PERSIST_VERSION,
       migrate: migratePersistedUI,
       // Everything but the open sheet (the actions are functions, which JSON leaves out).
-      partialize: ({ settingsOpen: _settingsOpen, ...saved }) => saved,
+      partialize: ({ settingsOpen: _settingsOpen, settingsPage: _settingsPage, ...saved }) => saved,
     },
   ),
 );

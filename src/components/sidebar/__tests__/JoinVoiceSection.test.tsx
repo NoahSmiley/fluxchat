@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import type { Channel, MemberWithUser } from "@/types/shared.js";
 
 const mocks = vi.hoisted(() => ({ send: vi.fn() }));
-vi.mock("@/lib/api/index.js", () => ({ inviteToRoom: vi.fn(async () => {}), moveUserToRoom: vi.fn(async () => {}) }));
+vi.mock("@/lib/api/index.js", () => ({
+  inviteToRoom: vi.fn(async () => {}),
+  moveUserToRoom: vi.fn(async () => {}),
+  setVoiceModeration: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: mocks.send } }));
 
 import { useAuthStore } from "@/stores/auth.js";
@@ -185,8 +189,9 @@ describe("right-clicking someone in a room", () => {
     const slider = document.body.querySelector<HTMLInputElement>('input[aria-label="Volume for Trevor"]');
     expect(slider).not.toBeNull();
     expect(document.body.textContent).toContain("50%");
-    // No moving people for a member.
+    // No moving or server muting people for a member.
     expect(document.body.textContent).not.toContain("Move to");
+    expect(document.body.textContent).not.toContain("Server mute");
 
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "55");
@@ -207,14 +212,17 @@ describe("right-clicking someone in a room", () => {
     expect(document.body.querySelector('[aria-label="Volume for Carol"]')).toBeNull();
     // The label is fixed words; the list still names the person for screen readers.
     expect(document.body.textContent).toContain("Move to");
-    expect(document.body.querySelector('[aria-label="Move Carol"]')).not.toBeNull();
+    expect(document.body.querySelector('[aria-label="Moderate Carol"]')).not.toBeNull();
     expect(document.body.textContent).toContain("Room 1");
   });
 
-  it("gives an admin both: the volume and where to move them", async () => {
+  it("gives an admin both: the volume, server mute and deafen, and where to move them", async () => {
     await rightClick("Trevor", true);
     await showOverlay(true);
     expect(document.body.querySelector('[aria-label="Volume for Trevor"]')).not.toBeNull();
-    expect(document.body.querySelector('[aria-label="Move Trevor"]')?.textContent).toContain("Move to");
+    const actions = document.body.querySelector('[aria-label="Moderate Trevor"]')?.textContent;
+    expect(actions).toContain("Server mute");
+    expect(actions).toContain("Server deafen");
+    expect(actions).toContain("Move to");
   });
 });

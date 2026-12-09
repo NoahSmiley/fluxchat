@@ -194,8 +194,10 @@ export const AnimatedUserRows = memo(function AnimatedUserRows({
               image: member?.image,
               member,
               live: !!voiceParticipants,
-              isMuted: voiceUser?.isMuted,
-              isDeafened: voiceUser?.isDeafened,
+              // A moderator's mute and deafen show in every room, from the gateway.
+              isMuted: voiceUser?.isMuted || p.serverMuted,
+              isDeafened: voiceUser?.isDeafened || p.serverDeafened,
+              moderated: p.serverMuted || p.serverDeafened,
               isStreaming: screenSharerIds.has(p.userId),
               roomId,
               onContextMenu: onUserContextMenu,

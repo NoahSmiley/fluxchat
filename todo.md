@@ -3,14 +3,19 @@
 ## Known issues
 
 - Native voice on Windows has run calls and Go Live on one PC (2026-12-04). Not checked there yet:
-  the global push-to-talk path into the engine and the audio workers' MMCSS priority. The push-to-talk
-  hook (`src-tauri/src/global_keys.rs`, Windows only) changed since, to report presses over the page's
-  channel (53f6043), and hasn't been compiled on Windows: build it there before a release.
+  the audio workers' MMCSS priority. The push-to-talk hook (`src-tauri/src/global_keys.rs`, Windows
+  only) was rebuilt after it did nothing on a friend's PC (callback only records, scan codes, the
+  key's state read every 10 ms, the window's own key events beside it); the Windows build job feeds it
+  real input with SendInput, but a person holding a key on a real PC, in a game and with an elevated
+  window in front, hasn't tried it yet. "Copy diagnostics" (Voice & Audio, Push to talk) says what
+  the hook heard if it still does nothing somewhere.
+- Server mute and deafen (`crates/server/src/voice_moderation.rs`) are tested against a stand-in for
+  LiveKit's API, and the engine's side (publishing again once allowed, subscribing again once
+  undeafened, `crates/flux-voice/src/client.rs`, `on_server_permission`) only in unit tests: try a
+  mute, a deafen and lifting each in a real call between two desktop apps before a release.
 - Push-to-talk in other apps on macOS (`src-tauri/src/global_keys_mac.rs`) is unit-tested and
   compiled, but the tap itself has not run with Input Monitoring granted: try it on a Mac before a
-  release. Windows' hook doesn't check a hold against the keyboard when focus moves, after sleep or
-  when an elevated window takes the input, as the macOS tap does; a key-up it misses leaves the
-  hold until the next press.
+  release.
 - DPDFNet-2 runs while muted and deafened, about nine tenths of a call's CPU (332 ms of CPU a second
   against 50 without it). Pausing it then would need a start without the quiet first moments a cold
   model has (`docs/ARCHITECTURE.md`, "Starts and switches").

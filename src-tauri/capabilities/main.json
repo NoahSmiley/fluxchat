@@ -42,6 +42,7 @@
     "allow-voice-set-bitrate",
     "allow-voice-set-deafened",
     "allow-voice-set-e2ee-key",
+    "allow-voice-set-hold",
     "allow-voice-set-muted",
     "allow-voice-set-participant-volume",
     "allow-voice-set-send-key-index",
@@ -58,6 +59,7 @@
     "allow-start-global-key-listen",
     "allow-stop-global-key-listen",
     "allow-global-key-access",
-    "allow-open-global-key-settings"
+    "allow-open-global-key-settings",
+    "allow-global-key-status"
   ]
 }

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { dumpLogs, getDebugEnabled, setDebugEnabled } from "@/lib/debug.js";
+import { getDebugEnabled, setDebugEnabled } from "@/lib/debug.js";
+import { copyDiagnostics } from "@/lib/diagnostics.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { useNativeVoiceStore, type NativeStats } from "@/stores/voice/native.js";
 import { Button } from "@/components/ui/index.js";
@@ -43,6 +43,7 @@ function EngineStats({ stats }: { stats: NativeStats }) {
       <Stat label="Device underruns">{count(stats.deviceUnderruns)}</Stat>
       <Stat label="Time stretch">{ms(stats.playoutTrimmedMs)} ms cut, {ms(stats.playoutInsertedMs)} ms added</Stat>
       <Stat label="Gate">{stats.gateOpen ? "Open" : "Closed"}, {count(stats.gateOpenings)} openings</Stat>
+      <Stat label="Microphone">{stats.transmitting ? "Sent" : "Not sent"}</Stat>
       <Stat label="Frames sent">{count(stats.framesSent)}{stats.sendFailures ? `, ${count(stats.sendFailures)} failed` : ""}</Stat>
       <Stat label="Remote tracks">{count(stats.remoteTracks)}</Stat>
       <Stat label="Input overflows">{count(stats.inputOverflows)}</Stat>
@@ -57,8 +58,7 @@ export function DebugTab() {
   const stats = useNativeVoiceStore((s) => s.stats);
 
   async function copyLogs() {
-    const native = await invoke<string[]>("native_logs").catch((e: unknown) => [`(unavailable: ${String(e)})`]);
-    await navigator.clipboard.writeText(`${dumpLogs()}\n\n=== Desktop app (native) ===\n${native.join("\n")}`);
+    await copyDiagnostics();
     setLogsCopied(true);
     setTimeout(() => setLogsCopied(false), 2000);
   }

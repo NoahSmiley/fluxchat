@@ -249,6 +249,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/servers/{serverId}/members/{userId}",
             delete(servers::remove_member),
         )
+        // Server mute and deafen (crate::voice_moderation).
+        .route(
+            "/servers/{serverId}/members/{userId}/voice",
+            put(servers::set_voice_moderation),
+        )
         .route("/servers/{serverId}/audit-log", get(audit_log::list));
 
     Router::new()

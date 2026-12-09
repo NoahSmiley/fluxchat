@@ -1,8 +1,9 @@
 import { playDeafenSound, playMuteSound, playUndeafenSound, playUnmuteSound } from "@/lib/sounds.js";
-import { hasPushToTalk } from "@/stores/keybinds.js";
+import { dbg } from "@/lib/debug.js";
+import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
 import { useGoLiveStore } from "./native-stream.js";
 import { activeSession, refreshParticipants } from "./session.js";
-import type { VoiceStore } from "./types.js";
+import type { HoldKey, VoiceStore } from "./types.js";
 
 /** The live session, once connected. */
 function connectedSession(store: VoiceStore) {
@@ -10,6 +11,10 @@ function connectedSession(store: VoiceStore) {
   return session && store.getState().connectedChannelId === session.channelId ? session : null;
 }
 
+/**
+ * The user's own mute. It is one layer of the engine's gate: unmuting never opens push to talk,
+ * whose key still decides, nor a mute or deafen from the server.
+ */
 export function toggleMute(store: VoiceStore) {
   const session = connectedSession(store);
   if (!session) return;
@@ -21,22 +26,22 @@ export function toggleMute(store: VoiceStore) {
   else playMuteSound();
 }
 
-/** Push-to-talk and push-to-mute; a no-op while deafened. */
-export function setMuted(store: VoiceStore, muted: boolean, silent = false) {
+/**
+ * The bound push-to-talk or push-to-mute key went down or up in the app window. Only that key's
+ * layer of the engine's gate moves (the global hook moves its own); the engine says what it then
+ * sends (`transmitting`).
+ */
+export function holdKey(store: VoiceStore, key: HoldKey, down: boolean) {
   const session = connectedSession(store);
-  const { isMuted, isDeafened } = store.getState();
-  if (!session || isMuted === muted || isDeafened) return;
-  session.setMicrophoneMuted(muted);
-  store.setState({ isMuted: muted });
-  refreshParticipants(store);
-  if (silent) return;
-  if (muted) playMuteSound();
-  else playUnmuteSound();
+  if (!session) return;
+  dbg("keys", `${key === "talk" ? "Push to talk" : "Push to mute"} ${down ? "down" : "up"} in the window`);
+  session.setHold(key, down);
 }
 
 /**
- * Deafening silences all remote audio and mutes the mic. Undeafening restores the mute state from
- * before (and stays muted under push-to-talk) unless the user unmuted in between.
+ * Deafening silences all remote audio and mutes the mic. Undeafening restores the mute from before
+ * unless the user unmuted in between. The engine holds the microphone back while deafened whatever
+ * the mute says, and push to talk keeps holding it back after.
  */
 export function toggleDeafen(store: VoiceStore) {
   const session = connectedSession(store);
@@ -49,7 +54,7 @@ export function toggleDeafen(store: VoiceStore) {
     session.mutedBeforeDeafen = isMuted;
     muted = true;
   } else if (isMuted) {
-    muted = session.mutedBeforeDeafen || hasPushToTalk();
+    muted = session.mutedBeforeDeafen;
   }
   if (muted !== isMuted) session.setMicrophoneMuted(muted);
   store.setState({ isDeafened: deafened, isMuted: muted });
@@ -57,6 +62,19 @@ export function toggleDeafen(store: VoiceStore) {
   refreshParticipants(store);
   if (deafened) playDeafenSound();
   else playUndeafenSound();
+}
+
+/**
+ * The push to talk switch, from Settings or the mic button's menu, in a call or not: it applies at
+ * once (applyAudioSetting sends the engine its input mode). Turned on with no key bound, the next
+ * key or button pressed becomes the key; until then voice activity carries on.
+ */
+export function setPushToTalk(store: VoiceStore, on: boolean) {
+  store.getState().updateAudioSetting("pushToTalk", on);
+  const keybinds = useKeybindsStore.getState();
+  if (on && !pushToTalkKey()) keybinds.startRecording("push-to-talk");
+  else if (!on && keybinds.recording === "push-to-talk") keybinds.stopRecording();
+  dbg("keys", `Push to talk ${on ? "on" : "off"}${on && !pushToTalkKey() ? ", waiting for a key" : ""}`);
 }
 
 /** Screen share is the native stream: starting it opens the Go Live picker. */

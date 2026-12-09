@@ -202,9 +202,9 @@ process (relaunch) and notification plugins, plus these commands:
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
-| `start_global_key_listen`, `stop_global_key_listen` | Push-to-talk and push-to-mute while Flux is unfocused: a low-level keyboard/mouse hook on Windows, a listen-only Quartz event tap on macOS (it is handed a copy of each event and can't swallow or hold one up). Each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone. On macOS a hold the tap may not have seen end is checked against the hardware four times a second while it lasts, when another app comes to the front, after waking and when the tap comes back, and let go when the Mac sleeps or the session is switched away from |
+| `start_global_key_listen`, `stop_global_key_listen`, `global_key_status` | Push-to-talk and push-to-mute while Flux is unfocused: a low-level keyboard/mouse hook on Windows, a listen-only Quartz event tap on macOS (it is handed a copy of each event and can't swallow or hold one up). Each press moves the key's own layer of the voice engine's gate directly (never the mute), then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one. The page only logs those reports; the engine has them already. On Windows the hook callback only records a match and hands it to a worker thread (Windows silently removes a low-level hook whose callback runs past `LowLevelHooksTimeout`), keys are matched by scan code, the position `KeyboardEvent.code` names (`src-tauri/src/scan_codes.rs`), not by the layout's virtual key, and the worker reads the key's state every 10 ms while it watches one, so a press or release the hook missed still counts and a hook that keeps missing presses is installed again. On macOS a hold the tap may not have seen end is checked against the hardware four times a second while it lasts, when another app comes to the front, after waking and when the tap comes back, and let go when the Mac sleeps or the session is switched away from. `global_key_status` is what the hook heard since it started, for Settings, "Copy diagnostics" |
 | `global_key_access`, `open_global_key_settings` | macOS only: whether Flux may hear keys while another app is in front (Input Monitoring, or Accessibility, which covers it), asking the person only when push-to-talk is turned on (macOS shows its alert once ever); and System Settings at Privacy & Security, Input Monitoring. Without it the tap isn't made, the window's own key events serve, and Settings says so (Voice & Audio, Keybinds) |
-| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
+| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_hold` (the bound hold key, as the app window saw it), `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes, the input mode), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
 | `stream_*` | The native stream (`docs/STREAMING.md`): `stream_caps`, `stream_list_targets`, `stream_thumbnails` (at most 1920 pixels square), `stream_open_permission_settings`, `stream_start` (to the app's own LiveKit only, as `voice_join`), `stream_stop`, `stream_set_key`, `stream_set_send_key_index`, `stream_set_codec`, `stream_set_upload_cap` |
 
 The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header, so pages are not
@@ -271,7 +271,7 @@ capture chain). Everything runs locally; nothing but the LiveKit server is conta
 
 ```
 mic ─► device callback ─► ring ─► capture thread: resample to 48 kHz ─► flux-audio
-       (80 Hz high-pass + AEC3, noise model, AGC2, limiter, Silero VAD on the result)
+       (80 Hz high-pass + AEC3, AGC2, noise model, limiter, Silero VAD on the result)
        ─► gate with 80 ms pre-roll ─► NativeAudioSource (libwebrtc's own AEC/NS/AGC off)
        ─► Opus (DTX while the gate is closed) ─► SFU
 
@@ -375,6 +375,20 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   that person's volume times the speaker volume (0 while deafened). Whatever plays holds the
   context; with nothing held it is suspended, and its audio thread sleeps. Room music plays
   through its own elements.
+- **Sound on the chosen device** (`src/lib/audioOutput.ts`, `src/stores/voice/output.ts`). The
+  engine plays voice on the output device chosen in settings; it plays nothing else (screen share
+  audio is the webview's, on both platforms). Everything the webview plays follows the same device:
+  the AudioContext above (stream audio, interface sounds and chimes, lobby music, previews) through
+  `AudioContext.setSinkId`, and media elements (intro and exit sounds, the soundboard, room music,
+  media in the chat) through `HTMLMediaElement.setSinkId` as they play. The device is the chosen
+  one while the engine lists it, the system default otherwise (the engine's own fallback), found
+  among the webview's outputs by its name; it follows a new choice, the engine's device changes and
+  the webview's `devicechange` at once. WebView2 lists output devices with their names only to a
+  page holding the microphone permission, so on Windows the shell grants it to the app's own
+  origins as a stored state (`src-tauri/src/output_devices.rs`; no capture starts, and other sites'
+  frames get nothing). The macOS webview (WebKit) has no `setSinkId` on an AudioContext and lists no
+  output devices to a page that hasn't captured: there the webview's sound stays on the system
+  default. Players framed from other sites (YouTube, SoundCloud) stay on the default everywhere.
 - **Verification.** `cargo test -p flux-audio` and `-p flux-voice` cover the capture chain and the
   playout. The end-to-end harnesses the measurements here came from (two native clients through a
   LiveKit server with simulated real-time devices, a Chromium receiver, the mic test on the real
@@ -803,6 +817,20 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 - The native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD with a pre-roll
   gate for voice gating), with libwebrtc's processing switched off so nothing runs twice.
+- AGC2 runs in front of the noise model, as Discord's chain has it (AGC2, then Krisp), so it hears
+  the room's noise, which caps how far it raises a voice. Behind the model it heard none and raised
+  every voice to its target: a mic 20 dB above its room noise came out 4 dB louder than in Discord,
+  one 10 dB above it 14 dB louder (`crates/flux-audio/src/engine.rs`).
+- What is sent is decided in one place, the engine's microphone gate
+  (`crates/flux-voice/src/client.rs`, `MicGate`): sent = not muted, not deafened, not muted or
+  deafened by a moderator, push to mute not held and, under push to talk, the key held. Each is a
+  layer of its own, so none undoes another: unmuting never opens push to talk, letting go of push
+  to mute never unmutes. The capture sends silence and the LiveKit track is muted whenever the gate
+  is closed. The push-to-talk key is held by the shell's global hook and by the app window's own key
+  events each on their own (it counts as held while either holds it), so a hook that never hears
+  the key leaves it working while Flux is in front, the composer included, where it doesn't type.
+  Push to talk has its own switch (Settings, Voice & Audio, or the mic button's right-click menu)
+  and takes effect once a key is bound; turning it off keeps the key.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally through the
   shell's input hook (Windows) or event tap (macOS, with Input Monitoring).
 

@@ -1,4 +1,5 @@
 import * as api from "@/lib/api/index.js";
+import { playsOnOutput } from "@/lib/audioOutput.js";
 import { dbg } from "@/lib/debug.js";
 import type { MusicCurrent, MusicEntry, RoomMusic, StreamGrant } from "@/types/shared.js";
 import { serverNow } from "./clock.js";
@@ -367,7 +368,7 @@ export class RoomPlayer {
       if (slot.disposed || slot !== this.current) return;
       slot.audio.playbackRate = 1;
       slot.restarted("start");
-      void slot.audio.play().catch((e) => dbg("music", "play() failed", e));
+      void playsOnOutput(slot.audio).play().catch((e) => dbg("music", "play() failed", e));
     }, Math.max(0, inMs - this.startLeadMs));
   }
 
@@ -406,7 +407,7 @@ export class RoomPlayer {
     slot.audio.currentTime = (positionMs + this.seekLeadMs) / 1000;
     slot.audio.playbackRate = 1;
     slot.restarted("seek");
-    void slot.audio.play().catch((e) => dbg("music", "play() failed", e));
+    void playsOnOutput(slot.audio).play().catch((e) => dbg("music", "play() failed", e));
   }
 
   /** Keeps a playing element on the room's timeline. */

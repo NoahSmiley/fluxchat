@@ -7,7 +7,8 @@
 //! `streamStats` once a second, `streamEncryption`). The webview still watches screen shares.
 
 use flux_voice::{
-    ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, SettingsPatch,
+    ClientConfig, CpalBackend, DeviceList, EncryptionState, HoldKey, HoldSource, JoinInfo,
+    JoinRequest, SettingsPatch,
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
     VoiceEvent, VoiceSettings,
 };
@@ -96,18 +97,23 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Push-to-talk and push-to-mute from the global input hook (Windows) or event tap (macOS),
-/// applied without a round trip through the webview. While deafened, holding the key changes
-/// nothing (as in the client).
+/// Push-to-talk and push-to-mute from the global input hook's worker (Windows) or the event tap
+/// (macOS), applied without a round trip through the webview. Only the key's own layer of the
+/// engine's gate moves: the gate decides from it, the mute, deafen and the input mode whether the
+/// microphone is sent, so a press can't unmute anyone and a release can't open anything.
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub fn hold(app: &AppHandle, push_to_talk: bool, down: bool) {
-    let Some(voice) = app.try_state::<Voice>() else {
-        return;
-    };
-    if !voice.0.in_call() || voice.0.is_deafened() {
-        return;
+pub fn hold(app: &AppHandle, key: HoldKey, down: bool) {
+    match app.try_state::<Voice>() {
+        Some(voice) => voice.0.set_hold(key, HoldSource::Shell, down),
+        None => log::warn!("global keys: a press came before the voice engine started"),
     }
-    voice.0.set_muted(if push_to_talk { !down } else { down });
+}
+
+/// The bound hold key went down or up in the app window (Flux in front), its own layer of the
+/// gate, alongside the global hook's: whichever hears the key holds it.
+#[tauri::command]
+pub fn voice_set_hold(voice: State<'_, Voice>, key: HoldKey, down: bool) {
+    voice.0.set_hold(key, HoldSource::Window, down);
 }
 
 /// Lists the devices on the blocking pool: synchronous commands run on the UI thread, and the

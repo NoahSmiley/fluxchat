@@ -98,6 +98,10 @@ export const inviteToRoom = (serverId: string, roomId: string, userId: string) =
 export const moveUserToRoom = (serverId: string, roomId: string, userId: string, targetChannelId: string) =>
   post(`/servers/${serverId}/rooms/${roomId}/move`, { userId, targetChannelId });
 
+/** Server mute and deafen (owners and admins): kept until lifted, enforced by the server and LiveKit. */
+export const setVoiceModeration = (serverId: string, userId: string, moderation: { muted: boolean; deafened: boolean }) =>
+  put(`/servers/${serverId}/members/${userId}/voice`, moderation);
+
 export const getCustomEmojis = (serverId: string) => get<CustomEmoji[]>(`/servers/${serverId}/emojis`);
 
 export const createCustomEmoji = (serverId: string, emoji: { name: string; attachmentId: string }) =>

@@ -2093,7 +2093,9 @@ dependencies = [
  "jpeg-encoder",
  "libsqlite3-sys",
  "livekit-api",
+ "livekit-protocol 0.7.0",
  "p256",
+ "prost 0.12.6",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2151,7 +2153,9 @@ dependencies = [
  "tauri-plugin-updater",
  "url",
  "uuid",
+ "webview2-com",
  "windows 0.58.0",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

@@ -59,6 +59,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(windows)'.dependencies]
+# The webview's output devices (src/output_devices.rs): WebView2's profile, through the bindings
+# Tauri itself is built on (the same versions, so nothing is built twice).
+webview2-com = "0.38"
+windows-core = "0.61"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_System_LibraryLoader",

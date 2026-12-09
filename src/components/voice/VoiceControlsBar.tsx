@@ -1,10 +1,11 @@
 import { useShallow } from "zustand/react/shallow";
-import { Headphones, HeadphoneOff, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, Settings } from "lucide-react";
+import { Headphones, HeadphoneOff, MonitorOff, MonitorUp, PhoneOff, Settings } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import { useKeybindsStore, type KeybindAction } from "@/stores/keybinds.js";
 import { useUIStore } from "@/stores/ui.js";
 import { IconButton } from "@/components/ui/index.js";
+import { MicButton } from "./MicButton.js";
 
 /** The bound key for an action, for the tooltip. */
 function useKeybind(action: KeybindAction): string | undefined {
@@ -17,11 +18,11 @@ function useKeybind(action: KeybindAction): string | undefined {
  * mistaken for an active one.
  */
 export function VoiceControlsBar() {
-  const { isMuted, isDeafened, isScreenSharing, toggleMute, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
-    isMuted: s.isMuted,
+  const { isDeafened, serverMuted, serverDeafened, isScreenSharing, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
     isDeafened: s.isDeafened,
+    serverMuted: s.serverMuted,
+    serverDeafened: s.serverDeafened,
     isScreenSharing: s.isScreenSharing,
-    toggleMute: s.toggleMute,
     toggleDeafen: s.toggleDeafen,
     toggleScreenShare: s.toggleScreenShare,
     leaveVoiceChannel: s.leaveVoiceChannel,
@@ -35,22 +36,15 @@ export function VoiceControlsBar() {
   return (
     <div className="call-controls">
       <div className="call-controls-tray" role="toolbar" aria-label="Call controls">
+        <MicButton size="lg" shortcut={muteKey} />
         <IconButton
           size="lg"
-          label={isMuted ? "Unmute" : "Mute"}
-          icon={isMuted ? <MicOff /> : <Mic />}
-          pressed={isMuted}
+          label={serverDeafened ? "Deafened by a moderator" : isDeafened ? "Undeafen" : "Deafen"}
+          icon={isDeafened || serverDeafened ? <HeadphoneOff /> : <Headphones />}
+          pressed={isDeafened || serverDeafened}
           pressedTone="danger"
-          shortcut={muteKey}
-          onClick={toggleMute}
-        />
-        <IconButton
-          size="lg"
-          label={isDeafened ? "Undeafen" : "Deafen"}
-          icon={isDeafened ? <HeadphoneOff /> : <Headphones />}
-          pressed={isDeafened}
-          pressedTone="danger"
-          shortcut={deafenKey}
+          disabled={serverDeafened}
+          shortcut={serverDeafened ? undefined : deafenKey}
           onClick={toggleDeafen}
         />
         <IconButton
@@ -64,6 +58,11 @@ export function VoiceControlsBar() {
         <span className="call-controls-divider" aria-hidden="true" />
         <IconButton size="lg" label="Disconnect" icon={<PhoneOff />} className="call-leave" onClick={leaveVoiceChannel} />
       </div>
+      {(serverMuted || serverDeafened) && (
+        <p className="call-controls-note" role="status">
+          {serverDeafened ? "A moderator deafened you in this server" : "A moderator muted you in this server"}
+        </p>
+      )}
     </div>
   );
 }

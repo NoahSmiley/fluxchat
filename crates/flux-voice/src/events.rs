@@ -93,6 +93,9 @@ pub struct VoiceStats {
     /// Voice gating: the gate is open, and the times it opened.
     pub gate_open: bool,
     pub gate_openings: u64,
+    /// The microphone is sent: unmuted, undeafened, not muted or deafened by
+    /// the server and, under push to talk, the key held.
+    pub transmitting: bool,
     pub input_overflows: u64,
     pub frames_sent: u64,
     pub send_failures: u64,
@@ -113,6 +116,15 @@ pub enum VoiceEvent {
     },
     Speaking {
         identities: Vec<String>,
+    },
+    /// Whether the microphone is sent, and whether the server took that away
+    /// (a moderator muted or deafened us), each time any of it changes and
+    /// once a call starts.
+    #[serde(rename_all = "camelCase")]
+    Mic {
+        transmitting: bool,
+        server_muted: bool,
+        server_deafened: bool,
     },
     Stats {
         stats: Box<VoiceStats>,

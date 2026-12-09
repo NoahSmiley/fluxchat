@@ -8,11 +8,11 @@ vi.mock("@/components/ui/shortcut.js", async (original) => ({
   isMac: true,
 }));
 
-const voice = vi.hoisted(() => ({ setMuted: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
+const voice = vi.hoisted(() => ({ holdKey: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
 
 vi.mock("@/stores/voice/index.js", async () => {
   const { create } = await import("zustand");
-  return { useVoiceStore: create(() => ({ connectedChannelId: null as string | null, ...voice })) };
+  return { useVoiceStore: create(() => ({ connectedChannelId: null as string | null, audioSettings: { pushToTalk: true }, ...voice })) };
 });
 
 import { useVoiceStore } from "@/stores/voice/index.js";

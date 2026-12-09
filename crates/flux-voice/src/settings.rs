@@ -3,6 +3,18 @@
 use flux_audio::{NsModel, VadConfig};
 use serde::{Deserialize, Serialize};
 
+/// How the microphone opens. Voice activity sends it whenever the user is
+/// unmuted (through the speech gate when voice gating is on); push to talk
+/// only while the push-to-talk key is held, whatever else says
+/// ([`crate::VoiceClient::set_hold`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputMode {
+    #[default]
+    VoiceActivity,
+    PushToTalk,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
@@ -20,6 +32,8 @@ pub struct VoiceSettings {
     /// Linear gains, 0-2.
     pub mic_volume: f32,
     pub speaker_volume: f32,
+    /// Voice activity or push to talk.
+    pub input_mode: InputMode,
 }
 
 impl Default for VoiceSettings {
@@ -34,6 +48,7 @@ impl Default for VoiceSettings {
             sensitivity: 0.5,
             mic_volume: 1.0,
             speaker_volume: 1.0,
+            input_mode: InputMode::VoiceActivity,
         }
     }
 }
@@ -53,6 +68,7 @@ pub struct SettingsPatch {
     pub sensitivity: Option<f32>,
     pub mic_volume: Option<f32>,
     pub speaker_volume: Option<f32>,
+    pub input_mode: Option<InputMode>,
 }
 
 fn device(id: String) -> Option<String> {
@@ -89,6 +105,16 @@ impl VoiceSettings {
         if let Some(v) = p.speaker_volume {
             self.speaker_volume = v.clamp(0.0, 2.0);
         }
+        if let Some(v) = p.input_mode {
+            self.input_mode = v;
+        }
+    }
+
+    /// Whether the speech gate runs: voice gating, in voice activity only.
+    /// Under push to talk the key decides, so the gate stands down (and with
+    /// it the DTX that gating turns on).
+    pub fn gating(&self) -> bool {
+        self.voice_gating && self.input_mode == InputMode::VoiceActivity
     }
 
     /// What the settings ask the engine to run: DPDFNet-2, or nothing.
@@ -131,6 +157,23 @@ mod tests {
         s.apply(serde_json::from_str(r#"{"inputDevice":"","noiseSuppression":true}"#).unwrap());
         assert_eq!(s.input_device, None);
         assert_eq!(s.model(), NsModel::DpdfNet2);
+    }
+
+    #[test]
+    fn push_to_talk_stands_the_speech_gate_down() {
+        let mut s = VoiceSettings {
+            voice_gating: true,
+            ..VoiceSettings::default()
+        };
+        assert!(s.gating());
+        s.apply(serde_json::from_str(r#"{"inputMode":"pushToTalk"}"#).unwrap());
+        assert_eq!(s.input_mode, InputMode::PushToTalk);
+        assert!(!s.gating());
+        assert!(s.voice_gating, "the setting itself is kept for voice activity");
+        s.apply(serde_json::from_str(r#"{"inputMode":"voiceActivity"}"#).unwrap());
+        assert!(s.gating());
+        // An unknown mode is refused rather than guessed at.
+        assert!(serde_json::from_str::<SettingsPatch>(r#"{"inputMode":"always"}"#).is_err());
     }
 
     /// Settings saved when there was a choice of models still apply: a
