@@ -4,13 +4,14 @@
 # notification extension's tests (inside the app) and the app's end-to-end UI tests, pushes
 # included: the server pushes through the stack's fake Apple service, which hands them to the
 # simulator. Last, calls with the desktop's encryption (voicetest.sh, its own private LiveKit and
-# server). Prints failures=0 when all of it passes.
+# server), and a call's streams, music and sounds (roomtest.sh, the same). Prints failures=0 when
+# all of it passes.
 #
 #   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/selftest.sh
 #
 # FLUX_IOS_BUILD   where builds, results and the server's data go (default ios/build)
 # FLUX_SIMULATOR   a simulator to use; without it one is made for the run and deleted after
-# FLUX_NODE_MODULES, FLUX_CHROME  for the calls (voicetest.sh)
+# FLUX_NODE_MODULES, FLUX_CHROME  for the calls (voicetest.sh, roomtest.sh)
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -90,6 +91,14 @@ FLUX_SERVER_BIN=$FLUX_SERVER_BIN FLUX_SIMULATOR=$simulator FLUX_IOS_BUILD=$build
 grep -v "^failures=" "$build/voicetest.out"
 voice=$(sed -n 's/^failures=//p' "$build/voicetest.out" | tail -1)
 failures=$((failures + ${voice:-1}))
+
+# Streams, music and sounds in a call (roomtest.sh): the same simulator and build, a stack of
+# their own.
+FLUX_SERVER_BIN=$FLUX_SERVER_BIN FLUX_SIMULATOR=$simulator FLUX_IOS_BUILD=$build FLUX_VOICE_NO_GENERATE=1 \
+  "$here/roomtest.sh" >"$build/roomtest.out" 2>&1
+grep -v "^failures=" "$build/roomtest.out"
+room=$(sed -n 's/^failures=//p' "$build/roomtest.out" | tail -1)
+failures=$((failures + ${room:-1}))
 
 echo "failures=$failures"
 [ "$failures" -eq 0 ]
