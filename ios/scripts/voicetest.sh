@@ -20,7 +20,10 @@
 #
 # Silent: the app runs its call with no audio device (CallProbe.swift), Chrome with --mute-audio.
 # Nothing touches the ports of a development stack: flux-server 5270, the harness 5272, the lying
-# server 5273, LiveKit 7895 (TCP 7896, UDP 50200-50260), all on 127.0.0.1.
+# server 5273, LiveKit 7895 (TCP 7896, UDP 50200-50260), Athion's address 5271 (nothing listens),
+# all on 127.0.0.1. FLUX_VOICE_PORTS moves the whole set, so a run can go beside another:
+# "server harness liar livekit livekit-tcp udp-start udp-end athion", e.g.
+# "6270 6272 6273 8895 8896 51200 51260 6271". A port already taken fails the run.
 #
 # FLUX_IOS_BUILD    where builds, results and the stack's data go (default ios/build)
 # FLUX_SIMULATOR    a simulator to use; without it one is made for the run and deleted after
@@ -36,21 +39,25 @@ root=$(cd "$ios/.." && pwd)
 build=${FLUX_IOS_BUILD:-$ios/build}
 dir="$build/voice"
 : "${FLUX_SERVER_BIN:?set FLUX_SERVER_BIN to a built flux-server}"
+
+# shellcheck disable=SC2086
+set -- ${FLUX_VOICE_PORTS:-5270 5272 5273 7895 7896 50200 50260 5271} "$@"
+flux_port=$1 harness_port=$2 liar_port=$3 lk_port=$4 lk_tcp=$5 udp_start=$6 udp_end=$7 athion_port=$8
+shift 8
 mode=${1:-test}
 
-flux_port=5270
-harness_port=5272
-liar_port=5273
-lk_port=7895
-lk_tcp=7896
-
-for p in $flux_port $harness_port $liar_port $lk_port $lk_tcp; do
+for p in $flux_port $harness_port $liar_port $lk_port $lk_tcp $athion_port; do
   if lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null 2>&1; then
     echo "port $p is in use; is another voicetest running?"
     echo "failures=1"
     exit 1
   fi
 done
+if lsof -nP -iUDP:$udp_start-$udp_end >/dev/null 2>&1; then
+  echo "UDP ports $udp_start-$udp_end are in use; is another voicetest running?"
+  echo "failures=1"
+  exit 1
+fi
 
 if [ -z "${FLUX_VOICE_NO_GENERATE:-}" ]; then
   "$here/build-e2ee.sh" || { echo "failures=1"; exit 1; }
@@ -94,8 +101,8 @@ trap 'exit 130' INT TERM
 # LiveKit as the repo runs it (the same codecs: plain Opus, no audio/red), on this run's ports.
 # The harness runs it, so it can restart it in the middle of a call.
 sed -e "s/^port: 7880/port: $lk_port/" \
-  -e "s/port_range_start: 50000/port_range_start: 50200/" \
-  -e "s/port_range_end: 50060/port_range_end: 50260/" \
+  -e "s/port_range_start: 50000/port_range_start: $udp_start/" \
+  -e "s/port_range_end: 50060/port_range_end: $udp_end/" \
   -e "s/tcp_port: 7881/tcp_port: $lk_tcp/" \
   -e "s/use_external_ip: true/use_external_ip: false\\
   node_ip: 127.0.0.1/" \
@@ -110,7 +117,7 @@ start_stack() {
   mkdir -p "$data/uploads"
   env HOST=127.0.0.1 PORT=$flux_port PUBLIC_URL=http://127.0.0.1:$flux_port \
     DATABASE_PATH="$data/flux.db" UPLOAD_DIR="$data/uploads" \
-    BETTER_AUTH_SECRET=test-ios-voice ATHION_URL=http://127.0.0.1:5271 \
+    BETTER_AUTH_SECRET=test-ios-voice ATHION_URL=http://127.0.0.1:$athion_port \
     LIVEKIT_URL=ws://127.0.0.1:$lk_port LIVEKIT_API_KEY=fluxdevkey \
     LIVEKIT_API_SECRET=fluxdevsecret_that_is_at_least_32chars_long \
     CORS_ORIGINS=http://127.0.0.1:$harness_port \

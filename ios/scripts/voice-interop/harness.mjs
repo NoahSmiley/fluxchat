@@ -24,8 +24,9 @@
 // `setup.phoneServer`): `lie` {withholdExecute, churnMs, hide, tokenAs, down, drop} sets what it
 // tells the phone. Other commands, for the page: `steal` (finn keeps dana's frame key of the epoch
 // he is in), `forge` (a LiveKit participant under dana's identity sends under that key), and
-// `sendClear` {mode: clear|sif|magic|off} (dana's track goes on marked encrypted, its frames in
-// clear: bare, with LiveKit's server-injected-frame trailer, or with its "magic bytes").
+// `sendClear` {mode: clear|sif|silence|magic|off} (dana's track goes on marked encrypted, its
+// frames in clear: bare, with LiveKit's server-injected-frame trailer, as LiveKit's own Opus
+// silence frame with that trailer, or with its "magic bytes").
 //
 // FLUX_VOICE_PHASE (default, fast) is in /setup, for the UI test to know which server it has.
 //
@@ -146,15 +147,16 @@ self.fluxClear = null;
 addEventListener("message", (event) => {
   if (event.data?.kind === "fluxClear") self.fluxClear = event.data.data;
 });
+// LiveKit's own Opus silence frame, a payload libwebrtc lets skip decryption with the trailer.
+const fluxSilence = new Uint8Array(80);
+fluxSilence.set([0xf8, 0xff, 0xfe]);
 function fluxClearFrame(encodedFrame, controller) {
   const trailer = new Uint8Array(self.fluxClear.trailer ?? []);
-  if (trailer.length) {
-    const data = new Uint8Array(encodedFrame.data);
-    const out = new Uint8Array(data.length + 1 + trailer.length);
-    out.set(data);
-    out.set(trailer, data.length + 1);
-    encodedFrame.data = out.buffer;
-  }
+  const data = self.fluxClear.silence ? fluxSilence : new Uint8Array(encodedFrame.data);
+  const out = new Uint8Array(data.length + trailer.length);
+  out.set(data);
+  out.set(trailer, data.length);
+  encodedFrame.data = out.buffer;
   controller.enqueue(encodedFrame);
 }
 `;

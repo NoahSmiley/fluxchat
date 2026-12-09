@@ -83,11 +83,11 @@ final class CallProbe {
     /// The microphone is published (kept for the controller's call; the tone runs all call long).
     func microphoneOn() {}
 
-    /// The call ended: its tone stops.
+    /// The call ended: its tone stops. The gate is the room's to close, when it does (tone already
+    /// queued plays out until then).
     func detach() {
         generator?.stop()
         generator = nil
-        gate.set(open: false)
     }
 
     private func send() {
@@ -124,6 +124,7 @@ final class CallProbe {
             "canSend": status?.canSend ?? false,
             "group": Array(voice?.group ?? []),
             "liveKeys": voice?.keys.liveSlots() ?? [:],
+            "trackLog": voice?.trackLog ?? [],
             "playing": (voice?.remote ?? [:]).filter(\.value.playing).map(\.key),
             "speaking": Array(voice?.speaking ?? []),
             "security": [
@@ -223,6 +224,10 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
     private var frames = 0
     private var blocks: [Int] = []
     private var leaks = 0
+    private var leakTimes: [String] = []
+    /// When audio last came: after a pause (a call's engine stopped), what was left over from
+    /// before isn't joined to what comes next.
+    private var lastRender = Date.distantPast
     private var layout = ""
 
     init(frequencies: [Double], gate: SourceGate? = nil, own: Double? = nil) {
@@ -250,6 +255,9 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
         defer { lock.unlock() }
         layout = "\(Int(rate)) Hz, \(format.channelCount) ch, \(format.isInterleaved ? "interleaved" : "planar"), \(format.commonFormat.rawValue)"
         frames += count
+        let now = Date()
+        if now.timeIntervalSince(lastRender) > 0.2 { window.removeAll(keepingCapacity: true) }
+        lastRender = now
         window.append(contentsOf: samples)
         let size = Int(rate / 10)
         guard window.count >= size else { return }
@@ -261,6 +269,7 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
         if let gate, let own, let i = frequencies.firstIndex(of: own), latest.rms > 0.005, latest.tones[i] > 0.3,
            gate.shut(for: 0.25) {
             leaks += 1
+            leakTimes = Array((leakTimes + [Self.clock.string(from: Date())]).suffix(5))
         }
     }
 
@@ -277,9 +286,18 @@ final class ToneMeter: NSObject, AudioRenderer, @unchecked Sendable {
         }
         var out: [String: Any] = ["rms": fresh ? latest.rms : 0, "tones": tones, "blocks": counted, "frames": frames,
                                   "peakRms": peakRms, "format": layout]
-        if gate != nil { out["leaks"] = leaks }
+        if gate != nil {
+            out["leaks"] = leaks
+            out["leakTimes"] = leakTimes
+        }
         return out
     }
+
+    private static let clock: DateFormatter = {
+        let format = DateFormatter()
+        format.dateFormat = "HH:mm:ss.SSS"
+        return format
+    }()
 
     private static func measure(_ block: [Float], rate: Double, frequencies: [Double]) -> (Double, [Double], Date) {
         let n = block.count

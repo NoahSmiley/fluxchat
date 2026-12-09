@@ -186,13 +186,14 @@ final class VoiceCallTests: XCTestCase {
         let afterFinn = try await harness.state().phone?.speakerBlocks(880) ?? 0
 
         // dana's track goes on marked encrypted, its frames in clear at 990 Hz: bare, with
-        // LiveKit's default "magic bytes", and with the trailer LiveKit named for server-injected
-        // frames. A decryptor that honoured either would pass the frames through undecrypted, on a
-        // track that has decrypted before; none of it may decode or play.
+        // LiveKit's default "magic bytes", with the trailer LiveKit named for server-injected
+        // frames, and as LiveKit's own Opus silence frame with that trailer (which libwebrtc lets
+        // skip decryption if it has the trailer). Every one must reach the decryptor and fail
+        // there, on a track that has decrypted before; none of it may decode or play.
         // The last only if this LiveKit names a trailer at all.
         let sif = (try await harness.state().peer("dana")?.sifTrailer ?? 0) > 0
         if !sif { print("LiveKit named no trailer for server-injected frames: that case is skipped") }
-        for mode in ["clear", "magic"] + (sif ? ["sif"] : []) {
+        for mode in ["clear", "magic"] + (sif ? ["sif", "silence"] : []) {
             try await harness.command("dana", "sendClear", nil, extra: ["mode": mode])
             try await until("dana's frames in clear (\(mode)) reach the phone's decryptor") { s in
                 guard let p = s.phone else { return false }
@@ -277,7 +278,7 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(end.speakerBlocks(770), 0)
         XCTAssertEqual(end.speakerBlocks(990), 0)
         XCTAssertEqual(end.speakerBlocks(880), afterFinn, "finn was never heard again")
-        XCTAssertEqual(end.leaks, 0, "the encoder never had the microphone while its gate was shut")
+        XCTAssertEqual(end.leaks, 0, "the encoder never had the microphone while its gate was shut: \(end.capture["leakTimes"] ?? [])")
         app.buttons["call-leave"].tap()
         for peer in ["dana", "eve", "mallory"] { try await harness.command(peer, "leave", nil) }
     }
@@ -420,10 +421,11 @@ final class VoiceCallTests: XCTestCase {
         // the new publication's encryptor reports in, and the call goes on, encrypted.
         let waited = Date().timeIntervalSince(joinedAt)
         if waited < tokenLife + 5 { try await Task.sleep(for: .seconds(tokenLife + 5 - waited)) }
+        let before = try await harness.state().phone?.published?["sid"] as? String
         try await harness.command("dana", "restart-livekit", nil)
-        try await until("after LiveKit's restart, the call goes on both ways", timeout: 90) { s in
-            guard let p = s.phone, let d = s.peer("dana") else { return false }
-            return p.phase == "connected" && p.micSourceOpen && p.speaker(440) && d.hears(phone, 660)
+        try await until("after LiveKit's restart, the microphone published again and the call goes on both ways", timeout: 90) { s in
+            guard let p = s.phone, let d = s.peer("dana"), let sid = p.published?["sid"] as? String else { return false }
+            return sid != before && p.phase == "connected" && p.micSourceOpen && p.speaker(440) && d.hears(phone, 660)
         }
         keep(app, "8 after LiveKit restarted")
 

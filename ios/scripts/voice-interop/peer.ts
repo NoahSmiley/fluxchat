@@ -71,8 +71,18 @@ class Meter {
   private readonly analyser: AnalyserNode;
   private readonly element: HTMLAudioElement;
   private readonly buffer = new Float32Array(4800);
+  /** The track's inbound RTP counters, refreshed once a second. */
+  rtp: { packets: number; bytes: number; lost: number } | null = null;
+  private readonly stats: ReturnType<typeof setInterval>;
 
-  constructor(track: MediaStreamTrack) {
+  constructor(track: MediaStreamTrack, source?: RemoteTrack) {
+    this.stats = setInterval(() => {
+      void source?.getRTCStatsReport?.().then((report) => {
+        report?.forEach((s: { type: string; packetsReceived?: number; bytesReceived?: number; packetsLost?: number }) => {
+          if (s.type === "inbound-rtp") this.rtp = { packets: s.packetsReceived ?? 0, bytes: s.bytesReceived ?? 0, lost: s.packetsLost ?? 0 };
+        });
+      });
+    }, 1000);
     const stream = new MediaStream([track]);
     // Chromium hands a remote WebRTC stream to Web Audio only while a media element plays it;
     // muted, and the browser runs with --mute-audio besides.
@@ -87,10 +97,11 @@ class Meter {
 
   reading() {
     this.analyser.getFloatTimeDomainData(this.buffer);
-    return measure(this.buffer, audio.sampleRate);
+    return { ...measure(this.buffer, audio.sampleRate), rtp: this.rtp };
   }
 
   stop() {
+    clearInterval(this.stats);
     this.element.srcObject = null;
     this.analyser.disconnect();
   }
@@ -157,7 +168,7 @@ class Peer {
     room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant: RemoteParticipant) => {
       if (track.kind !== Track.Kind.Audio) return;
       this.meters.get(participant.identity)?.stop();
-      this.meters.set(participant.identity, new Meter(track.mediaStreamTrack));
+      this.meters.set(participant.identity, new Meter(track.mediaStreamTrack, track));
       this.note(`subscribed to ${participant.identity}`);
     });
     room.on(RoomEvent.EncryptionError, (error) => this.note(`encryption error: ${error.message}`));
@@ -208,14 +219,14 @@ class Peer {
       return;
     }
     let trailer: number[] = [];
-    if (mode === "sif") {
+    if (mode === "sif" || mode === "silence") {
       const sif = (this.room as unknown as { engine?: { latestJoinResponse?: { sifTrailer?: Uint8Array } } })?.engine?.latestJoinResponse?.sifTrailer;
       if (!sif?.length) throw new Error("LiveKit named no trailer");
       trailer = [...sif];
     }
     if (mode === "magic") trailer = [...new TextEncoder().encode("LK-ROCKS")];
     this.oscillator.frequency.value = 990;
-    this.worker.postMessage({ kind: "fluxClear", data: { trailer } });
+    this.worker.postMessage({ kind: "fluxClear", data: { trailer, silence: mode === "silence" } });
     this.sending = mode;
     this.note(`sending in clear (${mode}, a trailer of ${trailer.length})`);
   }
@@ -336,7 +347,7 @@ class Peer {
     room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant: RemoteParticipant) => {
       if (track.kind !== Track.Kind.Audio) return;
       this.meters.get(participant.identity)?.stop();
-      this.meters.set(participant.identity, new Meter(track.mediaStreamTrack));
+      this.meters.set(participant.identity, new Meter(track.mediaStreamTrack, track));
     });
     room.on(RoomEvent.Disconnected, (reason) => this.note(`disconnected from LiveKit (${reason})`));
     await room.setE2EEEnabled(true);
