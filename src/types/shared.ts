@@ -20,6 +20,11 @@ export interface MemberWithUser {
   /** Avatar and profile header: URLs of files the server keeps (src/lib/profileImages.ts). */
   image: string | null;
   bannerCss: string | null;
+  /**
+   * What this server calls them instead of their username (src/lib/names.ts); absent or null when
+   * they have none. Servers before nicknames send none.
+   */
+  nickname?: string | null;
 }
 
 export type MemberRole = "owner" | "admin" | "member";
@@ -31,7 +36,7 @@ export interface UpdateServerRequest {
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
 export type AuditAction =
-  | "member_role_update" | "member_remove" | "member_move" | "member_voice"
+  | "member_role_update" | "member_nickname" | "member_remove" | "member_move" | "member_voice"
   | "channel_create" | "channel_update" | "channel_delete" | "channel_reorder"
   | "message_delete" | "message_pin" | "message_unpin" | "poll_end"
   | "emoji_create" | "emoji_delete"
@@ -614,6 +619,8 @@ export type WSServerEvent =
   | { type: "member_left"; serverId: string; userId: string }
   | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
+  /** Someone's nickname in a server was set, changed or cleared (null), by them or an admin. */
+  | { type: "member_nickname_updated"; serverId: string; userId: string; nickname: string | null }
   | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null }
   | { type: "voice_state"; channelId: string; participants: VoiceParticipant[] }
@@ -633,7 +640,8 @@ export type WSServerEvent =
   | { type: "room_creator_changed"; channelId: string; serverId: string; creatorId: string; creatorUsername: string }
   | { type: "room_knock"; channelId: string; userId: string; username: string }
   | { type: "room_knock_accepted"; channelId: string }
-  | { type: "room_invite"; channelId: string; channelName: string; inviterUsername: string; serverId: string }
+  /** `inviterId`: from servers since nicknames, so the toast can call them what the server does. */
+  | { type: "room_invite"; channelId: string; channelName: string; inviterId?: string; inviterUsername: string; serverId: string }
   | { type: "room_force_move"; targetChannelId: string; targetChannelName: string }
   | { type: "voice_join_leave"; channelId: string; userId: string; username: string; action: "join" | "leave"; soundUrl?: string }
   // DM keys (docs/E2EE.md, "Direct messages").

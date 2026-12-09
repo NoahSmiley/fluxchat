@@ -7,14 +7,16 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { renderEmoji } from "@/lib/emoji.js";
+import { namesById } from "@/lib/names.js";
 import { getSoundboardVolume, playSoundboardClip, setSoundboardVolume, soundboardAudioUrl } from "@/lib/soundboard.js";
 import { IconButton, Slider, Spinner } from "@/components/ui/index.js";
 
 /**
  * Favorites, then our own sounds, then everyone else's by who added them; each by name. `by` is
- * who added a group: shown as spelled, since usernames are case-sensitive.
+ * who added a group: shown as the server shows them (their nickname there), or as their username is
+ * spelled, since usernames are case-sensitive.
  */
-function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined) {
+function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined, names: Map<string, string>) {
   const sorted = [...sounds].sort((a, b) => a.name.localeCompare(b.name));
   const byCreator = new Map<string, SoundboardSound[]>();
   for (const sound of sorted) {
@@ -29,19 +31,21 @@ function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined) 
     ...(favorites.length > 0 ? [{ key: "favorites", label: "Favorites", by: null, sounds: favorites, prefix: "fav-" }] : []),
     ...(own.length > 0 && myUsername ? [{ key: "own", label: "Added by you", by: null, sounds: own, prefix: "" }] : []),
     ...[...byCreator.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([username, group]) => ({ key: `by-${username}`, label: `Added by ${username}`, by: username, sounds: group, prefix: "" })),
+      .map(([username, group]) => ({ username, group, name: names.get(group[0].createdBy) ?? username }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(({ username, group, name }) => ({ key: `by-${username}`, label: `Added by ${name}`, by: name, sounds: group, prefix: "" })),
   ];
 }
 
 /** The sounds in a room: a press plays one for everyone; preview and favorite on hover. */
 export function SoundboardPanel({ serverId, channelId }: { serverId: string; channelId: string }) {
   const customEmojis = useChatStore((s) => s.customEmojis);
+  const members = useChatStore((s) => s.members);
   const myUsername = useAuthStore((s) => s.user?.username);
   const [sounds, setSounds] = useState<SoundboardSound[]>([]);
   const [loading, setLoading] = useState(true);
   const [masterVolume, setMasterVolume] = useState(getSoundboardVolume);
-  const groups = useMemo(() => groupSounds(sounds, myUsername), [sounds, myUsername]);
+  const groups = useMemo(() => groupSounds(sounds, myUsername, namesById(members)), [sounds, myUsername, members]);
 
   useEffect(() => {
     api.getSoundboardSounds(serverId)

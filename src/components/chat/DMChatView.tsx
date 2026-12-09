@@ -11,6 +11,7 @@ import { Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } f
 import { ConversationHeader, SearchResultsBar } from "./ChatHeader.js";
 import { Composer } from "./Composer.js";
 import { MessageRow } from "./MessageRow.js";
+import { profileTrigger } from "@/components/profile/cardStore.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
 import { ChannelStart, Divider } from "./ListMarkers.js";
@@ -211,7 +212,12 @@ export function DMChatView() {
   return (
     <div className="chat-view">
       <ConversationHeader
-        icon={other ? <Avatar name={other.username} src={other.image} size={24} status={otherStatus as AvatarStatus} decorative /> : null}
+        icon={other ? (
+          // Their card (the account's: direct messages keep usernames), as from a message's avatar.
+          <button type="button" className="profile-trigger" tabIndex={-1} {...profileTrigger(other.id, "account", { side: "bottom", align: "start" })}>
+            <Avatar name={other.username} src={other.image} size={24} status={otherStatus as AvatarStatus} decorative />
+          </button>
+        ) : null}
         title={<span>{other?.username}</span>}
         topic={STATUS_LABELS[otherStatus]}
         actions={<><DMVerify dm={dm} /><DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} /></>}
@@ -236,7 +242,11 @@ export function DMChatView() {
           <div ref={contentRef} className="msg-content">
             {!searching && !dmHasMore && other && (
               <ChannelStart
-                icon={<Avatar name={other.username} src={other.image} size={64} decorative />}
+                icon={(
+                  <button type="button" className="profile-trigger" tabIndex={-1} aria-label={`${other.username}'s profile`} {...profileTrigger(other.id, "account")}>
+                    <Avatar name={other.username} src={other.image} size={64} decorative />
+                  </button>
+                )}
                 title={other.username}
                 description={(
                   <>This is the beginning of your direct messages with {other.username}.
@@ -263,6 +273,7 @@ export function DMChatView() {
                   dm
                   body={body}
                   head={item.head}
+                  authorId={msg.senderId}
                   authorName={nameOf(msg.senderId)}
                   authorImage={imageOf(msg.senderId)}
                   replyAuthorImage={body.reply ? imageOf(body.reply.author === self?.username ? self.id : other?.id ?? "") : null}

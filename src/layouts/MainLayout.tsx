@@ -22,6 +22,7 @@ import { RoomToasts } from "@/components/voice/RoomToasts.js";
 import { NoiseToast } from "@/components/voice/NoiseToast.js";
 import { DMKeysDialogs } from "@/components/dm-keys/DMKeysDialogs.js";
 import { FloatingStream } from "@/components/voice/FloatingStream.js";
+import { ProfileCardHost } from "@/components/profile/ProfileCardHost.js";
 import { useMainFloor } from "./mainFloor.js";
 
 const SettingsModal = lazy(() => import("@/components/SettingsModal.js").then((m) => ({ default: m.SettingsModal })));
@@ -111,7 +112,7 @@ function MainView({ showingDMs }: { showingDMs: boolean }) {
     if (activeDMChannelId) return <DMChatView />;
     return (
       <EmptyState title="Pick a conversation">
-        Choose one on the left, or click someone on the rail to start one.
+        Choose one on the left, or click someone on the rail and choose Message.
       </EmptyState>
     );
   }
@@ -190,6 +191,8 @@ export function MainLayout() {
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
       {/* Masked links ask before they open, and spoilers reveal, wherever message text shows. */}
       <MessageGuard />
+      {/* Anyone's profile card, from their avatar wherever it shows. */}
+      <ProfileCardHost />
     </div>
   );
 }

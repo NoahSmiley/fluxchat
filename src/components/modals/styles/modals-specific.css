@@ -112,3 +112,8 @@
 .crop-zoom-slider {
   flex: 1;
 }
+
+/* Change nickname: Reset nickname stands apart, on the left, from Cancel and Save. */
+.nickname-reset {
+  margin-right: auto;
+}

@@ -1,6 +1,7 @@
 {
   "channelId": "00000000-0000-4000-8000-000000000007",
   "channelName": "Room 1",
+  "inviterId": "00000000-0000-4000-8000-000000000008",
   "inviterUsername": "tim",
   "serverId": "00000000-0000-4000-8000-000000000003",
   "type": "room_invite"

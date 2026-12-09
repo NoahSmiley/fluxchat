@@ -104,13 +104,16 @@ function renderPlain(text: string, customEmojis: CustomEmoji[], apiBase: string)
 
 /**
  * Message text as safe HTML: links, @mentions of known members (and @everyone/@here),
- * custom emoji and twemoji. Everything else is escaped.
+ * custom emoji and twemoji. Everything else is escaped. A mention of someone with a nickname in
+ * `nicknames` shows the nickname, as Discord's do, keeping the username it names in
+ * `data-username`: the text still mentions the username.
  */
 export function renderMessageContent(
   text: string,
   customEmojis: CustomEmoji[],
   apiBase: string,
   memberUsernames?: Set<string>,
+  nicknames?: ReadonlyMap<string, string>,
 ): string {
   const segments: { start: number; end: number; html: string }[] = [];
   for (const link of findLinks(text)) {
@@ -122,7 +125,11 @@ export function renderMessageContent(
   if (memberUsernames) {
     for (const m of text.matchAll(MENTION_REGEX)) {
       if (m[1] === "everyone" || m[1] === "here" || memberUsernames.has(m[1])) {
-        segments.push({ start: m.index, end: m.index + m[0].length, html: `<span class="mention">${escapeHtml(m[0])}</span>` });
+        const nickname = nicknames?.get(m[1]);
+        const html = nickname
+          ? `<span class="mention" data-username="${escapeHtml(m[1])}">@${escapeHtml(nickname)}</span>`
+          : `<span class="mention">${escapeHtml(m[0])}</span>`;
+        segments.push({ start: m.index, end: m.index + m[0].length, html });
       }
     }
   }

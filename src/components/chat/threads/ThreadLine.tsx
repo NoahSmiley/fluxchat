@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { MemberWithUser, Thread } from "@/types/shared.js";
+import { displayName } from "@/lib/names.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { defaultThreadName, openThreadId, useThreadStore } from "@/stores/chat/threads.js";
 import { Avatar } from "@/components/ui/index.js";
@@ -37,7 +38,7 @@ export function ThreadPeople({ ids, size = 18 }: { ids: string[] | undefined; si
   if (people.length === 0) return null;
   return (
     <span className="thread-people" aria-hidden="true" style={{ "--face": `${size}px` }}>
-      {people.map((m) => <Avatar key={m.userId} name={m.username} src={m.image} size={size} decorative />)}
+      {people.map((m) => <Avatar key={m.userId} name={displayName(m)} src={m.image} size={size} decorative />)}
     </span>
   );
 }

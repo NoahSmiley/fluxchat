@@ -3,10 +3,12 @@ import { useShallow } from "zustand/react/shallow";
 import { CornerDownRight, Forward, Pin, PinOff } from "lucide-react";
 import type { Message } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { displayName, nicknamesByUsername } from "@/lib/names.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { mayPin, setPinned, showPins, usePinsStore } from "@/stores/chat/pins.js";
 import { Avatar, Button, IconButton, Popover, Spinner, Tooltip } from "@/components/ui/index.js";
+import { profileTrigger } from "@/components/profile/cardStore.js";
 import { MessageAttachments } from "../MessageAttachments.js";
 import { renderMessageCached, type RenderContext } from "../renderMessage.js";
 import { forwardBody } from "../forward/forwardBody.js";
@@ -41,13 +43,14 @@ function PinsList({ channelId, channelName }: { channelId: string; channelName: 
   const { members, customEmojis, canUnpin } = useChatStore(useShallow((s) => ({ members: s.members, customEmojis: s.customEmojis, canUnpin: mayPin(s) })));
   const self = useAuthStore((s) => s.user);
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
+  const nicknames = nicknamesByUsername(members);
   const ctx = useMemo<RenderContext>(
-    () => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username }),
-    [customEmojis, memberNames, self?.username],
+    () => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username, nicknames }),
+    [customEmojis, memberNames, self?.username, nicknames],
   );
   const authorOf = (userId: string) => {
     const member = members.find((m) => m.userId === userId);
-    return { name: member?.username ?? (userId === self?.id ? self.username : userId.slice(0, 8)), image: member?.image ?? null };
+    return { id: userId, name: member ? displayName(member) : userId === self?.id ? self.username : userId.slice(0, 8), image: member?.image ?? null };
   };
 
   if (pins === null) {
@@ -78,7 +81,7 @@ function jumpTo(message: Message) {
 /** One pin, compact: who wrote it and when, its text and its files. A click jumps to it. */
 function PinnedMessage({ message, author, ctx, canUnpin }: {
   message: Message;
-  author: { name: string; image: string | null };
+  author: { id: string; name: string; image: string | null };
   ctx: RenderContext;
   canUnpin: boolean;
 }) {
@@ -91,7 +94,10 @@ function PinnedMessage({ message, author, ctx, canUnpin }: {
   };
   return (
     <li className="pin" onClick={onClick}>
-      <Avatar name={author.name} src={author.image} size={32} decorative className="pin-avatar" />
+      {/* Their card, in the pins' own layer; anywhere else on the pin jumps to it. */}
+      <button type="button" className="pin-avatar profile-trigger" tabIndex={-1} aria-label={`${author.name}'s profile`} {...profileTrigger(author.id, "server", { side: "left", align: "start" })}>
+        <Avatar name={author.name} src={author.image} size={32} decorative />
+      </button>
       <div className="pin-main">
         <div className="pin-header">
           <span className="pin-author">{author.name}</span>

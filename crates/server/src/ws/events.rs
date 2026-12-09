@@ -314,6 +314,12 @@ pub enum ServerEvent {
         user_id: String,
         role: String,
     },
+    /// Someone's nickname in the server was set, changed or cleared (`null`): by them or an admin.
+    MemberNicknameUpdated {
+        server_id: String,
+        user_id: String,
+        nickname: Option<String>,
+    },
     ChannelUpdate {
         channel_id: String,
         /// Only present when the name changed.
@@ -353,6 +359,8 @@ pub enum ServerEvent {
     RoomInvite {
         channel_id: String,
         channel_name: String,
+        /// Who invited, so apps can call them what the server does (their nickname there).
+        inviter_id: String,
         inviter_username: String,
         server_id: String,
     },

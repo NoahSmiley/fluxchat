@@ -483,6 +483,14 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
         text(&room["id"]).to_string(),
     );
     f.save("rest-channels", api.get(&channels_path, &maya_token).await);
+    // Tim goes by a nickname here, so the list shows one.
+    api.ok(
+        Method::PUT,
+        &format!("/api/servers/{server_id}/members/{tim_id}/nickname"),
+        Some(&tim_token),
+        Some(json!({"nickname": "Timbo"})),
+    )
+    .await;
     f.save(
         "rest-members",
         api.get(&format!("/api/servers/{server_id}/members"), &maya_token)
@@ -638,6 +646,18 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
     f.save(
         "gateway-member_role_updated",
         a.any("member_role_updated").await,
+    );
+    api.ok(
+        Method::PUT,
+        &format!("/api/servers/{server_id}/members/{ana_id}/nickname"),
+        Some(&maya_token),
+        Some(json!({"nickname": "Ana B."})),
+    )
+    .await;
+    f.save(
+        "gateway-member_nickname_updated",
+        b.next("member_nickname_updated", |e| e["userId"] == ana_id)
+            .await,
     );
     api.ok(
         Method::PATCH,

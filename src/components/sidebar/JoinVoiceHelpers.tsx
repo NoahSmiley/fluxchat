@@ -5,6 +5,7 @@ import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { GLIDE_MS } from "@/lib/glide.js";
+import { namesById } from "@/lib/names.js";
 import { nextRoomName, openRoomBlock, type OpenRoomBlock, type RoomOccupancy } from "@/lib/rooms.js";
 import { playLockSound, playUnlockSound } from "@/lib/sounds.js";
 import { Avatar } from "@/components/ui/index.js";
@@ -109,7 +110,7 @@ export function CollapsedAvatars({ participants, members }: { participants: Voic
   return (
     <span className="room-stack" aria-hidden="true" data-glide="fade">
       {shown.map((p) => (
-        <Avatar key={p.userId} name={p.username} src={members.find((m) => m.userId === p.userId)?.image} size={20} decorative />
+        <Avatar key={p.userId} name={namesById(members).get(p.userId) ?? p.username} src={members.find((m) => m.userId === p.userId)?.image} size={20} decorative />
       ))}
       {more > 0 && <span className="room-stack-more tabular-nums">+{more}</span>}
     </span>

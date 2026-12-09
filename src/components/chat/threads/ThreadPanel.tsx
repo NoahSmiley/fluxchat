@@ -6,6 +6,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { defaultThreadName, newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { displayName, nicknamesByUsername } from "@/lib/names.js";
 import { Badge, Button, Dialog, DropdownMenu, IconButton, Input, type MenuEntry } from "@/components/ui/index.js";
 import { MessageList } from "../MessageList.js";
 import { MessageInput } from "../MessageInput.js";
@@ -196,7 +197,11 @@ function ThreadStarter({ message }: { message: Message | null | undefined }) {
   const { members, customEmojis } = useChatStore(useShallow((s) => ({ members: s.members, customEmojis: s.customEmojis })));
   const self = useAuthStore((s) => s.user);
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
-  const ctx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username }), [customEmojis, memberNames, self?.username]);
+  const nicknames = nicknamesByUsername(members);
+  const ctx = useMemo(
+    () => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username, nicknames }),
+    [customEmojis, memberNames, self?.username, nicknames],
+  );
   if (message === undefined) return null;
   if (message === null) return <p className="thread-starter-gone">The message this thread started from was deleted.</p>;
   const body = renderMessageCached(message, message.content, ctx);
@@ -209,8 +214,10 @@ function ThreadStarter({ message }: { message: Message | null | undefined }) {
         serverPreviews
         body={body}
         head
-        authorName={author?.username ?? (own ? (self?.username ?? "You") : message.senderId.slice(0, 8))}
+        authorId={message.senderId}
+        authorName={author ? displayName(author) : own ? (self?.username ?? "You") : message.senderId.slice(0, 8)}
         authorImage={author?.image ?? (own ? self?.image : null)}
+        replyAuthorName={body.reply ? (nicknames.get(body.reply.author) ?? body.reply.author) : undefined}
         replyAuthorImage={body.reply ? members.find((m) => m.username === body.reply!.author)?.image : null}
         mentionsMe={body.mentionsMe && !own}
         own={own}

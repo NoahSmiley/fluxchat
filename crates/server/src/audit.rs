@@ -43,6 +43,9 @@ pub enum Action {
     /// Server mute or deafen set or lifted (crate::voice_moderation). `details`: what changed, each
     /// as `{ "from", "to" }`: `muted`, `deafened`.
     MemberVoice,
+    /// An admin set or cleared someone else's nickname (people changing their own aren't recorded).
+    /// `details`: `from` and `to`, each the nickname or null.
+    MemberNickname,
     /// A channel, voice channel or category (never a room or a thread). `details`: `parent`, the
     /// category it was made in, if any.
     ChannelCreate,
@@ -80,11 +83,12 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 22] = [
         Action::MemberRoleUpdate,
         Action::MemberRemove,
         Action::MemberMove,
         Action::MemberVoice,
+        Action::MemberNickname,
         Action::ChannelCreate,
         Action::ChannelUpdate,
         Action::ChannelDelete,
@@ -110,6 +114,7 @@ impl Action {
             Action::MemberRemove => "member_remove",
             Action::MemberMove => "member_move",
             Action::MemberVoice => "member_voice",
+            Action::MemberNickname => "member_nickname",
             Action::ChannelCreate => "channel_create",
             Action::ChannelUpdate => "channel_update",
             Action::ChannelDelete => "channel_delete",

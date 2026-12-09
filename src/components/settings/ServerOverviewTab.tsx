@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import type { ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
+import { displayName } from "@/lib/names.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { leftServer } from "@/stores/chat/moderation.js";
 import { setThreadCleanup } from "@/stores/chat/threads.js";
@@ -13,7 +14,10 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, 
 
 export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
   const username = useAuthStore((s) => s.user?.username);
-  const owner = useChatStore((s) => s.members.find((m) => m.serverId === server.id && m.userId === server.ownerId)?.username);
+  const owner = useChatStore((s) => {
+    const member = s.members.find((m) => m.serverId === server.id && m.userId === server.ownerId);
+    return member && displayName(member);
+  });
   const isOwner = server.role === "owner";
   const isAdmin = isOwner || server.role === "admin";
   const [nameDraft, setNameDraft] = useState<string | null>(null);

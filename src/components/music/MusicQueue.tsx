@@ -1,5 +1,6 @@
 import { useShallow } from "zustand/react/shallow";
 import { X } from "lucide-react";
+import { useDisplayName } from "@/stores/chat/index.js";
 import { useMusicStore } from "@/stores/music/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { MusicEntry } from "@/types/shared.js";
@@ -8,6 +9,11 @@ import { YouTubeIcon } from "./SourceIcons.js";
 import { artAt } from "./format.js";
 
 const NOTHING: MusicEntry[] = [];
+
+/** Who added a track, by the name the server shows (their nickname there). */
+function AddedBy({ entry }: { entry: MusicEntry }) {
+  return <>{useDisplayName(entry.addedBy, entry.addedByName)}</>;
+}
 
 /** Up next: everyone's additions in order, each with where it plays from and who added it. */
 export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
@@ -30,7 +36,7 @@ export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
               {entry.art ? <img src={artAt(entry.art, 40)} alt="" className="music-row-art" /> : <span className="music-row-art" />}
               <div className="music-row-info">
                 <span className="music-row-name">{entry.title}</span>
-                <span className="music-row-detail">{entry.artist} · added by {entry.addedBy === me ? "you" : entry.addedByName}</span>
+                <span className="music-row-detail">{entry.artist} · added by {entry.addedBy === me ? "you" : <AddedBy entry={entry} />}</span>
               </div>
               {entry.source === "youtube" ? (
                 <span className="music-row-mark music-row-source" title="YouTube"><YouTubeIcon size={14} /></span>

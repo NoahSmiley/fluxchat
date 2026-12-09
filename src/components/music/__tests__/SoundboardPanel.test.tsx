@@ -3,9 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { SoundboardSound } from "@/types/shared.js";
 
-const { getSoundboardSounds, send } = vi.hoisted(() => ({
+const { getSoundboardSounds, send, chat } = vi.hoisted(() => ({
   getSoundboardSounds: vi.fn(),
   send: vi.fn(),
+  chat: { customEmojis: [] as never[], members: [] as { userId: string; username: string; nickname?: string }[] },
 }));
 
 vi.mock("@/lib/api/index.js", () => ({
@@ -16,7 +17,7 @@ vi.mock("@/lib/api/index.js", () => ({
 vi.mock("@/lib/ws.js", () => ({ gateway: { send } }));
 vi.mock("@/lib/emoji.js", () => ({ renderEmoji: (emoji: string) => emoji }));
 vi.mock("@/stores/chat/index.js", () => ({
-  useChatStore: (select: (s: { customEmojis: never[] }) => unknown) => select({ customEmojis: [] }),
+  useChatStore: (select: (s: typeof chat) => unknown) => select(chat),
 }));
 vi.mock("@/stores/auth.js", () => ({
   useAuthStore: (select: (s: { user: { username: string } }) => unknown) => select({ user: { username: "me" } }),
@@ -45,6 +46,7 @@ describe("SoundboardPanel", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    chat.members = [];
   });
 
   it("renders grouped sounds after loading", async () => {
@@ -61,6 +63,19 @@ describe("SoundboardPanel", () => {
     expect(container.querySelector('[aria-label="Added by bob"] .type-as-typed')?.textContent).toBe("bob");
     expect(container.querySelector('[aria-label="Favorites"] .soundboard-btn-name')?.textContent).toBe("Theirs");
     expect(container.querySelectorAll(".soundboard-btn")).toHaveLength(3);
+  });
+
+  it("names who added a group as the server does: their nickname there", async () => {
+    chat.members = [{ userId: "u2", username: "bob", nickname: "Bobby Tables" }];
+    getSoundboardSounds.mockResolvedValue([
+      sound({ id: "a", name: "Mine" }),
+      sound({ id: "b", name: "Theirs", createdBy: "u2", creatorUsername: "bob" }),
+    ]);
+
+    await act(async () => root.render(<SoundboardPanel serverId="srv" channelId="ch" />));
+
+    const labels = [...container.querySelectorAll(".soundboard-group-label")].map((el) => el.textContent);
+    expect(labels).toEqual(["Added by you", "Added by Bobby Tables"]);
   });
 
   it("plays a sound for the channel on click", async () => {

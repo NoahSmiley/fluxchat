@@ -113,6 +113,8 @@ CREATE TABLE IF NOT EXISTS "memberships" (
     -- Server mute and deafen (voice_moderation.rs), until a moderator lifts them.
     voice_muted INTEGER NOT NULL DEFAULT 0,
     voice_deafened INTEGER NOT NULL DEFAULT 0,
+    -- What the server calls them instead of their username (routes::servers::set_nickname).
+    nickname TEXT,
     PRIMARY KEY (user_id, server_id)
 );
 

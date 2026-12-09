@@ -17,6 +17,8 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import { useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { JoinVoiceSection } from "../JoinVoiceSection.js";
 import { ChannelSidebarMenus, type SidebarOverlay } from "../ChannelSidebarMenus.js";
+import { ProfileCardHost } from "@/components/profile/ProfileCardHost.js";
+import { closeProfileCard } from "@/components/profile/cardStore.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -54,15 +56,19 @@ function doubleClick(el: Element) {
 
 async function render(admin = false) {
   await act(async () => root.render(
-    <JoinVoiceSection
-      serverId="srv"
-      isOwnerOrAdmin={admin}
-      renamingRoomId={null}
-      collapsedRooms={new Set()}
-      onToggleRoomCollapse={() => {}}
-      onRenameDone={() => {}}
-      onOverlay={(next) => { overlay = next; }}
-    />,
+    <>
+      <JoinVoiceSection
+        serverId="srv"
+        isOwnerOrAdmin={admin}
+        renamingRoomId={null}
+        collapsedRooms={new Set()}
+        onToggleRoomCollapse={() => {}}
+        onRenameDone={() => {}}
+        onOverlay={(next) => { overlay = next; }}
+      />
+      {/* The app's one profile card, as MainLayout mounts it. */}
+      <ProfileCardHost />
+    </>,
   ));
 }
 
@@ -120,6 +126,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => closeProfileCard());
   act(() => root.unmount());
   container.remove();
   useVoiceStore.setState(voiceInitial, true);
@@ -146,9 +153,10 @@ describe("a room's card", () => {
   it("ignores clicks inside a person's profile card", async () => {
     await render();
     await act(async () => click(person("Carol")));
-    const profile = document.body.querySelector(".ui-layer");
+    const profile = document.body.querySelector(".profile-card");
     expect(profile).not.toBeNull();
-    await act(async () => click(profile!.querySelector("*") ?? profile!));
+    expect(profile!.querySelector(".profile-card-name")?.textContent).toBe("Carol");
+    await act(async () => click(profile!.querySelector(".profile-card-name")!));
     expect(joinVoiceChannel).not.toHaveBeenCalled();
     expect(selectChannel).not.toHaveBeenCalled();
   });

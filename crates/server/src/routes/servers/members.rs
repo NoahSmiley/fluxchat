@@ -25,6 +25,12 @@ pub struct UpdateMemberRoleRequest {
     role: String,
 }
 
+/// `nickname`: the new one, or `null` (or an empty string) to clear it.
+#[derive(Deserialize)]
+pub struct NicknameRequest {
+    nickname: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub struct VoiceModerationRequest {
     muted: bool,
@@ -140,6 +146,75 @@ pub async fn set_voice_moderation(
     }
 }
 
+/// PUT /api/servers/{serverId}/members/{userId}/nickname
+///
+/// What the server calls someone instead of their username, as Discord's nicknames: everyone sets
+/// their own, and admins set or clear other people's with removal's rules (admins those of
+/// members, only the owner an admin's, nobody the owner's). 1 to 32 characters, trimmed; empty or
+/// `null` clears it. Everyone hears `member_nickname_updated`, and an admin's change to someone
+/// else's is recorded. The answer is the nickname as kept.
+pub async fn set_nickname(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path((server_id, target_user_id)): Path<(String, String)>,
+    Json(body): Json<NicknameRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let caller_role = membership::require_member(&state.db, &user.id, &server_id).await?;
+    let (target_role, target_name, before) = sqlx::query_as::<_, (String, String, Option<String>)>(
+        r#"SELECT m.role, u.username, m.nickname FROM memberships m JOIN "user" u ON u.id = m.user_id
+           WHERE m.user_id = ? AND m.server_id = ?"#,
+    )
+    .bind(&target_user_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Member not found"))?;
+    let own = target_user_id == user.id;
+    if !own {
+        if !membership::is_admin(&caller_role) {
+            return Err(AppError::forbidden("Insufficient permissions"));
+        }
+        match target_role.as_str() {
+            "owner" => return Err(AppError::forbidden("Only the owner can change their nickname")),
+            "admin" if caller_role != "owner" => {
+                return Err(AppError::forbidden("Only the owner can change an admin's nickname"));
+            }
+            _ => {}
+        }
+    }
+
+    let after = crate::validation::validate_nickname(body.nickname.as_deref().unwrap_or(""))
+        .map_err(AppError::bad_request)?;
+    if before != after {
+        sqlx::query("UPDATE memberships SET nickname = ? WHERE user_id = ? AND server_id = ?")
+            .bind(&after)
+            .bind(&target_user_id)
+            .bind(&server_id)
+            .execute(&state.db)
+            .await?;
+        if !own {
+            audit::record(
+                &state.db,
+                &server_id,
+                &user.id,
+                Action::MemberNickname,
+                Target::new("member", &target_user_id, &target_name),
+                Some(json!({ "from": before, "to": after })),
+            )
+            .await;
+        }
+        state
+            .gateway
+            .broadcast_all(&ServerEvent::MemberNicknameUpdated {
+                server_id,
+                user_id: target_user_id,
+                nickname: after.clone(),
+            })
+            .await;
+    }
+    Ok(Json(json!({ "nickname": after })))
+}
+
 /// GET /api/servers/{serverId}/members
 pub async fn list_members(
     State(state): State<Arc<AppState>>,
@@ -149,7 +224,7 @@ pub async fn list_members(
     membership::require_member(&state.db, &user.id, &server_id).await?;
     let members: Vec<MemberWithUser> = sqlx::query_as(
         r#"SELECT m.user_id, m.server_id, m.role, m.joined_at, u.username, u.image,
-                  u.banner_css
+                  u.banner_css, m.nickname
            FROM memberships m
            JOIN "user" u ON u.id = m.user_id
            WHERE m.server_id = ?"#,

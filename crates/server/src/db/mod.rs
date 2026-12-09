@@ -83,6 +83,8 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "session" ADD COLUMN password_proven INTEGER NOT NULL DEFAULT 0"#,
     r#"ALTER TABLE "dm_device_claims" ADD COLUMN session_id TEXT"#,
     r#"ALTER TABLE "dm_device_claims" ADD COLUMN proven INTEGER NOT NULL DEFAULT 0"#,
+    // Per-server nicknames (routes::servers::set_nickname).
+    r#"ALTER TABLE "memberships" ADD COLUMN nickname TEXT"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not
