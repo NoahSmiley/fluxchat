@@ -38,7 +38,7 @@ pub fn layer(origins: &[String]) -> CorsLayer {
             header::CONTENT_TYPE,
             header::COOKIE,
             header::AUTHORIZATION,
-            // A fresh Athion approval for a DM key change (crate::reauth).
+            // The grant for a DM key change from a fresh confirmation (crate::reauth).
             header::HeaderName::from_static(crate::reauth::HEADER),
         ])
         .allow_credentials(true)

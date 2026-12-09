@@ -1,9 +1,9 @@
-//! Fresh Athion approvals for changing an account's DM key (docs/E2EE.md, "A fresh sign-in"):
-//! removing a computer, starting over. The app first says exactly what it will do (the action,
-//! the computer it removes, the id of the new key); the server starts an Athion approval for it,
-//! where the person must enter their password; once Athion says so and the approving account is
-//! this user's, the server answers with a grant. A grant is good for that one change, by the
-//! session that asked, once, for a few minutes. All of it lives in memory: a restart drops it.
+//! Fresh confirmations for changing an account's DM key (docs/E2EE.md): setting up, removing a
+//! computer, starting over. The app says exactly what it will do (the action, the computer it
+//! removes, the id of the new key) and confirms it's the person with their Athion password
+//! (routes::auth::password, `confirm`); once Athion accepts it for this user's account, the
+//! server answers with a grant. A grant is good for that one change, by the session that asked,
+//! once, for a few minutes. All of it lives in memory: a restart drops it.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 /// The header a key-changing request carries its grant in.
 pub const HEADER: &str = "x-flux-reauth";
 
-/// A kind of key change an approval can allow.
+/// A kind of key change a confirmation can allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
@@ -22,19 +22,7 @@ pub enum Action {
     Remove,
 }
 
-impl Action {
-    /// Its id in Athion's fixed list of what Flux may ask to confirm (Athion's page names it from
-    /// that list: "Flux wants to confirm it's you to remove a computer.").
-    pub fn id(self) -> &'static str {
-        match self {
-            Action::Setup => "setup",
-            Action::StartOver => "start-over",
-            Action::Remove => "remove",
-        }
-    }
-}
-
-/// What one approval allows: one change of that kind (removing that computer), to that key.
+/// What one confirmation allows: one change of that kind (removing that computer), to that key.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Binding {
@@ -68,18 +56,9 @@ struct Grant {
     expires: Instant,
 }
 
-/// An approval asked for and not yet given: by whom, for what.
-struct Pending {
-    user_id: String,
-    session_token: String,
-    binding: Binding,
-    expires: Instant,
-}
-
 #[derive(Default)]
 pub struct Grants {
     grants: Mutex<HashMap<String, Grant>>,
-    pending: Mutex<HashMap<String, Pending>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -87,40 +66,6 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Grants {
-    /// Remembers that `code` (an Athion approval code) is this session's approval for `binding`.
-    pub fn start(&self, code: &str, user_id: &str, session_token: &str, binding: Binding, window: Duration) {
-        let now = Instant::now();
-        let mut pending = lock(&self.pending);
-        pending.retain(|_, p| p.expires > now);
-        pending.insert(
-            code.to_string(),
-            Pending {
-                user_id: user_id.to_string(),
-                session_token: session_token.to_string(),
-                binding,
-                expires: now + window,
-            },
-        );
-    }
-
-    /// What `code` was started for, if this session started it and it hasn't run out.
-    pub fn pending(&self, code: &str, user_id: &str, session_token: &str) -> Option<Binding> {
-        lock(&self.pending)
-            .get(code)
-            .filter(|p| p.user_id == user_id && p.session_token == session_token && p.expires > Instant::now())
-            .map(|p| p.binding.clone())
-    }
-
-    /// Whether `code` is an approval this server started (for anyone) and still waits on.
-    pub fn started(&self, code: &str) -> bool {
-        lock(&self.pending).get(code).is_some_and(|p| p.expires > Instant::now())
-    }
-
-    /// The approval for `code` was given (or refused): it can't give a grant again.
-    pub fn finish(&self, code: &str) {
-        lock(&self.pending).remove(code);
-    }
-
     /// A new grant for `user_id`'s session `session_token`, for `binding`, good for `window`.
     pub fn issue(&self, user_id: &str, session_token: &str, binding: Binding, window: Duration) -> String {
         let grant = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());

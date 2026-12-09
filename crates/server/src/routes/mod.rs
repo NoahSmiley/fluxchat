@@ -58,10 +58,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let auth_routes = Router::new()
         .route("/sso/initiate", post(auth::sso_initiate))
         .route("/sso/poll", post(auth::sso_poll))
-        .route("/sso/reauth", post(auth::sso_reauth))
-        .route("/sso/reauth/start", post(auth::sso_reauth_start))
+        // The Athion password (routes::auth::password): the app derives keys from it and sends
+        // only the authKey Athion checks.
+        .route("/password/prelogin", post(auth::password_prelogin))
+        .route("/password/login", post(auth::password_login))
+        .route("/password/confirm", post(auth::password_confirm))
+        .route("/password/vault", post(auth::password_vault))
+        .route("/password/change", post(auth::password_change))
+        .route("/password/first", post(auth::password_first))
         .route("/setup-code", post(auth::setup_code_redeem))
-        .route("/setup-code/approve", post(auth::setup_code_approve))
         .route("/setup-code/password", post(auth::setup_code_password))
         .route("/test-signup", post(auth::test_signup))
         .route("/test-reauth", post(auth::test_reauth))

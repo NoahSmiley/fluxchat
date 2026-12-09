@@ -1,11 +1,16 @@
+mod password;
 mod provision;
 mod session;
 mod setup_code;
 mod sso;
 
+pub use password::{
+    change as password_change, confirm as password_confirm, first as password_first, login as password_login,
+    prelogin as password_prelogin, vault as password_vault,
+};
 pub use session::{get_session, sign_out};
-pub use setup_code::{approve as setup_code_approve, password_token as setup_code_password, redeem as setup_code_redeem};
-pub use sso::{sso_initiate, sso_poll, sso_reauth, sso_reauth_start};
+pub use setup_code::{password_token as setup_code_password, redeem as setup_code_redeem};
+pub use sso::{sso_initiate, sso_poll};
 
 use axum::{
     extract::State,
@@ -50,8 +55,8 @@ pub(crate) fn is_test_deployment(auth_secret: &str) -> bool {
 
 /// POST /api/auth/test-reauth
 ///
-/// A grant for a DM key change (crate::reauth) without going through Athion, for end-to-end
-/// tests and local development. Only exists in test deployments, like test-signup.
+/// A grant for a DM key change (crate::reauth) without the Athion password (password::confirm),
+/// for end-to-end tests and local development. Only exists in test deployments, like test-signup.
 pub async fn test_reauth(
     State(state): State<Arc<AppState>>,
     user: auth::AuthUser,

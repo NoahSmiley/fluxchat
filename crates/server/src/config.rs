@@ -40,12 +40,13 @@ pub struct Config {
     /// seconds. Fixed; tests shorten it.
     pub voice_grace: std::time::Duration,
     pub athion_url: String,
-    /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion makes and answers
-    /// re-auth codes (crate::reauth) only for a request carrying it. Without it, key changes
-    /// can't be approved; signing in doesn't need it.
+    /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion checks the Athion
+    /// password (routes::auth::password) and redeems setup codes only for a request carrying it.
+    /// Without it, neither works, so key changes can't be confirmed; signing in on Athion's page
+    /// doesn't need it.
     pub athion_app_secret: Option<String>,
-    /// How long a fresh Athion approval allows a DM key change (crate::reauth). Fixed; tests
-    /// shorten it.
+    /// How long a fresh confirmation with the Athion password allows a DM key change
+    /// (crate::reauth). Fixed; tests shorten it.
     pub reauth_window: std::time::Duration,
     /// How often partners may hear a 0.6 upload's DM key change (routes::keys). Fixed; tests
     /// shorten it.
@@ -64,14 +65,15 @@ pub struct Config {
     /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
     /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
     pub sign_in_starts_per_minute: usize,
-    /// Most key change approvals one computer (a session that said which computer it is) may
-    /// start per minute, or one session that never said (routes::auth::sso).
+    /// Most checks of the Athion password (confirmations of key changes, and the rest:
+    /// routes::auth::password) one computer (a session that said which computer it is) may start
+    /// per minute, or one session that never said (routes::auth::sso, approval_start_allowed).
     pub approval_starts_per_minute: usize,
     /// Most approvals all of a user's sessions that never said which computer they are (fresh
     /// sign-ins, old apps) may start per minute together.
     pub approval_starts_by_others_per_minute: usize,
-    /// Most approvals one user may start per minute in all, to keep Athion's budget for everyone
-    /// (it lets Flux's server start 120 a minute)...
+    /// Most approvals one user may start per minute in all, to keep Athion's budget for
+    /// everyone...
     pub approval_starts_per_user_per_minute: usize,
     /// ...except that each computer may start this many a minute whatever the others started, so
     /// no other session holds off the person's own computer (removing one, setting up, starting

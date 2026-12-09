@@ -442,9 +442,10 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_server_time ON audit_log(server_id, cre
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_id, actor_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at);
 
--- A setup code's approval for setting up DM keys (routes::auth::setup_code): the SHA-256 of a
--- secret only the app that redeemed the code holds, for the session the code started. It goes
--- with the session, lapses after 30 days, and is no use once the account has a key backup.
+-- Unused: nothing reads or writes it any more. It held a setup code's approval for setting up
+-- DM keys (the SHA-256 of a secret only the app that redeemed the code held, for the session the
+-- code started), which the Athion password replaced. Kept so the schema stays as databases
+-- have it. Its rows go with their sessions.
 CREATE TABLE IF NOT EXISTS "setup_passes" (
     session_id TEXT PRIMARY KEY REFERENCES "session"(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,

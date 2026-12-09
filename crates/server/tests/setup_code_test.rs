@@ -1,6 +1,6 @@
 //! Joining with a setup code (crates/server/src/routes/auth/setup_code.rs): the code signs in
-//! through Athion with the app secret; the pass it brings approves setting up the DM keys once,
-//! for the session the code started only, and nothing else.
+//! through Athion with the app secret, and approves nothing else: setting up the DM keys needs the
+//! Athion password the member chooses in Flux (routes/auth/password.rs).
 
 mod common;
 
@@ -15,9 +15,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
-/// What the app keeps: the pass and the password token. Only their hashes travel at sign-in.
-const PASS: &str = "the-pass-only-the-app-holds";
+/// What the app keeps: the password token. Only its hash travels at sign-in.
 const PASSWORD_TOKEN: &str = "the-password-token-only-the-app-holds";
+/// What apps before the password sent besides: a pass whose hash approved setting up.
+const OLD_APPS_PASS: &str = "the-pass-only-the-app-holds";
 
 fn hex(value: &str) -> String {
     Sha256::digest(value.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
@@ -93,7 +94,7 @@ async fn setup(athion: &Athion, config: Config) -> (TestServer, sqlx::SqlitePool
 async fn redeem(server: &TestServer, code: &str) -> (StatusCode, Value) {
     let res = server
         .post("/api/auth/setup-code")
-        .json(&json!({ "code": code, "pass": hex(PASS), "passwordToken": hex(PASSWORD_TOKEN) }))
+        .json(&json!({ "code": code, "passwordToken": hex(PASSWORD_TOKEN) }))
         .await;
     (res.status_code(), res.json())
 }
@@ -105,43 +106,13 @@ async fn signed_in(server: &TestServer) -> String {
     body["token"].as_str().unwrap().to_string()
 }
 
-fn backup(expected: i64, key: u64) -> Value {
-    common::as_computer(json!({
-        "expectedVersion": expected, "publicKey": common::public_key(key), "sealedKey": "c2VhbGVk",
-        "deviceKeys": {}, "data": format!("ring-{key}"), "pastPublicKeys": [],
-    }))
-}
-
-/// Asks for the code's approval of the change `body` is, with `pass`.
-async fn approve(server: &TestServer, token: &str, body: &Value, pass: &str) -> (StatusCode, Value) {
-    let mut ask = common::binding_for(body);
-    ask["pass"] = json!(pass);
-    let res = server.post("/api/auth/setup-code/approve").authorization_bearer(token).json(&ask).await;
-    (res.status_code(), res.json())
-}
-
-async fn put(server: &TestServer, token: &str, body: &Value, grant: &str) -> StatusCode {
-    common::bind(server, token, body).await;
-    server
-        .put("/api/users/me/dm-key-backup")
-        .authorization_bearer(token)
-        .add_header("x-flux-reauth", grant.to_string())
-        .json(body)
-        .await
-        .status_code()
-}
-
-async fn passes(pool: &sqlx::SqlitePool) -> Vec<(String, String)> {
-    sqlx::query_as("SELECT user_id, pass_hash FROM setup_passes").fetch_all(pool).await.unwrap()
-}
-
 #[tokio::test]
 async fn a_code_signs_in_with_no_browser_and_no_password() {
     let athion = Athion::default();
     let (server, pool) = setup(&athion, common::test_config()).await;
     let res = server
         .post("/api/auth/setup-code")
-        .json(&json!({ "code": "4829-1305 7612", "pass": hex(PASS), "passwordToken": hex(PASSWORD_TOKEN) }))
+        .json(&json!({ "code": "4829-1305 7612", "passwordToken": hex(PASSWORD_TOKEN) }))
         .await;
     res.assert_status_ok();
     let cookie = res.header("set-cookie");
@@ -167,13 +138,6 @@ async fn a_code_signs_in_with_no_browser_and_no_password() {
         .await
         .unwrap();
     assert_eq!(linked, 1);
-    // Only the pass's hash is kept, for this session.
-    assert_eq!(passes(&pool).await, [(user_id, hex(PASS))]);
-    let bound: String = sqlx::query_scalar(r#"SELECT s.token FROM setup_passes p JOIN "session" s ON s.id = p.session_id"#)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(bound, token);
 
     // Signing in again finds the same account.
     let again = signed_in(&server).await;
@@ -207,7 +171,7 @@ async fn what_isnt_a_code_never_reaches_athion() {
     }
     let bad_hash = server
         .post("/api/auth/setup-code")
-        .json(&json!({ "code": "482913057612", "pass": PASS, "passwordToken": hex(PASSWORD_TOKEN) }))
+        .json(&json!({ "code": "482913057612", "passwordToken": PASSWORD_TOKEN }))
         .await;
     assert_eq!(bad_hash.status_code(), StatusCode::BAD_REQUEST);
     assert!(athion.redeemed.lock().unwrap().is_empty());
@@ -240,84 +204,6 @@ async fn one_address_gets_five_tries_a_minute() {
 }
 
 #[tokio::test]
-async fn the_code_approves_setting_up_for_its_session_until_the_account_is_set_up() {
-    let athion = Athion::default();
-    let (server, pool) = setup(&athion, common::test_config()).await;
-    let token = signed_in(&server).await;
-
-    let (status, body) = approve(&server, &token, &backup(0, 1), PASS).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["status"], "complete");
-    let first = body["grant"].as_str().unwrap().to_string();
-    // A grant that ran out while the key was being saved is given again without asking.
-    let (status, body) = approve(&server, &token, &backup(0, 1), PASS).await;
-    assert_eq!(status, StatusCode::OK);
-    let grant = body["grant"].as_str().unwrap().to_string();
-    assert_ne!(grant, first);
-    // It is the grant Athion's approval would give: for this setup, to this key.
-    assert_eq!(put(&server, &token, &backup(0, 2), &grant).await, StatusCode::FORBIDDEN);
-    assert_eq!(put(&server, &token, &backup(0, 1), &grant).await, StatusCode::OK);
-
-    // Set up, the pass approves nothing, and is gone.
-    let (status, _) = approve(&server, &token, &backup(0, 1), PASS).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert!(passes(&pool).await.is_empty());
-}
-
-#[tokio::test]
-async fn a_stolen_session_without_the_pass_approves_nothing() {
-    let athion = Athion::default();
-    let (server, pool) = setup(&athion, common::test_config()).await;
-    let token = signed_in(&server).await;
-
-    // The session's own token, with no pass, or with what the server keeps (the pass's hash).
-    for pass in ["", "guess", &hex(PASS)] {
-        let (status, _) = approve(&server, &token, &backup(0, 1), pass).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{pass:?}");
-    }
-    // Another session of the same account, even with the pass: the code started only one.
-    let user_id: String = sqlx::query_scalar("SELECT user_id FROM setup_passes").fetch_one(&pool).await.unwrap();
-    let other = flux_server::auth::create_session(&pool, &user_id).await.unwrap();
-    assert_eq!(approve(&server, &other, &backup(0, 1), PASS).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(put(&server, &token, &backup(0, 1), "").await, StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn the_pass_never_approves_removing_a_computer_or_starting_over() {
-    let athion = Athion::default();
-    let (server, _) = setup(&athion, common::test_config()).await;
-    let token = signed_in(&server).await;
-    let mut remove = backup(0, 1);
-    remove["removeDevices"] = json!(["laptop"]);
-    remove["expectedVersion"] = json!(1);
-    let mut start_over = backup(1, 2);
-    start_over["signOutOthers"] = json!(true);
-    for body in [remove, start_over] {
-        let (status, answer) = approve(&server, &token, &body, PASS).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{}", common::binding_for(&body));
-        assert!(answer.get("grant").is_none());
-    }
-}
-
-#[tokio::test]
-async fn a_pass_lapses_after_thirty_days_and_goes_with_its_session() {
-    let athion = Athion::default();
-    let (server, pool) = setup(&athion, common::test_config()).await;
-    let token = signed_in(&server).await;
-    sqlx::query("UPDATE setup_passes SET expires_at = ?")
-        .bind((chrono::Utc::now() - chrono::Duration::seconds(1)).to_rfc3339())
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(approve(&server, &token, &backup(0, 1), PASS).await.0, StatusCode::FORBIDDEN);
-
-    let token = signed_in(&server).await;
-    assert_eq!(passes(&pool).await.len(), 1, "an expired pass is cleared when the next is kept");
-    server.post("/api/auth/sign-out").authorization_bearer(&token).await;
-    assert!(passes(&pool).await.is_empty());
-}
-
-#[tokio::test]
 async fn the_app_asks_whether_its_password_token_still_works() {
     let athion = Athion::default();
     let (server, _) = setup(&athion, common::test_config()).await;
@@ -336,4 +222,31 @@ async fn the_app_asks_whether_its_password_token_still_works() {
     assert!(athion.asked.lock().unwrap().iter().all(|b| b["passwordToken"] != json!(PASSWORD_TOKEN)));
     let anonymous = server.post("/api/auth/setup-code/password").json(&json!({ "passwordToken": hex(PASSWORD_TOKEN) })).await;
     assert_eq!(anonymous.status_code(), StatusCode::UNAUTHORIZED);
+}
+
+/// A code signs in and nothing more: an app from before the password still sends a pass, which
+/// is ignored and kept nowhere; there is no pass approval any more, and setting up the DM keys
+/// needs a confirmation like any account's.
+#[tokio::test]
+async fn a_code_approves_no_key_change() {
+    let athion = Athion::default();
+    let (server, pool) = setup(&athion, common::test_config()).await;
+    let res = server
+        .post("/api/auth/setup-code")
+        .json(&json!({ "code": "4829 1305 7612", "pass": hex(OLD_APPS_PASS), "passwordToken": hex(PASSWORD_TOKEN) }))
+        .await;
+    res.assert_status_ok();
+    let token = res.json::<Value>()["token"].as_str().unwrap().to_string();
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM setup_passes").fetch_one(&pool).await.unwrap();
+    assert_eq!(kept, 0);
+    let approve = json!({ "action": "setup", "keyId": "k".repeat(43), "pass": OLD_APPS_PASS });
+    let res = server.post("/api/auth/setup-code/approve").authorization_bearer(&token).json(&approve).await;
+    assert_eq!(res.status_code(), StatusCode::NOT_FOUND);
+    let first = common::as_computer(json!({
+        "expectedVersion": 0, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
+        "deviceKeys": {}, "data": "ring-1", "pastPublicKeys": [],
+    }));
+    common::bind(&server, &token, &first).await;
+    let res = server.put("/api/users/me/dm-key-backup").authorization_bearer(&token).json(&first).await;
+    assert_eq!((res.status_code(), res.json::<Value>()["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
 }

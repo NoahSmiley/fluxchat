@@ -1,7 +1,10 @@
-//! A DM key change needs a fresh Athion approval (crates/server/src/reauth.rs): the app names the
-//! change (removing which computer, or starting over, and the new key), Athion asks the person for
-//! their password, and the same Athion account approving gives a grant good for that one change,
-//! by that session, once, for a few minutes.
+//! A DM key change needs a fresh confirmation with the Athion password (crates/server/src/reauth.rs,
+//! routes/auth/password.rs `confirm`): the app names the change (setting up, removing which
+//! computer, or starting over, and the new key), the person enters their password, and once Athion
+//! takes it for this user's account the server gives a grant good for that one change, by that
+//! session, once, for a few minutes. Confirmations are counted per computer, so no other session
+//! holds off the person's own. Sign-in through Athion's page (the iPhone app's) never takes a code
+//! that confirms a change.
 
 mod common;
 
@@ -11,6 +14,7 @@ use axum::{
     Json, Router,
 };
 use axum_test::TestServer;
+use common::athion::{self, Account, Athion};
 use flux_server::config::Config;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -18,111 +22,63 @@ use std::time::Duration;
 
 const ATHION_TOKEN: &str = "athion-token";
 
-/// Athion's app sign-in API, with the approval in the test's hands. A re-auth code is made
-/// only for Flux's server (its app secret) and for an action on Flux's list, and is echoed as
-/// such; it answers polls only to that secret. Until `approve` names an email codes are pending;
-/// then they complete, signed in as that email, and say the password was entered if
-/// `with_password`. Sign-in codes are `c0de`, re-auth codes `reauth-c0de`.
-#[derive(Clone, Default)]
-struct Athion {
-    approved_by: Arc<Mutex<Option<(String, bool)>>>,
-    actions: Arc<Mutex<Vec<String>>>,
-    /// For each sign-in asked for, whether it carried Flux's app secret.
-    sign_ins: Arc<Mutex<Vec<bool>>>,
-    /// An Athion from before re-auth codes: it ignores the request and echoes nothing.
-    old: bool,
-}
-
-const FLUX_ACTIONS: [&str; 3] = ["setup", "start-over", "remove"];
-
 /// Whether a request to the fake Athion carries Flux's app secret.
 fn from_flux(headers: &HeaderMap) -> bool {
     headers.get("authorization").and_then(|v| v.to_str().ok())
         == Some(&format!("Bearer {}", common::ATHION_APP_SECRET))
 }
 
-impl Athion {
-    fn approve(&self, email: &str, with_password: bool) {
-        *self.approved_by.lock().unwrap() = Some((email.to_string(), with_password));
-    }
-
-    async fn serve(&self) -> String {
-        let (initiate, poll, me) = (self.clone(), self.clone(), self.clone());
-        let app = Router::new()
-            .route(
-                "/api/auth/ide/initiate",
-                post(move |headers: HeaderMap, body: Option<Json<Value>>| {
-                    let reauth = body.map(|Json(b)| b["reauth"].clone()).filter(|r| !r.is_null() && !initiate.old);
-                    if reauth.is_none() {
-                        initiate.sign_ins.lock().unwrap().push(from_flux(&headers));
-                    }
-                    let answer = match reauth {
-                        None => Ok(json!({ "code": "c0de", "expiresAt": "2030-01-01T00:00:00Z" })),
-                        Some(_) if !from_flux(&headers) => Err(StatusCode::UNAUTHORIZED),
-                        Some(r) if r["app"] != "flux" || !FLUX_ACTIONS.iter().any(|a| r["action"] == *a) => Err(StatusCode::BAD_REQUEST),
-                        Some(r) => {
-                            initiate.actions.lock().unwrap().push(r["action"].as_str().unwrap().to_string());
-                            Ok(json!({
-                                "code": "reauth-c0de", "expiresAt": "2030-01-01T00:00:00Z",
-                                "reauth": { "app": "flux", "action": r["action"] },
-                            }))
-                        }
-                    };
-                    async move { answer.map(Json) }
-                }),
-            )
-            .route(
-                "/api/auth/ide/poll",
-                post(move |headers: HeaderMap, Json(body): Json<Value>| {
-                    let approved = poll.approved_by.lock().unwrap().clone();
-                    let reauth = body["code"].as_str().is_some_and(|c| c.starts_with("reauth-"));
-                    async move {
-                        if reauth && !from_flux(&headers) {
-                            return (StatusCode::FORBIDDEN, Json(json!({ "status": "forbidden", "kind": "reauth" })));
-                        }
-                        let mut answer = match approved {
-                            Some((_, true)) if reauth => json!({
-                                "status": "complete", "token": ATHION_TOKEN,
-                                "reauthenticated": true, "reauthenticatedAt": "2026-12-07T00:00:00Z",
-                            }),
-                            Some(_) => json!({ "status": "complete", "token": ATHION_TOKEN }),
-                            None => json!({ "status": "pending" }),
-                        };
-                        if reauth {
-                            answer["kind"] = json!("reauth");
-                        }
-                        (StatusCode::OK, Json(answer))
-                    }
-                }),
-            )
-            .route(
-                "/api/auth/ide/me",
-                get(move |headers: HeaderMap| {
-                    let email = me.approved_by.lock().unwrap().clone().map(|(e, _)| e);
-                    async move {
-                        let authorized = headers.get("authorization").and_then(|v| v.to_str().ok())
-                            == Some(&format!("Bearer {ATHION_TOKEN}"));
-                        match email {
-                            Some(email) if authorized => Ok(Json(json!({ "email": email, "displayName": "Someone" }))),
-                            _ => Err(StatusCode::UNAUTHORIZED),
-                        }
-                    }
-                }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        url
-    }
+/// Athion's app sign-in API, besides its password routes (common::athion): sign-in codes (`c0de`)
+/// complete at once, signed in as Alice; a code `reauth-...` confirms a change for some app, and
+/// Athion says so. `sign_ins` records, for each sign-in asked for, whether it carried Flux's app
+/// secret.
+fn sign_in_api(sign_ins: Arc<Mutex<Vec<bool>>>) -> Router {
+    Router::new()
+        .route(
+            "/api/auth/ide/initiate",
+            post(move |headers: HeaderMap| {
+                sign_ins.lock().unwrap().push(from_flux(&headers));
+                async { Json(json!({ "code": "c0de", "expiresAt": "2030-01-01T00:00:00Z" })) }
+            }),
+        )
+        .route(
+            "/api/auth/ide/poll",
+            post(|Json(body): Json<Value>| async move {
+                let mut answer = json!({ "status": "complete", "token": ATHION_TOKEN });
+                if body["code"].as_str().is_some_and(|c| c.starts_with("reauth-")) {
+                    answer["kind"] = json!("reauth");
+                    answer["reauthenticated"] = json!(true);
+                }
+                Json(answer)
+            }),
+        )
+        .route(
+            "/api/auth/ide/me",
+            get(|headers: HeaderMap| async move {
+                let authorized = headers.get("authorization").and_then(|v| v.to_str().ok())
+                    == Some(&format!("Bearer {ATHION_TOKEN}"));
+                if !authorized {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                Ok(Json(json!({ "email": "alice@test.com", "displayName": "Alice" })))
+            }),
+        )
 }
 
-async fn setup(athion: &Athion, config: Config) -> (TestServer, sqlx::SqlitePool) {
+/// Alice, Bob and Mallory at Athion, each with their own password, and a Flux server on it; and
+/// the record of sign-ins asked for.
+async fn setup_with(config: Config) -> (TestServer, sqlx::SqlitePool, Athion, Arc<Mutex<Vec<bool>>>) {
+    let sign_ins = Arc::new(Mutex::new(Vec::new()));
+    let accounts = ["alice", "bob", "mallory"].map(Account::new).to_vec();
+    let athion = Athion::serve_with(accounts, sign_in_api(sign_ins.clone())).await;
     let pool = common::setup_test_db().await;
-    let config = Config {
-        athion_url: athion.serve().await,
-        ..config
-    };
-    (common::serve(pool.clone(), config), pool)
+    let config = Config { athion_url: athion.url.clone(), ..config };
+    (common::serve(pool.clone(), config), pool, athion, sign_ins)
+}
+
+async fn setup() -> (TestServer, sqlx::SqlitePool, Athion) {
+    let (server, pool, athion, _) = setup_with(common::test_config()).await;
+    (server, pool, athion)
 }
 
 /// The key a test calls `name`: a different valid key for each.
@@ -155,24 +111,21 @@ async fn put(server: &TestServer, token: &str, body: &Value, grant: Option<&str>
     (res.status_code(), res.json())
 }
 
-/// Starts the approval for the change `body` is, then asks for the grant: Athion's status until
-/// the person has approved.
-async fn reauth(server: &TestServer, token: &str, body: &Value) -> (StatusCode, Value) {
-    let started = server
-        .post("/api/auth/sso/reauth/start")
-        .authorization_bearer(token)
-        .json(&common::binding_for(body))
-        .await;
-    if started.status_code() != StatusCode::OK {
-        return (started.status_code(), started.json());
-    }
-    let code = started.json::<Value>()["code"].clone();
+/// Confirms the change `body` is with the password of `whose` (its authKey: common::athion).
+async fn confirm(server: &TestServer, token: &str, whose: &str, body: &Value) -> (StatusCode, Value) {
     let res = server
-        .post("/api/auth/sso/reauth")
-        .authorization_bearer(token)
-        .json(&json!({ "code": code }))
+        .post("/api/auth/password/confirm")
+        .authorization_bearer(token.to_string())
+        .json(&json!({ "authKey": athion::auth_key(whose), "binding": common::binding_for(body) }))
         .await;
-    (res.status_code(), res.json())
+    (res.status_code(), serde_json::from_str(&res.text()).unwrap_or(Value::Null))
+}
+
+/// Alice's grant, with her password, for the change `body` is.
+async fn grant(server: &TestServer, token: &str, body: &Value) -> String {
+    let (status, answer) = confirm(server, token, "alice", body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    answer["grant"].as_str().unwrap().to_string()
 }
 
 /// Sets the account up with `key`, with the approval setting up needs (here a test deployment's).
@@ -188,48 +141,43 @@ async fn set_up(server: &TestServer, pool: &sqlx::SqlitePool) -> String {
     token
 }
 
-/// Setting up fixes the key contacts warn about from then on, so it needs the approval too; a
+/// Setting up fixes the key contacts warn about from then on, so it needs the confirmation too; a
 /// stolen session can't set an account up with a key of its own.
 #[tokio::test]
 async fn setting_up_needs_the_approval_too() {
-    let athion = Athion::default();
-    athion.approve("alice@test.com", true);
-    let (server, pool) = setup(&athion, common::test_config()).await;
+    let (server, pool, _athion) = setup().await;
     let (_, token) = common::create_test_user(&pool, "alice").await;
     let (status, body) = put(&server, &token, &backup(0, "a1"), None).await;
     assert_eq!((status, body["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
-    // An approval to set up with another key isn't one for this key.
-    let other = reauth(&server, &token, &backup(0, "a2")).await.1["grant"].as_str().unwrap().to_string();
+    // A confirmation to set up with another key isn't one for this key.
+    let other = grant(&server, &token, &backup(0, "a2")).await;
     assert_eq!(put(&server, &token, &backup(0, "a1"), Some(&other)).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(athion.actions.lock().unwrap().clone(), ["setup"]);
-    let grant = reauth(&server, &token, &backup(0, "a1")).await.1["grant"].as_str().unwrap().to_string();
+    let grant = grant(&server, &token, &backup(0, "a1")).await;
     assert_eq!(put(&server, &token, &backup(0, "a1"), Some(&grant)).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
-async fn a_key_change_needs_the_password_in_a_fresh_athion_approval() {
-    let athion = Athion::default();
-    let (server, pool) = setup(&athion, common::test_config()).await;
+async fn a_key_change_needs_the_password_in_a_fresh_confirmation() {
+    let (server, pool, athion) = setup().await;
     let token = set_up(&server, &pool).await;
     // A later version with the same key needs none.
     assert_eq!(put(&server, &token, &backup(1, "a1"), None).await.0, StatusCode::OK);
 
-    // A new key is refused without a fresh approval.
+    // A new key is refused without a fresh confirmation.
     let (status, body) = put(&server, &token, &start_over(2, "a2"), None).await;
     assert_eq!((status, body["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
     assert_eq!(put(&server, &token, &start_over(2, "a2"), Some("made-up")).await.0, StatusCode::FORBIDDEN);
 
-    // While the person hasn't approved, the status passes through; Athion is asked to name the change.
-    let (status, body) = reauth(&server, &token, &start_over(2, "a2")).await;
-    assert_eq!((status, body), (StatusCode::OK, json!({ "status": "pending" })));
-    assert_eq!(athion.actions.lock().unwrap().clone(), ["start-over"]);
-    athion.approve("Alice@Test.com ", true);
-    let (status, body) = reauth(&server, &token, &start_over(2, "a2")).await;
-    assert_eq!((status, body["status"].clone()), (StatusCode::OK, json!("complete")));
+    // The wrong password confirms nothing; Athion was asked about Alice's account.
+    let (status, body) = confirm(&server, &token, "guess", &start_over(2, "a2")).await;
+    assert_eq!((status, body.get("grant")), (StatusCode::UNAUTHORIZED, None));
+    assert_eq!(athion.requests()[0].1["email"], "alice@test.com");
+    let (status, body) = confirm(&server, &token, "alice", &start_over(2, "a2")).await;
+    assert_eq!(status, StatusCode::OK);
     let grant = body["grant"].as_str().unwrap().to_string();
 
     assert_eq!(put(&server, &token, &start_over(2, "a2"), Some(&grant)).await.0, StatusCode::OK);
-    // One key change per approval.
+    // One key change per confirmation.
     assert_eq!(put(&server, &token, &start_over(3, "a3"), Some(&grant)).await.0, StatusCode::FORBIDDEN);
     let current: Option<String> = sqlx::query_scalar(r#"SELECT public_key FROM "user""#)
         .fetch_one(&pool)
@@ -242,13 +190,11 @@ async fn a_key_change_needs_the_password_in_a_fresh_athion_approval() {
 /// another computer, not a removal instead of a start over or the other way round.
 #[tokio::test]
 async fn a_grant_allows_only_the_change_it_was_asked_for() {
-    let athion = Athion::default();
-    athion.approve("alice@test.com", true);
-    let (server, pool) = setup(&athion, common::test_config()).await;
+    let (server, pool, _athion) = setup().await;
     let token = set_up(&server, &pool).await;
     let mut remove_laptop = backup(1, "a2");
     remove_laptop["removeDevices"] = json!(["laptop"]);
-    let grant = reauth(&server, &token, &remove_laptop).await.1["grant"].as_str().unwrap().to_string();
+    let grant = grant(&server, &token, &remove_laptop).await;
     let mut remove_mac = backup(1, "a2");
     remove_mac["removeDevices"] = json!(["mac"]);
     let mut other_key = remove_laptop.clone();
@@ -259,72 +205,50 @@ async fn a_grant_allows_only_the_change_it_was_asked_for() {
     assert_eq!(put(&server, &token, &remove_laptop, Some(&grant)).await.0, StatusCode::OK);
 }
 
-/// One click in a signed-in browser isn't enough: Athion must say it asked for the password. And
-/// an Athion that can't ask for it can't confirm anything.
+/// Only Flux's server can have Athion check the password: it shows its app secret. Without the
+/// secret, or with one Athion doesn't take, nothing is confirmed.
 #[tokio::test]
-async fn an_approval_without_the_password_is_no_approval() {
-    let athion = Athion::default();
-    athion.approve("alice@test.com", false);
-    let (server, pool) = setup(&athion, common::test_config()).await;
-    let token = set_up(&server, &pool).await;
-    let (status, body) = reauth(&server, &token, &start_over(1, "a2")).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(body.get("grant").is_none());
-
-    let old = Athion { old: true, ..Athion::default() };
-    old.approve("alice@test.com", true);
-    let (server, pool) = setup(&old, common::test_config()).await;
-    let token = set_up(&server, &pool).await;
-    let (status, _) = reauth(&server, &token, &start_over(1, "a2")).await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
-}
-
-/// Only Flux's server can have Athion ask for the password: it shows its app secret, and names
-/// the change by its id on Athion's list. Without the secret, or with one Athion doesn't take,
-/// no approval starts.
-#[tokio::test]
-async fn only_this_server_with_its_app_secret_starts_an_approval() {
-    let athion = Athion::default();
-    athion.approve("alice@test.com", true);
-    let (server, pool) = setup(&athion, common::test_config()).await;
+async fn only_this_server_with_its_app_secret_confirms() {
+    let (server, pool, athion) = setup().await;
     let token = set_up(&server, &pool).await;
     let mut removal = backup(1, "a2");
     removal["removeDevices"] = json!(["laptop"]);
-    let (status, body) = reauth(&server, &token, &removal).await;
-    assert_eq!((status, body["status"].clone()), (StatusCode::OK, json!("complete")));
-    assert_eq!(athion.actions.lock().unwrap().clone(), ["remove"]);
+    let (status, body) = confirm(&server, &token, "alice", &removal).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["grant"].is_string());
+    assert_eq!(athion.asked("confirm"), 1);
 
-    let config = Config { athion_app_secret: None, ..common::test_config() };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, athion, _) = setup_with(Config { athion_app_secret: None, ..common::test_config() }).await;
     let token = set_up(&server, &pool).await;
-    assert_eq!(reauth(&server, &token, &removal).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, body) = confirm(&server, &token, "alice", &removal).await;
+    assert_eq!((status, body.get("grant")), (StatusCode::SERVICE_UNAVAILABLE, None));
     let config = Config { athion_app_secret: Some("not-the-secret".into()), ..common::test_config() };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, other, _) = setup_with(config).await;
     let token = set_up(&server, &pool).await;
-    assert_eq!(reauth(&server, &token, &removal).await.0, StatusCode::BAD_GATEWAY);
-    assert_eq!(athion.actions.lock().unwrap().len(), 1);
+    let (status, body) = confirm(&server, &token, "alice", &removal).await;
+    assert_eq!((status, body.get("grant")), (StatusCode::BAD_GATEWAY, None));
+    assert!(athion.requests().is_empty() && other.requests().is_empty());
 }
 
 /// Every sign-in comes from this one server: it asks with its app secret when it has one, so
 /// Athion counts them against Flux, not against the server's address. Without one, as before.
 #[tokio::test]
 async fn sign_ins_are_asked_for_with_the_app_secret() {
-    let athion = Athion::default();
-    let (server, _) = setup(&athion, common::test_config()).await;
+    let (server, _, _athion, sign_ins) = setup_with(common::test_config()).await;
     server.post("/api/auth/sso/initiate").await.assert_status_ok();
-    let config = Config { athion_app_secret: None, ..common::test_config() };
-    let (server, _) = setup(&athion, config).await;
-    server.post("/api/auth/sso/initiate").await.assert_status_ok();
-    assert_eq!(athion.sign_ins.lock().unwrap().clone(), [true, false]);
+    let (no_secret, _, _other, other_sign_ins) =
+        setup_with(Config { athion_app_secret: None, ..common::test_config() }).await;
+    no_secret.post("/api/auth/sso/initiate").await.assert_status_ok();
+    assert_eq!(sign_ins.lock().unwrap().clone(), [true]);
+    assert_eq!(other_sign_ins.lock().unwrap().clone(), [false]);
 }
 
-/// Starting sign-ins is limited per address and starting approvals per user, so a flood of
-/// anonymous sign-ins can't use up what Athion lets Flux's server start, nor hold off a removal.
+/// Starting sign-ins is limited per address and confirming per user, so a flood of anonymous
+/// sign-ins can't use up what Athion lets Flux's server start, nor hold off a removal.
 #[tokio::test]
 async fn sign_ins_are_limited_per_address_and_approvals_per_user() {
-    let athion = Athion::default();
     let config = Config { sign_in_starts_per_minute: 3, approval_starts_per_minute: 2, ..common::test_config() };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, _athion, _) = setup_with(config).await;
     let start = |from: &'static str| server.post("/api/auth/sso/initiate").add_header("x-forwarded-for", from);
     for _ in 0..3 {
         start("198.51.100.1").await.assert_status_ok();
@@ -334,22 +258,17 @@ async fn sign_ins_are_limited_per_address_and_approvals_per_user() {
 
     let alice = set_up(&server, &pool).await;
     let (_, bob) = common::create_test_user(&pool, "bob").await;
-    let approve = |token: String| {
-        let body = common::binding_for(&start_over(1, "a2"));
-        server.post("/api/auth/sso/reauth/start").authorization_bearer(token).json(&body)
-    };
     for _ in 0..2 {
-        approve(alice.clone()).await.assert_status_ok();
+        assert_eq!(confirm(&server, &alice, "alice", &start_over(1, "a2")).await.0, StatusCode::OK);
     }
-    approve(alice.clone()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    approve(bob.clone()).await.assert_status_ok();
+    assert_eq!(confirm(&server, &alice, "alice", &start_over(1, "a2")).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(confirm(&server, &bob, "bob", &start_over(1, "a2")).await.0, StatusCode::OK);
 }
 
-/// Approvals are counted per computer of the account, and per other session and all of those
-/// together; the user's ceiling holds back everything but each computer's first starts in a minute.
+/// Confirmations are counted per computer of the account, and per other session and all of those
+/// together; the user's ceiling holds back everything but each computer's first ones in a minute.
 #[tokio::test]
 async fn approvals_count_per_computer_and_other_sessions_together() {
-    let athion = Athion::default();
     let config = Config {
         approval_starts_per_minute: 2,
         approval_starts_by_others_per_minute: 3,
@@ -357,7 +276,7 @@ async fn approvals_count_per_computer_and_other_sessions_together() {
         approval_starts_reserved_per_minute: 1,
         ..common::test_config()
     };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, _athion, _) = setup_with(config).await;
     // Set up with the backup key sealed for the Mac: its session is one of the account's computers.
     let (_, mac) = common::create_test_user(&pool, "alice").await;
     let mut first = backup(0, "a1");
@@ -372,103 +291,61 @@ async fn approvals_count_per_computer_and_other_sessions_together() {
         flux_server::auth::create_session(&pool, &alice).await.unwrap(),
         flux_server::auth::create_session(&pool, &alice).await.unwrap(),
     );
+    let change = start_over(1, "a2");
     let start = |token: &String| {
-        server
-            .post("/api/auth/sso/reauth/start")
-            .authorization_bearer(token.clone())
-            .json(&common::binding_for(&start_over(1, "a2")))
+        let (server, change, token) = (&server, &change, token.clone());
+        async move { confirm(server, &token, "alice", change).await.0 }
     };
     // Each other session has its own budget, and all of them one together.
-    start(&s1).await.assert_status_ok();
-    start(&s1).await.assert_status_ok();
-    start(&s1).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    start(&s2).await.assert_status_ok();
-    start(&s2).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    // The user's ceiling is full; the Mac's first start goes all the same, its second doesn't.
-    start(&mac).await.assert_status_ok();
-    start(&mac).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(start(&s1).await, StatusCode::OK);
+    assert_eq!(start(&s1).await, StatusCode::OK);
+    assert_eq!(start(&s1).await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(start(&s2).await, StatusCode::OK);
+    assert_eq!(start(&s2).await, StatusCode::TOO_MANY_REQUESTS);
+    // The user's ceiling is full; the Mac's first confirmation goes all the same, its second doesn't.
+    assert_eq!(start(&mac).await, StatusCode::OK);
+    assert_eq!(start(&mac).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
-/// A code that confirms a key change never signs anyone in: not one this server started (its
-/// address is in the page the person opened), and not one Athion says is a re-auth code.
+/// A code that confirms a change (Athion says so) never signs anyone in; a sign-in code still does.
 #[tokio::test]
 async fn a_reauth_code_never_signs_in() {
-    let athion = Athion::default();
-    athion.approve("alice@test.com", true);
-    let (server, pool) = setup(&athion, common::test_config()).await;
-    let token = set_up(&server, &pool).await;
-    let started: Value = server
-        .post("/api/auth/sso/reauth/start")
-        .authorization_bearer(&token)
-        .json(&common::binding_for(&start_over(1, "a2")))
-        .await
-        .json();
-    for code in [started["code"].clone(), json!("reauth-made-elsewhere")] {
-        let res = server.post("/api/auth/sso/poll").json(&json!({ "code": code })).await;
-        assert_eq!(res.status_code(), StatusCode::FORBIDDEN, "{code}");
-        assert!(res.json::<Value>().get("token").is_none());
-    }
-    // A sign-in code still signs in.
+    let (server, _, _athion) = setup().await;
+    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": "reauth-made-elsewhere" })).await;
+    assert_eq!(res.status_code(), StatusCode::FORBIDDEN);
+    assert!(res.json::<Value>().get("token").is_none());
     let signed_in: Value = server.post("/api/auth/sso/initiate").await.json();
     let res = server.post("/api/auth/sso/poll").json(&json!({ "code": signed_in["code"] })).await;
     assert_eq!(res.status_code(), StatusCode::OK);
     assert!(res.json::<Value>()["token"].is_string());
 }
 
-/// Only an approval this session started gives a grant: not a sign-in code, not another session's.
+/// Another Athion account's password, right for that account, confirms nothing on Alice's
+/// session: Athion checks it against the account of the session's user.
 #[tokio::test]
-async fn only_an_approval_started_by_the_session_gives_a_grant() {
-    let athion = Athion::default();
-    athion.approve("alice@test.com", true);
-    let (server, pool) = setup(&athion, common::test_config()).await;
-    let (user_id, token) = common::create_test_user(&pool, "alice").await;
-    let other_session = flux_server::auth::create_session(&pool, &user_id).await.unwrap();
-    let signed_in: Value = server.post("/api/auth/sso/initiate").await.json();
-    let res = server
-        .post("/api/auth/sso/reauth")
-        .authorization_bearer(&token)
-        .json(&json!({ "code": signed_in["code"] }))
-        .await;
-    assert_eq!(res.status_code(), StatusCode::BAD_REQUEST);
-    let started: Value = server
-        .post("/api/auth/sso/reauth/start")
-        .authorization_bearer(&token)
-        .json(&common::binding_for(&start_over(1, "a2")))
-        .await
-        .json();
-    let res = server
-        .post("/api/auth/sso/reauth")
-        .authorization_bearer(&other_session)
-        .json(&json!({ "code": started["code"] }))
-        .await;
-    assert_eq!(res.status_code(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn another_athion_account_approving_gets_nothing() {
-    let athion = Athion::default();
-    let (server, pool) = setup(&athion, common::test_config()).await;
+async fn another_athion_accounts_password_gets_nothing() {
+    let (server, pool, athion) = setup().await;
     let (_, token) = common::create_test_user(&pool, "alice").await;
-    athion.approve("mallory@test.com", true);
-    let (status, body) = reauth(&server, &token, &start_over(1, "a2")).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = confirm(&server, &token, "mallory", &start_over(1, "a2")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(body.get("grant").is_none());
+    assert_eq!(athion.requests()[0].1["email"], "alice@test.com");
     // Not signed in to Flux, nothing at all.
     server
-        .post("/api/auth/sso/reauth")
-        .json(&json!({ "code": "c0de" }))
+        .post("/api/auth/password/confirm")
+        .json(&json!({ "authKey": athion::auth_key("alice"), "binding": common::binding_for(&start_over(1, "a2")) }))
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(athion.requests().len(), 1);
 }
 
 #[tokio::test]
 async fn a_grant_is_for_the_session_that_asked_and_expires() {
-    let athion = Athion::default();
     let config = Config {
         reauth_window: Duration::from_millis(400),
         ..common::test_config()
     };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, _athion, _) = setup_with(config).await;
     let (user_id, token) = common::create_test_user(&pool, "alice").await;
     // A second session of the same account: say, a copy of a stolen token's session would be
     // the same session, but any other session isn't.
@@ -477,8 +354,7 @@ async fn a_grant_is_for_the_session_that_asked_and_expires() {
     for t in [&token, &bob] {
         set_up_with(&server, t, "old").await;
     }
-    athion.approve("alice@test.com", true);
-    let grant = reauth(&server, &token, &start_over(1, "new")).await.1["grant"].as_str().unwrap().to_string();
+    let grant = grant(&server, &token, &start_over(1, "new")).await;
 
     assert_eq!(put(&server, &other_session, &start_over(1, "new"), Some(&grant)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(put(&server, &bob, &start_over(1, "new"), Some(&grant)).await.0, StatusCode::FORBIDDEN);
@@ -488,12 +364,11 @@ async fn a_grant_is_for_the_session_that_asked_and_expires() {
 
 #[tokio::test]
 async fn only_test_deployments_skip_athion() {
-    let athion = Athion::default();
     let config = Config {
         auth_secret: "a-real-secret".into(),
         ..common::test_config()
     };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, _athion, _) = setup_with(config).await;
     let (_, token) = common::create_test_user(&pool, "alice").await;
     server
         .post("/api/auth/test-reauth")
@@ -503,41 +378,30 @@ async fn only_test_deployments_skip_athion() {
         .assert_status(StatusCode::NOT_FOUND);
 }
 
-/// Review 5 (R5-2). Approvals are counted per user, every session of the user together, and a
-/// start counts whatever becomes of it. So a session the person doesn't hold (the stolen laptop's,
-/// before it is removed, or a fresh one-click sign-in from its browser) that starts an approval
-/// now and then keeps the count full, and the person's own computer can never start the approval
-/// that removes the laptop. Fails today: Alice's start is answered 429.
+/// Review 5 (R5-2). Confirmations are counted per user, every session of the user together, and
+/// each counts whatever becomes of it. So a session the person doesn't hold (the stolen laptop's,
+/// before it is removed, or a fresh sign-in from its browser) that tries a password now and then
+/// would keep the count full, and the person's own computer could never confirm the removal of the
+/// laptop. The thief's wrong passwords are counted against its own session only.
 #[tokio::test]
 async fn review5_a_stolen_session_cant_hold_off_the_approval_that_removes_it() {
-    let athion = Athion::default();
     // The limit as deployed (config.rs).
     let per_minute = Config::default().approval_starts_per_minute;
     let config = Config { approval_starts_per_minute: per_minute, ..common::test_config() };
-    let (server, pool) = setup(&athion, config).await;
+    let (server, pool, _athion, _) = setup_with(config).await;
     let mac = set_up(&server, &pool).await;
     let alice: String = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = 'alice'"#)
         .fetch_one(&pool)
         .await
         .unwrap();
     let thief = flux_server::auth::create_session(&pool, &alice).await.unwrap();
-    let start = |token: &String, body: &Value| {
-        server
-            .post("/api/auth/sso/reauth/start")
-            .authorization_bearer(token.clone())
-            .json(&common::binding_for(body))
-    };
-    // The thief starts approvals it never finishes, a few a minute.
+    // The thief tries passwords it doesn't know, a few a minute: each is checked and refused.
     for _ in 0..per_minute {
-        start(&thief, &start_over(1, "a2")).await.assert_status_ok();
+        assert_eq!(confirm(&server, &thief, "guess", &start_over(1, "a2")).await.0, StatusCode::UNAUTHORIZED);
     }
-    // On her Mac, Alice starts the approval to remove the stolen laptop.
+    // On her Mac, Alice confirms the removal of the stolen laptop.
     let mut remove_laptop = backup(1, "a3");
     remove_laptop["removeDevices"] = json!(["laptop"]);
-    let answer = start(&mac, &remove_laptop).await;
-    assert_eq!(
-        (answer.status_code(), answer.text()),
-        (StatusCode::OK, answer.text()),
-        "Alice's own approval to remove the laptop is refused"
-    );
+    let (status, answer) = confirm(&server, &mac, "alice", &remove_laptop).await;
+    assert_eq!(status, StatusCode::OK, "Alice's own confirmation to remove the laptop is refused: {answer}");
 }

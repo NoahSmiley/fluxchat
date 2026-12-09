@@ -539,8 +539,8 @@ pub(crate) async fn acts_for_keys(db: &sqlx::SqlitePool, user_id: &str, session:
 /// the user's own connections hear `dm_key_backup_changed`.
 ///
 /// Once the account is set up (it has a backup), a version that changes its current key
-/// (starting over, removing a computer) needs a grant from a fresh Athion approval in
-/// `x-flux-reauth` (crate::reauth); without one it is refused with 403 `{"reauth": true}`, so
+/// (starting over, removing a computer) needs a grant from a fresh confirmation with the Athion
+/// password in `x-flux-reauth` (crate::reauth); without one it is refused with 403 `{"reauth": true}`, so
 /// a stolen session token alone can't change the key. The first backup needs none: until then
 /// the key is 0.6's, which any of the person's installs may replace, and setting up may keep
 /// another of their computers' keys. Likewise only the first backup and approved changes add
@@ -579,7 +579,7 @@ pub async fn put_backup(
     let result = write_backup(&state, &user, session, grant, body).await;
     let status = match &result {
         Ok(response) => response.status(),
-        Err(AppError::Client(status, _) | AppError::Status(status)) => *status,
+        Err(AppError::Client(status, _) | AppError::Refused(status, ..) | AppError::Status(status)) => *status,
         Err(AppError::Internal(_)) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
@@ -671,7 +671,7 @@ async fn write_backup(
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({
-                "error": "Changing your encryption key needs you to approve it in Athion first",
+                "error": "Changing your encryption key needs you to confirm it with your Athion password first",
                 "reauth": true,
             })),
         )

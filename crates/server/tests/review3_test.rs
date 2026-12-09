@@ -12,18 +12,11 @@ use axum_test::TestServer;
 use flux_server::config::Config;
 use serde_json::{json, Value};
 
-/// Athion's app sign-in API with the athion-reauth.patch applied, as reauth_test.rs fakes it: a
-/// code asked for with a re-auth action is echoed as one, and once the person has entered their
-/// password for it, polling it says so and hands over a token for /api/auth/ide/me.
+/// Athion's app sign-in API with the athion-reauth.patch applied, as a code that confirms a change
+/// answers once the person has entered their password for it: polling it says so and hands over a
+/// token for /api/auth/ide/me.
 async fn athion_after_the_password(email: &'static str) -> String {
     let app = Router::new()
-        .route(
-            "/api/auth/ide/initiate",
-            post(|body: Option<Json<Value>>| async move {
-                let action = body.map(|Json(b)| b["reauth"]["action"].clone()).unwrap_or(Value::Null);
-                Json(json!({ "code": "c0de", "expiresAt": "2030-01-01T00:00:00Z", "reauth": { "action": action } }))
-            }),
-        )
         .route(
             "/api/auth/ide/poll",
             post(|| async {
@@ -127,11 +120,11 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
     );
 }
 
-/// Confirming it's you is not signing in. The person's app starts an Athion approval for a key
-/// change; Athion's page says "Flux wants to confirm it's you to remove a computer" and takes their
-/// password. Whoever else holds that code (it travels in the page's address, and anyone can make
-/// such a code at Athion's open initiate route, with any phrase) redeems it at Flux's sign-in poll,
-/// which doesn't ask what kind of code it was, and gets a Flux session for the person.
+/// Confirming it's you is not signing in. An app has Athion's page confirm a change; the page
+/// takes the person's password. Whoever else holds that code (it travels in the page's address,
+/// and anyone can make such a code at Athion's open initiate route, with any phrase) redeems it at
+/// Flux's sign-in poll, which doesn't ask what kind of code it was, and gets a Flux session for
+/// the person. (Flux itself starts no such codes since it confirms with the password in the app.)
 #[tokio::test]
 async fn a_password_confirmation_is_not_a_sign_in() {
     let pool = common::setup_test_db().await;
@@ -140,19 +133,11 @@ async fn a_password_confirmation_is_not_a_sign_in() {
         ..common::test_config()
     };
     let server = common::serve(pool.clone(), config);
-    let (_, mac) = common::create_test_user(&pool, "alice").await;
-    let started: Value = server
-        .post("/api/auth/sso/reauth/start")
-        .authorization_bearer(&mac)
-        .json(&json!({ "action": "remove", "deviceId": "laptop", "keyId": "k".repeat(43) }))
-        .await
-        .json();
-    let code = started["code"].as_str().unwrap().to_string();
-    assert!(started["loginUrl"].as_str().unwrap().contains(&code));
+    common::create_test_user(&pool, "alice").await;
 
     // Alice entered her password on Athion's page. Someone with no Flux session polls the code
     // where apps sign in.
-    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": code })).await;
+    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": "c0de" })).await;
     let signed_in_as = res.json::<Value>()["user"]["email"].clone();
     assert_eq!(
         (res.status_code(), signed_in_as.clone()),

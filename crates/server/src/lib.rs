@@ -51,7 +51,7 @@ pub struct AppState {
     pub gifs: Arc<gifs::Gifs>,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
-    /// Fresh Athion approvals for DM key changes, not yet used.
+    /// Grants for DM key changes from fresh confirmations with the Athion password, not yet used.
     pub reauth: reauth::Grants,
     /// When each user's DM key change was last announced (routes::keys).
     pub key_announcements: routes::keys::Announcements,
