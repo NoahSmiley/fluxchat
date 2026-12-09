@@ -709,7 +709,11 @@ up), whoever runs the Athion server prints the waiting link there (`npm run web-
 <email>`, with shell access only; the emailed copy stops working), so a password set in Flux can't
 lock the founder out of athion.me; the link still asks for the password. (Review 9 chose this over
 keeping athion.me's verifier while mail isn't set up, which would keep a changed password opening
-athion.me.) `unlockKey` never leaves the computer and is never stored.
+athion.me.) The printed link sets the key the latest athion.me sign-in asked for, and anyone with
+Flux's key can make that sign-in (Flux's server sees it at every sign-in): so the owner gives the
+link only to the member, over a channel they trust, right after the member says they just signed in
+there, and never to anyone else (review 10). `unlockKey` never leaves the computer and is never
+stored.
 
 **The vault.** V, 32 random bytes the app makes the first time an account sets up its DM keys, seals
 every key backup version's backup key (`sealedKey`: `"vault1."` then AES-256-GCM under
@@ -803,7 +807,7 @@ can't choose the member's password.
   nothing on athion.me, and with which it could replace the account's vault: a denial of service,
   since it can't seal one the password opens, and a vault it puts back is never sealed with). It
   could also guess passwords online through Athion, up to Athion's caps per account (100 wrong keys
-  every 15 minutes on checks it calls a keyholder's, and 100 on all others), since it can name any
+  every 15 minutes on checks it calls a keyholder's, and 50 on all others), since it can name any
   address and call any session sealed or proven. The app refuses a lower Argon2 cost than it last
   used for a login; pinning the salt too wouldn't help, since a server that answers "wrong
   password" to the pinned salt makes the app try the one it serves, as a real password change would.
@@ -811,13 +815,20 @@ can't choose the member's password.
   try passwords through Flux's sign-in, 10 per address every 15 minutes. Wrong ones fill the
   account's shared budget (25), which never refuses a correct key by itself: while it is full, each
   address (/64; two per /48) gets one more wrong try, and a correct password from any address that
-  hasn't failed gets in. Only 100 wrong ones in a window, which takes 75 more networks after the 25,
+  hasn't failed gets in. Only 50 wrong ones in a window, which takes 25 more networks after the 25,
   hold off sign-ins and sessions that haven't proved the password until the window ends: that cap
-  stays so a leaked app secret, which can name any address, still gets at most 100 guesses there.
+  stays so a leaked app secret, which can name any address, still gets at most 50 guesses there
+  (review 10). In all, anyone without the password or a computer of the account gets about 50
+  guesses every 15 minutes through Flux, and 25 through athion.me's own sign-in: about 7,200 a day.
   A computer that holds the keys, and a session that proved the password (signed in with it, or
-  entered it since), has its own budget nobody else can use up (the sessions minted on one stolen
-  computer share that computer's), so the member can always remove a stolen computer or change the
-  password from a computer of hers. Sessions minted from a stolen athion.me sign-in share the
+  entered it since), has its own budget of 10 (the sessions minted on one stolen computer share that
+  computer's). Wrong keys from such keyholders also count toward the account's keyholder caps, which
+  never hold off one Athion has seen pass a check: while 50 are counted, a keyholder that already
+  failed in the window waits it out, and a keyholder that hasn't still gets its check; at 100, which
+  bounds a leaked app secret that invents computers, only keyholders seen passing get through (a
+  stolen computer would need about 100 computers planted in one window, at ten new ones a day, each
+  announced to the member; review 10, R10-1). So the member can always remove a stolen computer or
+  change the password from a computer of hers. Sessions minted from a stolen athion.me sign-in share the
   account's ten new computers a day; one that proved the password claims on its own. A password
   changed or reset ends athion.me's own sessions (a generation on the account, checked on every
   request), so a stolen athion.me sign-in stops minting Flux sessions.
