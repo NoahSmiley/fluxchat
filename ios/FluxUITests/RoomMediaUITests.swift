@@ -88,6 +88,19 @@ final class RoomMediaUITests: XCTestCase {
         if !app.buttons["stream-close"].exists { app.descendants(matching: .any)["stream-video"].tap() }
         keep("room 2 stream")
 
+        // A hostile server forces the phone onto every share it left alone: eve's and mallory's in
+        // clear, and the two injected identities. Nothing of them reaches the screen or the speaker.
+        try await harness.command("dana", "inject")
+        try await Task.sleep(for: .seconds(4))
+        state = try await harness.state()
+        XCTAssertLessThan(state.mixTone(440), 0.1, "no other share's sound reaches the speaker: \(state.mix)")
+        XCTAssertGreaterThan(state.mixTone(784), 0.6, "dana's does: \(state.mix)")
+        for publication in state.publications where !publication.identity.hasPrefix(dana) {
+            XCTAssertFalse(publication.enabled, "\(publication.identity)'s \(publication.source) stays off after the injection")
+            XCTAssertFalse(publication.opened, "\(publication.identity)'s \(publication.source) never decrypted")
+        }
+        XCTAssertTrue(Self.isPattern(state.watched?["quarters"] as? [[Int]] ?? []), "the picture is still dana's")
+
         // The keys change (finn leaves): the stream keeps decrypting.
         let epoch = state.voice?["epoch"] as? Int ?? 0
         let frames = state.watched?["frames"] as? Int ?? 0
@@ -367,6 +380,14 @@ struct RoomHarness {
             let heard = player?["heard"] as? [String: Any]
             guard (heard?["rms"] as? Double ?? 0) > 0.05 else { return 0 }
             return (heard?["tones"] as? [String: Double])?[String(hertz)] ?? 0
+        }
+
+        /// The speaker's mix of every remote track.
+        var mix: [String: Any] { screen?["mix"] as? [String: Any] ?? [:] }
+
+        func mixTone(_ hertz: Int) -> Double {
+            guard (mix["rms"] as? Double ?? 0) > 0.01 else { return 0 }
+            return (mix["tones"] as? [String: Double])?[String(hertz)] ?? 0
         }
 
         func streamTone(_ hertz: Int) -> Double {

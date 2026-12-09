@@ -26,6 +26,10 @@ final class RoomProbe {
     private var streamAudio = ToneMeter(frequencies: RoomProbe.streamTones)
     private var streamAudioOf: String?
     private let pattern = PatternReader()
+    /// Every remote track's audio as it goes to the speaker, after each one's volume: what would
+    /// be heard (the call probe's mix, at the screen shares' tones).
+    private let mix = ToneMeter(frequencies: RoomProbe.streamTones)
+    private var mixing = false
 
     private static func fromLaunchArguments() -> RoomProbe? {
         guard let address = UserDefaults.standard.string(forKey: "FluxRoomProbe"), let url = URL(string: address) else { return nil }
@@ -41,6 +45,10 @@ final class RoomProbe {
 
     /// The screen room of a new call: its watched stream's frames and audio are read from now on.
     func attach(_ screen: ScreenRoom) {
+        if !mixing {
+            mixing = true
+            AudioManager.shared.add(remoteAudioRenderer: mix)
+        }
         screen.onStreamAudio = { [weak self] member, track in
             guard let self, self.streamAudioOf != member else { return }
             self.streamAudioOf = member
@@ -70,6 +78,7 @@ final class RoomProbe {
                 "publications": screen.probeReport(),
                 "watched": watched.isEmpty ? NSNull() : watched,
                 "audio": streamAudioOf.map { ["member": $0, "heard": streamAudio.reading()] } ?? NSNull(),
+                "mix": mix.reading(),
                 "volume": screen.streamVolume,
             ] as [String: Any]
         } else {

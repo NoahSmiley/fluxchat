@@ -27,6 +27,15 @@ final class CallKeySink: FrameKeySink, @unchecked Sendable {
         // The phone never shares its screen: its own screen key sends nothing.
         if purpose == .voice { voice.setOwnKey(.voice, index: index, key: key) }
     }
+
+    func forgetKeys(identity: String) {
+        voice.forgetKeys(identity: identity)
+        screen.forget(identity)
+    }
+
+    func stopSending() {
+        voice.stopSending()
+    }
 }
 
 /// What a call holds besides its voices (docs/ARCHITECTURE.md, "Calls"): the screen room's

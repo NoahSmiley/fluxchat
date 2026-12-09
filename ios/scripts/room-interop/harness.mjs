@@ -6,7 +6,8 @@
 // Chrome with its sound muted. It is the meeting point of the sides:
 //
 //   GET  /setup     the people, the room, the tracks and the sound, for the page and the UI test
-//   POST /command   {peer, action: join|share|unshare|sound|leave, ...}: the page does it
+//   POST /command   {peer, action: join|share|unshare|sound|leave, ...}: the page does it;
+//                   inject the harness does itself, through LiveKit's admin API
 //   POST /as        {peer, method, path, body}: REST as that person (dana's music controls)
 //   POST /report    the page's peers, four times a second
 //   POST /phone     the app's room probe (RoomProbe.swift), twice a second
@@ -203,6 +204,27 @@ if (process.argv[2] === "assets") {
 
 // MARK: The test
 
+/** LiveKit's RoomService (Twirp, JSON), as an admin of `room`: what a hostile server can do. */
+async function roomService(method, room, body) {
+  const answer = await fetch(`${livekitUrl.replace(/^ws/, "http")}/twirp/livekit.RoomService/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${adminToken(room)}` },
+    body: JSON.stringify(body),
+  });
+  const text = await answer.text();
+  if (!answer.ok) throw new Error(`RoomService ${method}: ${answer.status} ${text}`);
+  return JSON.parse(text || "{}");
+}
+
+/** Subscribes `identity` to every track `publishers` publish in `room`, whatever its client chose. */
+async function forceSubscribe(room, identity, publishers) {
+  const { participants = [] } = await roomService("ListParticipants", room, { room });
+  const sids = participants.filter((p) => publishers.includes(p.identity)).flatMap((p) => (p.tracks ?? []).map((t) => t.sid));
+  if (sids.length === 0) throw new Error(`no tracks to inject for ${publishers.join(", ")}`);
+  await roomService("UpdateSubscriptions", room, { room, identity, trackSids: sids, subscribe: true });
+  return sids;
+}
+
 async function api(method, path, token, body) {
   const answer = await fetch(server + path, {
     method,
@@ -212,6 +234,13 @@ async function api(method, path, token, body) {
   const text = await answer.text();
   if (!answer.ok) throw new Error(`${method} ${path}: ${answer.status} ${text}`);
   return text ? JSON.parse(text) : null;
+}
+
+function adminToken(room) {
+  const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const head = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ iss: livekitKey, nbf: now - 10, exp: now + 3600, video: { roomAdmin: true, room } })}`;
+  return `${head}.${createHmac("sha256", livekitSecret).update(head).digest("base64url")}`;
 }
 
 /** A LiveKit token as the server's key signs one: what a server that wanted to could hand anyone. */
@@ -344,6 +373,13 @@ async function run() {
       if (url.pathname === "/command" && req.method === "POST") {
         const command = { ...JSON.parse(await read(req)), id: nextId++ };
         log("command", JSON.stringify(command));
+        // The server forcing the phone onto every share it shouldn't take: in clear, from outside
+        // the call, and from identities that map to nobody.
+        if (command.action === "inject") {
+          const sids = await forceSubscribe(screenRoom, people.phone.userId, [people.eve.userId, people.mallory.userId, "ghost-stream", "phantom"]);
+          log("injected", sids.join(", "));
+          return json({ error: null, sids });
+        }
         const done = new Promise((resolve) => {
           pending.set(command.id, resolve);
           setTimeout(() => resolve({ error: "the page didn't answer in 40 s" }), 40_000);

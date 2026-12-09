@@ -6,10 +6,17 @@ import LiveKit
 
 /// Frame keys for the screen room (docs/E2EE.md, "Native stream"): each member's `screen` key from
 /// the call's group, under both of their screen room identities (`<userId>` and the desktop's
-/// native `<userId>-stream`), with the same derivation as the voice room's (VoiceRoomKeys). The
-/// phone never shares its screen, so its own `screen` key is never used to send.
+/// native `<userId>-stream`), handled as the voice room's are (VoiceRoomKeys): the same derivation,
+/// every change on one serial queue in the order asked, the desktop's failure tolerance with the
+/// latest key installed again while a sender's frames fail (`rearm`), and a leaver's keys replaced
+/// with random bytes at every index (`forget`). The phone never shares its screen, so it has no
+/// sending key here.
 final class ScreenRoomKeys: @unchecked Sendable {
     let provider: BaseKeyProvider
+    private let queue = DispatchQueue(label: "me.athion.flux.screen-keys")
+    private let lock = NSLock()
+    /// The latest key per member, to install again while their frames fail.
+    private var latest: [String: (index: Int32, key: Data)] = [:]
 
     init() {
         provider = BaseKeyProvider(options: KeyProviderOptions(
@@ -17,26 +24,52 @@ final class ScreenRoomKeys: @unchecked Sendable {
             ratchetSalt: Data(defaultRatchetSalt.utf8),
             // Keys come from the group, never from ratcheting.
             ratchetWindowSize: 0,
-            // Keep trying a sender's keys however many frames failed; a frame that doesn't decrypt
-            // is still dropped, never shown.
-            failureTolerance: -1,
+            failureTolerance: VoiceRoomKeys.failureTolerance,
             keyRingSize: Int32(frameKeyRingSize),
             keyDerivationAlgorithm: .pbkdf2,
             keySize: .bits128
         ))
     }
 
-    /// `member`'s key for an epoch. A PBKDF2 run per identity: off the main thread.
+    /// `member`'s key for an epoch, under both of their identities. Returns once it is in.
     func setMemberKey(_ member: String, index: Int32, key: Data) async {
-        let provider = provider
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
+            queue.async { [self] in
                 for identity in ScreenIdentity.keyIdentities(member) {
                     provider.setKey(keyData: key, participantId: identity, index: index)
                 }
+                lock.withLock { latest[member] = (index, key) }
                 done.resume()
             }
         }
+    }
+
+    /// `member` left the group: nothing they send from now on decrypts here.
+    func forget(_ member: String) {
+        queue.async { [self] in
+            lock.withLock { latest[member] = nil }
+            for identity in ScreenIdentity.keyIdentities(member) {
+                for index in 0..<Int32(frameKeyRingSize) {
+                    provider.setKey(keyData: Self.random(), participantId: identity, index: index)
+                }
+            }
+        }
+    }
+
+    /// Installs `member`'s latest key again, so libwebrtc tries their keys once more.
+    func rearm(_ member: String) {
+        queue.async { [self] in
+            guard let (index, key) = lock.withLock({ latest[member] }) else { return }
+            for identity in ScreenIdentity.keyIdentities(member) {
+                provider.setKey(keyData: key, participantId: identity, index: index)
+            }
+        }
+    }
+
+    private static func random() -> Data {
+        var bytes = Data(count: 32)
+        bytes.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        return bytes
     }
 }
 
@@ -89,12 +122,15 @@ struct WatchedStream: Equatable {
 /// are watched, end-to-end encrypted with each sharer's `screen` key. The phone joins it with the
 /// call, as the desktop's webview does, and only watches: it publishes nothing.
 ///
-/// Nothing the server says decides what plays. Every remote track starts disabled (no frame drawn,
-/// no sound) and is enabled only once its own frame cryptor reports a frame that passed
-/// authentication under one of the group's keys (`E2EEState.ok`), and only while its sender is a
-/// current member of the call's group. A screen share the server marks unencrypted, or one from an
-/// identity that maps to no member of the group, is never subscribed to at all. A track is stopped
-/// before it is unsubscribed.
+/// Nothing the server says decides what plays. On the vendored SDK (third_party/client-sdk-swift)
+/// every remote track gets a decryptor whatever the server says of it, and its audio starts at
+/// volume 0. Here every screen track also starts stopped (no frame drawn, no sound) and is enabled,
+/// drawn and turned up only as the voice room plays a microphone (CallPolicy's `PlaybackPolicy`):
+/// once its own cryptor reports a frame that passed authentication under one of the group's keys
+/// (`E2EEState.ok`), and only while its sender is a current member of the call's group. A screen
+/// share the server marks unencrypted, or one from an identity that maps to no member of the
+/// group, is never subscribed to; one the server subscribes the phone to anyway is stopped and
+/// let go. A track is stopped before it is unsubscribed.
 ///
 /// Who is streaming is what decrypted, not the server's list: a group member's new screen share is
 /// subscribed to, disabled, until a frame of it decrypts (or for 10 seconds), then let go unless it
@@ -145,6 +181,9 @@ final class ScreenRoom: NSObject, ObservableObject {
     /// Videos being checked (subscribed only to see them decrypt), with when the check gives up.
     private var checking: [String: Task<Void, Never>] = [:]
     private var subscribing: Set<String> = []
+    /// Members whose screen frames are failing to decrypt.
+    private var failing: Set<String> = []
+    private var ticker: Timer?
     private var watchingTold: Set<String>?
     /// Screen share videos that were published when the phone joined.
     private var presentAtJoin: Set<String> = []
@@ -182,11 +221,16 @@ final class ScreenRoom: NSObject, ObservableObject {
             }
         }
         connected = true
+        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rearmFailing() }
+        }
         await tellWatching()
         refresh()
     }
 
     func disconnect() async {
+        ticker?.invalidate()
+        ticker = nil
         settle?.cancel()
         stats?.cancel()
         for task in checking.values { task.cancel() }
@@ -208,6 +252,8 @@ final class ScreenRoom: NSObject, ObservableObject {
     /// them, and streams that didn't decrypt are tried again with the new keys.
     func setMembers(_ roster: Set<String>) {
         guard roster != members else { return }
+        // Whoever left: their keys go, at every index (VoiceRoomKeys.forgetKeys does the same).
+        for member in members.subtracting(roster) { keys.forget(member) }
         members = roster
         failed = []
         refresh()
@@ -306,7 +352,12 @@ final class ScreenRoom: NSObject, ObservableObject {
         guard let track = publication.track else { return }
         let sid = publication.sid.stringValue
         let sender = owner(of: publication).map(ScreenIdentity.member(of:))
-        let allowed = opened.contains(sid) && sender.map { members.contains($0) && $0 != selfId } == true
+        // The voice room's rule (CallPolicy's PlaybackPolicy): marked encrypted, a frame of it
+        // decrypted since it was subscribed, and its sender in the call's group now.
+        let allowed = sender.map {
+            PlaybackPolicy.mayPlay(identity: $0, markedEncrypted: publication.encryptionType == .gcm, decrypted: opened.contains(sid),
+                                   group: members.subtracting([selfId]), deafened: false)
+        } ?? false
         let shown = watched.map { owner(of: publication) == $0.identity } ?? false
         if let video = track as? RemoteVideoTrack {
             if shown { renderer?.attach(video) }
@@ -466,6 +517,12 @@ final class ScreenRoom: NSObject, ObservableObject {
         if publication.isSubscribed { gate(publication) } else { subscribe(publication) }
     }
 
+    /// Once a second: the members whose screen frames fail are given their latest key again, so a
+    /// sender who moves to a key this phone has is shown again (the voice room's `rearm`).
+    private func rearmFailing() {
+        for member in failing where members.contains(member) { keys.rearm(member) }
+    }
+
     private func followWatched(_ byMember: [String: StreamSharer]) {
         guard var watched else { return }
         if let sharer = byMember[watched.member] {
@@ -502,6 +559,13 @@ final class ScreenRoom: NSObject, ObservableObject {
     fileprivate func encryption(_ publication: TrackPublication, _ state: E2EEState) {
         guard let remote = publication as? RemoteTrackPublication, isScreen(remote) else { return }
         let sid = remote.sid.stringValue
+        if let member = owner(of: remote).map(ScreenIdentity.member(of:)) {
+            switch state {
+            case .ok: failing.remove(member)
+            case .decryption_failed, .missing_key, .internal_error: failing.insert(member)
+            default: break
+            }
+        }
         if state == .ok {
             opened.insert(sid)
             if remote.source == .screenShareVideo, !verified.contains(sid) {

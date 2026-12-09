@@ -50,7 +50,7 @@ enum RoomMotion {
         /// --dur-4: layout changes.
         case layout
 
-        var seconds: Double {
+        @MainActor var seconds: Double {
             if UIAccessibility.isReduceMotionEnabled { return 0.09 }
             switch self {
             case .press: return 0.09
