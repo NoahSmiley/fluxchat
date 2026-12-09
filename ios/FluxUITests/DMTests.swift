@@ -18,7 +18,7 @@ final class DMTests: XCTestCase {
         guard let address = environment["FLUX_DM_HARNESS"], let url = URL(string: address) else {
             throw XCTSkip("needs the DM harness: ios/scripts/dmtest.sh")
         }
-        server = environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5290"
+        server = environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5390"
         harness = DMHarness(url: url)
         let setup = try await harness.setup()
         let tim = setup.tim

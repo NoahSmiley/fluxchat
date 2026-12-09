@@ -6,10 +6,10 @@
 // server's database holds none of what was said, nor did Athion ever get a password. One line per
 // check, then failures=N.
 //
-//   HARNESS=http://127.0.0.1:5292 FLUX_SERVER=http://127.0.0.1:5290 ATHION_URL=http://127.0.0.1:5291 node check.mjs
-const harness = process.env.HARNESS ?? "http://127.0.0.1:5292";
-const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5290";
-const athion = process.env.ATHION_URL ?? "http://127.0.0.1:5291";
+//   HARNESS=http://127.0.0.1:5392 FLUX_SERVER=http://127.0.0.1:5390 ATHION_URL=http://127.0.0.1:5391 node check.mjs
+const harness = process.env.HARNESS ?? "http://127.0.0.1:5392";
+const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5390";
+const athion = process.env.ATHION_URL ?? "http://127.0.0.1:5391";
 
 const FAILED = "[encrypted message - decryption failed]";
 const COPIED = "[a copy of another message, so it isn't shown]";

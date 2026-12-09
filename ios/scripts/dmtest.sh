@@ -12,7 +12,7 @@
 #
 # Silent: nothing here plays a sound (the app runs its UI tests with -FluxSilent, the simulator
 # without keyboard clicks or the lock sound). Nothing touches the ports of a development stack or
-# of the voice test: flux-server 5290, the fake Athion 5291, the harness 5292, all on 127.0.0.1.
+# of the voice test: flux-server 5390, the fake Athion 5391, the harness 5392, all on 127.0.0.1.
 #
 # FLUX_IOS_BUILD    where builds, results and the stack's data go (default ios/build)
 # FLUX_SIMULATOR    a simulator to use; without it one is made for the run and deleted after
@@ -30,9 +30,9 @@ dir="$build/dm"
 mode=${1:-test}
 node_modules=${FLUX_NODE_MODULES:-$root/node_modules}
 
-flux_port=5290
-athion_port=5291
-harness_port=5292
+flux_port=5390
+athion_port=5391
+harness_port=5392
 # What the fake Athion knows this server by, as Athion knows Flux's (IDE_APP_SECRET_FLUX).
 app_secret=test-ios-dm-athion-app-secret
 

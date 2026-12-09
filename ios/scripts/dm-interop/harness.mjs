@@ -2,8 +2,8 @@
 // talks to in the simulator. Each desktop peer is one computer signed in to one account, running
 // the desktop's own DM code in a Node process of its own (peer.ts). The accounts are made at the
 // stack's fake Athion (fake-athion.mjs), whose password check the peers and the phone pass by
-// deriving from the same password. Everything is on 127.0.0.1: flux-server FLUX_SERVER (5290),
-// the fake Athion ATHION_URL (5291), this HARNESS_PORT (5292).
+// deriving from the same password. Everything is on 127.0.0.1: flux-server FLUX_SERVER (5390),
+// the fake Athion ATHION_URL (5391), this HARNESS_PORT (5392).
 //
 // People: `tim` is the phone's account, with a desktop peer `tim-desktop`; `maya` has `maya-desktop`.
 // The phone signs in with a token made through test-signup for tim's email, the same user the
@@ -83,9 +83,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundle, src } from "./bundle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5290";
-const athion = process.env.ATHION_URL ?? "http://127.0.0.1:5291";
-const port = Number(process.env.HARNESS_PORT ?? 5292);
+const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5390";
+const athion = process.env.ATHION_URL ?? "http://127.0.0.1:5391";
+const port = Number(process.env.HARNESS_PORT ?? 5392);
 const dbPath = process.env.FLUX_DB;
 const out = process.env.OUT ?? mkdtempSync(join(tmpdir(), "flux-dm-"));
 const bundles = join(out, "bundles");
