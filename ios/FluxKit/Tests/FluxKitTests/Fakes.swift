@@ -49,6 +49,16 @@ final class FakeService: ChatService, @unchecked Sendable {
 
     func readStates() async throws -> [ReadState] { lock.withLock { states } }
 
+    /// The active threads `threads` answers; `createThread` makes one named as asked (or "Thread").
+    var threadList: [ChatThread] = []
+
+    func threads(serverId: String) async throws -> [ChatThread] { lock.withLock { threadList } }
+
+    func createThread(channelId: String, messageId: String, name: String?) async throws -> ChatThread {
+        ChatThread(id: "t-\(messageId)", serverId: "s", parentChannelId: channelId, name: name ?? "Thread",
+                   starterMessageId: messageId, creatorId: "me", createdAt: "2026-12-07T12:00:00Z", lastMessageAt: "2026-12-07T12:00:00Z")
+    }
+
     func messages(channelId: String, after createdAt: String) async throws -> MessagesPage {
         lock.withLock {
             askedAfter.append(createdAt)

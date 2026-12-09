@@ -11,6 +11,8 @@ struct ChatRow: Identifiable, Equatable {
         case olderFailed
         case day(String)
         case message(MessageRowModel)
+        /// A thread's top: the message it started from, as it reads in the channel (nil once deleted).
+        case starter(MessageRowModel?)
     }
 
     let id: String
@@ -61,6 +63,12 @@ struct MessageRowModel: Equatable {
     /// A forwarded message's files, and who wrote it, where and when.
     let forwardFiles: [AttachmentFile]
     let forwardSource: String
+    /// The thread it started: the card under it.
+    var thread: ThreadCardModel?
+    /// Its actions sheet is open: the row keeps the pressed tint, as the desktop's keeps its hover.
+    var highlighted = false
+    /// False for a thread's starter at its top, which has no actions there.
+    var interactive = true
 
     /// An embed stands in for the link the text is made of, as on the desktop: the text hides.
     @MainActor
@@ -92,7 +100,45 @@ struct MessageListActions {
     var toggleReaction: (String, Message) -> Void = { _, _ in }
     var view: (Viewing) -> Void = { _ in }
     var openFile: (AttachmentFile) -> Void = { _ in }
-    var vote: (Int, Message) -> Void = { _, _ in }
+    var vote: ([Int], Message) -> Void = { _, _ in }
+    var openThread: (String) -> Void = { _ in }
+}
+
+/// The card under a message that started a thread (ThreadLine.tsx).
+struct ThreadCardModel: Equatable {
+    struct Face: Equatable {
+        let name: String
+        let image: String?
+    }
+
+    let id: String
+    /// None when it is only the start of the message, which the card hangs right under.
+    let name: String?
+    let fullName: String
+    let count: Int
+    let faces: [Face]
+    /// When the last message came: the clock today, else the day.
+    let when: String?
+    let archived: Bool
+    /// Something new in it for you: the count takes the accent and the name its weight.
+    let unread: Bool
+
+    /// "12 messages", "1 message", "No messages yet".
+    var countLabel: String {
+        count == 0 ? "No messages yet" : "\(count) \(count == 1 ? "message" : "messages")"
+    }
+
+    /// The name a thread gets unless someone gives one: the first line of its message, past a
+    /// reply's quote (threads.ts defaultThreadName).
+    static func defaultName(_ content: String) -> String {
+        let line = content.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.hasPrefix(">") } ?? ""
+        let flat = line.replacingOccurrences(of: "```[A-Za-z0-9_+-]*", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return flat.isEmpty ? "Thread" : String(flat.prefix(100)).trimmingCharacters(in: .whitespaces)
+    }
 }
 
 /// The message list. A collection view drawn upside down, the way chat lists are built: it
@@ -183,13 +229,24 @@ final class MessageListController: UIViewController, UICollectionViewDelegate {
     #if DEBUG
     private var scrolledForScreenshot = false
 
-    /// `-FluxScrollUp <points>`: once the history is in, read that far up, for screenshots.
+    /// `-FluxScrollUp <points>`: once the history is in, read that far up, for screenshots;
+    /// `-FluxScrollTo <words>`: bring the message saying them to the top.
     private func scrollForScreenshot() {
         let points = UserDefaults.standard.double(forKey: "FluxScrollUp")
-        guard points > 0, !scrolledForScreenshot, order.count > 3 else { return }
+        let words = UserDefaults.standard.string(forKey: "FluxScrollTo")
+        guard points > 0 || words != nil, !scrolledForScreenshot, order.count > 3 else { return }
         scrolledForScreenshot = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.collectionView.setContentOffset(CGPoint(x: 0, y: points), animated: false)
+            guard let self else { return }
+            if let words, let id = self.order.first(where: { id in
+                if case .message(let model)? = self.rows[id]?.kind { return model.message.content.contains(words) }
+                return false
+            }), let path = self.dataSource.indexPath(for: id) {
+                // Upside down, the list's bottom is the screen's top.
+                self.collectionView.scrollToItem(at: path, at: .bottom, animated: false)
+            } else {
+                self.collectionView.setContentOffset(CGPoint(x: 0, y: points), animated: false)
+            }
         }
     }
     #endif
@@ -226,6 +283,17 @@ struct ChatRowView: View {
             DayDivider(label: label)
         case .message(let model):
             MessageRowView(model: model, actions: actions)
+        case .starter(let model?):
+            MessageRowView(model: model, actions: MessageListActions(view: actions.view, openFile: actions.openFile))
+                .padding(.bottom, 8)
+        case .starter(nil):
+            Text("The message this thread started from was deleted.")
+                .type(.sm)
+                .foregroundStyle(Theme.textMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
         }
     }
 }
@@ -322,7 +390,8 @@ struct MessageRowView: View {
                                     source: model.forwardSource, context: context, media: model.media, actions: actions)
                     } else if model.parsed.sticker != nil {
                         StickerView(art: model.sticker)
-                    } else if !model.parsed.blocks.isEmpty, !model.embedStandsIn {
+                    } else if !model.parsed.blocks.isEmpty, !model.embedStandsIn, model.message.poll == nil {
+                        // A poll's text is its question, which its card says.
                         MessageBlocks(
                             blocks: model.parsed.blocks,
                             context: context,
@@ -346,6 +415,10 @@ struct MessageRowView: View {
                         }
                         .padding(.top, 4)
                     }
+                    if let thread = model.thread {
+                        ThreadCard(thread: thread) { actions.openThread(thread.id) }
+                            .padding(.top, 4)
+                    }
                 }
                 // To the row's right margin: a Spacer here would take the stack's spacing too.
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -356,7 +429,19 @@ struct MessageRowView: View {
         .padding(.bottom, 2)
         .background {
             if model.parsed.mentionsMe {
-                Theme.mentionSoft.overlay(alignment: .leading) { Theme.mention.frame(width: 2) }
+                (model.highlighted ? Theme.mention.opacity(0.14) : Theme.mentionSoft)
+                    .overlay(alignment: .leading) { Theme.mention.frame(width: 2) }
+            } else if model.highlighted {
+                Theme.messageActive
+            } else if model.message.senderId == model.me, model.interactive {
+                // Your own messages, barely there, as the desktop marks them by default.
+                Theme.ownMessage
+            }
+        }
+        .background(alignment: .topLeading) {
+            if model.thread != nil {
+                ThreadSpine(head: model.head, reply: model.head && model.parsed.reply != nil,
+                            top: model.head ? (model.afterDivider ? 4 : 20) : 2)
             }
         }
         .contentShape(Rectangle())
@@ -366,11 +451,113 @@ struct MessageRowView: View {
             revealed.insert(number)
             return .handled
         })
-        .onLongPressGesture(minimumDuration: 0.35) { actions.openActions(model.message) }
-        .accessibilityAction(named: "Message actions") { actions.openActions(model.message) }
+        .onLongPressGesture(minimumDuration: 0.35) {
+            guard model.interactive else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            actions.openActions(model.message)
+        }
+        .accessibilityAction(named: "Message actions") { if model.interactive { actions.openActions(model.message) } }
     }
 }
 
+
+/// The card under a message that started a thread: the thread mark, its name when someone gave
+/// one, the last three who wrote in it, how many messages and when the last came. No color at
+/// rest; something new in it for you takes the accent.
+struct ThreadCard: View {
+    let thread: ThreadCardModel
+    let open: () -> Void
+    @Scaled(34) private var height
+
+    var body: some View {
+        Button(action: open) {
+            // As wide as it needs: the time goes before the name is cut.
+            ViewThatFits(in: .horizontal) {
+                line(time: true, faces: true).fixedSize()
+                line(time: false, faces: true).fixedSize()
+                line(time: false, faces: false).fixedSize()
+                line(time: false, faces: false)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 12)
+            .frame(height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ThreadCardStyle())
+        .accessibilityLabel("Thread \(thread.fullName), \(thread.countLabel.lowercased())\(thread.unread ? ", unread" : "")\(thread.archived ? ", archived" : "")")
+        .accessibilityIdentifier("thread-card-\(thread.fullName)")
+    }
+
+    private func line(time: Bool, faces showFaces: Bool) -> some View {
+            HStack(spacing: 6) {
+                IconView(icon: .thread, size: 16).foregroundStyle(Theme.textMuted)
+                if let name = thread.name {
+                    Text(name)
+                        .type(.compact, thread.unread ? .semibold : .medium)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .layoutPriority(-1)
+                }
+                if showFaces, !thread.faces.isEmpty {
+                    HStack(spacing: -5) {
+                        ForEach(thread.faces.indices, id: \.self) { index in
+                            Avatar(name: thread.faces[index].name, url: thread.faces[index].image, size: 18)
+                                .overlay(Circle().strokeBorder(Theme.bgPrimary, lineWidth: 1.5).padding(-1.5))
+                                .zIndex(Double(thread.faces.count - index))
+                        }
+                    }
+                }
+                Text(thread.countLabel)
+                    .type(.compact, thread.unread ? .medium : .regular)
+                    .monospacedDigit()
+                    .foregroundStyle(thread.unread ? Theme.accent : Theme.textSecondary)
+                    .fixedSize()
+                if time, let when = thread.when {
+                    Text(when).type(.compact).monospacedDigit().foregroundStyle(Theme.textMuted).fixedSize()
+                }
+                if thread.archived {
+                    Text("Archived").type(.compact).foregroundStyle(Theme.textMuted).fixedSize()
+                }
+            }
+    }
+
+    private struct ThreadCardStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(configuration.isPressed ? Theme.modifierHover : .clear))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium)
+                    .strokeBorder(configuration.isPressed ? Theme.textPrimary.opacity(0.16) : Theme.border))
+        }
+    }
+}
+
+/// The reply quote's spine turned down: from under the author's face (or the first line of a
+/// follow-up) down the gutter and into the middle of the thread's card, the row's last part.
+struct ThreadSpine: View {
+    let head: Bool
+    let reply: Bool
+    /// The row's top padding.
+    let top: CGFloat
+    @Scaled(34) private var card
+
+    var body: some View {
+        GeometryReader { box in
+            Path { path in
+                let x: CGFloat = 16 + 20
+                // The reply line is 18 tall with 2 under it, then the 40-point face (2 down).
+                let start = top + (head ? (reply ? 20 : 0) + 2 + 40 + 4 : 22 + 4)
+                let end = box.size.height - 2 - card / 2
+                guard end > start + 6 else { return }
+                path.move(to: CGPoint(x: x, y: start))
+                path.addLine(to: CGPoint(x: x, y: end - 6))
+                path.addQuadCurve(to: CGPoint(x: x + 6, y: end), control: CGPoint(x: x, y: end))
+                path.addLine(to: CGPoint(x: 72 - 4, y: end))
+            }
+            .stroke(Theme.spine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        }
+        .accessibilityHidden(true)
+    }
+}
 
 /// A reply's quote, above its header: the quoted person's picture and name, and the first line
 /// of what they said, joined to the avatar by a spine.
@@ -380,12 +567,13 @@ struct ReplyLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            // To the text column, where the quote's face sits (as the desktop's `msg-reply`).
             ReplySpine()
-                .stroke(Theme.textPrimary.opacity(0.18), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .frame(width: 40, height: 18)
+                .stroke(Theme.spine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .frame(width: 46, height: 18)
                 .padding(.trailing, 4)
             Avatar(name: reply.author, url: avatar, size: 16)
-            Text(reply.ping ? "@\(reply.author)" : reply.author)
+            Text(reply.author)
                 .type(.sm, .semibold)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
@@ -395,7 +583,8 @@ struct ReplyLine: View {
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
         }
-        .accessibilityElement(children: .combine)
+        // One element, with nothing of the quote's text standing apart from the message's own.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replying to \(reply.author): \(reply.text)")
     }
 }
@@ -405,9 +594,11 @@ struct ReplySpine: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let radius: CGFloat = 6
-        path.move(to: CGPoint(x: rect.midX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.midY + radius))
-        path.addQuadCurve(to: CGPoint(x: rect.midX + radius, y: rect.midY), control: CGPoint(x: rect.midX, y: rect.midY))
+        // From the middle of the 40-point avatar column.
+        let x = rect.minX + 20
+        path.move(to: CGPoint(x: x, y: rect.maxY))
+        path.addLine(to: CGPoint(x: x, y: rect.midY + radius))
+        path.addQuadCurve(to: CGPoint(x: x + radius, y: rect.midY), control: CGPoint(x: x, y: rect.midY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
         return path
     }

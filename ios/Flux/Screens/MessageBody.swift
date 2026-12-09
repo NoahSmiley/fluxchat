@@ -36,12 +36,17 @@ struct MessageBlocks: View {
     var emojiOnly = false
     /// The number of the first spoiler here: blocks inside a quote go on counting.
     var firstSpoiler = 0
+    /// The reader's Dynamic Type, as a factor on the type steps.
+    private(set) var scale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
         let starts = SpoilerCount.starts(blocks, from: firstSpoiler)
-        VStack(alignment: .leading, spacing: 4) {
+        var scaled = self
+        scaled.scale = Inter.scale(dynamicType)
+        return VStack(alignment: .leading, spacing: 4) {
             ForEach(blocks.indices, id: \.self) { index in
-                block(blocks[index], last: index == blocks.count - 1, spoiler: starts[index])
+                scaled.block(blocks[index], last: index == blocks.count - 1, spoiler: starts[index])
             }
         }
     }
@@ -75,14 +80,14 @@ struct MessageBlocks: View {
     }
 
     func paragraph(_ inline: [Markdown.Inline], step: TypeStep, weight: Inter.Weight, color: Color, edited: Bool, spoiler: Int) -> some View {
-        let size = emojiOnly ? 40 : step.size
+        let size = (emojiOnly ? 40 : step.size) * scale
         var text = InlineText(context: context, size: size, color: color).text(inline, weight: weight, firstSpoiler: spoiler)
         if edited {
-            text = Text("\(text) \(Text("(edited)").font(Inter.font(12)).foregroundStyle(Theme.textMuted))")
+            text = Text("\(text) \(Text("(edited)").font(Inter.font(12 * scale)).foregroundStyle(Theme.textMuted))")
         }
-        let extra = max(0, step.leading - Inter.uiFont(step.size).lineHeight)
+        let extra = max(0, step.leading * scale - Inter.uiFont(step.size * scale).lineHeight)
         return text
-            .tracking(step.tracking * step.size)
+            .tracking(step.tracking * size)
             .lineSpacing(emojiOnly ? 0 : extra)
             .padding(.vertical, emojiOnly ? 2 : extra / 2)
             .fixedSize(horizontal: false, vertical: true)

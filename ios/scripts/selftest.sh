@@ -48,6 +48,10 @@ FLUX_SERVER_BIN=$FLUX_SERVER_BIN FLUX_SIMULATOR=$simulator "$here/devstack.sh" s
 xcrun simctl boot "$simulator" 2>/dev/null || true
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds keyboard -bool NO
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock-sound -bool NO
+# A new simulator's keyboard first shows its slide-to-type introduction over itself, which hides
+# a notification's reply field and its Send button: the introduction is taken as seen.
+xcrun simctl spawn "$simulator" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool YES
+xcrun simctl spawn "$simulator" defaults write com.apple.Preferences KeyboardContinuousPathEnabled -bool NO
 
 echo "== FluxKit"
 FLUX_TEST_SERVER=http://127.0.0.1:5250 swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" >"$build/fluxkit.log" 2>&1

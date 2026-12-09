@@ -44,7 +44,10 @@ import Testing
 
     /// A newer server's events are ignored, never fatal; the ones the phone knows are read.
     @Test func eventsThePhoneDoesntKnowAreIgnored() {
+        // A thread the phone can't read whole is ignored rather than half-read.
         #expect(ServerEvent.decode(#"{"type":"thread_created","thread":{"id":"t"}}"#) == .other(type: "thread_created"))
+        #expect(ServerEvent.decode(#"{"type":"thread_deleted","threadId":"t","parentChannelId":"c","serverId":"s","starterMessageId":null}"#)
+            == .threadDeleted(threadId: "t", parentChannelId: "c", starterMessageId: nil))
         #expect(ServerEvent.decode(#"{"type":"audit_log_entry"}"#) == .other(type: "audit_log_entry"))
         #expect(ServerEvent.decode(#"{"type":"poll_results","messageId":"m","channelId":"c","voterCount":2,"results":[{"count":2,"voterIds":["a","b"]}],"ended":true}"#)
             == .pollResults(messageId: "m", channelId: "c", voterCount: 2, results: [Poll.Tally(count: 2, voterIds: ["a", "b"])], ended: true))

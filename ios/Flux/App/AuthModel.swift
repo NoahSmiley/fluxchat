@@ -39,6 +39,7 @@ final class AuthModel {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FluxSignedOut") {
             Keychain.clear()
+            Navigator.forgetLastPlace()
             // A fresh start, for tests and screenshots: nothing left on the lock screen or the icon.
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             try? await UNUserNotificationCenter.current().setBadgeCount(0)

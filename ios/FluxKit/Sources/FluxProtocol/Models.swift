@@ -164,11 +164,13 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
     /// The message this one passes on, as it was.
     public var forward: Forward?
     public var poll: Poll?
+    /// The thread it started, as history pages carry it (kept current by `thread_update`).
+    public var thread: ChatThread?
 
     public init(
         id: String, channelId: String, senderId: String, content: String, createdAt: String,
         editedAt: String? = nil, attachments: [Attachment] = [], embeds: [Embed]? = nil, suppressEmbeds: Bool = false,
-        pinnedAt: String? = nil, forward: Forward? = nil, poll: Poll? = nil
+        pinnedAt: String? = nil, forward: Forward? = nil, poll: Poll? = nil, thread: ChatThread? = nil
     ) {
         self.id = id
         self.channelId = channelId
@@ -182,10 +184,11 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         self.pinnedAt = pinnedAt
         self.forward = forward
         self.poll = poll
+        self.thread = thread
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, channelId, senderId, content, createdAt, editedAt, attachments, embeds, suppressEmbeds, pinnedAt, forward, poll
+        case id, channelId, senderId, content, createdAt, editedAt, attachments, embeds, suppressEmbeds, pinnedAt, forward, poll, thread
     }
 
     public init(from decoder: Decoder) throws {
@@ -204,6 +207,64 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         pinnedAt = try? c.decodeIfPresent(String.self, forKey: .pinnedAt)
         forward = try? c.decodeIfPresent(Forward.self, forKey: .forward)
         poll = try? c.decodeIfPresent(Poll.self, forKey: .poll)
+        thread = try? c.decodeIfPresent(ChatThread.self, forKey: .thread)
+    }
+}
+
+/// A thread (crates/server/src/threads.rs): a conversation started from a text channel's message,
+/// kept as a channel of its own, so its messages are that channel's (`id`).
+public struct ChatThread: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let serverId: String
+    public let parentChannelId: String
+    public var name: String
+    /// The message it started from; nil once that message is deleted.
+    public var starterMessageId: String?
+    public let creatorId: String
+    public let createdAt: String
+    public var lastMessageAt: String
+    /// Its messages, not counting the one it started from.
+    public var messageCount: Int
+    /// Quiet past its time: out of the lists of active threads until its next message.
+    public var archived: Bool
+    /// The last three people who wrote in it, the most recent first.
+    public var recentSenderIds: [String]
+
+    public init(id: String, serverId: String, parentChannelId: String, name: String, starterMessageId: String?,
+                creatorId: String, createdAt: String, lastMessageAt: String, messageCount: Int = 0,
+                archived: Bool = false, recentSenderIds: [String] = []) {
+        self.id = id
+        self.serverId = serverId
+        self.parentChannelId = parentChannelId
+        self.name = name
+        self.starterMessageId = starterMessageId
+        self.creatorId = creatorId
+        self.createdAt = createdAt
+        self.lastMessageAt = lastMessageAt
+        self.messageCount = messageCount
+        self.archived = archived
+        self.recentSenderIds = recentSenderIds
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, serverId, parentChannelId, name, starterMessageId, creatorId, createdAt, lastMessageAt, messageCount
+        case archived, recentSenderIds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        serverId = try c.decode(String.self, forKey: .serverId)
+        parentChannelId = try c.decode(String.self, forKey: .parentChannelId)
+        name = try c.decode(String.self, forKey: .name)
+        starterMessageId = try c.decodeIfPresent(String.self, forKey: .starterMessageId)
+        creatorId = try c.decodeIfPresent(String.self, forKey: .creatorId) ?? ""
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        lastMessageAt = try c.decodeIfPresent(String.self, forKey: .lastMessageAt) ?? createdAt
+        messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
+        archived = try c.decodeFlag(.archived)
+        // Older servers send none.
+        recentSenderIds = (try? c.decodeIfPresent([String].self, forKey: .recentSenderIds)) ?? []
     }
 }
 
