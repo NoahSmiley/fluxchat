@@ -22,6 +22,9 @@ import Testing
         "room_created", "room_deleted",
         // Threads: listed in the drawer, and the card under the message one started from.
         "thread_created", "thread_update",
+        // Calls: the encryption's relay, who comes and goes, and the room rules.
+        "e2ee_create", "e2ee_proposals", "e2ee_commit", "e2ee_welcome", "e2ee_execute", "voice_join_leave",
+        "room_knock_accepted", "room_force_move", "room_lock_toggled",
     ]
 
     @Test func everyGatewayEventReads() throws {
@@ -75,6 +78,55 @@ import Testing
         }
         #expect(participants.map(\.username) == ["maya"])
     }
+
+    /// A call as the server relays it (docs/E2EE.md, "Messages"), read as CallE2EE needs it.
+    @Test func theCallEventsCarryWhatThePhoneNeeds() throws {
+        func voice(_ name: String) throws -> VoiceEvent {
+            guard case .voice(let event) = ServerEvent.decode(String(decoding: try Self.data(name), as: UTF8.self)) else {
+                Issue.record("\(name) is not a call event")
+                throw Unread()
+            }
+            return event
+        }
+        let room = "00000000-0000-4000-8000-000000000007"
+        #expect(try voice("gateway-e2ee_create") == .e2eeCreate(channelId: room))
+        guard case let .e2eeProposals(channel, epoch, add, remove) = try voice("gateway-e2ee_proposals") else { throw Unread() }
+        #expect(channel == room && epoch == 0 && remove.isEmpty)
+        #expect(add.count == 1 && Data(base64Encoded: add[0].keyPackage) != nil && !add[0].userId.isEmpty)
+        #expect(try voice("gateway-e2ee_commit") == .e2eeCommit(channelId: room, epoch: 1, commit: "Y29tbWl0LTE="))
+        #expect(try voice("gateway-e2ee_welcome") == .e2eeWelcome(channelId: room, epoch: 1, welcome: "d2VsY29tZS0x"))
+        #expect(try voice("gateway-e2ee_execute") == .e2eeExecute(channelId: room, epoch: 1))
+        guard case let .joinLeave(_, userId, username, action) = try voice("gateway-voice_join_leave-leave") else { throw Unread() }
+        #expect(!userId.isEmpty && username == "maya" && action == "leave")
+        #expect(try voice("gateway-room_knock_accepted") == .knockAccepted(channelId: room))
+        guard case let .forceMove(target, name) = try voice("gateway-room_force_move") else { throw Unread() }
+        #expect(!target.isEmpty && name == "stage")
+        #expect(try voice("gateway-room_lock_toggled") == .lockToggled(channelId: room, isLocked: true))
+        let token = try JSONDecoder().decode(VoiceToken.self, from: Self.data("rest-voice-token"))
+        #expect(token.url == "ws://localhost:7880" && !token.token.isEmpty)
+        // Who is in the call, with a moderator's mute and deafen when there is one.
+        let moderated = #"{"type":"voice_state","channelId":"c","participants":[{"userId":"u","username":"ana","serverMuted":true}]}"#
+        guard case .voiceState(_, let people) = ServerEvent.decode(moderated) else { throw Unread() }
+        #expect(people == [VoiceParticipant(userId: "u", username: "ana", serverMuted: true)])
+    }
+
+    /// What the phone sends for a call, as the server reads it (crates/server/src/ws/events.rs).
+    @Test func theCallsMessagesAreTheServers() throws {
+        #expect(try ClientEvent.voiceJoin(channelId: "c").json() == #"{"action":"join","channelId":"c","e2ee":1,"type":"voice_state_update"}"#)
+        #expect(try ClientEvent.voiceJoin(channelId: "c", resume: true).json()
+            == #"{"action":"join","channelId":"c","e2ee":1,"resume":true,"type":"voice_state_update"}"#)
+        #expect(try ClientEvent.voiceLeave(channelId: "c").json() == #"{"action":"leave","channelId":"c","type":"voice_state_update"}"#)
+        #expect(try ClientEvent.roomKnock(channelId: "c").json() == #"{"channelId":"c","type":"room_knock"}"#)
+        #expect(try ClientEvent.e2eeKeyPackage(channelId: "c", keyPackage: "a2s=").json() == #"{"channelId":"c","keyPackage":"a2s=","type":"e2ee_key_package"}"#)
+        #expect(try ClientEvent.e2eeCommit(channelId: "c", epoch: 3, commit: "Yw==", welcome: nil).json()
+            == #"{"channelId":"c","commit":"Yw==","epoch":3,"type":"e2ee_commit"}"#)
+        #expect(try ClientEvent.e2eeCommit(channelId: "c", epoch: 3, commit: "Yw==", welcome: "dw==").json()
+            == #"{"channelId":"c","commit":"Yw==","epoch":3,"type":"e2ee_commit","welcome":"dw=="}"#)
+        #expect(try ClientEvent.e2eeReady(channelId: "c", epoch: 4).json() == #"{"channelId":"c","epoch":4,"type":"e2ee_ready"}"#)
+        #expect(try ClientEvent.e2eeReset(channelId: "c", keyPackage: "a2s=").json() == #"{"channelId":"c","keyPackage":"a2s=","type":"e2ee_reset"}"#)
+    }
+
+    private struct Unread: Error {}
 
     @Test func everyAnswerThePhoneAsksForReads() throws {
         let decoder = JSONDecoder()

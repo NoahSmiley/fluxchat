@@ -19,11 +19,28 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
     case updateStatus(status: String)
     /// The answers this person chooses (by index; one unless the poll takes several).
     case pollVote(messageId: String, answers: [Int])
+    /// Into a call (`voice_state_update`, `action: join`), saying it speaks the call protocol
+    /// (`e2ee: 1`, docs/E2EE.md). `resume` takes back this person's own seat, with its MLS leaf,
+    /// after their connection dropped.
+    case voiceJoin(channelId: String, resume: Bool = false)
+    case voiceLeave(channelId: String)
+    /// Asks to be let into a locked room.
+    case roomKnock(channelId: String)
+    /// The call encryption's messages to the relay (docs/E2EE.md, "Messages"), base64.
+    case e2eeKeyPackage(channelId: String, keyPackage: String)
+    /// `epoch` is the epoch the commit was made in.
+    case e2eeCommit(channelId: String, epoch: UInt64, commit: String, welcome: String?)
+    case e2eeReady(channelId: String, epoch: UInt64)
+    case e2eeReset(channelId: String, keyPackage: String)
     case ping
 
     private enum Key: String, CodingKey {
         case type, channelId, messageId, content, attachmentIds, emoji, status, answers, nonce
+        case action, e2ee, resume, keyPackage, epoch, commit, welcome
     }
+
+    /// The call protocol this app speaks (crates/server/src/e2ee.rs, `PROTOCOL`).
+    public static let callProtocol = 1
 
     public var type: String {
         switch self {
@@ -39,6 +56,12 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case .updateStatus: "update_status"
         case .ack: "ack"
         case .pollVote: "poll_vote"
+        case .voiceJoin, .voiceLeave: "voice_state_update"
+        case .roomKnock: "room_knock"
+        case .e2eeKeyPackage: "e2ee_key_package"
+        case .e2eeCommit: "e2ee_commit"
+        case .e2eeReady: "e2ee_ready"
+        case .e2eeReset: "e2ee_reset"
         case .ping: "ping"
         }
     }
@@ -71,6 +94,27 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case let .pollVote(messageId, answers):
             try c.encode(messageId, forKey: .messageId)
             try c.encode(answers, forKey: .answers)
+        case let .voiceJoin(channelId, resume):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode("join", forKey: .action)
+            try c.encode(Self.callProtocol, forKey: .e2ee)
+            if resume { try c.encode(true, forKey: .resume) }
+        case let .voiceLeave(channelId):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode("leave", forKey: .action)
+        case let .roomKnock(channelId):
+            try c.encode(channelId, forKey: .channelId)
+        case let .e2eeKeyPackage(channelId, keyPackage), let .e2eeReset(channelId, keyPackage):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode(keyPackage, forKey: .keyPackage)
+        case let .e2eeCommit(channelId, epoch, commit, welcome):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode(epoch, forKey: .epoch)
+            try c.encode(commit, forKey: .commit)
+            try c.encodeIfPresent(welcome, forKey: .welcome)
+        case let .e2eeReady(channelId, epoch):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode(epoch, forKey: .epoch)
         case .ping:
             break
         }

@@ -612,6 +612,11 @@ public final class ChatStore {
             histories[threadId] = nil
             subscribed.remove(threadId)
             if let starterMessageId { updateMessage(starterMessageId) { $0.thread = nil } }
+        case .voice(let event):
+            // The call itself is the app's (CallController); the list only needs the lock.
+            if case let .lockToggled(channelId, isLocked) = event, let index = channels.firstIndex(where: { $0.id == channelId }) {
+                channels[index].isLocked = isLocked
+            }
         case .other:
             break
         }
