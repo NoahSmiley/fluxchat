@@ -2,7 +2,6 @@ import { Bell, BellOff, Copy, ExternalLink, Forward, ImageDown, Image, Link, Pen
 import type { MenuEntry } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { confirmLink } from "./formatting/confirmLink.js";
-import { ThreadIcon } from "./threads/ThreadIcon.js";
 
 /**
  * The actions on a message, in one place, so the hover toolbar, its More menu, the right-click
@@ -76,9 +75,11 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
   const entries: MenuEntry[] = [];
   if (!besideToolbar) {
     if (caps.canReact && on.react) entries.push({ label: "Add reaction", icon: <SmilePlus />, shortcut: MESSAGE_SHORTCUTS.react, onClick: on.react });
-    if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
+    // In a channel a reply goes in the message's thread: one entry for both.
     if (caps.canThread && on.thread) {
-      entries.push({ label: caps.hasThread ? "Open thread" : "Create thread", icon: <ThreadIcon />, shortcut: MESSAGE_SHORTCUTS.thread, onClick: on.thread });
+      entries.push({ label: "Reply in thread", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.thread });
+    } else if (caps.canReply) {
+      entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
     }
   }
   // Following the thread it started: not on the toolbar, so in its More as well.
