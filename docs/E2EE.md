@@ -657,9 +657,17 @@ taken in). A server with no backup at all takes only a setup approval: another c
 back comes first.
 
 Taking a version, a computer always keeps every key of the ring it had, so no put-back version costs
-another computer a key. A person whose contact's server went back isn't asked to take an older key of
-theirs back: an older key named again isn't a change, and what they send is sealed to the key they
-accepted.
+another computer a key. A person whose contact's server went back isn't asked to take back a key of
+theirs that their computer saw the contact move on from: one it accepted before, one it was shown as
+theirs while a change waited and then passed by (their key changed again before the person
+accepted), or one their history listed when the person accepted a newer key (`movedOn`, kept on
+the computer only; review 9). Such a key named again isn't a change, and what they send is sealed to
+the key they accepted. Set up, nobody goes back to an older key (a start over, a removal and a
+rotation each make a new one), so this refuses nothing real. What it can't cover: a computer that
+never saw the newer key at all (offline through the contact's change, or set up after it), shown
+the older one by a server gone back, is offered it as a change, as it would be any key it can't
+tell from a real change; comparing codes shows it (the contact's computers have moved on), and it
+ends when a computer of the contact's account puts its version back.
 
 ## The password
 

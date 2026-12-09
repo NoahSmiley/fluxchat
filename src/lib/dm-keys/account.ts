@@ -79,6 +79,11 @@ export interface KeyNotice {
   contact: ContactKey;
   /** Their key changed and then changed back to the one accepted here: `contact` is that one. */
   back?: boolean;
+  /**
+   * For `changed`: their keys this computer sees them move on from if it is accepted (each shown
+   * here as theirs while the change waited, and those their history listed before `contact`).
+   */
+  before?: string[];
 }
 
 export type UnlockResult = { ok: true } | { ok: false; reason: "format" | "mismatch" | "older"; replacedAt?: string };
@@ -131,6 +136,8 @@ const REFETCH_AFTER_MS = 10_000;
 const MAX_THEIR_KEYS = 64;
 /** Ids of someone's keys counted for them here (local.contactKeys), the newest. */
 const MAX_COUNTED = 256;
+/** Ids of someone's keys this computer saw them move on from (local.movedOn), the newest. */
+const MAX_MOVED_ON = 128;
 
 /** The account was set up elsewhere while this computer was setting it up. */
 class AlreadySetUp extends Error {
@@ -1415,11 +1422,14 @@ export class DMKeyAccount {
     return jwk ? { id: known.keyId, wire: known.publicKey, publicKey: await importPublic(jwk) } : null;
   }
 
-  /** The server names, as a set-up person's current key, an older key of theirs than the one accepted here. */
+  /**
+   * The server names, as a set-up person's current key, an older key of theirs than the one
+   * accepted here: one kept for them, or one this computer saw them move on from (local.movedOn).
+   */
   private wentBack(userId: string, info: Theirs | null): boolean {
     const known = this.contacts()[userId];
     if (!known?.setUp || !info?.current || info.current.id === known.keyId) return false;
-    return this.counted(userId, known)?.has(info.current.id) ?? false;
+    return !!this.counted(userId, known)?.has(info.current.id) || !!this.local?.movedOn?.[userId]?.includes(info.current.id);
   }
 
   /** The keys kept for someone, as candidates: accepted, opened, and (set up) seen in their history. */
@@ -2444,11 +2454,15 @@ export class DMKeyAccount {
     const counted = this.local.contactKeys?.[userId];
     const result = observeContact(known, {
       currentId: info.current.id, currentWire: info.current.wire, setUp: info.setUp, historyIds: info.keys.map((k) => k.id), at: after(known),
-    }, counted && known ? [...new Set([...counted, known.keyId])] : undefined);
+    }, counted && known ? [...new Set([...counted, known.keyId])] : undefined, this.local.movedOn?.[userId]);
     const waiting = this.notices.get(userId);
     if (result.kind === "changed") {
       if (waiting?.kind !== "changed" || waiting.back || waiting.contact.keyId !== result.contact.keyId) {
-        this.notices.set(userId, { userId, kind: "changed", contact: result.contact });
+        // What they move on from if this is accepted: a key shown here as theirs while a change
+        // waited, and every other key their history lists now.
+        const shown = waiting?.kind === "changed" ? [waiting.contact.keyId, ...(waiting.before ?? [])] : [];
+        const before = [...new Set([...shown, ...info.keys.map((k) => k.id)])].filter((id) => id !== result.contact.keyId).slice(-MAX_MOVED_ON);
+        this.notices.set(userId, { userId, kind: "changed", contact: result.contact, before });
         this.changed();
       }
       return;
@@ -2485,6 +2499,20 @@ export class DMKeyAccount {
     if (sync && this.mode === "ready") void this.sync().catch(() => {});
   }
 
+  /**
+   * Keeps `ids` as keys of theirs this computer saw them move on from (LocalAccount.movedOn), and
+   * `current`, the one accepted here now, as not one of them.
+   */
+  private async noteMovedOn(userId: string, ids: string[], current: string): Promise<void> {
+    const local = this.local;
+    if (!local) return;
+    const kept = local.movedOn?.[userId] ?? [];
+    const next = [...new Set([...kept, ...ids])].filter((k) => k !== current).slice(-MAX_MOVED_ON);
+    if (next.length === kept.length && next.every((k, i) => k === kept[i])) return;
+    local.movedOn = { ...local.movedOn, [userId]: next };
+    await this.save();
+  }
+
   /** A message from them opened only with a key never seen for them. */
   private async flagUnknownKey(userId: string, keyIdUsed: string): Promise<void> {
     if (this.notices.has(userId)) return;
@@ -2512,7 +2540,9 @@ export class DMKeyAccount {
     if (notice) {
       if (notice.contact.keyId !== id) return false;
       this.notices.delete(userId);
-      await this.remember(userId, { ...notice.contact, verified, seenAt: after(this.contacts()[userId]) });
+      const before = this.contacts()[userId];
+      await this.remember(userId, { ...notice.contact, verified, seenAt: after(before) });
+      await this.noteMovedOn(userId, [...(before ? [before.keyId] : []), ...(notice.before ?? [])], id);
       this.changed();
       return true;
     }
@@ -2526,6 +2556,8 @@ export class DMKeyAccount {
       if (info?.current?.id !== id) return false;
       const seen = [...new Set([...(known.seen ?? []), id])];
       await this.remember(userId, { ...known, keyId: id, publicKey: info.current.wire, setUp: known.setUp || info.setUp, seenAt: after(known), seen, verified: true });
+      // Codes compared: it is theirs, whatever this computer took it for before.
+      await this.noteMovedOn(userId, [], id);
       this.changed();
       return true;
     }

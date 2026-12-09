@@ -339,6 +339,21 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "race", a: 688, b: 936 },
       ],
     ],
+    [
+      // Found at scale under review 8 (extended seed 100138, 60 steps), excused then, fixed under
+      // review 9. Alice's key moves on twice (a reset's rotation, which Bob is shown and doesn't
+      // take; then her removal of the Mac, which he takes); the server is restored to between the
+      // two. Bob was offered the key in between again, which the removed Mac holds, and once he took
+      // it, sealed to it. His computer saw her move on from it: it is never offered again.
+      "a key Bob was shown and passed by, named again by a server gone back, isn't offered: the removed Mac reads nothing",
+      [
+        { op: "newRecoveryKey", a: 319, b: 810 }, { op: "startOver", a: 587, b: 461 }, { op: "snapshot", a: 801, b: 613 }, { op: "aliceSends", a: 999, b: 381 },
+        { op: "wake", a: 832, b: 788 }, { op: "hostileWrite", a: 954, b: 685 }, { op: "remove", a: 754, b: 218 }, { op: "aliceSends", a: 913, b: 243 },
+        { op: "bobAccepts", a: 429, b: 652 }, { op: "restart", a: 954, b: 695 }, { op: "putBack", a: 65, b: 585 }, { op: "aliceSends", a: 362, b: 333 },
+        { op: "snapshot", a: 72, b: 566 }, { op: "addByKey", a: 57, b: 914 }, { op: "restore", a: 832, b: 92 }, { op: "wake", a: 904, b: 381 },
+        { op: "bobAccepts", a: 548, b: 710 }, { op: "putBack", a: 26, b: 314 }, { op: "bobSends", a: 66, b: 901 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

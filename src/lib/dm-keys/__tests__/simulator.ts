@@ -197,12 +197,6 @@ class World {
   aliceEpoch = 0;
   /** Her account keys as they were at each password change or reset, by id: what the old password could have taken. */
   private readonly passwordLoot = new Map<string, StoredKey>();
-  /**
-   * Keys of Alice's that Bob accepted from a notice while her computers had replaced them (the
-   * server went back to one, a restore): comparing codes shows that, and sealing to it is his to
-   * answer for, as accepting a key the server swapped in is hers (todo.md).
-   */
-  private readonly bobAcceptedReplaced = new Set<string>();
   /** The epoch each of her vault keys was made at (a key change's keeps the epoch). */
   private readonly vaultEpochs = new Map<string, number>();
   /**
@@ -973,9 +967,7 @@ class World {
     const c = this.pick(this.named("bob").filter((x) => x.in && x.online && x.c.account.notices.get("alice")?.kind === "changed"), a);
     const notice = c?.c.account.notices.get("alice");
     if (!c || !notice) return;
-    const id = notice.contact.keyId;
-    const replacedOnHers = this.honest().some((x) => x.c.account.ring?.current !== id && !!x.c.account.local?.replacedKeys?.[id]);
-    if ((await c.c.account.acknowledge("alice", id).catch(() => false)) && replacedOnHers) this.bobAcceptedReplaced.add(id);
+    await c.c.account.acknowledge("alice", notice.contact.keyId).catch(() => false);
   }
 
   /** The server, holding a removed computer's keys, stores messages it made: as Bob's to Alice. */
@@ -1054,10 +1046,7 @@ class World {
       const shown = await this.read(c, sent);
       const own = shown === sent.text;
       // A computer removed (as the server holds it) reads nothing sent after; nor do the keys it held.
-      // Unless Bob sealed it to a key of hers he accepted after her computers had replaced it
-      // (bobAcceptedReplaced): codes compared would have shown it.
-      const toReplaced = sent.from === "bob" && this.bobAcceptedReplaced.has(messageHeader(sent.message.ciphertext)?.to ?? "");
-      if (sent.removedWhenSent.includes(c.name) && !toReplaced) {
+      if (sent.removedWhenSent.includes(c.name)) {
         if (own) throw new Violation("removed-reads", `${c.name}, removed, reads "${sent.text}"`);
         for (const key of c.loot) {
           if (await this.sealedTo(key, sent.message)) {

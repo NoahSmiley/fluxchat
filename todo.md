@@ -71,13 +71,14 @@
   theirs, which a computer they removed may hold), and a computer taking its first look at the
   account then takes it. Comparing codes shows it; the removal ends it.
 - DM contacts: after Flux's server is restored from a backup taken before one of the account's key
-  changes (a removal, a start over, a rotation), a contact is shown that the account's key changed,
-  to the one the server went back to, and offered to accept it. One who accepts without comparing
-  codes seals to a key a computer removed after the backup still holds, until a computer of the
-  account puts its version back. Comparing codes shows it (the account's computers have moved on);
-  the contact's app could refuse a key older than one it accepted that the server no longer lists.
-  Rotations after password changes make such keys more common; the simulator excuses this (as it
-  does a key the server swapped in that the person accepted).
+  changes (a removal, a start over, a rotation), a contact's computer that never saw the newer key
+  (offline through the change, or set up after it) is shown that the account's key changed, to the
+  one the server went back to, and offered to accept it. One who accepts without comparing codes
+  seals to a key a computer removed after the backup may hold, until a computer of the account puts
+  its version back. Comparing codes shows it (the account's computers have moved on). A computer
+  that saw the account move on from that key (accepted it before, was shown it and passed it by, or
+  saw it listed when it accepted a newer one) never offers it again (review 9, `movedOn`); the
+  simulator no longer excuses any of this.
 - DM contacts: until it is removed, a stolen computer can write someone's entry over with a key of
   its own dated a few minutes ahead. The account's computers don't take it, and keep their own view,
   but an entry dated ahead isn't written over (it looks like another computer's newer acceptance),

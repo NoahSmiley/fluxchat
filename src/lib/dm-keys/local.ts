@@ -90,6 +90,14 @@ export interface LocalAccount {
    * the account's keys with (account.ts anchor).
    */
   retiredSeals?: string[];
+  /**
+   * Per person, keys of theirs this computer saw them move on from, newest last, at most 128 each:
+   * when the person here accepts a newer key of theirs, the one accepted before, each one shown
+   * here as theirs while the change waited, and those their history listed before the new one.
+   * A set-up person never goes back to such a key, so it is never offered again (contacts.ts
+   * observe), whatever a server gone back names. They open nothing. Kept on this computer only.
+   */
+  movedOn?: Record<string, string[]>;
   /** Computers announced as joined (account.ts joined), until the person dismisses them. */
   announced?: JoinedDevice[];
   /** The backup alert (account.ts alert), until the person dismisses it. */

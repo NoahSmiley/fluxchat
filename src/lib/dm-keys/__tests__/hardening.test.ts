@@ -496,6 +496,42 @@ describe("DM keys, hardened", () => {
     await expect(rewrite(mac)).resolves.toBe(true);
   });
 
+  it("never offers Bob a key of Alice's his computer saw her move on from, though he never accepted it: a server gone back to it changes nothing (review 9)", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(newVaultKey());
+    await pc.signIn("bob");
+    await pc.account.setUp(newVaultKey());
+    await mac.send(DM, "bob", "hi");
+    await pc.send(DM, "alice", "hi back");
+    await server.settle();
+    const alice = server.user("alice");
+    // Alice's key changes (a rotation): Bob is shown it, and doesn't take it yet.
+    await mac.account.prepareKeyChange();
+    await mac.account.rotateKey(server.approve("alice"));
+    await server.settle();
+    const shown = mac.account.ring!.current;
+    expect(pc.account.notices.get("alice")?.contact.keyId).toBe(shown);
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    // It changes again before he does (she removes a computer, say); he accepts the newest.
+    await mac.account.prepareKeyChange();
+    await mac.account.rotateKey(server.approve("alice"));
+    await server.settle();
+    const newest = mac.account.ring!.current;
+    expect(pc.account.notices.get("alice")?.contact.keyId).toBe(newest);
+    expect(await pc.account.acknowledge("alice", newest)).toBe(true);
+    // The server goes back to the key he was shown: not offered, and he seals to the one he took.
+    Object.assign(alice, snapshot);
+    await pc.signIn("bob");
+    expect(await keyId_(alice.current!)).toBe(shown);
+    expect(pc.account.notices.has("alice")).toBe(false);
+    const sent = await pc.send(DM, "alice", "to your newest key");
+    expect(messageHeader(sent.ciphertext)?.to).toBe(newest);
+    expect(await mac.read(sent, "bob")).toBe("to your newest key");
+  });
+
   it("takes a removal only from an approved key change: a member's ordinary write that lists a computer as removed changes nothing, on a walk or a first look", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
