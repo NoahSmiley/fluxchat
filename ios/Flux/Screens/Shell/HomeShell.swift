@@ -201,7 +201,8 @@ struct HomeShell: View {
     #if DEBUG
     /// For looking at screens: `-FluxOpen <channel or thread>`, `-FluxPanel channels|chat`,
     /// `-FluxTab mentions|you`, `-FluxSearch <text>`, `-FluxPerson <name>` (their card),
-    /// `-FluxRail dms` (direct messages beside the rail).
+    /// `-FluxRail dms` (direct messages beside the rail); `-FluxChannels left|tidy|discord` sets
+    /// the channels screen's arrangement (`ChannelsLayout`).
     private func debugOpen() {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "FluxOpen") {

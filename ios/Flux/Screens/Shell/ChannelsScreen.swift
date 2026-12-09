@@ -13,23 +13,33 @@ struct ChannelsScreen: View {
     @Environment(Navigator.self) private var nav
 
     var body: some View {
+        let layout = ChannelsLayout.current
         HStack(spacing: 0) {
+            if layout == .discord { rail(on: .leading) }
             Group {
                 switch nav.rail {
-                case .community: ChannelColumn()
+                case .community: ChannelColumn(tidy: layout.isTidy)
                 case .directMessages: DirectMessagesColumn()
                 }
             }
-            // Laid out from the right, against the rail. The words still read left to right: each
-            // name takes its direction from its own letters, so its punctuation stays at its end.
-            .environment(\.layoutDirection, .rightToLeft)
+            // Mirrored, laid out from the right against the rail. The words still read left to
+            // right: each name takes its direction from its own letters, so its punctuation stays
+            // at its end.
+            .environment(\.layoutDirection, layout == .mirrored ? .rightToLeft : .leftToRight)
             .frame(maxWidth: .infinity)
-            Rail()
-                .frame(width: Metrics.railWidth)
-                .background(Theme.bgSecondary)
-                .overlay(alignment: .leading) { Theme.border.frame(width: 1).ignoresSafeArea() }
+            if layout != .discord { rail(on: .trailing) }
         }
         .background(Theme.bgSecondary)
+    }
+
+    /// The rail on the screen's edge, its hairline toward the channels.
+    private func rail(on edge: HorizontalEdge) -> some View {
+        Rail(edge: edge)
+            .frame(width: Metrics.railWidth)
+            .background(Theme.bgSecondary)
+            .overlay(alignment: edge == .trailing ? .leading : .trailing) {
+                Theme.border.frame(width: 1).ignoresSafeArea()
+            }
     }
 }
 
@@ -38,6 +48,8 @@ struct ChannelsScreen: View {
 /// Home and direct messages, then the community's people with their presence (the offline ones at
 /// the far end, dimmed), as the desktop's rail lists them (ServerSidebar.tsx).
 private struct Rail: View {
+    /// The screen's edge it stands on, where the open destination's accent sits.
+    var edge: HorizontalEdge = .trailing
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
 
@@ -93,10 +105,14 @@ private struct Rail: View {
         }
         .buttonStyle(RowButtonStyle(radius: Theme.radiusMedium))
         .frame(maxWidth: .infinity)
-        // On the rail's outer edge, the screen's right, as the desktop's right rail marks it.
-        .overlay(alignment: .trailing) {
+        // On the rail's outer edge, the screen's side, as the desktop's right rail marks it.
+        .overlay(alignment: edge == .trailing ? .trailing : .leading) {
             if active {
-                UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
+                let round: CGFloat = 2
+                UnevenRoundedRectangle(topLeadingRadius: edge == .trailing ? round : 0,
+                                       bottomLeadingRadius: edge == .trailing ? round : 0,
+                                       bottomTrailingRadius: edge == .leading ? round : 0,
+                                       topTrailingRadius: edge == .leading ? round : 0)
                     .fill(Theme.accent)
                     .frame(width: 2, height: 20)
             }
@@ -121,6 +137,8 @@ extension ChatStore {
 // MARK: - The community's channels
 
 private struct ChannelColumn: View {
+    /// The tidy list (`TidyChannelList`) in place of the desktop's.
+    var tidy = false
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
     @State private var collapsed = Set(UserDefaults.standard.stringArray(forKey: "FluxCollapsedCategories") ?? [])
@@ -152,36 +170,46 @@ private struct ChannelColumn: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionLabel(title: "Channels")
-                ForEach(visibleRows) { row in
-                    if row.channel.type == .category {
-                        CategoryRow(row: row, collapsed: collapsed.contains(row.channel.id), muted: chat.isMuted(row.channel)) {
-                            toggle(row.channel.id, in: &collapsed, key: "FluxCollapsedCategories")
-                        }
-                    } else {
-                        channel(row)
-                        if row.channel.type == .text {
-                            ForEach(chat.activeThreads(in: row.channel.id)) { thread in
-                                ThreadRow(thread: thread, depth: row.depth, muted: chat.isMuted(row.channel))
-                            }
-                        }
-                    }
+            if tidy {
+                TidyChannelList(rows: visibleRows, collapsed: collapsed) {
+                    toggle($0, in: &collapsed, key: "FluxCollapsedCategories")
                 }
-                if !chat.rooms.isEmpty {
-                    VStack(spacing: 6) {
-                        ForEach(chat.rooms) { room in
-                            RoomCard(room: room, people: chat.voiceStates[room.id] ?? [], collapsed: collapsedRooms.contains(room.id)) {
-                                toggle(room.id, in: &collapsedRooms, key: "FluxCollapsedRooms")
-                            }
-                        }
-                    }
-                    .padding(.top, 20)
-                }
+            } else {
+                desktopList
             }
-            .padding(.top, 8)
         }
         .contentMargins(.bottom, 80, for: .scrollContent)
+    }
+
+    private var desktopList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(title: "Channels")
+            ForEach(visibleRows) { row in
+                if row.channel.type == .category {
+                    CategoryRow(row: row, collapsed: collapsed.contains(row.channel.id), muted: chat.isMuted(row.channel)) {
+                        toggle(row.channel.id, in: &collapsed, key: "FluxCollapsedCategories")
+                    }
+                } else {
+                    channel(row)
+                    if row.channel.type == .text {
+                        ForEach(chat.activeThreads(in: row.channel.id)) { thread in
+                            ThreadRow(thread: thread, depth: row.depth, muted: chat.isMuted(row.channel))
+                        }
+                    }
+                }
+            }
+            if !chat.rooms.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(chat.rooms) { room in
+                        RoomCard(room: room, people: chat.voiceStates[room.id] ?? [], collapsed: collapsedRooms.contains(room.id)) {
+                            toggle(room.id, in: &collapsedRooms, key: "FluxCollapsedRooms")
+                        }
+                    }
+                }
+                .padding(.top, 20)
+            }
+        }
+        .padding(.top, 8)
     }
 
     @ViewBuilder
