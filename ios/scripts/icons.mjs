@@ -12,10 +12,12 @@ const out = join(here, "../Flux/Resources/Assets.xcassets/Icons");
 
 // Each one is used somewhere in the app (Design/Icon.swift lists them).
 const names = [
-  "arrow-left", "at-sign", "audio-lines", "bell", "bell-off", "camera", "check", "chevron-down", "chevron-right", "circle-alert",
-  "copy", "file", "file-archive", "file-audio", "file-code", "file-text", "file-video", "folder", "house", "image",
-  "lock", "log-out", "menu", "message-square-text", "messages-square", "paperclip", "pencil", "pin", "play", "plus",
-  "reply", "search", "send-horizontal", "settings", "share", "smile", "smile-plus", "trash-2", "users", "volume-2",
+  "arrow-down", "arrow-left", "at-sign", "audio-lines", "bell", "bell-off", "calendar-days", "camera", "chart-bar-big", "check",
+  "chevron-down", "chevron-right", "circle-alert", "corner-down-right", "download", "ellipsis", "external-link", "forward",
+  "copy", "file", "file-archive", "file-audio", "file-code", "file-text", "file-video", "folder", "house", "image", "link",
+  "lock", "log-out", "menu", "message-square-text", "messages-square", "paperclip", "pencil", "pin", "pin-off", "play", "plus",
+  "reply", "search", "send-horizontal", "settings", "share", "smile", "smile-plus", "star", "sticker", "trash-2", "user",
+  "users", "video", "volume-2",
   "workflow", "x",
   // The call bar (Call/CallBar.swift), as the desktop's voice controls.
   "mic", "mic-off", "headphones", "headphone-off", "phone-off",
@@ -29,17 +31,27 @@ const names = [
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "Contents.json"), JSON.stringify({ info: { author: "xcode", version: 1 } }, null, 2) + "\n");
 
-for (const name of names) {
-  const js = readFileSync(join(source, `${name}.js`), "utf8");
-  // createLucideIcon("Name", [[tag, attrs], ...]): the array is plain data.
-  const literal = js.slice(js.indexOf("[", js.indexOf("createLucideIcon(")), js.lastIndexOf("]") + 1);
-  const nodes = Function(`"use strict"; return (${literal});`)();
-  const children = nodes
-    .map(([tag, attrs]) => {
-      const list = Object.entries(attrs).filter(([key]) => key !== "key").map(([key, value]) => `${key}="${value}"`);
-      return `<${tag} ${list.join(" ")}/>`;
-    })
-    .join("");
+// The desktop's own marks, drawn on lucide's grid beside them: "GIF" in a rounded frame
+// (src/components/chat/gifs/GifIcon.tsx).
+const own = {
+  gif: '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M9.5 9.5H7.5a2.5 2.5 0 0 0 0 5H9.5V12H8"/>' +
+    '<path d="M12.5 9.5v5"/><path d="M18.5 9.5H15.5v5M15.5 12h2.25"/>',
+};
+
+for (const name of [...names, ...Object.keys(own)]) {
+  let children = own[name];
+  if (!children) {
+    const js = readFileSync(join(source, `${name}.js`), "utf8");
+    // createLucideIcon("Name", [[tag, attrs], ...]): the array is plain data.
+    const literal = js.slice(js.indexOf("[", js.indexOf("createLucideIcon(")), js.lastIndexOf("]") + 1);
+    const nodes = Function(`"use strict"; return (${literal});`)();
+    children = nodes
+      .map(([tag, attrs]) => {
+        const list = Object.entries(attrs).filter(([key]) => key !== "key").map(([key, value]) => `${key}="${value}"`);
+        return `<${tag} ${list.join(" ")}/>`;
+      })
+      .join("");
+  }
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" ` +
     `stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${children}</svg>\n`;
@@ -59,4 +71,4 @@ for (const name of names) {
     ) + "\n",
   );
 }
-console.log(`wrote ${names.length} icons into ${out}`);
+console.log(`wrote ${names.length + Object.keys(own).length} icons into ${out}`);
