@@ -248,6 +248,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/servers/{serverId}/members/{userId}/voice",
             put(servers::set_voice_moderation),
         )
+        // Nicknames: everyone's own, and admins' for others.
+        .route(
+            "/servers/{serverId}/members/{userId}/nickname",
+            put(servers::set_nickname),
+        )
         .route("/servers/{serverId}/audit-log", get(audit_log::list));
 
     Router::new()

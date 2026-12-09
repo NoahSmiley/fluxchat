@@ -76,6 +76,8 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "servers" ADD COLUMN thread_cleanup INTEGER NOT NULL DEFAULT 1"#,
     // The badge each phone was last given (crate::push).
     r#"ALTER TABLE "push_devices" ADD COLUMN badge INTEGER"#,
+    // Per-server nicknames (routes::servers::set_nickname).
+    r#"ALTER TABLE "memberships" ADD COLUMN nickname TEXT"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not
