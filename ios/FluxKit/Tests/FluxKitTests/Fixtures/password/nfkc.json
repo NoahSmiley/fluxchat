@@ -1,0 +1,61 @@
+{
+  "note": "Made by ios/scripts/password-vectors.mjs: src/lib/password/derive.ts (hash-wasm 4.12.0) run in Node.",
+  "vectors": [
+    {
+      "password": "Ｃｏｒｒｅｃｔ ﬁsh café Ⅻ ①",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "kdf": {
+        "alg": "argon2id",
+        "m": 8192,
+        "t": 1,
+        "p": 1
+      },
+      "normalized": "Correct fish café XII 1",
+      "master": "0QPNQdt8dkkdZK4CW-KGMmDii_TvPX52ZMxdpoEJ2Yg",
+      "fluxKey": "KPHtnAc-lh3-NaFB7fVnxVoGiQRAegeHN5TVa9V7GNE",
+      "unlockKey": "s4UwZqpQYBytakXP8HJv6jvdVXpiS_QTWKi6w4t_P_U"
+    },
+    {
+      "password": "Correct fish café XII 1",
+      "salt": "AAECAwQFBgcICQoLDA0ODw",
+      "kdf": {
+        "alg": "argon2id",
+        "m": 8192,
+        "t": 1,
+        "p": 1
+      },
+      "normalized": "Correct fish café XII 1",
+      "master": "0QPNQdt8dkkdZK4CW-KGMmDii_TvPX52ZMxdpoEJ2Yg",
+      "fluxKey": "KPHtnAc-lh3-NaFB7fVnxVoGiQRAegeHN5TVa9V7GNE",
+      "unlockKey": "s4UwZqpQYBytakXP8HJv6jvdVXpiS_QTWKi6w4t_P_U"
+    },
+    {
+      "password": "correct horse battery staple",
+      "salt": "_-7dzLuqmYh3ZlVEMyIRAA",
+      "kdf": {
+        "alg": "argon2id",
+        "m": 8192,
+        "t": 2,
+        "p": 2
+      },
+      "normalized": "correct horse battery staple",
+      "master": "xXK0yw4dkgxeIJiQbOSHiIkgzG9MzH2Gl68OZZP8z-E",
+      "fluxKey": "aBL_4GlfcAlCEzHLFU1FZhI37YDjCRYNb1ubra2j9HU",
+      "unlockKey": "v-cT2_U4KIl48viqDCqgGzDkn6WmCUTBVZAJguYE2Ow"
+    },
+    {
+      "password": "correct horse battery staple",
+      "salt": "_-7dzLuqmYh3ZlVEMyIRAA",
+      "kdf": {
+        "alg": "argon2id",
+        "m": 8192,
+        "t": 1,
+        "p": 4
+      },
+      "normalized": "correct horse battery staple",
+      "master": "ZCqrSBN1M4ipeOgBLsgw7n2zOb0_2lRZElvbBgMlDLE",
+      "fluxKey": "etRcYQzEAeWqQYJ_zRz0-AnuS5Jpnl1rQ1yHc54YJaI",
+      "unlockKey": "vUwv6LQuezIh5XuypVpbHyZiBjB8Y3dGEcLczljio9s"
+    }
+  ]
+}

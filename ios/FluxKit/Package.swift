@@ -15,7 +15,15 @@ let package = Package(
         .library(name: "FluxDM", targets: ["FluxDM"]),
     ],
     targets: [
-        .target(name: "FluxProtocol"),
+        // Argon2id for the password's keys: the reference C, vendored unchanged (Sources/CArgon2/README.md,
+        // checked by ios/scripts/vendor-argon2.sh). One lane after another gives the same output as
+        // lanes in threads, so no threads.
+        .target(
+            name: "CArgon2",
+            exclude: ["LICENSE", "README.md"],
+            cSettings: [.define("ARGON2_NO_THREADS")]
+        ),
+        .target(name: "FluxProtocol", dependencies: ["CArgon2"]),
         .target(name: "FluxChat", dependencies: ["FluxProtocol"]),
         // crates/flux-e2ee behind crates/flux-e2ee-ffi's C interface, for the phone, the simulator
         // and this Mac.
