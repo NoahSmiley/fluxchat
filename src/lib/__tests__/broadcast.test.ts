@@ -33,7 +33,7 @@ const tauri = vi.hoisted(() => {
 vi.mock("@tauri-apps/api/event", () => ({ emit: tauri.emit, listen: tauri.listen }));
 
 const voiceState: VoiceStateMessage = {
-  type: "voice-state", connectedChannelId: "ch1", screenSharerParticipantId: null, screenSharerIdentity: null, screenSharerUsername: null,
+  type: "voice-state", connectedChannelId: "ch1", selfId: "me", screenSharerParticipantId: null, screenSharerIdentity: null, screenSharerUsername: null,
 };
 
 function setSearch(search: string) {

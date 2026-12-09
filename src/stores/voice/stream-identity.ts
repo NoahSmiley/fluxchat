@@ -17,6 +17,11 @@ export function streamIdentity(userId: string): string {
   return `${userId}${STREAM_SUFFIX}`;
 }
 
+/** A screen share pop-out's identity for a member. */
+export function viewerIdentity(userId: string): string {
+  return `${userId}${VIEWER_SUFFIX}`;
+}
+
 /** A native stream publisher (which subscribes to nothing, so never counts as a viewer). */
 export function isStreamIdentity(identity: string): boolean {
   return identity.endsWith(STREAM_SUFFIX) && identity.length > STREAM_SUFFIX.length;

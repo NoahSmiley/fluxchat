@@ -151,6 +151,9 @@ fn yes() -> bool {
 pub struct StreamRequest {
     pub url: String,
     pub token: String,
+    /// `<userId>-stream` for the signed-in user: the only identity the stream may have. Any
+    /// other, at connect or later, ends it (`e2ee::check_identity`).
+    pub expected_identity: String,
     /// From [`StreamClient::targets`].
     pub target_id: String,
     #[serde(default)]
@@ -469,17 +472,33 @@ impl StreamClient {
         if let Some(s) = self.inner.session() {
             e2ee::apply_send_index(&s.room, send);
         }
+        // The stream only sends: every other slot it holds is a key it is done with
+        // (docs/E2EE.md, "The key schedule").
+        self.retire_other_slots(Some(index));
         Ok(())
     }
 
     /// The stream's sender goes back to no key (the call's group reset, failed, or is being
     /// joined anew): LiveKit drops every frame until [`Self::set_stream_send_key_index`] picks
-    /// one again.
+    /// one again. Every key it held is overwritten.
     pub fn clear_stream_send_key(&self) {
         let send = self.inner.keys.lock().clear_send_index();
         if let Some(s) = self.inner.session() {
             e2ee::apply_send_index(&s.room, send);
         }
+        self.retire_other_slots(None);
+    }
+
+    /// Overwrites, in the background (a PBKDF2 run each), every slot but `keep`.
+    fn retire_other_slots(&self, keep: Option<u32>) {
+        let (provider, writes) = self.inner.keys.lock().retain_send_slot(keep);
+        if writes.is_empty() {
+            return;
+        }
+        let inner = self.inner.clone();
+        self.inner
+            .rt
+            .spawn_blocking(move || inner.keys.apply_all(&provider, writes));
     }
 
     pub fn shutdown(&mut self) {
@@ -713,6 +732,11 @@ impl Inner {
         let (room, events) = Room::connect(&req.url, &req.token, options)
             .await
             .map_err(|e| VoiceError::LiveKit(e.to_string()))?;
+        if let Err(e) = e2ee::check_identity(&room, &req.expected_identity) {
+            log::error!("{e}; not streaming");
+            let _ = room.close().await;
+            return Err(e);
+        }
         let local = room.local_participant();
         let identity = local.identity().0;
 
@@ -1128,6 +1152,13 @@ async fn run_events(
         if s.closing.load(Ordering::Relaxed) {
             return;
         }
+        // A reconnect (or any update from the server) may have given the stream another
+        // identity: it ends rather than go on as someone else.
+        if let Err(e) = e2ee::check_identity(&s.room, &s.identity) {
+            log::error!("{e}; ending the stream");
+            end_session(&inner, &s, e.to_string());
+            return;
+        }
         match event {
             RoomEvent::E2eeStateChanged {
                 participant: livekit::prelude::Participant::Local(p),
@@ -1146,27 +1177,31 @@ async fn run_events(
                 inner.set_state(&s, StreamState::Live, None);
             }
             RoomEvent::Disconnected { reason } => {
-                let me = inner.clone();
-                let reason = format!("{reason:?}");
-                let s2 = s.clone();
-                inner.rt.spawn(async move {
-                    let _op = me.op.lock().await;
-                    let current = {
-                        let mut slot = me.session.lock();
-                        match slot.as_ref() {
-                            Some(c) if Arc::ptr_eq(c, &s2) => slot.take(),
-                            _ => None,
-                        }
-                    };
-                    if let Some(c) = current {
-                        me.close(&c, Some(reason)).await;
-                    }
-                });
+                end_session(&inner, &s, format!("{reason:?}"));
                 return;
             }
             _ => {}
         }
     }
+}
+
+/// Closes `s` in the background (closing it aborts its event task), if it is still the stream.
+fn end_session(inner: &Arc<Inner>, s: &Arc<Session>, reason: String) {
+    let me = inner.clone();
+    let s2 = s.clone();
+    inner.rt.spawn(async move {
+        let _op = me.op.lock().await;
+        let current = {
+            let mut slot = me.session.lock();
+            match slot.as_ref() {
+                Some(c) if Arc::ptr_eq(c, &s2) => slot.take(),
+                _ => None,
+            }
+        };
+        if let Some(c) = current {
+            me.close(&c, Some(reason)).await;
+        }
+    });
 }
 
 /// Counter values at the previous tick, for per-second rates.
@@ -1352,7 +1387,7 @@ mod tests {
     #[test]
     fn requests_parse_from_the_app() {
         let r: StreamRequest = serde_json::from_str(
-            r#"{"url":"ws://x","token":"t","targetId":"display:1","preset":"1440p120","mode":"detail","codec":"h264","audio":false}"#,
+            r#"{"url":"ws://x","token":"t","expectedIdentity":"me-stream","targetId":"display:1","preset":"1440p120","mode":"detail","codec":"h264","audio":false}"#,
         )
         .unwrap();
         assert_eq!(r.preset, StreamPreset::P1440x120);
@@ -1361,9 +1396,14 @@ mod tests {
         assert!(!r.audio && r.cursor);
         assert_eq!(r.upload_cap_kbps, None);
         let r: StreamRequest = serde_json::from_str(
-            r#"{"url":"ws://x","token":"t","targetId":"display:1","uploadCapKbps":12000}"#,
+            r#"{"url":"ws://x","token":"t","expectedIdentity":"me-stream","targetId":"display:1","uploadCapKbps":12000}"#,
         )
         .unwrap();
         assert_eq!(r.upload_cap_kbps, Some(12_000));
+        // Without the identity it must have, a stream doesn't start.
+        assert!(serde_json::from_str::<StreamRequest>(
+            r#"{"url":"ws://x","token":"t","targetId":"display:1"}"#
+        )
+        .is_err());
     }
 }

@@ -12,7 +12,10 @@
 //
 // - every remote frame is decrypted, whatever the server says; one that doesn't decrypt is dropped.
 //   Only an empty frame (DTX) passes, as before: it has nothing in it to show or play;
-// - frames with the server's trailer are no exception (they fail to decrypt like any other);
+// - frames with the server's trailer are no exception (they fail to decrypt like any other), and
+//   the trailer the server sends (`setSifTrailer`) is never even stored: no client honours
+//   server-injected frames or magic-byte passthrough (docs/E2EE.md, "No frame skips
+//   decryption");
 // - the worker reports what it decrypted: `{ kind: "fluxDecrypted", data: { participantIdentity,
 //   trackId, keyIndex } }`, when a track's first frame decrypts, when the key index changes, and
 //   at most once a second while it goes on. The app shows a track only once it has heard this
@@ -68,6 +71,18 @@ const EDITS: readonly Edit[] = [
           if (decodedFrame) {
             fluxReportDecrypted(this, keyIndex);
             return controller.enqueue(decodedFrame);`,
+  },
+  {
+    name: "never take the server's injected-frame trailer",
+    find: `function handleSifTrailer(trailer) {
+  sifTrailer = trailer;
+  participantCryptors.forEach(c => {
+    c.setSifTrailer(trailer);
+  });
+}`,
+    replace: `function handleSifTrailer(trailer) {
+  // Flux: the server's trailer is never installed (src/lib/e2ee/worker-patch.ts).
+}`,
   },
   {
     name: "the report itself",

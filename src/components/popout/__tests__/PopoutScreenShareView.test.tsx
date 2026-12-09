@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({
   /** The pop-out's verified frames, as its room's worker would feed them. */
   frames: null as import("@/lib/e2ee/verified-frames.js").VerifiedFrames | null,
   /** The last room the pop-out made. */
-  room: null as { emit(event: string, ...args: unknown[]): void; remoteParticipants: Map<string, unknown> } | null,
+  room: null as { emit(event: string, ...args: unknown[]): void; remoteParticipants: Map<string, unknown>; disconnected: boolean; localParticipant: { identity: string } } | null,
+  /** What identity LiveKit gives the pop-out's room. */
+  viewerIdentity: "me-viewer",
 }));
 
 vi.mock("@/lib/broadcast.js", () => ({
@@ -36,6 +38,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("livekit-client", () => {
   class Room {
     remoteParticipants = new Map();
+    localParticipant = { identity: mocks.viewerIdentity };
+    disconnected = false;
     private handlers = new Map<string, Set<(...args: unknown[]) => void>>();
     constructor() {
       mocks.room = this;
@@ -54,13 +58,15 @@ vi.mock("livekit-client", () => {
     }
     async setE2EEEnabled() {}
     async connect() {}
-    disconnect() {}
+    disconnect() {
+      this.disconnected = true;
+    }
   }
   return {
     Room,
     RoomEvent: {
       TrackSubscribed: "trackSubscribed", TrackUnsubscribed: "trackUnsubscribed", Disconnected: "disconnected",
-      ParticipantDisconnected: "participantDisconnected",
+      ParticipantDisconnected: "participantDisconnected", Reconnected: "reconnected",
     },
     Track: { Source: { ScreenShare: "screen_share" } },
   };
@@ -76,6 +82,7 @@ function showMaya() {
   mocks.listener?.({
     type: "voice-state",
     connectedChannelId: "vc",
+    selfId: "me",
     screenSharerParticipantId: "maya",
     screenSharerIdentity: "maya-stream",
     screenSharerUsername: "maya",
@@ -87,6 +94,8 @@ const buttonNamed = (name: string) => [...container.querySelectorAll("button")].
 beforeEach(() => {
   mocks.getVoiceToken.mockReset();
   mocks.setTitle.mockClear();
+  mocks.viewerIdentity = "me-viewer";
+  mocks.room = null;
 });
 
 /** maya's native stream in the pop-out's room, subscribed. */
@@ -99,7 +108,7 @@ function mayaStreams() {
 }
 
 function group(members: string[] | null, epoch = 4) {
-  mocks.listener?.({ type: "screen-keys", keys: [], group: members && { epoch, members } });
+  mocks.listener?.({ type: "screen-keys", keys: [], group: members && { epoch, members, liveEpochs: [epoch] } });
 }
 
 describe("the pop-out viewer", () => {
@@ -127,6 +136,33 @@ describe("the pop-out viewer", () => {
     await act(async () => group(["me"], 5));
     expect(track.detach).toHaveBeenCalled();
     expect(container.textContent).not.toContain("Live");
+  });
+
+  it("watches only as our own viewer: another identity is disconnected, at connect or on a reconnect", async () => {
+    mocks.getVoiceToken.mockResolvedValue({ token: "t", url: "ws://lk" });
+    mocks.viewerIdentity = "maya";
+    render(<PopoutScreenShareView />);
+    await act(async () => showMaya());
+    await vi.waitFor(() => expect(mocks.room?.disconnected).toBe(true));
+    // Nothing follows maya's stream on that connection.
+    const wrong = mocks.room!;
+    const track = mayaStreams();
+    await act(async () => group(["me", "maya"]));
+    await act(async () => mocks.frames!.noteDecrypted("maya-stream", "MS_maya", 4));
+    expect(track.attach).not.toHaveBeenCalled();
+    expect(wrong.disconnected).toBe(true);
+  });
+
+  it("disconnects when a reconnect makes it someone else", async () => {
+    mocks.getVoiceToken.mockResolvedValue({ token: "t", url: "ws://lk" });
+    render(<PopoutScreenShareView />);
+    await act(async () => showMaya());
+    await vi.waitFor(() => expect(mocks.room).not.toBeNull());
+    await act(async () => {});
+    expect(mocks.room!.disconnected).toBe(false);
+    mocks.room!.localParticipant.identity = "maya";
+    await act(async () => mocks.room!.emit("reconnected"));
+    expect(mocks.room!.disconnected).toBe(true);
   });
 
   it("is titled after whose screen it shows", async () => {

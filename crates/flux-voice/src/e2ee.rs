@@ -20,10 +20,12 @@
 //!
 //! Only the group's members are played ([`FrameKeys::set_group`]), and LiveKit
 //! can't forget a key, so one nobody may use any more is overwritten with
-//! random bytes: all 16 slots of someone who left the group, and a member's
-//! keys older than the epoch before the current one. Someone who left and
-//! comes back into the LiveKit room with an old token is neither played nor
-//! decrypted.
+//! random bytes: all 16 slots of someone who left the group, and every slot of
+//! a member that isn't one of the group's live epochs (docs/E2EE.md, "The key
+//! schedule": the executed epoch and the newest, at most two). Someone who
+//! left and comes back into the LiveKit room with an old token is neither
+//! played nor decrypted, and can't pass frames off as a member's under a key
+//! from before they left.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -120,6 +122,8 @@ pub struct E2eeGroup {
     pub epoch: u64,
     /// Every member's identity (their user id), ours included.
     pub members: Vec<String>,
+    /// The epochs whose keys stay live (docs/E2EE.md, "The key schedule").
+    pub live_epochs: Vec<u64>,
 }
 
 /// A change to one ring slot, decided under [`FrameKeys`]'s lock and made
@@ -242,20 +246,22 @@ impl FrameKeys {
     /// The group as of its latest epoch, or `None` while there is none
     /// (joining, resetting, failed: nobody is played). Returns the overwrites
     /// to make: every slot of anyone holding keys who isn't a member, and each
-    /// member's keys other than the epoch's, the one before it and our send
-    /// index's. With `None` nothing is overwritten until the next group.
+    /// member's slots other than the live epochs' (ours too: the sender is
+    /// always on a live one, and if it weren't, random bytes are what it
+    /// should send under). A key overwritten is never re-armed. With `None`
+    /// nothing is overwritten until the next group.
     pub fn set_group(&mut self, group: Option<&E2eeGroup>) -> (KeyProvider, Vec<KeyWrite>) {
         let Some(group) = group else {
             self.group.clear();
             return (self.provider.clone(), Vec::new());
         };
         let ring = u64::from(KEY_RING_SIZE);
-        let keep = [
-            (group.epoch % ring) as u32,
-            ((group.epoch + ring - 1) % ring) as u32,
-        ];
+        let keep: HashSet<u32> = group
+            .live_epochs
+            .iter()
+            .map(|epoch| (epoch % ring) as u32)
+            .collect();
         let members: HashSet<String> = group.members.iter().cloned().collect();
-        let send = self.send_index;
         let mut holders: Vec<String> = self.real.keys().cloned().collect();
         holders.sort();
         let mut writes = Vec::new();
@@ -267,10 +273,17 @@ impl FrameKeys {
                 let stale: Vec<u32> = real
                     .iter()
                     .copied()
-                    .filter(|i| !keep.contains(i) && Some(*i) != send)
+                    .filter(|i| !keep.contains(i))
                     .collect();
                 for i in &stale {
                     real.remove(i);
+                }
+                if self
+                    .latest
+                    .get(&identity)
+                    .is_some_and(|(i, _)| stale.contains(i))
+                {
+                    self.latest.remove(&identity);
                 }
                 stale
             } else {
@@ -283,6 +296,29 @@ impl FrameKeys {
             }
         }
         self.group = members;
+        (self.provider.clone(), writes)
+    }
+
+    /// For a room that only sends (the native stream, whose keys are all its
+    /// own): overwrites every slot holding a real key but `keep`, the one
+    /// the sender is on (none: every slot). The stream gets each key as it
+    /// switches to it, so nothing else is ever needed.
+    pub fn retain_send_slot(&mut self, keep: Option<u32>) -> (KeyProvider, Vec<KeyWrite>) {
+        let mut holders: Vec<String> = self.real.keys().cloned().collect();
+        holders.sort();
+        let mut writes = Vec::new();
+        for identity in holders {
+            let Some(real) = self.real.get_mut(&identity) else {
+                continue;
+            };
+            let stale: Vec<u32> = real.iter().copied().filter(|i| Some(*i) != keep).collect();
+            for i in &stale {
+                real.remove(i);
+            }
+            for index in stale {
+                writes.push(self.overwrite(&identity, index));
+            }
+        }
         (self.provider.clone(), writes)
     }
 
@@ -367,6 +403,26 @@ pub(crate) fn install(provider: &KeyProvider, identity: &str, index: u32, key: V
     provider.set_key(&identity, index as i32, key);
 }
 
+/// Checks that the room's local identity is the one this client must have: the signed-in user's
+/// id in the voice room, `<userId>-stream` for the native stream (docs/E2EE.md, "Whose
+/// connection it is"). The server picks a token's identity, and LiveKit can hand a reconnecting
+/// participant another one. Our frames under another identity are taken as that person's, and
+/// our sender looks its key up by that identity: with a member's, it would send under their key.
+pub(crate) fn check_identity(room: &Room, expected: &str) -> Result<(), VoiceError> {
+    let actual = room.local_participant().identity().0;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(identity_error(expected, &actual))
+    }
+}
+
+pub(crate) fn identity_error(expected: &str, actual: &str) -> VoiceError {
+    VoiceError::E2ee(format!(
+        "the server connected this client as {actual:?}, not {expected:?}"
+    ))
+}
+
 /// Points every local frame cryptor (the voice room's microphone; the stream's video and audio)
 /// at the send index.
 pub(crate) fn apply_send_index(room: &Room, index: i32) {
@@ -407,10 +463,16 @@ mod tests {
         livekit::prelude::ParticipantIdentity(name.into())
     }
 
+    /// The group at rest: only its epoch is live.
     fn group(epoch: u64, members: &[&str]) -> E2eeGroup {
+        live(epoch, members, &[epoch])
+    }
+
+    fn live(epoch: u64, members: &[&str], live_epochs: &[u64]) -> E2eeGroup {
         E2eeGroup {
             epoch,
             members: members.iter().map(|m| m.to_string()).collect(),
+            live_epochs: live_epochs.to_vec(),
         }
     }
 
@@ -512,8 +574,11 @@ mod tests {
         store.install_key("b", 2, vec![2; KEY_LEN]);
         store.install_key("b", 3, vec![3; KEY_LEN]);
         set_group(&store, Some(&group(3, &["me", "a", "b"])));
-        // b leaves at epoch 4.
-        assert_eq!(set_group(&store, Some(&group(4, &["me", "a"]))), KEY_RING_SIZE as usize);
+        // b leaves at epoch 4 (3 still live: its execute hasn't come).
+        assert_eq!(
+            set_group(&store, Some(&live(4, &["me", "a"], &[3, 4]))),
+            KEY_RING_SIZE as usize
+        );
         let p = provider(&store);
         let mut seen = HashSet::new();
         for i in 0..KEY_RING_SIZE as i32 {
@@ -531,33 +596,42 @@ mod tests {
     }
 
     #[test]
-    fn a_members_keys_before_the_last_epoch_are_overwritten() {
+    fn only_the_live_epochs_slots_stay() {
         let store = KeyStore::default();
         for (epoch, byte) in [(1u32, 1u8), (2, 2), (3, 3)] {
             store.install_key("a", epoch, vec![byte; KEY_LEN]);
         }
-        assert_eq!(set_group(&store, Some(&group(3, &["me", "a"]))), 1);
+        // A change going round: the executed epoch 2 and the newest, 3.
+        assert_eq!(set_group(&store, Some(&live(3, &["me", "a"], &[2, 3]))), 1);
         let p = provider(&store);
         let one = p.get_key(&id("a"), 1).unwrap();
         assert_ne!(one, vec![1; KEY_LEN]);
         assert_eq!(p.get_key(&id("a"), 2), Some(vec![2; KEY_LEN]));
         assert_eq!(p.get_key(&id("a"), 3), Some(vec![3; KEY_LEN]));
-        // The ring wraps: epoch 17 keeps 1 (17 mod 16) and 0, so 2 and 3 go.
+        // At rest, 3 alone: 2 goes too.
+        assert_eq!(set_group(&store, Some(&group(3, &["me", "a"]))), 1);
+        assert_ne!(provider(&store).get_key(&id("a"), 2), Some(vec![2; KEY_LEN]));
+        // The ring wraps: epochs 16 and 17 keep slots 0 and 1, so 3 goes.
         store.install_key("a", 1, vec![17; KEY_LEN]);
-        assert_eq!(set_group(&store, Some(&group(17, &["me", "a"]))), 2);
+        assert_eq!(set_group(&store, Some(&live(17, &["me", "a"], &[16, 17]))), 1);
         let p = provider(&store);
         assert_eq!(p.get_key(&id("a"), 1), Some(vec![17; KEY_LEN]));
         assert_ne!(p.get_key(&id("a"), 3), Some(vec![3; KEY_LEN]));
     }
 
     #[test]
-    fn our_send_key_stays_while_the_sender_uses_it() {
+    fn our_own_key_outside_the_live_epochs_goes_too() {
         let store = KeyStore::default();
         store.install_key("me", 1, vec![1; KEY_LEN]);
+        store.install_key("me", 2, vec![2; KEY_LEN]);
         store.lock().set_send_index(1).unwrap();
-        // Epoch 5's execute hasn't come: the sender is still on 1.
-        assert_eq!(set_group(&store, Some(&group(5, &["me"]))), 0);
+        // While 1 is the executed epoch, the sender's slot stays.
+        assert_eq!(set_group(&store, Some(&live(2, &["me"], &[1, 2]))), 0);
         assert_eq!(provider(&store).get_key(&id("me"), 1), Some(vec![1; KEY_LEN]));
+        // Once it isn't live, it is random bytes even if the sender were still on it: a
+        // sender left on a retired key sends what nobody can decrypt.
+        assert_eq!(set_group(&store, Some(&group(2, &["me"]))), 1);
+        assert_ne!(provider(&store).get_key(&id("me"), 1), Some(vec![1; KEY_LEN]));
     }
 
     #[test]
@@ -572,14 +646,38 @@ mod tests {
         store.apply_all(&p, writes);
         assert_eq!(p.get_key(&id("b"), 6), Some(vec![6; KEY_LEN]));
         assert_ne!(p.get_key(&id("b"), 5), Some(vec![5; KEY_LEN]));
-        set_group(&store, Some(&group(7, &["me", "b"])));
+        set_group(&store, Some(&live(7, &["me", "b"], &[6, 7])));
         assert_eq!(store.lock().rearm("b"), Some((6, vec![6; KEY_LEN])));
+        // Once 6 retires its key is gone, and is never re-armed.
+        set_group(&store, Some(&group(7, &["me", "b"])));
+        assert!(store.lock().rearm("b").is_none());
+    }
+
+    #[test]
+    fn a_room_that_only_sends_keeps_only_the_slot_it_sends_with() {
+        let store = KeyStore::default();
+        store.install_key("me-stream", 4, vec![4; KEY_LEN]);
+        store.install_key("me-stream", 5, vec![5; KEY_LEN]);
+        let (p, writes) = store.lock().retain_send_slot(Some(5));
+        assert_eq!(writes.len(), 1);
+        store.apply_all(&p, writes);
+        assert_ne!(p.get_key(&id("me-stream"), 4), Some(vec![4; KEY_LEN]));
+        assert_eq!(p.get_key(&id("me-stream"), 5), Some(vec![5; KEY_LEN]));
+        // Dropped: nothing kept.
+        let (p, writes) = store.lock().retain_send_slot(None);
+        assert_eq!(writes.len(), 1);
+        store.apply_all(&p, writes);
+        assert_ne!(p.get_key(&id("me-stream"), 5), Some(vec![5; KEY_LEN]));
     }
 
     #[test]
     fn the_group_comes_in_camel_case() {
-        let g: E2eeGroup = serde_json::from_str(r#"{"epoch": 3, "members": ["a", "b"]}"#).unwrap();
-        assert_eq!(g, group(3, &["a", "b"]));
+        let g: E2eeGroup =
+            serde_json::from_str(r#"{"epoch": 3, "members": ["a", "b"], "liveEpochs": [2, 3]}"#)
+                .unwrap();
+        assert_eq!(g, live(3, &["a", "b"], &[2, 3]));
+        // A group that doesn't say which epochs are live is refused, not taken as all of them.
+        assert!(serde_json::from_str::<E2eeGroup>(r#"{"epoch": 3, "members": ["a"]}"#).is_err());
     }
 
     #[test]

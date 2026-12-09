@@ -12,10 +12,15 @@ const status = (roster: string[], epoch: number | null = 2): E2EEStatus => ({
 const shown = (...ids: string[]) => ids.map((userId) => ({ userId, username: userId.toUpperCase() }));
 
 describe("callSecurityModel", () => {
-  it("flags key holders the call doesn't show", () => {
-    const model = callSecurityModel(status(["me", "tim", "ghost"]), "me", shown("me", "tim"), new Set(), []);
+  it("warns of the holders the tracker flagged, hidden or twice in the keys", () => {
+    const flags = [{ userId: "ghost", reason: "hidden" as const }, { userId: "tim", reason: "duplicate" as const }];
+    const model = callSecurityModel(status(["me", "tim", "tim"]), "me", shown("me", "tim"), new Set(), [], flags);
+    // The ghost has left the group already: the warning stays until it is acknowledged.
     expect(model.hidden).toEqual(["ghost"]);
+    expect(model.duplicated).toEqual(["tim"]);
     expect(model.securing).toEqual([]);
+    // With nothing flagged, a holder the call doesn't show isn't the model's to judge.
+    expect(callSecurityModel(status(["me", "ghost"]), "me", shown("me"), new Set(), []).hidden).toEqual([]);
   });
 
   it("lists people shown in the call who don't hold keys yet", () => {

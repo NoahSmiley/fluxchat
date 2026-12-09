@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { E2EEServerEvent } from "@/types/shared.js";
 import { generateIdentity, identityFingerprint, initSync } from "../pkg/flux_e2ee.js";
-import { CallE2EE, keyIndex, type E2EEState, type FramePurpose, type KeySink } from "../call";
+import { CallE2EE, keyIndex, rosterShrank, type E2EEState, type FramePurpose, type KeySchedule, type KeySink } from "../call";
+import type { FrameGroup } from "../verified-frames";
 import { TestRelay, type RelayOptions } from "./relay";
 
 const CHANNEL = "voice-1";
@@ -26,7 +27,9 @@ class Client {
   readonly remote = new Map<string, string>();
   readonly own = new Map<string, string>();
   /** Every setOwnKey, with the event being processed when it happened. */
-  readonly ownSets: { purpose: FramePurpose; index: number; during: E2EEServerEvent | null }[] = [];
+  readonly ownSets: { purpose: FramePurpose; index: number; during: E2EEServerEvent | null; at: number }[] = [];
+  /** Every setGroup: the newest epoch, its members and live epochs (null: no group), and when. */
+  readonly groups: { group: FrameGroup | null; at: number }[] = [];
   readonly states: E2EEState[] = [];
   /** Everything the sink was told, in order: "group:<epoch>:<members>", "group:none", "drop", "own:<index>", "remote:<identity>:<index>". */
   readonly trail: string[] = [];
@@ -36,7 +39,7 @@ class Client {
   constructor(
     relay: TestRelay,
     readonly userId: string,
-    options: { executeDeadlineMs?: number } = {},
+    options: { schedule?: Partial<KeySchedule> } = {},
   ) {
     const keys: KeySink = {
       setRemoteKey: (purpose, identity, index, key) => {
@@ -45,10 +48,11 @@ class Client {
       },
       setOwnKey: (purpose, index, key) => {
         this.own.set(`${purpose}|${index}`, hex(key));
-        this.ownSets.push({ purpose, index, during: this.processing });
+        this.ownSets.push({ purpose, index, during: this.processing, at: Date.now() });
         if (purpose === "voice") this.trail.push(`own:${index}`);
       },
       setGroup: (group) => {
+        this.groups.push({ group, at: Date.now() });
         this.trail.push(group ? `group:${group.epoch}:${[...group.members].sort().join(",")}` : "group:none");
       },
       dropOwnKey: () => {
@@ -320,23 +324,149 @@ describe("who is heard, and what this client sends with, as the group moves", ()
     expectAgreement([...members, dave]);
   });
 
-  it("sends with the epoch's key once its e2ee_execute is overdue", async () => {
-    let holdExecute = false;
-    const r = relay({ tamper: (to, event) => (holdExecute && to === "bob" && event.type === "e2ee_execute" ? null : event) });
-    const alice = new Client(r, "alice", { executeDeadlineMs: 200 });
-    const bob = new Client(r, "bob", { executeDeadlineMs: 200 });
-    await settle(r, [alice, bob]);
-    holdExecute = true;
-    const carol = new Client(r, "carol", { executeDeadlineMs: 200 });
-    await settle(r, [alice, bob, carol]);
-    const epoch = bob.e2ee.status.epoch!;
-    // No execute reached bob: he is still on the last epoch's key...
-    expect(bob.ownSets[bob.ownSets.length - 1]?.index).toBe(keyIndex(epoch - 1));
-    // ...until the deadline, when he moves to this one's on his own.
-    await sleep(300);
-    await bob.idle();
-    expect(bob.ownSets[bob.ownSets.length - 1]?.index).toBe(keyIndex(epoch));
-    expect(bob.e2ee.status.state).toBe("encrypted");
+  // The key schedule (docs/E2EE.md, "The key schedule"), shortened: 1000 ms to the execute
+  // deadline, 300 after a shrink, 400 to retire the X before.
+  const SCHEDULE = { executeDeadlineMs: 1000, shrinkDeadlineMs: 300, retireAfterMs: 400 };
+  const voiceSets = (c: Client, since: number) => c.ownSets.filter((s) => s.purpose === "voice" && s.at >= since);
+  const groupsSince = (c: Client, since: number) => c.groups.filter((g) => g.group && g.at >= since).map((g) => ({ ...g, group: g.group! }));
+  /** The live epochs in effect at `at`: the last group told at or before it. */
+  const liveAt = (c: Client, at: number) => {
+    const told = c.groups.filter((g) => g.at <= at);
+    return told[told.length - 1]?.group?.liveEpochs ?? [];
+  };
+
+  it("executes the newest held epoch at a deadline that churn never moves, when the server withholds every execute", async () => {
+    let withhold = false;
+    const r = relay({ tamper: (_to, event) => (withhold && event.type === "e2ee_execute" ? null : event) });
+    const all = ["alice", "bob", "carol"].map((u) => new Client(r, u, { schedule: SCHEDULE }));
+    await settle(r, all);
+    const x = all[0].e2ee.status.epoch!;
+    withhold = true;
+    const start = Date.now();
+    // Self-update commits every 250 ms: each epoch arrives before the deadline would.
+    const churn = setInterval(() => r.forceEmptyChange(), 250);
+    await sleep(1500);
+    clearInterval(churn);
+    await Promise.all(all.map((c) => c.idle()));
+    for (const c of all) {
+      const entered = groupsSince(c, start).find((g) => g.group.epoch > x)!;
+      const [switched] = voiceSets(c, start);
+      expect(switched, `${c.userId} never sent with a newer key`).toBeDefined();
+      // Anchored at the first epoch after X, whatever came after it.
+      expect(switched.at - entered.at, c.userId).toBeGreaterThanOrEqual(SCHEDULE.executeDeadlineMs - 30);
+      expect(switched.at - entered.at, c.userId).toBeLessThan(SCHEDULE.executeDeadlineMs + 250);
+      // Not on an execute (none came): the deadline's, with the newest epoch held then.
+      expect(switched.during, c.userId).toBeNull();
+      const before = c.groups.filter((g) => g.group && g.at <= switched.at);
+      const newest = before[before.length - 1].group!;
+      expect(switched.index, c.userId).toBe(keyIndex(newest.epoch));
+      for (const g of groupsSince(c, start)) expect(g.group.liveEpochs.length, c.userId).toBeLessThanOrEqual(2);
+    }
+    expect(all[0].e2ee.status.epoch! - x).toBeGreaterThanOrEqual(4);
+  });
+
+  it("after someone leaves, stops sending with and accepting the key they hold within the shrink deadline, through churn", async () => {
+    let withhold = false;
+    const r = relay({ tamper: (_to, event) => (withhold && event.type === "e2ee_execute" ? null : event) });
+    const all = ["alice", "bob", "carol"].map((u) => new Client(r, u, { schedule: SCHEDULE }));
+    await settle(r, all);
+    const x = all[0].e2ee.status.epoch!;
+    withhold = true;
+    const start = Date.now();
+    r.leave("carol");
+    all[2].e2ee.dispose();
+    const churn = setInterval(() => r.forceEmptyChange(), 100);
+    await sleep(900);
+    clearInterval(churn);
+    for (const c of all.slice(0, 2)) {
+      await c.idle();
+      const shrunk = groupsSince(c, start).find((g) => g.group.epoch > x && !g.group.members.includes("carol"))!;
+      expect(shrunk, c.userId).toBeDefined();
+      const [switched] = voiceSets(c, shrunk.at);
+      expect(switched, `${c.userId} kept sending with carol's key`).toBeDefined();
+      expect(switched.at - shrunk.at, c.userId).toBeGreaterThanOrEqual(SCHEDULE.shrinkDeadlineMs - 30);
+      expect(switched.at - shrunk.at, c.userId).toBeLessThan(SCHEDULE.shrinkDeadlineMs + 150);
+      // The key carol holds is never live past the shrink deadline: she can't pass frames off
+      // as a member's under it either.
+      for (const g of groupsSince(c, shrunk.at + SCHEDULE.shrinkDeadlineMs + 30)) {
+        expect(g.group.liveEpochs, `${c.userId} at epoch ${g.group.epoch}`).not.toContain(x);
+      }
+      for (const g of groupsSince(c, start)) expect(g.group.liveEpochs.length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("keeps two live epochs while a change goes round and one at rest, the X before retiring after the execute", async () => {
+    const r = relay();
+    const pair = ["alice", "bob"].map((u) => new Client(r, u, { schedule: SCHEDULE }));
+    await settle(r, pair);
+    const x = pair[0].e2ee.status.epoch!;
+    const start = Date.now();
+    const carol = new Client(r, "carol", { schedule: SCHEDULE });
+    await settle(r, [...pair, carol]);
+    await sleep(SCHEDULE.retireAfterMs + 100);
+    for (const c of pair) {
+      await c.idle();
+      const seen = groupsSince(c, start).map((g) => g.group.liveEpochs);
+      // Entering x + 1: x (sent with) and x + 1 (held).
+      expect(seen, c.userId).toContainEqual([x, x + 1]);
+      for (const live of seen) expect(live.length).toBeLessThanOrEqual(2);
+      // At rest: just the executed epoch.
+      expect(seen[seen.length - 1], c.userId).toEqual([x + 1]);
+      // x went retireAfterMs after the execute, not before.
+      const executed = voiceSets(c, start).find((s) => s.index === keyIndex(x + 1))!;
+      const retired = groupsSince(c, start).find((g) => g.at > executed.at && !g.group.liveEpochs.includes(x))!;
+      expect(retired.at - executed.at).toBeGreaterThanOrEqual(SCHEDULE.retireAfterMs - 30);
+    }
+  });
+
+  it("retires the key someone who left holds by the shrink deadline, even when the execute came first", async () => {
+    const r = relay();
+    const all = ["alice", "bob", "carol"].map((u) => new Client(r, u, { schedule: SCHEDULE }));
+    await settle(r, all);
+    const x = all[0].e2ee.status.epoch!;
+    const start = Date.now();
+    r.leave("carol");
+    all[2].e2ee.dispose();
+    await settle(r, all.slice(0, 2));
+    await sleep(SCHEDULE.retireAfterMs + 100);
+    for (const c of all.slice(0, 2)) {
+      const shrunk = groupsSince(c, start).find((g) => g.group.epoch > x)!;
+      // The execute came well inside the deadline: 2 s after it would be past it.
+      const executed = voiceSets(c, start)[0];
+      expect(executed.during?.type, c.userId).toBe("e2ee_execute");
+      expect(executed.at - shrunk.at).toBeLessThan(SCHEDULE.shrinkDeadlineMs);
+      // Live between the execute and the deadline (frames in flight), gone at it.
+      expect(liveAt(c, executed.at), c.userId).toContain(x);
+      expect(liveAt(c, shrunk.at + SCHEDULE.shrinkDeadlineMs + 30), c.userId).not.toContain(x);
+    }
+  });
+
+  it("drops the X before at once when a newer epoch comes while it retires: never more than two", async () => {
+    const r = relay();
+    const alice = new Client(r, "alice", { schedule: SCHEDULE });
+    await settle(r, [alice]);
+    const start = Date.now();
+    // bob's add goes out alone; carol and dave wait, and go out the moment it is executed.
+    const joiners = ["bob", "carol", "dave"].map((u) => new Client(r, u, { schedule: SCHEDULE }));
+    await settle(r, [alice, ...joiners]);
+    const seen = groupsSince(alice, start).map((g) => g.group);
+
+    expect(seen.map((g) => g.epoch)).toContain(2);
+    for (const g of seen) expect(g.liveEpochs.length, JSON.stringify(g)).toBeLessThanOrEqual(2);
+    // Entering 2 while 0 still retired after 1's execute: only 1 (sent with) and 2 (held).
+    for (const g of seen.filter((g) => g.epoch === 2)) expect(g.liveEpochs).not.toContain(0);
+  });
+
+  it("counts a member's device replaced under the same user id as someone leaving", () => {
+    const [a, b, b2, c] = ["a", "b", "x", "c"].map((ch) => ch.repeat(32));
+    const executed = [{ userId: "me", fingerprint: a }, { userId: "bob", fingerprint: b }];
+    expect(rosterShrank(executed, [...executed, { userId: "carol", fingerprint: c }], "me", a)).toBe(false);
+    expect(rosterShrank(executed, [{ userId: "me", fingerprint: a }], "me", a)).toBe(true);
+    // bob's device b held X's keys; b2 under his id doesn't make b any less gone.
+    expect(rosterShrank(executed, [{ userId: "me", fingerprint: a }, { userId: "bob", fingerprint: b2 }], "me", a)).toBe(true);
+    // Another device under our own id that held X and left counts too; our own leaf doesn't.
+    expect(rosterShrank([...executed, { userId: "me", fingerprint: b2 }], executed, "me", a)).toBe(true);
+    expect(rosterShrank(executed, [{ userId: "bob", fingerprint: b }], "me", a)).toBe(false);
   });
 
   it("resets when the group executed an epoch it never entered (a lost commit)", async () => {

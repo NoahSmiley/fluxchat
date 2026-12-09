@@ -2,6 +2,8 @@
 export interface VoiceStateMessage {
   type: "voice-state";
   connectedChannelId: string | null;
+  /** The signed-in user's id: a pop-out watches only as `<userId>-viewer` (stream-identity.ts). */
+  selfId: string | null;
   /** The member sharing. */
   screenSharerParticipantId: string | null;
   /** Who publishes it in the screen room: the member, or `<userId>-stream` (docs/STREAMING.md). */
@@ -12,14 +14,14 @@ export interface VoiceStateMessage {
 /** The screen room's frame keys (docs/E2EE.md), so a pop-out can decrypt the stream it shows. */
 export interface ScreenKeysMessage {
   type: "screen-keys";
-  /** The latest key per sender: LiveKit identity, key index, base64 key bytes. */
+  /** Every live key per sender: LiveKit identity, key index, base64 key bytes. */
   keys: { identity: string; index: number; key: string }[];
   /**
-   * The call's group as of its latest epoch (member user ids), or null while there is none: the
+   * The call's group as of its latest epoch (member user ids) and its live epochs, or null while there is none: the
    * pop-out shows a stream only from a member, decrypted under a current key, and destroys the
    * keys of anyone who left (src/lib/e2ee/verified-frames.ts).
    */
-  group: { epoch: number; members: string[] } | null;
+  group: { epoch: number; members: string[]; liveEpochs: number[] } | null;
 }
 
 export type StateMessage = VoiceStateMessage | ScreenKeysMessage;

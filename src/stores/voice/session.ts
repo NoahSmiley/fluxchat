@@ -21,6 +21,7 @@ import { followChosenOutput } from "./output.js";
 import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom } from "./room-events.js";
+import { guardIdentity } from "./room-identity.js";
 import type { AudioSettings, HoldKey, InputMode, VoiceState, VoiceStore, VoiceUser } from "./types.js";
 
 type ChatStore = typeof import("@/stores/chat/store.js").useChatStore;
@@ -73,7 +74,7 @@ class VoiceSession {
    * share if it fails. The room plays screen share audio through the app's one AudioContext
    * (`webAudioMix`), so livekit-client makes no context of its own.
    */
-  async connectScreenRoom(url: string, token: string) {
+  async connectScreenRoom(url: string, token: string, selfId: string) {
     const ctx = audioContext();
     const screenRoom = new Room({
       adaptiveStream: false,
@@ -93,6 +94,10 @@ class VoiceSession {
       await screenRoom.setE2EEEnabled(true);
       await screenRoom.connect(url, token);
       if (this.disposed || this.screenRoom !== screenRoom) return;
+      // Only ever as ourselves: another identity is disconnected (and so leaves the store).
+      let mismatched = false;
+      guardIdentity(screenRoom, selfId, () => (mismatched = true));
+      if (mismatched) return;
       this.screenReady = true;
       if (store.getState().connectedChannelId === this.channelId) {
         store.setState({ screenRoom });
@@ -189,6 +194,7 @@ function disconnectedState(): Partial<VoiceState> {
     pinnedScreenShare: null,
     e2ee: null,
     e2eeNewKeys: [],
+    e2eeFlags: [],
     e2eeUnreadable: new Set<string>(),
   };
 }
@@ -246,10 +252,15 @@ export function refreshParticipants(store: VoiceStore) {
  * the call counts as joined once the engine is in (connectScreenRoom).
  */
 async function join(store: VoiceStore, session: VoiceSession, channelId: string) {
+  // Who we are is who we signed in as, never what the server's token says (docs/E2EE.md,
+  // "Whose connection it is"): the call's encryption is ours under this id, and every room
+  // must have us under it.
+  const selfId = useAuthStore.getState().user?.id;
+  if (!selfId) throw new Error("Sign in to join a call");
   const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId);
   if (session.disposed) return null;
   if (screenToken && screenUrl) {
-    void session.connectScreenRoom(screenUrl, screenToken);
+    void session.connectScreenRoom(screenUrl, screenToken, selfId);
   } else {
     dbg("voice", "This server has no screen room, so screen share is unavailable in the desktop app");
   }
@@ -261,11 +272,16 @@ async function join(store: VoiceStore, session: VoiceSession, channelId: string)
   // until its key is held.
   const muted = false;
   await nativeVoice.configure(nativeSettings(audioSettings));
+  // The engine refuses any other identity, at connect and after every reconnect.
   const { identity, name } = await nativeVoice.join({
-    url, token, bitrate, dtx: audioSettings.dtx, muted, deafened: false, volumes: participantVolumes,
+    url, token, expectedIdentity: selfId, bitrate, dtx: audioSettings.dtx, muted, deafened: false, volumes: participantVolumes,
   });
   if (session.disposed) return null;
-  return { identity, name, muted };
+  if (identity !== selfId) {
+    nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
+    throw new Error(`The server connected this client as ${identity}, not as you`);
+  }
+  return { identity: selfId, name, muted };
 }
 
 export async function joinVoiceChannel(store: VoiceStore, channelId: string) {

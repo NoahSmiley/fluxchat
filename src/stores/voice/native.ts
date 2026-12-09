@@ -176,6 +176,8 @@ export interface NativeStreamRequest {
   /** LiveKit URL and the `streamToken` from `POST /api/voice/token` with `stream: true`. */
   url: string;
   token: string;
+  /** `<userId>-stream` for the signed-in user: any other identity ends the stream. */
+  expectedIdentity: string;
   targetId: string;
   preset: NativeStreamPreset;
   mode: NativeStreamMode;
@@ -306,6 +308,8 @@ export interface NativeSettings {
 export interface NativeJoinRequest {
   url: string;
   token: string;
+  /** The signed-in user's id: any other identity in the room ends the call. */
+  expectedIdentity: string;
   bitrate: number;
   dtx: boolean;
   muted: boolean;
@@ -337,11 +341,12 @@ export const nativeVoice = {
   /** Our sender switches to the key at `index`. Until the first call, nothing is sent. */
   setSendKeyIndex: (index: number) => invoke<void>("voice_set_send_key_index", { index }),
   /**
-   * The call's group as of its latest epoch (every member's user id, ours included), or null
-   * while there is none (joining, resetting, failed). Only members are played; keys nobody in it
-   * may use are overwritten with random bytes. Kept, like the keys, until `leave`.
+   * The call's group as of its latest epoch (every member's user id, ours included) and its live
+   * epochs (docs/E2EE.md, "The key schedule"), or null while there is none (joining, resetting,
+   * failed). Only members are played; every key outside a live epoch's slot, and every key of a
+   * non-member, is overwritten with random bytes. Kept, like the keys, until `leave`.
    */
-  setE2EEGroup: (group: { epoch: number; members: string[] } | null) => invoke<void>("voice_set_e2ee_group", { group }),
+  setE2EEGroup: (group: { epoch: number; members: string[]; liveEpochs: number[] } | null) => invoke<void>("voice_set_e2ee_group", { group }),
   /** Our sender goes back to no key: nothing is sent until `setSendKeyIndex` again. */
   clearSendKey: () => invoke<void>("voice_clear_send_key"),
   /** Subscribes to the engine's notifications; resolves to the unsubscribe function. */

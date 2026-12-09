@@ -54,6 +54,9 @@ fn default_bitrate() -> u32 {
 pub struct JoinRequest {
     pub url: String,
     pub token: String,
+    /// The signed-in user's id: the only identity this client may have in the room. Any other,
+    /// at connect or later, ends the call (`e2ee::check_identity`).
+    pub expected_identity: String,
     /// Opus ceiling for the microphone, bits/s (the channel's bitrate).
     #[serde(default = "default_bitrate")]
     pub bitrate: u32,
@@ -1288,6 +1291,11 @@ impl Inner {
                 return Err(self.join_failed(e).await);
             }
         };
+        if let Err(e) = e2ee::check_identity(&room, &req.expected_identity) {
+            log::error!("{e}; leaving");
+            let _ = room.close().await;
+            return Err(self.join_failed(e).await);
+        }
         let audio = self.audio().ok_or(VoiceError::NotRunning)?;
         let (server_muted, server_deafened) =
             server_state(room.local_participant().permission().map(|p| (p.can_publish, p.can_subscribe)));
@@ -1785,6 +1793,16 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
         if call.closing.load(Ordering::Relaxed) {
             return;
         }
+        // A reconnect (or any update from the server) may have given us another identity: the
+        // call ends rather than go on as someone else.
+        if let Err(e) = e2ee::check_identity(&call.room, &call.identity) {
+            log::error!("{e}; ending the call");
+            let (inner2, call2) = (inner.clone(), call.clone());
+            inner
+                .rt
+                .spawn(async move { inner2.on_disconnected(call2, e.to_string()).await });
+            return;
+        }
         match event {
             RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Audio(track),
@@ -2101,6 +2119,8 @@ mod tests {
         child: std::process::Child,
         dir: std::path::PathBuf,
         url: String,
+        /// One real room at a time: they measure audio and timing, and fight over the CPU.
+        _serial: std::sync::MutexGuard<'static, ()>,
     }
 
     const LK_KEY: &str = "flux-voice-test";
@@ -2108,6 +2128,8 @@ mod tests {
 
     impl LiveKit {
         fn start() -> Self {
+            static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let free = || {
                 std::net::TcpListener::bind("127.0.0.1:0")
                     .unwrap()
@@ -2138,6 +2160,7 @@ mod tests {
                 .spawn()
                 .expect("livekit-server on PATH");
             let lk = Self {
+                _serial: serial,
                 child,
                 dir,
                 url: format!("ws://127.0.0.1:{port}"),
@@ -2170,7 +2193,22 @@ mod tests {
             mac.update(body.as_bytes());
             format!("{body}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
         }
+
+        /// A join of the lounge with a token for `identity`, by a client signed in as `expected`.
+        fn join(&self, identity: &str, expected: &str) -> JoinRequest {
+            JoinRequest {
+                url: self.url.clone(),
+                token: self.token(identity, "lounge"),
+                expected_identity: expected.into(),
+                bitrate: 32_000,
+                dtx: false,
+                muted: false,
+                deafened: false,
+                volumes: HashMap::new(),
+            }
+        }
     }
+
 
     impl Drop for LiveKit {
         fn drop(&mut self) {
@@ -2195,6 +2233,7 @@ mod tests {
         Some(E2eeGroup {
             epoch,
             members: members.iter().map(|m| m.to_string()).collect(),
+            live_epochs: vec![epoch],
         })
     }
 
@@ -2205,16 +2244,7 @@ mod tests {
         let rt = runtime();
         let clients: Vec<VoiceClient> = (0..3).map(|_| client_with(false, NsOptions::default(), quiet())).collect();
         for (client, who) in clients.iter().zip(["me", "bob", "eve"]) {
-            let request = JoinRequest {
-                url: lk.url.clone(),
-                token: lk.token(who, "lounge"),
-                bitrate: 32_000,
-                dtx: false,
-                muted: false,
-                deafened: false,
-                volumes: HashMap::new(),
-            };
-            rt.block_on(client.join(request)).expect("joined");
+            rt.block_on(client.join(lk.join(who, who))).expect("joined");
         }
         let me = &clients[0];
         // In the room, encrypted, subscribed, and no group yet: nobody is played.
@@ -2242,6 +2272,241 @@ mod tests {
         for client in &clients {
             rt.block_on(client.leave());
         }
+        drop(lk);
+    }
+
+    #[test]
+    #[ignore = "runs a LiveKit server: needs livekit-server on PATH (cargo test -p flux-voice -- --ignored)"]
+    fn a_departed_member_cannot_pass_frames_off_as_a_members_under_an_old_key() {
+        let lk = LiveKit::start();
+        let rt = runtime();
+        let (sink, heard) = hearing();
+        let me = client_with(false, NsOptions::default(), sink);
+        let old = vec![0x4b; e2ee::KEY_LEN];
+        let new = vec![0x6b; e2ee::KEY_LEN];
+        let bob = livekit::prelude::ParticipantIdentity("bob".into());
+        // Epoch 4 held bob's key `old`; epoch 6 is at rest (executed, nothing newer), so only
+        // its slot is live. carol left at 5: she knows every member's epoch-4 key.
+        rt.block_on(me.set_e2ee_key("bob".into(), 4, old.clone())).unwrap();
+        rt.block_on(me.set_e2ee_key("bob".into(), 6, new)).unwrap();
+        me.set_e2ee_group(group(6, &["me", "bob"]));
+        wait_until("bob's epoch-4 slot is overwritten", || {
+            me.inner.e2ee.lock().options().key_provider.get_key(&bob, 4) != Some(old.clone())
+        });
+        rt.block_on(me.join(lk.join("me", "me"))).expect("joined");
+
+        // carol, in the room as "bob" (the server let her in under his identity), sends under
+        // bob's epoch-4 key.
+        let forger = client_with(false, NsOptions::default(), quiet());
+        rt.block_on(forger.set_e2ee_key("bob".into(), 4, old.clone())).unwrap();
+        forger.set_send_key_index(4).unwrap();
+        rt.block_on(forger.join(lk.join("bob", "bob"))).expect("the forger joined");
+
+        wait_until("bob's frames reach me", || {
+            heard.lock().states.iter().any(|(_, who, s)| {
+                who == "bob" && matches!(s, EncryptionState::DecryptionFailed | EncryptionState::MissingKey | EncryptionState::Ok)
+            })
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        let bobs: Vec<EncryptionState> = heard
+            .lock()
+            .states
+            .iter()
+            .filter(|(_, who, _)| who == "bob")
+            .map(|(_, _, s)| *s)
+            .collect();
+        assert!(
+            !bobs.contains(&EncryptionState::Ok),
+            "a frame under the overwritten epoch-4 key decrypted: {bobs:?}"
+        );
+        rt.block_on(forger.leave());
+        rt.block_on(me.leave());
+        drop(lk);
+    }
+
+    /// What a test hears from the engine, as it happens: who speaks and each encryption state.
+    #[derive(Default)]
+    struct Heard {
+        speaking: Vec<(Instant, Vec<String>)>,
+        states: Vec<(Instant, String, EncryptionState)>,
+    }
+
+    fn hearing() -> (EventSink, Arc<Mutex<Heard>>) {
+        let heard = Arc::new(Mutex::new(Heard::default()));
+        let sink: EventSink = {
+            let heard = heard.clone();
+            Arc::new(move |event| match event {
+                VoiceEvent::Speaking { identities } => heard.lock().speaking.push((Instant::now(), identities)),
+                VoiceEvent::Encryption { identity, state, .. } => {
+                    heard.lock().states.push((Instant::now(), identity, state))
+                }
+                _ => {}
+            })
+        };
+        (sink, heard)
+    }
+
+    #[test]
+    #[ignore = "runs a LiveKit server and headless Chrome: needs livekit-server and node on PATH (cargo test -p flux-voice -- --ignored)"]
+    fn frames_the_server_marks_as_its_own_never_skip_decryption() {
+        let lk = LiveKit::start();
+        let rt = runtime();
+        let (sink, heard) = hearing();
+        let me = client_with(false, NsOptions::default(), sink);
+        let key = vec![0x5c; e2ee::KEY_LEN];
+        rt.block_on(me.set_e2ee_key("bob".into(), 0, key.clone())).unwrap();
+        me.set_e2ee_group(group(0, &["me", "bob"]));
+        rt.block_on(me.join(lk.join("me", "me"))).expect("joined");
+
+        // bob's microphone, rewritten as the server could (scripts/sif-forger/worker.js).
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sif-forger/run.mjs");
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let mut forger = std::process::Command::new("node")
+            .arg(&script)
+            .args([lk.url.as_str(), &lk.token("bob", "lounge"), &hex, "0"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("node on PATH");
+        let lines = Arc::new(Mutex::new(Vec::<(Instant, serde_json::Value)>::new()));
+        {
+            let lines = lines.clone();
+            let stdout = forger.stdout.take().unwrap();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if let Ok(value) = serde_json::from_str(&line) {
+                        lines.lock().push((Instant::now(), value));
+                    }
+                }
+            });
+        }
+        let started = |name: &str| {
+            lines.lock().iter().find(|(_, v)| v["phase"] == name).map(|(at, _)| *at)
+        };
+        // bob's inbound audio as libwebrtc counts it: samples played out, and those concealed
+        // (no frame reached the decoder). Decoded = played - concealed.
+        let samples = Arc::new(Mutex::new(Vec::<(Instant, u64, u64)>::new()));
+        let polling = Arc::new(AtomicBool::new(true));
+        let poller = {
+            let (samples, polling) = (samples.clone(), polling.clone());
+            let call = me.inner.call().expect("in the call");
+            let handle = me.inner.rt.clone();
+            std::thread::spawn(move || {
+                while polling.load(Ordering::Relaxed) {
+                    let track = call.room.remote_participants().get(&livekit::prelude::ParticipantIdentity("bob".into())).and_then(|p| {
+                        p.track_publications().into_values().find_map(|publication| match publication.track() {
+                            Some(RemoteTrack::Audio(t)) => Some(t),
+                            _ => None,
+                        })
+                    });
+                    if let Some(track) = track {
+                        if let Ok(stats) = handle.block_on(track.get_stats()) {
+                            for s in stats {
+                                if let livekit::webrtc::stats::RtcStats::InboundRtp(rtp) = s {
+                                    let a = &rtp.inbound;
+                                    samples.lock().push((Instant::now(), a.total_samples_received, a.concealed_samples));
+                                }
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while started("done").is_none() {
+            assert!(Instant::now() < deadline, "the forger never finished: {:?}", lines.lock());
+            assert!(
+                !lines.lock().iter().any(|(_, v)| v.get("error").is_some()),
+                "the forger failed: {:?}",
+                lines.lock()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = forger.wait();
+        polling.store(false, Ordering::Relaxed);
+        poller.join().unwrap();
+        let trailer = lines.lock().iter().find_map(|(_, v)| v["trailer"].as_str().map(str::to_string));
+        assert!(trailer.is_some_and(|t| !t.is_empty()), "the server sent no trailer to forge with");
+        let samples = samples.lock();
+        // Samples of bob's decoded (not concealed) between two instants.
+        let decoded = |from: Instant, to: Instant| -> u64 {
+            let first = samples.iter().find(|(when, ..)| *when >= from);
+            let last = samples.iter().rev().find(|(when, ..)| *when <= to);
+            match (first, last) {
+                (Some((_, t0, c0)), Some((_, t1, c1))) => (t1 - t0).saturating_sub(c1 - c0),
+                _ => 0,
+            }
+        };
+
+        let heard = heard.lock();
+        // Whether bob was among the speakers at `at`.
+        let speaking_at = |at: Instant| {
+            heard
+                .speaking
+                .iter()
+                .rev()
+                .find(|(when, _)| *when <= at)
+                .is_some_and(|(_, who)| who.iter().any(|w| w == "bob"))
+        };
+        // bob's encryption states between two instants.
+        let states = |from: Instant, to: Instant| -> Vec<EncryptionState> {
+            heard
+                .states
+                .iter()
+                .filter(|(when, who, _)| who == "bob" && *when >= from && *when < to)
+                .map(|(_, _, s)| *s)
+                .collect()
+        };
+        let phases = ["encrypted", "sif-server", "sif-silence", "lk-rocks", "done"];
+        let at: Vec<Instant> = phases.iter().map(|p| started(p).expect(p)).collect();
+        let late = |i: usize| at[i + 1] - Duration::from_millis(300);
+        // Each phase's middle: a second in, to its last 300 ms (the jitter buffer drains).
+        let window = |i: usize| (at[i] + Duration::from_millis(1000), late(i));
+        let decoded_in = |i: usize| {
+            let (from, to) = window(i);
+            decoded(from, to)
+        };
+        if std::env::var("FLUX_SIF_DEBUG").is_ok() {
+            for (i, p) in phases.iter().take(4).enumerate() {
+                eprintln!("decoded in {p}: {}", decoded_in(i));
+            }
+        }
+        // The control: frames under bob's key decrypt and play (a fake microphone's tone).
+        assert!(decoded_in(0) > 24_000, "bob's encrypted frames were never decoded");
+        assert!(
+            heard.speaking.iter().any(|(when, who)| *when < at[1] && who.iter().any(|w| w == "bob")),
+            "bob's encrypted frames were never heard"
+        );
+        // In clear with the server's trailer, LiveKit's silence frame with it, or a frame in
+        // clear with "LK-ROCKS": not one reaches the decoder (a second of audio is 48,000).
+        for (i, what) in [(1, "cleartext with the server's trailer"), (2, "LiveKit's silence frame with the server's trailer"), (3, "cleartext with \"LK-ROCKS\"")] {
+            assert!(decoded_in(i) < 4_800, "{what} reached the decoder: {} samples", decoded_in(i));
+        }
+        assert!(!speaking_at(late(1)) && !speaking_at(late(3)), "a forged frame was played");
+        assert!(!states(at[1], at[4]).contains(&EncryptionState::Ok), "a forged frame passed as bob's");
+        drop(heard);
+        drop(samples);
+        rt.block_on(me.leave());
+        drop(lk);
+    }
+
+    #[test]
+    #[ignore = "runs a LiveKit server: needs livekit-server on PATH (cargo test -p flux-voice -- --ignored)"]
+    fn a_token_for_someone_else_is_refused() {
+        let lk = LiveKit::start();
+        let rt = runtime();
+        let me = client_with(false, NsOptions::default(), quiet());
+        // Signed in as "me", given a token for "bob" by the server.
+        let err = rt
+            .block_on(me.join(lk.join("bob", "me")))
+            .expect_err("joined as someone else");
+        assert!(err.to_string().contains("\"bob\""), "{err}");
+        assert!(me.inner.call().is_none(), "no call is left behind");
+        // The right one works.
+        rt.block_on(me.join(lk.join("me", "me"))).expect("joined as me");
+        rt.block_on(me.leave());
         drop(lk);
     }
 

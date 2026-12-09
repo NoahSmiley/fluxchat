@@ -70,6 +70,16 @@ export class TestRelay {
     this.pump();
   }
 
+  /**
+   * A malicious server's change with nothing in it, sent when nothing else is in flight: every
+   * member answers with a self-update commit, so the epoch moves on (churn).
+   */
+  forceEmptyChange(): void {
+    if (this.change || this.members.length === 0) return;
+    this.change = { epoch: this.epoch, add: [], remove: [], committed: false, ready: new Set(), timer: null };
+    this.propose();
+  }
+
   /** True when nothing is moving: no change in flight or waiting, nothing on the wire. */
   get idle(): boolean {
     return this.change === null && this.waitingAdds.size === 0 && this.waitingRemoves.size === 0 && this.inTransit === 0;

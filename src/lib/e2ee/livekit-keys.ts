@@ -60,14 +60,14 @@ export class FluxKeyProvider extends BaseKeyProvider {
   }
 
   /**
-   * Keeps only the keys frames of the group as of `epoch` may use: for each of `identities` (the
-   * room identities of its members), the keys at `epoch mod 16` and the index before; for anyone
+   * Keeps only the keys frames of the group may use (docs/E2EE.md, "The key schedule"): for each
+   * of `identities` (the room identities of its members), the slots of `liveEpochs`; for anyone
    * else, none (all 16 slots overwritten). Keys set before this call count, ones set after it
    * don't. Resolves once every overwrite is handed to LiveKit.
    */
-  retain(epoch: number, identities: readonly string[]): Promise<void> {
+  retain(liveEpochs: readonly number[], identities: readonly string[]): Promise<void> {
     const ring = FluxKeyProvider.KEY_RING_SIZE;
-    const keep = new Set([epoch % ring, (epoch + ring - 1) % ring]);
+    const keep = new Set(liveEpochs.map((epoch) => epoch % ring));
     const members = new Set(identities);
     return this.run(async () => {
       for (const [identity, slots] of [...this.installed]) {

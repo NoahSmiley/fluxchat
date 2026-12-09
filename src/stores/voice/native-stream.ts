@@ -18,6 +18,7 @@ import {
   type NativeEncryptionState, type NativeStreamCaps, type NativeStreamCodec, type NativeStreamEvent,
   type NativeStreamState, type NativeStreamStats, type NativeStreamTarget,
 } from "./native.js";
+import { streamIdentity } from "./stream-identity.js";
 import type { VoiceStore } from "./types.js";
 
 /** What a stream needs from the call it belongs to. */
@@ -296,6 +297,8 @@ async function goLive(): Promise<void> {
     const info = await nativeStream.start({
       url: tokens.screenUrl,
       token: tokens.streamToken,
+      // Only as our own stream: the engine refuses any other identity, now and on reconnects.
+      expectedIdentity: streamIdentity(ctx.selfId),
       targetId: target.id,
       preset: presetFor(choice.resolution, choice.fps),
       mode: choice.mode,

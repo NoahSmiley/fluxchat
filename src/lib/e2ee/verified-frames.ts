@@ -3,10 +3,20 @@ import { DECRYPTED_MESSAGE } from "./worker-patch.js";
 /** LiveKit's key ring: a frame key's index is its epoch mod this. */
 const KEY_RING_SIZE = 16;
 
-/** The call's group as a room's viewers need it: the epoch, and who is in it (user ids, us too). */
+/**
+ * The call's group as a room's viewers need it: its newest epoch, who is in it (user ids, us too),
+ * and the epochs whose keys are live (docs/E2EE.md, "The key schedule": the executed epoch, the
+ * newest, and the one executed before while it retires; never more than two).
+ */
 export interface FrameGroup {
   epoch: number;
   members: readonly string[];
+  liveEpochs: readonly number[];
+}
+
+/** The ring slots of `group`'s live epochs. */
+export function liveIndices(group: Pick<FrameGroup, "liveEpochs">): number[] {
+  return [...new Set(group.liveEpochs.map((epoch) => epoch % KEY_RING_SIZE))];
 }
 
 interface Decrypted {
@@ -16,9 +26,8 @@ interface Decrypted {
 
 /**
  * Which remote tracks of one encrypted room may be shown or played (docs/E2EE.md, "Screen share in
- * the webview"): a track whose frames the room's worker has decrypted, under the key of the
- * group's current epoch or the one before (the keys in use while a change goes round), from a
- * member of the group. Nothing else counts: not the server's word that a track is encrypted, not
+ * the webview"): a track whose frames the room's worker has decrypted, under the key of one of
+ * the group's live epochs ("The key schedule"), from a member of the group. Nothing else counts: not the server's word that a track is encrypted, not
  * a frame that reached the decoder some other way (the worker patch, src/lib/e2ee/worker-patch.ts,
  * drops anything that doesn't decrypt, and reports what does). A room with no group yet, a
  * worker that never reports, or a sender who isn't a member: nothing is verified.
@@ -29,7 +38,7 @@ interface Decrypted {
  */
 export class VerifiedFrames {
   private readonly decrypted = new Map<string, Decrypted>();
-  private group: { epoch: number; members: Set<string> } | null = null;
+  private group: { epoch: number; members: Set<string>; live: Set<number> } | null = null;
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly senderOf: (identity: string) => string = (identity) => identity) {}
@@ -55,7 +64,7 @@ export class VerifiedFrames {
 
   /** The group as of its latest epoch; null while there is none (joining, resetting, failed). */
   setGroup(group: FrameGroup | null): void {
-    this.group = group && { epoch: group.epoch, members: new Set(group.members) };
+    this.group = group && { epoch: group.epoch, members: new Set(group.members), live: new Set(liveIndices(group)) };
     this.changed();
   }
 
@@ -73,9 +82,7 @@ export class VerifiedFrames {
     const decrypted = this.decrypted.get(trackId);
     if (!group || !decrypted || decrypted.identity !== identity) return false;
     if (!group.members.has(this.senderOf(identity))) return false;
-    const current = group.epoch % KEY_RING_SIZE;
-    const previous = (group.epoch + KEY_RING_SIZE - 1) % KEY_RING_SIZE;
-    return decrypted.keyIndex === current || decrypted.keyIndex === previous;
+    return group.live.has(decrypted.keyIndex);
   }
 
   /** A track was unsubscribed: what it decrypted no longer says anything. */

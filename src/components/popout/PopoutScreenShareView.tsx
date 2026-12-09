@@ -5,7 +5,8 @@ import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
 import { registerVerifiedFrames } from "@/lib/e2ee/verified-frames.js";
 import { encryptedRoom, screenRoomFrames } from "@/stores/voice/e2ee.js";
-import { screenKeyIdentities } from "@/stores/voice/stream-identity.js";
+import { screenKeyIdentities, viewerIdentity } from "@/stores/voice/stream-identity.js";
+import { guardIdentity } from "@/stores/voice/room-identity.js";
 import { followVerifiedScreenShare } from "@/stores/voice/verified-screen-share.js";
 import { fromBase64 } from "@/lib/e2ee/base64.js";
 import { reportDecoders } from "@/stores/voice/decode-caps.js";
@@ -98,7 +99,7 @@ export function PopoutScreenShareView() {
     const keys = new FluxKeyProvider();
     const frames = screenRoomFrames();
     const workers: Worker[] = [];
-    let watching: { channelId: string; identity: string } | null = null;
+    let watching: { channelId: string; identity: string; selfId: string } | null = null;
     let connecting = false;
     let hasWatched = false;
     let closeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -133,9 +134,9 @@ export function PopoutScreenShareView() {
       setPublication(null);
     };
 
-    async function watch(channelId: string, identity: string) {
+    async function watch(channelId: string, identity: string, selfId: string) {
       connecting = true;
-      watching = { channelId, identity };
+      watching = { channelId, identity, selfId };
       disconnect();
       setPhase("connecting");
       try {
@@ -159,6 +160,10 @@ export function PopoutScreenShareView() {
         await next.setE2EEEnabled(true);
         // Hybrid deployments carry screen share on the self-hosted room.
         await next.connect(screenUrl ?? url, screenToken ?? token);
+        // Only ever as our own viewer: another identity is disconnected (docs/E2EE.md).
+        let mismatched = false;
+        guardIdentity(next, viewerIdentity(selfId), () => (mismatched = true));
+        if (mismatched) return;
         // This window watches too: streamers pick a codec it decodes.
         void reportDecoders(next);
         hasWatched = true;
@@ -173,24 +178,26 @@ export function PopoutScreenShareView() {
 
     // The same stream again, after a failure or a dropped connection.
     retry.current = () => {
-      if (watching && !connecting) void watch(watching.channelId, watching.identity);
+      if (watching && !connecting) void watch(watching.channelId, watching.identity, watching.selfId);
     };
 
     const stopListening = onStateUpdate((message) => {
       if (message.type === "screen-keys") {
-        const group = message.group ?? null;
-        // Who left goes first (their keys destroyed), then the current keys.
+        // No live epochs said: none (a main window that doesn't say shows nothing here either).
+        const group = message.group ? { ...message.group, liveEpochs: message.group.liveEpochs ?? [] } : null;
+        // Who left goes first (their keys destroyed, and every slot that isn't live), then the
+        // live keys, so the pop-out holds exactly what the main window does.
         frames.setGroup(group);
-        if (group) void keys.retain(group.epoch, group.members.flatMap((m) => screenKeyIdentities(m)));
+        if (group) void keys.retain(group.liveEpochs, group.members.flatMap((m) => screenKeyIdentities(m)));
         for (const { identity, index, key } of message.keys) void keys.setKey(identity, index, fromBase64(key));
         return;
       }
       if (message.type !== "voice-state") return;
       const {
-        connectedChannelId: channelId, screenSharerParticipantId: member, screenSharerIdentity: identity, screenSharerUsername,
+        connectedChannelId: channelId, selfId, screenSharerParticipantId: member, screenSharerIdentity: identity, screenSharerUsername,
       } = message;
 
-      if (!channelId || !member || !identity) {
+      if (!channelId || !member || !identity || !selfId) {
         disconnect();
         watching = null;
         // Close once a stream we showed has ended, not while the main window is still starting up.
@@ -205,7 +212,7 @@ export function PopoutScreenShareView() {
       closeTimer = null;
       setSharerName(screenSharerUsername);
       if (connecting || (watching?.channelId === channelId && watching.identity === identity)) return;
-      void watch(channelId, identity);
+      void watch(channelId, identity, selfId);
     });
     sendCommand({ type: "request-state" });
 

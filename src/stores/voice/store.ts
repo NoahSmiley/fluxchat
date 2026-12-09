@@ -41,6 +41,7 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   lobbyMusicVolume: loadLobbyVolume(),
   e2ee: null,
   e2eeNewKeys: [],
+  e2eeFlags: [],
   e2eeUnreadable: new Set<string>(),
 
   joinVoiceChannel: (channelId) => joinVoiceChannel(store, channelId),
@@ -72,6 +73,7 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   dismissFloating: () => set({ floatingDismissed: true }),
   setFloatingSize: (floatingSize) => set({ floatingSize }),
   dismissE2EENewKeys: () => set({ e2eeNewKeys: [] }),
+  acknowledgeE2EEFlags: () => activeSession()?.encryption?.acknowledgeFlags(),
 
   setLobbyMusicVolume: (volume) => {
     localStorage.setItem(LOBBY_VOLUME_KEY, String(volume));

@@ -226,6 +226,7 @@ export function fakeLiveKitModule() {
       TrackPublished: "trackPublished",
       TrackUnpublished: "trackUnpublished",
       Disconnected: "disconnected",
+      Reconnected: "reconnected",
     },
     Track: {
       Kind: { Audio: "audio", Video: "video" },
@@ -234,17 +235,26 @@ export function fakeLiveKitModule() {
   };
 }
 
+/** Every roster handed to known keys (src/lib/e2ee/known-keys.ts), as user ids. */
+export const observedRosters: string[][] = [];
+
 /** Stands in for a call's encryption (src/lib/e2ee/call.ts) in the voice store tests. */
 export class FakeCallE2EE {
   static created: FakeCallE2EE[] = [];
   readonly handled: unknown[] = [];
   disposed = false;
   readonly status = { state: "securing", epoch: null, callCode: null, roster: [] };
+  private readonly listeners = new Set<(status: unknown) => void>();
   constructor(readonly options: { channelId: string; selfUserId: string }) {
     FakeCallE2EE.created.push(this);
   }
-  subscribe() {
-    return () => {};
+  subscribe(listener: (status: unknown) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  /** The call's encryption status changed, as the real one reports it. */
+  emit(status: unknown) {
+    for (const listener of this.listeners) listener(status);
   }
   handle(event: unknown) {
     this.handled.push(event);
@@ -258,7 +268,14 @@ export class FakeCallE2EE {
 export const fakeE2EEModules = {
   call: () => ({ CallE2EE: FakeCallE2EE }),
   identity: () => ({ loadOrCreateIdentity: async () => ({ bytes: new Uint8Array(32) }) }),
-  knownKeys: () => ({ KnownKeys: class { observe = async () => []; } }),
+  knownKeys: () => ({
+    KnownKeys: class {
+      observe = async (roster: { userId: string }[]) => {
+        observedRosters.push(roster.map((m) => m.userId));
+        return [];
+      };
+    },
+  }),
   livekitKeys: () => ({
     FluxKeyProvider: class {
       setKey = vi.fn(async () => {});

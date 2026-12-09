@@ -10,7 +10,7 @@
 //   dave     left the group; his old key was destroyed: never shown, never decoded
 //   erin     left the group, but her old key still decrypts (as if it hadn't been destroyed):
 //            decoded, never shown
-//   frank    a member sending under a key two epochs old: decoded, never shown
+//   frank    a member sending under a key that isn't live (two epochs back): decoded, never shown
 //
 // Besides the gate, every screen share is also attached to a probe <video> of its own, bypassing
 // it, to see what the worker let through to the decoder. The page reports to the harness.
@@ -148,8 +148,9 @@ async function main() {
     for (const id of screenKeyIdentities(who)) await keys.setKey(id, KEYS[who].index, keyBytes(KEYS[who].byte));
   }
   const members = ["me", "bob", "carol", "frank"];
-  frames.setGroup({ epoch: EPOCH, members });
-  await keys.retain(EPOCH, members.flatMap((m) => screenKeyIdentities(m)));
+  // At rest: only the executed epoch is live (docs/E2EE.md, "The key schedule").
+  frames.setGroup({ epoch: EPOCH, members, liveEpochs: [EPOCH] });
+  await keys.retain([EPOCH], members.flatMap((m) => screenKeyIdentities(m)));
   // Keys the ring still holds, as if they hadn't been destroyed: erin's (she left) and frank's
   // from two epochs back. Only the gate stands in their way.
   await keys.setKey("erin", KEYS.erin.index, keyBytes(KEYS.erin.byte));

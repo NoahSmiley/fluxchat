@@ -130,10 +130,15 @@ class KeyProvider {
     return vec;
   }
 
+  // Flux: the server's "server-injected frame" trailer is never installed
+  // (docs/E2EE.md, "No frame skips decryption"). libwebrtc stores it as the
+  // provider's uncrypted magic bytes, and passes any frame that ends in them
+  // to the decoder without decrypting it: the SFU picks the trailer (it comes
+  // in the join response) and can append it to frames of its own on a
+  // member's track. Ignored, the magic bytes stay empty and every frame is
+  // decrypted or dropped.
   void set_sif_trailer(rust::Vec<::std::uint8_t> trailer) const {
-    std::vector<uint8_t> trailer_vec;
-    std::copy(trailer.begin(), trailer.end(), std::back_inserter(trailer_vec));
-    impl_->SetSifTrailer(trailer_vec);
+    (void)trailer;
   }
 
   int32_t key_ring_size() const { return key_ring_size_; }

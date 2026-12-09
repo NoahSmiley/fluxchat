@@ -4,6 +4,7 @@
     "ios/**",
     "scripts/e2ee-viewer-test/**",
     "scripts/installer-art/**",
+    "scripts/sif-forger/**",
     "scripts/launcher.mjs",
     "scripts/review4-athion-budget.mts",
     "scripts/twemoji.mjs",

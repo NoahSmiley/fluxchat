@@ -7,7 +7,10 @@
 > `build.rs`, `src/lib.rs`, `src/peer_connection.cpp`,
 > `src/peer_connection_factory.cpp`, `src/jsep.cpp`,
 > `src/synthetic_audio_device.cpp` and
-> `include/livekit/synthetic_audio_device.h` are marked `Flux:`. The workspace
+> `include/livekit/synthetic_audio_device.h`, `src/frame_cryptor.cpp` and
+> `include/livekit/frame_cryptor.h` are marked `Flux:` (the last two: the
+> server's server-injected-frame trailer is never installed, so no frame skips
+> decryption, docs/E2EE.md). The workspace
 > uses it through `[patch.crates-io]`.
 >
 > Flux builds it for macOS and Windows only, the platforms the desktop app

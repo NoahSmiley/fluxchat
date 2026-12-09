@@ -31,7 +31,7 @@ function voiceState(channelId: string, userIds: string[]) {
 function connectedRoom() {
   const room = new FakeRoom();
   const frames = screenRoomFrames();
-  frames.setGroup({ epoch: 0, members: ["me", "bob", "carol", "dave"] });
+  frames.setGroup({ epoch: 0, members: ["me", "bob", "carol", "dave"], liveEpochs: [0] });
   registerVerifiedFrames(room, frames);
   useVoiceStore.setState({ screenRoom: room as unknown as Room, connectedChannelId: "ch1", localIdentity: "me" });
   return room;

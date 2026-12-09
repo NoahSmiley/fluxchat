@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Lock, LockOpen, ShieldAlert } from "lucide-react";
 import { Button, Popover, Spinner } from "@/components/ui/index.js";
 import type { E2EEStatus } from "@/lib/e2ee/call.js";
+import type { HolderFlag } from "@/lib/e2ee/hidden-holders.js";
 import type { NewDeviceKey } from "@/lib/e2ee/known-keys.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { HeaderReadout } from "./HeaderReadout.js";
@@ -18,8 +19,13 @@ export interface CallSecurityModel {
   selfId: string | null;
   /** Display names by user id, for the people the call shows. */
   names: ReadonlyMap<string, string>;
-  /** Hold keys but aren't among the people the call shows: the server added a listener. */
+  /**
+   * Held (or hold) the keys without being among the people the call shows: the server added a
+   * listener. Latched until acknowledged (lib/e2ee/hidden-holders.ts).
+   */
   hidden: string[];
+  /** In the call's keys more than once. Latched the same way. */
+  duplicated: string[];
   /** Shown in the call but not holding keys yet. */
   securing: string[];
   /** Whose frames this client can't decrypt. */
@@ -33,16 +39,18 @@ export function callSecurityModel(
   shown: readonly { userId: string; username: string }[],
   unreadable: ReadonlySet<string>,
   newKeys: NewDeviceKey[],
+  flags: readonly HolderFlag[] = [],
 ): CallSecurityModel {
   const names = new Map(shown.map((p) => [p.userId, p.username]));
   const holders = new Set(status.roster.map((m) => m.userId));
-  // Until this client has the roster, nobody is "hidden" or "securing": it is the one securing.
+  // Until this client has the roster, nobody is "securing": it is the one securing.
   const known = status.epoch !== null;
   return {
     status,
     selfId,
     names,
-    hidden: known ? status.roster.map((m) => m.userId).filter((id) => !names.has(id)) : [],
+    hidden: flags.filter((f) => f.reason === "hidden").map((f) => f.userId),
+    duplicated: flags.filter((f) => f.reason === "duplicate").map((f) => f.userId),
     securing: known ? shown.map((p) => p.userId).filter((id) => !holders.has(id)) : [],
     // Someone without keys yet is "securing"; only a key holder we can't decrypt is a problem.
     unreadable: [...unreadable].filter((id) => id !== selfId && holders.has(id)),
@@ -64,7 +72,7 @@ type Look = "encrypted" | "securing" | "failed" | "warning";
 
 function lookOf(model: CallSecurityModel): Look {
   if (model.status.state === "failed") return "failed";
-  if (model.hidden.length > 0 || model.unreadable.length > 0) return "warning";
+  if (model.hidden.length > 0 || model.duplicated.length > 0 || model.unreadable.length > 0) return "warning";
   return model.status.state;
 }
 
@@ -104,7 +112,11 @@ export function CallCode({ code, label = "Call code", perLine = 3 }: { code: str
   );
 }
 
-function CallSecurityDetails({ model, onDismissNewKeys }: { model: CallSecurityModel; onDismissNewKeys: () => void }) {
+function CallSecurityDetails({ model, onDismissNewKeys, onAcknowledgeFlags }: {
+  model: CallSecurityModel;
+  onDismissNewKeys: () => void;
+  onAcknowledgeFlags: () => void;
+}) {
   const { status, selfId } = model;
   const look = lookOf(model);
   const roster = [...status.roster].sort((a, b) => (a.userId === selfId ? -1 : b.userId === selfId ? 1 : nameOf(model, a.userId).localeCompare(nameOf(model, b.userId))));
@@ -132,9 +144,18 @@ function CallSecurityDetails({ model, onDismissNewKeys }: { model: CallSecurityM
 
       {model.hidden.length > 0 && (
         <p className="call-security-alert" role="alert">
-          {listNames(model, model.hidden)} {model.hidden.length === 1 ? "holds" : "hold"} this call's keys but{" "}
-          {model.hidden.length === 1 ? "isn't" : "aren't"} shown in the call. Someone may be listening in.
+          {listNames(model, model.hidden)} {model.hidden.length === 1 ? "has" : "have"} held this call's keys
+          without being shown in the call. Someone may be listening in.
         </p>
+      )}
+      {model.duplicated.length > 0 && (
+        <p className="call-security-alert" role="alert">
+          {listNames(model, model.duplicated)} {model.duplicated.length === 1 ? "is" : "are"} in this call's keys
+          more than once: on another device, or someone posing as them.
+        </p>
+      )}
+      {(model.hidden.length > 0 || model.duplicated.length > 0) && (
+        <Button size="sm" variant="secondary" onClick={onAcknowledgeFlags}>Got it</Button>
       )}
       {model.unreadable.length > 0 && (
         <p className="call-security-alert" role="alert">
@@ -190,11 +211,8 @@ function CallSecurityDetails({ model, onDismissNewKeys }: { model: CallSecurityM
   );
 }
 
-/**
- * Group changes trail the participant list by a moment (a leaver is out of the call before the
- * group drops them), so a key holder must be missing from the call this long before it's flagged.
- */
-const HIDDEN_GRACE_MS = 4000;
+/** Key changes drop a few frames as they go round: only a failure this long is worth a warning. */
+const UNREADABLE_GRACE_MS = 4000;
 
 /** The ids in `ids` that have stayed in it for `ms` straight. */
 function useLasting(ids: string[], ms: number): string[] {
@@ -217,20 +235,22 @@ function useLasting(ids: string[], ms: number): string[] {
  * In a narrow header an encrypted or securing call shows only its icon; a problem keeps its word.
  */
 export function CallSecurity({ compact = false }: { compact?: boolean }) {
-  const { status, selfId, participants, unreadable, newKeys, dismiss } = useVoiceStore(useShallow((s) => ({
+  const { status, selfId, participants, unreadable, newKeys, flags, dismiss, acknowledge } = useVoiceStore(useShallow((s) => ({
     status: s.e2ee,
     selfId: s.localIdentity,
     participants: s.participants,
     unreadable: s.e2eeUnreadable,
     newKeys: s.e2eeNewKeys,
+    flags: s.e2eeFlags,
     dismiss: s.dismissE2EENewKeys,
+    acknowledge: s.acknowledgeE2EEFlags,
   })));
-  const raw = status ? callSecurityModel(status, selfId, participants, unreadable, newKeys) : null;
-  const hidden = useLasting(raw?.hidden ?? [], HIDDEN_GRACE_MS);
-  // Key changes drop a few frames as they go round; only a lasting failure is worth a warning.
-  const unreadableNow = useLasting(raw?.unreadable ?? [], HIDDEN_GRACE_MS);
+  // Hidden holders are flagged by the store's tracker, latched until acknowledged; here only a
+  // lasting decryption failure waits before it is shown.
+  const raw = status ? callSecurityModel(status, selfId, participants, unreadable, newKeys, flags) : null;
+  const unreadableNow = useLasting(raw?.unreadable ?? [], UNREADABLE_GRACE_MS);
   if (!raw) return null;
-  const model = { ...raw, hidden, unreadable: unreadableNow };
+  const model = { ...raw, unreadable: unreadableNow };
   const look = lookOf(model);
   const flagged = newKeys.length > 0 && look === "encrypted";
 
@@ -253,7 +273,7 @@ export function CallSecurity({ compact = false }: { compact?: boolean }) {
         />
       }
     >
-      <CallSecurityDetails model={model} onDismissNewKeys={dismiss} />
+      <CallSecurityDetails model={model} onDismissNewKeys={dismiss} onAcknowledgeFlags={acknowledge} />
     </Popover>
   );
 }

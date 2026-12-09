@@ -82,10 +82,10 @@ function startWorker(source: string) {
 
 /**
  * bob's frames through a worker, after the server said his tracks are unencrypted (`enable`
- * false) and gave a server-injected-frame trailer. Returns what reached the decoder, and what the
- * worker said.
+ * false; true with `serverSaysEncrypted`) and gave a server-injected-frame trailer. Returns what
+ * reached the decoder, and what the worker said.
  */
-async function decode(source: string, frames: Frame[]) {
+async function decode(source: string, frames: Frame[], serverSaysEncrypted = false) {
   const worker = startWorker(source);
   worker.send({
     kind: "init",
@@ -97,7 +97,7 @@ async function decode(source: string, frames: Frame[]) {
   const material = await webcrypto.subtle.importKey("raw", KEY, "PBKDF2", false, ["deriveBits", "deriveKey"]);
   worker.send({ kind: "setKey", data: { participantIdentity: "bob", keyIndex: 4, key: material } });
   worker.send({ kind: "setSifTrailer", data: { trailer: SIF_TRAILER } });
-  worker.send({ kind: "enable", data: { enabled: false, participantIdentity: "bob" } });
+  worker.send({ kind: "enable", data: { enabled: serverSaysEncrypted, participantIdentity: "bob" } });
   await worker.settled();
 
   const out: Uint8Array[] = [];
@@ -162,5 +162,27 @@ describe("the e2ee worker patch", () => {
     expect(unpatched.out.map(hex)).toContain(hex(injected));
     expect(unpatched.out.map(hex)).not.toContain(hex(speech));
     expect(unpatched.posted.some((m) => m.kind === DECRYPTED_MESSAGE)).toBe(false);
+  }, 30_000);
+
+  it("never passes a server-injected frame or magic bytes on a track that decrypts, even marked encrypted", async () => {
+    const speech = new Uint8Array([0x78, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const forged = new Uint8Array([0x78, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55]);
+    const LK_ROCKS = new TextEncoder().encode("LK-ROCKS");
+    // bob's track already decrypts; then the server's own frames on it.
+    const frames = async () => [
+      await encrypted(speech, KEY, 4),
+      frame(new Uint8Array([...forged, ...SIF_TRAILER])),
+      frame(new Uint8Array([...OPUS_SILENCE, ...SIF_TRAILER])),
+      frame(new Uint8Array([...forged, ...LK_ROCKS])),
+    ];
+
+    const patched = await decode(patchE2eeWorker(shipped, installed.version), await frames(), true);
+    // Only bob's own frame: nothing the server added skips decryption.
+    expect(patched.out.map(hex)).toEqual([hex(speech)]);
+
+    // As shipped, the server's silence frame with its trailer goes to the decoder as bob's (the
+    // payload check keeps other audio out); magic bytes alone don't.
+    const unpatched = await decode(shipped, await frames(), true);
+    expect(unpatched.out.map(hex)).toEqual([hex(speech), hex(OPUS_SILENCE)]);
   }, 30_000);
 });

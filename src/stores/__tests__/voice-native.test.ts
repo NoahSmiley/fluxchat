@@ -93,6 +93,10 @@ const participants = (bob: { muted?: boolean; deafened?: boolean } = {}) => ({
   ],
 });
 
+function leaveAndReset() {
+  useVoiceStore.getState().leaveVoiceChannel();
+}
+
 async function join(channelId = "ch1") {
   await useVoiceStore.getState().joinVoiceChannel(channelId);
   await flush();
@@ -128,7 +132,7 @@ describe("native voice in the desktop app", () => {
     const [config] = calls("voice_configure").slice(-1);
     expect(config).toMatchObject({ settings: { noiseSuppression: true, echoCancellation: true } });
     expect(calls("voice_join")).toEqual([{
-      request: { url: "wss://lk", token: "voice-t", bitrate: 96_000, dtx: false, muted: false, deafened: false, volumes: {} },
+      request: { url: "wss://lk", token: "voice-t", expectedIdentity: "me", bitrate: 96_000, dtx: false, muted: false, deafened: false, volumes: {} },
     }]);
     // The webview carries no voice: its only room is the screen room.
     expect(FakeRoom.created).toHaveLength(1);
@@ -168,12 +172,45 @@ describe("native voice in the desktop app", () => {
     expect(mocks.playPresenceSound).toHaveBeenCalledWith("join", undefined);
 
     // Someone already sharing shows once the room is in: a member of the call's group.
-    verifiedFramesOf(screenRoom)!.setGroup({ epoch: 0, members: ["me", "bob"] });
+    verifiedFramesOf(screenRoom)!.setGroup({ epoch: 0, members: ["me", "bob"], liveEpochs: [0] });
     screenRoom.addRemote("bob").videoTrackPublications.set("TV", { source: "screen_share", isEncrypted: true });
     connected();
     await flush();
     expect(useVoiceStore.getState().screenRoom).toBe(screenRoom);
     expect(useVoiceStore.getState().screenSharers.map((s) => s.participantId)).toEqual(["bob"]);
+  });
+
+  it("joins only as the signed-in user, and leaves if the engine was connected as anyone else", async () => {
+    mocks.invoke.mockImplementation(async (command: string) => (command === "voice_join" ? { identity: "mallory", name: "Mallory" } : undefined));
+    await join();
+    // The engine was told who we must be; it said otherwise, so the call is off.
+    expect(calls("voice_join")[0]).toMatchObject({ request: { expectedIdentity: "me" } });
+    expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: null, localIdentity: null });
+    expect(useVoiceStore.getState().connectionError).toMatch(/mallory/);
+    expect(calls("voice_leave").length).toBeGreaterThan(0);
+    // No call encryption under someone else's id.
+    expect(FakeCallE2EE.created).toHaveLength(0);
+  });
+
+  it("disconnects the screen room if it is anyone but us, at connect or after a reconnect", async () => {
+    FakeRoom.onCreate = (room) => {
+      room.localParticipant.identity = "mallory";
+    };
+    await join();
+    const [wrong] = FakeRoom.created;
+    expect(wrong.disconnect).toHaveBeenCalled();
+    expect(useVoiceStore.getState().screenRoom).toBeNull();
+    leaveAndReset();
+
+    FakeRoom.onCreate = null;
+    await join();
+    const room = FakeRoom.created[1];
+    expect(useVoiceStore.getState().screenRoom).toBe(room);
+    expect(room.disconnect).not.toHaveBeenCalled();
+    // LiveKit hands a reconnecting client whatever identity the server says.
+    room.localParticipant.identity = "mallory";
+    room.emit("reconnected");
+    expect(room.disconnect).toHaveBeenCalled();
   });
 
   it("hands the screen room the app's one AudioContext, so livekit-client makes none", async () => {
@@ -440,7 +477,7 @@ describe("deafen", () => {
     const track = room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
     // bob is in the call's group, and his stream's audio decrypts.
     const frames = verifiedFramesOf(room)!;
-    frames.setGroup({ epoch: 0, members: ["me", "bob"] });
+    frames.setGroup({ epoch: 0, members: ["me", "bob"], liveEpochs: [0] });
     frames.noteDecrypted("bob-stream", track.mediaStreamID, 0);
     const gain = () => (track.plugins[0] as FakeGain).gain.value;
     const { updateAudioSetting, toggleDeafen } = useVoiceStore.getState();

@@ -2,6 +2,7 @@ import type { Room } from "livekit-client";
 import type { StoreApi } from "zustand";
 import type { VoiceParticipant } from "@/types/shared.js";
 import type { E2EEStatus } from "@/lib/e2ee/call.js";
+import type { HolderFlag } from "@/lib/e2ee/hidden-holders.js";
 import type { NewDeviceKey } from "@/lib/e2ee/known-keys.js";
 
 export interface AudioSettings {
@@ -116,6 +117,8 @@ export interface VoiceState {
   e2ee: E2EEStatus | null;
   /** People in the call whose device key this client hasn't seen for them before. */
   e2eeNewKeys: NewDeviceKey[];
+  /** Key holders the call doesn't show, or that are in it twice: latched until acknowledged (lib/e2ee/hidden-holders.ts). */
+  e2eeFlags: HolderFlag[];
   /** Participants (LiveKit identities) whose frames this client can't decrypt right now. */
   e2eeUnreadable: Set<string>;
 
@@ -146,6 +149,8 @@ export interface VoiceState {
 
   /** Clears the new-key notices once they have been seen. */
   dismissE2EENewKeys: () => void;
+  /** The hidden-holder warning was seen: clears the flags of holders no longer hidden. */
+  acknowledgeE2EEFlags: () => void;
 
   setLobbyMusicVolume: (volume: number) => void;
   stopLobbyMusicAction: () => void;

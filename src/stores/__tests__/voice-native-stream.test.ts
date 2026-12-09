@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { FakeCallE2EE, FakeRemotePublication, FakeRemoteTrack, FakeRoom, installMediaFakes } from "./voice-fakes.js";
+import { FakeCallE2EE, FakeRemotePublication, FakeRemoteTrack, FakeRoom, installMediaFakes, observedRosters } from "./voice-fakes.js";
 
 /**
  * The desktop app's native stream in a call (src/stores/voice/native-stream.ts): going live from
@@ -92,7 +92,7 @@ function keys(): CallKeys {
 
 /** The call's group as its MLS member reports it. */
 function group(members: string[], epoch = 0) {
-  return keys().setGroup({ epoch, members });
+  return keys().setGroup({ epoch, members, liveEpochs: [epoch] });
 }
 
 /** The screen room's worker decrypted `track`'s frames from `identity` under the key at `index`. */
@@ -176,6 +176,35 @@ describe("what the webview decodes", () => {
   });
 });
 
+describe("hidden key holders", () => {
+  const roster = (...ids: string[]) => ids.map((userId) => ({ userId, fingerprint: userId[0].repeat(32) }));
+  const status = (...ids: string[]) => ({ state: "encrypted", epoch: 3, callCode: "1", roster: roster(...ids) });
+
+  it("warns of a holder the call doesn't show at once, holds it until acknowledged, and never remembers its key", async () => {
+    await join();
+    observedRosters.length = 0;
+    const call = FakeCallE2EE.created[0];
+    // bob is in the call (the gateway says so); the ghost holds keys under a fresh id and isn't.
+    useVoiceStore.setState((s) => ({ channelParticipants: { ...s.channelParticipants, ch1: [{ userId: "me", username: "Me" }, { userId: "bob", username: "Bob" }] } }));
+    call.emit(status("me", "bob", "ghost-1"));
+    expect(useVoiceStore.getState().e2eeFlags).toEqual([{ userId: "ghost-1", reason: "hidden" }]);
+    await flush();
+    // Only an occupant who isn't flagged is remembered as on that device key.
+    expect(observedRosters).toEqual([["bob"]]);
+
+    // The ghost blinks out of the group, and another comes under a new id: both stay flagged.
+    call.emit(status("me", "bob"));
+    call.emit(status("me", "bob", "ghost-2"));
+    call.emit(status("me", "bob"));
+    expect(useVoiceStore.getState().e2eeFlags.map((f) => f.userId)).toEqual(["ghost-1", "ghost-2"]);
+    expect(observedRosters.flat()).not.toContain("ghost-2");
+
+    // Seen: neither is in the group now, so the warning clears.
+    useVoiceStore.getState().acknowledgeE2EEFlags();
+    expect(useVoiceStore.getState().e2eeFlags).toEqual([]);
+  });
+});
+
 describe("frame keys for native streams", () => {
   it("installs every member's screen key for them and for their native stream", async () => {
     await join();
@@ -219,7 +248,7 @@ describe("going live", () => {
     const order = commands();
     expect(order.lastIndexOf("stream_set_send_key_index")).toBeLessThan(order.indexOf("stream_start"));
     expect(calls("stream_start")).toEqual([{
-      request: { url: "wss://lk", token: "stream-t", targetId: "display:1", preset: "1080p60", mode: "motion", codec: "hevc", audio: true, cursor: true },
+      request: { url: "wss://lk", token: "stream-t", expectedIdentity: "me-stream", targetId: "display:1", preset: "1080p60", mode: "motion", codec: "hevc", audio: true, cursor: true },
     }]);
     expect(useVoiceStore.getState().isScreenSharing).toBe(true);
     expect(useGoLiveStore.getState()).toMatchObject({ pickerOpen: false, starting: false, codec: "hevc", live: { target: MACBOOK } });
@@ -437,18 +466,24 @@ describe("streams in the screen room", () => {
     expect(audioTrack.attach).toHaveBeenCalled();
   });
 
-  it("plays screen share audio only from a member, decrypted under a current key", async () => {
+  it("plays screen share audio only from a member, decrypted under a live epoch's key", async () => {
     await join();
-    await group(["me", "bob"], 5);
+    // A change going round: 4 executed, 5 entered.
+    await keys().setGroup({ epoch: 5, members: ["me", "bob"], liveEpochs: [4, 5] });
     const bob = publisher("bob-stream", "Bob");
     const bobAudio = new FakeRemoteTrack("audio");
     screenRoom().emit("trackSubscribed", bobAudio, bob.audio, bob.participant);
-    // Decrypted, but under a key two epochs old: not played.
+    // Decrypted, but under a key that isn't live: not played.
     decrypted("bob-stream", bobAudio, 3);
     expect(bobAudio.attach).not.toHaveBeenCalled();
-    // The epoch before the current one still counts while a change goes round.
+    // The executed epoch's key counts while the change goes round...
     decrypted("bob-stream", bobAudio, 4);
     expect(bobAudio.attach).toHaveBeenCalledTimes(1);
+    // ...and not once it retires: the audio stops until bob's frames come under 5.
+    await group(["me", "bob"], 5);
+    expect(bobAudio.element.pause).toHaveBeenCalled();
+    decrypted("bob-stream", bobAudio, 5);
+    expect(bobAudio.attach).toHaveBeenCalledTimes(2);
 
     // Someone who isn't in the group (eve left, and came back with an old token): never played
     // nor listed, whatever decrypts.
@@ -471,9 +506,9 @@ describe("streams in the screen room", () => {
     expect(playing.pause).toHaveBeenCalled();
     expect(useVoiceStore.getState().screenSharers).toEqual([]);
     const provider = (screenRoom().options.e2ee as { keyProvider: { retain: ReturnType<typeof vi.fn> } }).keyProvider;
-    expect(provider.retain).toHaveBeenLastCalledWith(6, ["me", "me-stream"]);
+    expect(provider.retain).toHaveBeenLastCalledWith([6], ["me", "me-stream"]);
     // And the engine plays only the group's members.
-    expect(calls("voice_set_e2ee_group").slice(-1)).toEqual([{ group: { epoch: 6, members: ["me"] } }]);
+    expect(calls("voice_set_e2ee_group").slice(-1)).toEqual([{ group: { epoch: 6, members: ["me"], liveEpochs: [6] } }]);
   });
 
   it("tells pop-outs the group with the keys, and drops our own key and the group on a reset", async () => {
@@ -481,7 +516,7 @@ describe("streams in the screen room", () => {
     await group(["me", "bob"], 2);
     await keys().setRemoteKey("screen", "bob", 2, KEY);
     const last = () => mocks.broadcastState.mock.calls.filter(([m]) => m.type === "screen-keys").map(([m]) => m).slice(-1)[0];
-    expect(last().group).toEqual({ epoch: 2, members: ["me", "bob"] });
+    expect(last().group).toEqual({ epoch: 2, members: ["me", "bob"], liveEpochs: [2] });
     keys().setOwnKey("screen", 2, KEY);
     await flush();
     expect(keys().ownScreenKey()).not.toBeNull();

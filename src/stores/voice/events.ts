@@ -46,11 +46,12 @@ function handleRename(store: VoiceStore, userId: string, username: string) {
   syncScreenSharers(store);
 }
 
-function broadcastVoiceState({ connectedChannelId, screenSharers, pinnedScreenShare }: VoiceState) {
+function broadcastVoiceState({ connectedChannelId, localIdentity, screenSharers, pinnedScreenShare }: VoiceState) {
   const sharer = screenSharers.find((s) => s.participantId === pinnedScreenShare);
   broadcastState({
     type: "voice-state",
     connectedChannelId,
+    selfId: localIdentity,
     screenSharerParticipantId: sharer?.participantId ?? null,
     screenSharerIdentity: sharer?.identity ?? null,
     screenSharerUsername: sharer?.username ?? null,

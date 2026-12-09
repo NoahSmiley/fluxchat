@@ -17,9 +17,10 @@ import { gateway } from "@/lib/ws.js";
 import { CallE2EE, type E2EEStatus, type FramePurpose, type KeySink } from "@/lib/e2ee/call.js";
 import { toBase64 } from "@/lib/e2ee/base64.js";
 import { loadOrCreateIdentity } from "@/lib/e2ee/identity.js";
+import { HiddenHolders, type HolderFlag } from "@/lib/e2ee/hidden-holders.js";
 import { KnownKeys } from "@/lib/e2ee/known-keys.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
-import { VerifiedFrames, type FrameGroup } from "@/lib/e2ee/verified-frames.js";
+import { VerifiedFrames, liveIndices, type FrameGroup } from "@/lib/e2ee/verified-frames.js";
 import { nativeStream, nativeVoice } from "./native.js";
 import { screenKeyIdentities, screenSenderOf, streamIdentity } from "./stream-identity.js";
 import type { VoiceStore } from "./types.js";
@@ -44,7 +45,7 @@ export function screenRoomFrames(): VerifiedFrames {
 }
 
 /**
- * Where one call's frame keys go, remembering the latest per sender for late arrivals.
+ * Where one call's frame keys go, remembering each sender's live keys for late arrivals.
  *
  * A member's `screen` key decrypts both of their screen room identities: `<userId>` and
  * `<userId>-stream` (the native stream, docs/STREAMING.md), so every viewer installs it under
@@ -53,8 +54,10 @@ export function screenRoomFrames(): VerifiedFrames {
  * (stopping one drops its keys).
  */
 export class CallKeys implements KeySink {
-  /** The latest screen key per screen room identity (ours included), for pop-outs. */
-  private readonly screen = new Map<string, { index: number; key: Uint8Array }>();
+  /** Each screen room identity's keys (ours included) by ring slot, the live ones only, for pop-outs. */
+  private readonly screen = new Map<string, Map<number, Uint8Array>>();
+  /** Our own latest `screen` key, for the native stream. */
+  private ownScreen: { index: number; key: Uint8Array } | null = null;
   /** The group as of its latest epoch, for pop-outs. */
   private group: FrameGroup | null = null;
   /** The native stream's key changes, one at a time so the last one asked for wins. */
@@ -84,41 +87,51 @@ export class CallKeys implements KeySink {
       });
     }
     // The webview never subscribes to our own native stream, but a pop-out may watch it.
+    this.ownScreen = { index, key };
     this.rememberScreen(screenKeyIdentities(this.selfId), index, key);
     // A stream is optional: one that fails to take its key sends nothing anyone can decrypt.
     return this.syncNativeStreamKey();
   }
 
   /**
-   * The group as of its latest epoch: the native engine plays only its members; the screen room
-   * and pop-outs show only theirs; and keys nobody in it may use are destroyed, in the engine and
-   * in the screen room's provider. Null while there is none: nobody is heard or shown.
+   * The group and its live epochs (docs/E2EE.md, "The key schedule"): the native engine plays
+   * only its members; the screen room and pop-outs show only theirs, decrypted under a live
+   * epoch's key; and every other key is destroyed, in the engine and in the screen room's
+   * provider. Null while there is none: nobody is heard or shown.
    */
   setGroup(group: FrameGroup | null): Promise<void> {
     this.group = group;
     this.screenFrames.setGroup(group);
-    const voice = nativeVoice.setE2EEGroup(group && { epoch: group.epoch, members: [...group.members] })
+    const voice = nativeVoice
+      .setE2EEGroup(group && { epoch: group.epoch, members: [...group.members], liveEpochs: [...group.liveEpochs] })
       .catch((e) => dbg("E2EE", "Native group failed", e));
     if (!group) {
       this.broadcastScreenKeys();
       return voice;
     }
     const identities = group.members.flatMap((member) => screenKeyIdentities(member));
-    for (const identity of [...this.screen.keys()]) {
-      if (!identities.includes(identity)) this.screen.delete(identity);
+    const live = new Set(liveIndices(group));
+    for (const [identity, slots] of [...this.screen]) {
+      if (!identities.includes(identity)) {
+        this.screen.delete(identity);
+        continue;
+      }
+      for (const index of [...slots.keys()]) if (!live.has(index)) slots.delete(index);
+      if (slots.size === 0) this.screen.delete(identity);
     }
     this.broadcastScreenKeys();
-    return Promise.all([voice, this.screenKeys.retain(group.epoch, identities)]).then(() => {});
+    return Promise.all([voice, this.screenKeys.retain(group.liveEpochs, identities)]).then(() => {});
   }
 
   /**
    * Our sending stops (the group reset, failed, or is being joined again): the native engine and
-   * stream go back to no key, and the last own screen key is forgotten, so a stream started now
+   * stream go back to no key, and our own screen keys are forgotten, so a stream started now
    * waits for the next one.
    */
   dropOwnKey(): Promise<void> {
     this.drops += 1;
     const voice = nativeVoice.clearSendKey().catch((e) => dbg("E2EE", "Native own key drop failed", e));
+    this.ownScreen = null;
     for (const identity of screenKeyIdentities(this.selfId)) this.screen.delete(identity);
     this.broadcastScreenKeys();
     this.streamKeys = this.streamKeys.then(() => nativeStream.clearSendKey().catch((e) => dbg("E2EE", "Native stream key drop failed", e)));
@@ -127,7 +140,7 @@ export class CallKeys implements KeySink {
 
   /** Our latest own `screen` key, if the call has given us one. */
   ownScreenKey(): { index: number; key: Uint8Array } | null {
-    return this.screen.get(this.selfId) ?? null;
+    return this.ownScreen;
   }
 
   /**
@@ -149,15 +162,20 @@ export class CallKeys implements KeySink {
     return this.streamKeys;
   }
 
-  /** Sends every screen key, and the group, to pop-outs (one asked, or something changed). */
+  /** Sends every live screen key, and the group, to pop-outs (one asked, or something changed). */
   broadcastScreenKeys(): void {
-    const keys = [...this.screen].map(([identity, { index, key }]) => ({ identity, index, key: toBase64(key) }));
-    const group = this.group && { epoch: this.group.epoch, members: [...this.group.members] };
+    const keys = [...this.screen].flatMap(([identity, slots]) =>
+      [...slots].map(([index, key]) => ({ identity, index, key: toBase64(key) })));
+    const group = this.group && { epoch: this.group.epoch, members: [...this.group.members], liveEpochs: [...this.group.liveEpochs] };
     broadcastState({ type: "screen-keys", keys, group });
   }
 
   private rememberScreen(identities: readonly string[], index: number, key: Uint8Array) {
-    for (const identity of identities) this.screen.set(identity, { index, key });
+    for (const identity of identities) {
+      let slots = this.screen.get(identity);
+      if (!slots) this.screen.set(identity, (slots = new Map()));
+      slots.set(index, key);
+    }
     this.broadcastScreenKeys();
   }
 }
@@ -166,15 +184,21 @@ export class CallKeys implements KeySink {
 const knownKeys = new KnownKeys();
 
 /**
- * One call's encryption: the MLS member, its status in the store, and new-key notices. Restart
- * it whenever the server may have lost this client's place in the group (a gateway reconnect,
- * the server restarting): the server then adds it back as a new joiner.
+ * One call's encryption: the MLS member, its status in the store, hidden-holder warnings and
+ * new-key notices. Restart it whenever the server may have lost this client's place in the group
+ * (a gateway reconnect, the server restarting): the server then adds it back as a new joiner.
+ * The warnings outlast a restart: they hold until acknowledged.
  */
 export class CallEncryption {
   private call: CallE2EE | null = null;
   private stopStatus: (() => void) | null = null;
+  private readonly stopStore: () => void;
   private disposed = false;
   private readonly identity = loadOrCreateIdentity();
+  private readonly holders: HiddenHolders;
+  private checkTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The holders last handed to known keys, so the same roster isn't looked up again. */
+  private observed = "";
 
   constructor(
     readonly channelId: string,
@@ -182,7 +206,12 @@ export class CallEncryption {
     readonly keys: CallKeys,
     private readonly store: VoiceStore,
   ) {
-    store.setState({ e2ee: { state: "securing", epoch: null, callCode: null, roster: [] }, e2eeNewKeys: [] });
+    this.holders = new HiddenHolders(selfId);
+    store.setState({ e2ee: { state: "securing", epoch: null, callCode: null, roster: [] }, e2eeNewKeys: [], e2eeFlags: [] });
+    // Who the call shows changes the hidden holders as much as the roster does.
+    this.stopStore = store.subscribe((s, prev) => {
+      if (s.participants !== prev.participants || s.channelParticipants !== prev.channelParticipants) this.checkHolders();
+    });
   }
 
   /** Joins (or rejoins) the call's group. Call after the gateway has heard the voice join. */
@@ -215,23 +244,63 @@ export class CallEncryption {
     this.call?.handle(event);
   }
 
+  /** The person saw the warning: clears the holders that are no longer hidden or duplicated. */
+  acknowledgeFlags(): void {
+    if (this.disposed) return;
+    const roster = this.store.getState().e2ee?.roster ?? [];
+    this.store.setState({ e2eeFlags: this.holders.acknowledge(roster, this.occupants()) });
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.stopStatus?.();
+    this.stopStore();
+    if (this.checkTimer) clearTimeout(this.checkTimer);
     this.call?.dispose();
     this.call = null;
+  }
+
+  /** Who the call shows: its tiles, and the gateway's occupants of the channel. */
+  private occupants(): Set<string> {
+    const { participants, channelParticipants } = this.store.getState();
+    return new Set([...participants.map((p) => p.userId), ...(channelParticipants[this.channelId] ?? []).map((p) => p.userId)]);
   }
 
   private onStatus(status: E2EEStatus) {
     if (this.disposed) return;
     this.store.setState({ e2ee: status });
-    if (status.roster.length === 0) return;
-    void knownKeys.observe(status.roster.filter((m) => m.userId !== this.selfId)).then((fresh) => {
+    this.checkHolders();
+  }
+
+  /** A check (docs/E2EE.md, "Hidden holders"), then what known keys may remember. */
+  private checkHolders() {
+    if (this.disposed) return;
+    if (this.checkTimer) clearTimeout(this.checkTimer);
+    this.checkTimer = null;
+    const roster = this.store.getState().e2ee?.roster ?? [];
+    const occupants = this.occupants();
+    const now = Date.now();
+    const flags = this.holders.check(roster, occupants, now);
+    if (!sameFlags(flags, this.store.getState().e2eeFlags)) this.store.setState({ e2eeFlags: flags });
+    const next = this.holders.nextCheckAt();
+    if (next !== null) this.checkTimer = setTimeout(() => this.checkHolders(), Math.max(0, next - now));
+
+    // Only someone the call shows, and who isn't flagged, is remembered as on that device key:
+    // a hidden holder's key must never become a known one for the user id it came under.
+    const remember = roster.filter((m) => m.userId !== this.selfId && occupants.has(m.userId) && !this.holders.isFlagged(m.userId));
+    const key = remember.map((m) => `${m.userId}:${m.fingerprint}`).sort().join(",");
+    if (!key || key === this.observed) return;
+    this.observed = key;
+    void knownKeys.observe(remember).then((fresh) => {
       if (this.disposed || fresh.length === 0) return;
       this.store.setState((s) => ({
         e2eeNewKeys: [...s.e2eeNewKeys.filter((n) => !fresh.some((f) => f.userId === n.userId)), ...fresh],
       }));
     }).catch((e) => dbg("E2EE", "Remembering device keys failed", e));
   }
+}
+
+function sameFlags(a: readonly HolderFlag[], b: readonly HolderFlag[]): boolean {
+  return a.length === b.length && a.every((f, i) => f.userId === b[i].userId && f.reason === b[i].reason);
 }

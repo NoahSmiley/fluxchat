@@ -11,14 +11,19 @@
 //   the server takes it out and adds it back.
 // - Whenever this client is out of the group (resetting, failed, disposed to rejoin) its own key
 //   is dropped: nothing it sends can be heard under a key the group has moved on from, which
-//   whoever just left still holds. An e2ee_execute that doesn't come within
-//   EXECUTE_DEADLINE_MS of the epoch is taken as given: the epoch's own key goes in anyway.
-// - The sink hears the group of every epoch (who is in it, this client too) before its keys go
-//   in, and null while there is none: only members are heard and shown, and a key nobody in the
-//   group may use is destroyed (docs/E2EE.md, "Who is heard").
+//   whoever just left still holds.
+// - The key schedule (docs/E2EE.md, "The key schedule"): X is the last epoch this client
+//   executed, the one it sends with. An execute deadline is armed when the first epoch after X is
+//   entered, 5 s on, and only ever moves earlier: to 1.5 s after an epoch whose roster lacks
+//   someone who held X's keys. At the deadline this client executes the newest epoch it holds, as
+//   on e2ee_execute. Only X's and the newest epoch's slots stay live, and X's goes 2 s after the
+//   next execute (sooner after a shrink).
+// - The sink hears the group and its live epochs whenever they change, the group before an
+//   epoch's keys go in, and null while there is none: only members are heard and shown, only
+//   live slots decrypt, and every other key is destroyed (docs/E2EE.md, "Who is heard").
 import type { E2EEClientEvent, E2EEServerEvent } from "@/types/shared.js";
 import { dbg } from "@/lib/debug.js";
-import { CallMember, type E2eeMember, type E2eePurpose } from "./pkg/flux_e2ee.js";
+import { CallMember, identityFingerprint, type E2eeMember, type E2eePurpose } from "./pkg/flux_e2ee.js";
 import { loadE2ee } from "./wasm";
 import { fromBase64, toBase64 } from "./base64.js";
 import type { FrameGroup } from "./verified-frames.js";
@@ -47,10 +52,11 @@ export interface KeySink {
    */
   setOwnKey(purpose: FramePurpose, index: number, key: Uint8Array): void | Promise<void>;
   /**
-   * The group as of its latest epoch (every member's user id, this client's included), told
-   * before that epoch's keys go in; null while there is none (joining, resetting, failed). Only
-   * members' frames may be played or shown, and keys nobody in the group may use any more are
-   * destroyed: all of a departed member's, and a member's older than the epoch before.
+   * The group as of its latest epoch (every member's user id, this client's included) and the
+   * epochs whose keys are live, told before an epoch's keys go in and whenever the live epochs
+   * change; null while there is none (joining, resetting, failed). Only members' frames may be
+   * played or shown, only under a live epoch's key, and every other key is destroyed: all of a
+   * non-member's, and a member's at any epoch that isn't live.
    */
   setGroup?(group: FrameGroup | null): void | Promise<void>;
   /** This client stops sending under its own key until the next setOwnKey. */
@@ -83,20 +89,43 @@ export interface CallE2EEOptions {
   /** Sends a gateway event. */
   send(event: E2EEClientEvent): void;
   keys: KeySink;
-  /** How long to wait for e2ee_execute (EXECUTE_DEADLINE_MS); for tests. */
-  executeDeadlineMs?: number;
+  /** The key schedule's times (KEY_SCHEDULE); for tests. */
+  schedule?: Partial<KeySchedule>;
+  /** The clock, in ms; for tests. */
+  now?: () => number;
 }
 
 /** Resets in a row without reaching a working epoch before giving up ("failed"). */
 const MAX_RESETS_IN_A_ROW = 3;
 
+/** The times of the key schedule (docs/E2EE.md, "The key schedule"). The iPhone uses the same. */
+export interface KeySchedule {
+  /**
+   * From entering the first epoch after the executed one to executing the newest held epoch
+   * without e2ee_execute. The server executes once everyone is ready or 1.5 s after the commit.
+   */
+  executeDeadlineMs: number;
+  /** From entering an epoch that lacks someone who held the executed epoch's keys, at most. */
+  shrinkDeadlineMs: number;
+  /** From an execute to overwriting the epoch executed before it (frames in flight). */
+  retireAfterMs: number;
+}
+
+const KEY_SCHEDULE: KeySchedule = { executeDeadlineMs: 5000, shrinkDeadlineMs: 1500, retireAfterMs: 2000 };
+
+type Roster = E2EERosterEntry[];
+
 /**
- * How long after entering an epoch this client waits for its e2ee_execute before sending with
- * the epoch's key anyway. The server executes once everyone is ready or 1.5 s after the commit;
- * past that, the group has moved on whatever the server says, and the old key is one a member
- * who just left still has.
+ * Whether someone who held the keys of `executed` (other than this client's own leaf) is missing
+ * from `roster`, as a user and device pair: a member who left, or a device replaced by another
+ * under the same user id. Either still holds the executed epoch's keys.
  */
-const EXECUTE_DEADLINE_MS = 5000;
+export function rosterShrank(executed: Roster, roster: Roster, self: string, selfFingerprint: string | null): boolean {
+  return executed.some((m) => {
+    if (m.userId === self && (selfFingerprint === null || m.fingerprint === selfFingerprint)) return false;
+    return !roster.some((r) => r.userId === m.userId && r.fingerprint === m.fingerprint);
+  });
+}
 
 const SECURING: E2EEStatus = { state: "securing", epoch: null, callCode: null, roster: [] };
 
@@ -111,13 +140,29 @@ export class CallE2EE {
   private queue: Promise<void> = Promise.resolve();
   private current: E2EEStatus = SECURING;
   private readonly listeners = new Set<(status: E2EEStatus) => void>();
-  /** This client's keys for an epoch whose e2ee_execute hasn't come yet. */
+  private readonly schedule: KeySchedule;
+  private readonly now: () => number;
+  /** This client's device key fingerprint, once the core is loaded. */
+  private selfFingerprint: string | null = null;
+  /** X: the last epoch this client executed (its own key is the one it sends with), and R_X. */
+  private executed: { epoch: number; roster: Roster } | null = null;
+  /** The newest epoch entered, and who is in it. */
+  private newest: { epoch: number; roster: Roster } | null = null;
+  /** This client's keys for the newest epoch, while its e2ee_execute hasn't come ("held"). */
   private heldOwnKeys: { epoch: number; keys: Map<FramePurpose, Uint8Array> } | null = null;
-  /** Sends with the held keys if their e2ee_execute doesn't come in time. */
-  private executeDeadline: ReturnType<typeof setTimeout> | null = null;
+  /** When the held epoch is executed without e2ee_execute (epoch ms); only ever moves earlier. */
+  private deadlineAt: number | null = null;
+  /** When the first epoch since X that lacks someone of R_X was entered. */
+  private shrinkAt: number | null = null;
+  /** The epoch executed before X, live until `until` while no newer epoch is entered. */
+  private retiring: { epoch: number; until: number } | null = null;
+  private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  private retireTimer: ReturnType<typeof setTimeout> | null = null;
   private resetsInARow = 0;
 
   constructor(private readonly opts: CallE2EEOptions) {
+    this.schedule = { ...KEY_SCHEDULE, ...opts.schedule };
+    this.now = opts.now ?? Date.now;
     // Until this client is in a group, it is heard under no key and hears nobody (a client
     // restarted to rejoin may still hold the last call's).
     this.leaveKeys();
@@ -125,6 +170,7 @@ export class CallE2EE {
       try {
         await loadE2ee();
         if (this.disposed) return;
+        this.selfFingerprint = identityFingerprint(opts.identity);
         this.member = new CallMember(opts.identity, opts.selfUserId);
         this.send({ type: "e2ee_key_package", channelId: opts.channelId, keyPackage: toBase64(this.member.keyPackage()) });
       } catch (err) {
@@ -259,15 +305,18 @@ export class CallE2EE {
     // The group executed an epoch this client never entered: it missed a commit, and its own
     // key is one the group has moved on from.
     if (at !== undefined && epoch > at) return this.reset(member, `e2ee_execute for epoch ${epoch} at ${at}`);
+    // One for an older epoch than the one held changes nothing: the deadline keeps running.
     await this.execute(member, epoch);
   }
 
-  /** Starts sending with the held keys of `epoch` (its e2ee_execute, or the deadline for it). */
+  /**
+   * Starts sending with the held keys of `epoch`, on its e2ee_execute or at the deadline: `epoch`
+   * becomes X, and the X before it retires.
+   */
   private async execute(member: CallMember, epoch: number): Promise<void> {
     const held = this.heldOwnKeys;
     if (!held || held.epoch !== epoch) return;
     this.heldOwnKeys = null;
-    this.clearExecuteDeadline();
     try {
       await Promise.all([...held.keys].map(([purpose, key]) => this.opts.keys.setOwnKey(purpose, keyIndex(epoch), key)));
     } catch (err) {
@@ -275,26 +324,79 @@ export class CallE2EE {
       return this.reset(member, `could not send with the key of epoch ${epoch}`, err);
     }
     if (this.disposed) return;
+    const now = this.now();
+    const previous = this.executed;
+    // Frames under the X before go on arriving a moment (members whose execute comes later); but
+    // after a shrink it is a key someone who left holds, kept no longer than the shrink allows.
+    let until = now + this.schedule.retireAfterMs;
+    if (this.shrinkAt !== null) until = Math.min(until, this.shrinkAt + this.schedule.shrinkDeadlineMs);
+    this.executed = { epoch, roster: this.newest?.epoch === epoch ? this.newest.roster : [] };
+    this.deadlineAt = null;
+    this.shrinkAt = null;
+    this.clearTimer("deadline");
+    this.retiring = previous && previous.epoch !== epoch && until > now ? { epoch: previous.epoch, until } : null;
+    this.armRetire();
+    await this.publishGroup();
+    if (this.disposed) return;
     this.setStatus({ ...this.current, state: "encrypted" });
   }
 
-  private armExecuteDeadline(epoch: number): void {
-    this.clearExecuteDeadline();
-    const ms = this.opts.executeDeadlineMs ?? EXECUTE_DEADLINE_MS;
-    this.executeDeadline = setTimeout(() => {
-      this.executeDeadline = null;
-      this.enqueue(async () => {
-        const member = this.member;
-        if (this.disposed || !member || this.heldOwnKeys?.epoch !== epoch) return;
-        this.log(`no e2ee_execute for epoch ${epoch} in ${ms} ms: sending with its key`);
-        await this.execute(member, epoch);
-      });
-    }, ms);
+  /** The epochs whose keys are live: X, the newest epoch, and the X before while it retires. */
+  private liveEpochs(): number[] {
+    const live = new Set<number>();
+    if (this.executed) live.add(this.executed.epoch);
+    if (this.newest) live.add(this.newest.epoch);
+    if (this.retiring && this.newest?.epoch === this.executed?.epoch) live.add(this.retiring.epoch);
+    return [...live].sort((a, b) => a - b);
   }
 
-  private clearExecuteDeadline(): void {
-    if (this.executeDeadline) clearTimeout(this.executeDeadline);
-    this.executeDeadline = null;
+  /** Tells the sink the group and its live epochs (failures logged, never thrown). */
+  private publishGroup(): Promise<void> {
+    const newest = this.newest;
+    if (!newest) return Promise.resolve();
+    return this.tellGroup({ epoch: newest.epoch, members: newest.roster.map((m) => m.userId), liveEpochs: this.liveEpochs() })
+      .catch((err: unknown) => this.log(`telling the group of epoch ${newest.epoch} failed`, err));
+  }
+
+  /** (Re)sets the deadline timer to fire at `deadlineAt`. */
+  private armDeadline(): void {
+    this.clearTimer("deadline");
+    const at = this.deadlineAt;
+    if (at === null) return;
+    this.deadlineTimer = setTimeout(() => {
+      this.deadlineTimer = null;
+      this.enqueue(async () => {
+        const member = this.member;
+        const held = this.heldOwnKeys;
+        if (this.disposed || !member || !held || this.deadlineAt !== at) return;
+        this.log(`no e2ee_execute by the deadline: executing epoch ${held.epoch}`);
+        await this.execute(member, held.epoch);
+      });
+    }, Math.max(0, at - this.now()));
+  }
+
+  private armRetire(): void {
+    this.clearTimer("retire");
+    const retiring = this.retiring;
+    if (!retiring) return;
+    this.retireTimer = setTimeout(() => {
+      this.retireTimer = null;
+      this.enqueue(async () => {
+        if (this.disposed || this.retiring !== retiring) return;
+        this.retiring = null;
+        await this.publishGroup();
+      });
+    }, Math.max(0, retiring.until - this.now()));
+  }
+
+  private clearTimer(which: "deadline" | "retire"): void {
+    if (which === "deadline") {
+      if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
+      this.deadlineTimer = null;
+    } else {
+      if (this.retireTimer) clearTimeout(this.retireTimer);
+      this.retireTimer = null;
+    }
   }
 
   /** Installs the keys for a new epoch. `holdOwn`: keep the own key until e2ee_execute. */
@@ -302,8 +404,27 @@ export class CallE2EE {
     const self = this.opts.selfUserId;
     const index = keyIndex(epoch);
     const roster = member.members().map(({ userId, fingerprint }: E2eeMember) => ({ userId, fingerprint }));
+    const now = this.now();
+    this.newest = { epoch, roster };
+    // Entering an epoch keeps X's slots and this one's: the X before goes at once.
+    this.retiring = null;
+    this.clearTimer("retire");
+    if (holdOwn) {
+      // Armed by the first epoch after X, never pushed later by the ones after (churn).
+      if (this.deadlineAt === null) this.deadlineAt = now + this.schedule.executeDeadlineMs;
+      if (this.executed && rosterShrank(this.executed.roster, roster, self, this.selfFingerprint)) {
+        if (this.shrinkAt === null) this.shrinkAt = now;
+        this.deadlineAt = Math.min(this.deadlineAt, now + this.schedule.shrinkDeadlineMs);
+      }
+    } else {
+      // Creating the group (epoch 0, alone): executed at once.
+      this.executed = { epoch, roster };
+      this.deadlineAt = null;
+      this.shrinkAt = null;
+      this.clearTimer("deadline");
+    }
     // Who may be heard changes first: someone this epoch removed is not, from now on.
-    const grouped = this.tellGroup({ epoch, members: roster.map((m) => m.userId) });
+    const grouped = this.publishGroup();
     const installing: (void | Promise<void>)[] = [grouped];
     for (const { userId } of roster) {
       if (userId === self) continue;
@@ -317,13 +438,12 @@ export class CallE2EE {
     if (this.disposed) return;
     if (holdOwn) {
       this.heldOwnKeys = { epoch, keys: own };
-      this.armExecuteDeadline(epoch);
+      this.armDeadline();
       // Until the first execute this client can hear but not be heard.
       this.setStatus({ ...next, state: this.current.state === "encrypted" ? "encrypted" : "securing" });
       this.send({ type: "e2ee_ready", channelId: this.opts.channelId, epoch });
     } else {
       this.heldOwnKeys = null;
-      this.clearExecuteDeadline();
       try {
         await Promise.all([...own].map(([purpose, key]) => this.opts.keys.setOwnKey(purpose, index, key)));
       } catch (err) {
@@ -361,7 +481,13 @@ export class CallE2EE {
   private leaveKeys(): void {
     if (this.disposed) return;
     this.heldOwnKeys = null;
-    this.clearExecuteDeadline();
+    this.executed = null;
+    this.newest = null;
+    this.deadlineAt = null;
+    this.shrinkAt = null;
+    this.retiring = null;
+    this.clearTimer("deadline");
+    this.clearTimer("retire");
     this.tellGroup(null).catch((err: unknown) => this.log("clearing the group failed", err));
     try {
       void Promise.resolve(this.opts.keys.dropOwnKey?.()).catch((err: unknown) => this.log("dropping the own key failed", err));

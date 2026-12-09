@@ -112,6 +112,9 @@ KeyProvider::KeyProvider(KeyProviderOptions options) {
             std::back_inserter(ratchet_salt));
 
   rtc_options.ratchet_salt = ratchet_salt;
+  // Flux: no magic bytes, so no frame skips decryption (set_sif_trailer, in
+  // frame_cryptor.h, never sets them either).
+  rtc_options.uncrypted_magic_bytes.clear();
   rtc_options.ratchet_window_size = options.ratchet_window_size;
   rtc_options.failure_tolerance = options.failure_tolerance;
   key_ring_size_ = std::clamp(options.key_ring_size, 1, 255);
