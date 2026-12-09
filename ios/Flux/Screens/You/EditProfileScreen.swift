@@ -128,6 +128,8 @@ struct EditProfileScreen: View {
                 .accessibilityIdentifier("\(id)-change")
             }
         }
+        // Each label on one line; the description beside them wraps instead.
+        .fixedSize()
     }
 
     private func picked(_ item: PhotosPickerItem?, shape: CropShape) {
