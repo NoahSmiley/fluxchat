@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
+import type { HoldKey, InputMode } from "./types.js";
 
 /**
  * The desktop app's native voice engine (crates/flux-voice through src-tauri/src/voice.rs). In
@@ -91,6 +92,8 @@ export interface NativeStats {
   /** Voice gating: the gate is open, and the times it opened. */
   gateOpen: boolean;
   gateOpenings: number;
+  /** The microphone is sent (not muted, deafened, held back by the server or by push to talk). */
+  transmitting: boolean;
   inputOverflows: number;
   framesSent: number;
   sendFailures: number;
@@ -128,6 +131,8 @@ export type NativeVoiceEvent =
   | { type: "connection"; state: NativeConnectionState; error: string | null }
   | { type: "participants"; participants: NativeParticipant[] }
   | { type: "speaking"; identities: string[] }
+  /** Whether the microphone is sent, and whether the server took that away, on every change. */
+  | { type: "mic"; transmitting: boolean; serverMuted: boolean; serverDeafened: boolean }
   | { type: "stats"; stats: NativeStats }
   | { type: "devices"; devices: NativeDeviceList; status: NativeDeviceStatus }
   | { type: "noise"; off: NoiseOffReason | null }
@@ -286,6 +291,7 @@ export interface NativeSettings {
   sensitivity: number;
   micVolume: number;
   speakerVolume: number;
+  inputMode: InputMode;
 }
 
 export interface NativeJoinRequest {
@@ -302,6 +308,8 @@ export const nativeVoice = {
   join: (request: NativeJoinRequest) => invoke<{ identity: string; name: string }>("voice_join", { request }),
   leave: () => invoke<void>("voice_leave"),
   setMuted: (muted: boolean) => invoke<void>("voice_set_muted", { muted }),
+  /** The bound hold key, as the app window saw it (the global hook tells the engine itself). */
+  setHold: (key: HoldKey, down: boolean) => invoke<void>("voice_set_hold", { key, down }),
   setDeafened: (deafened: boolean) => invoke<void>("voice_set_deafened", { deafened }),
   setParticipantVolume: (identity: string, volume: number) =>
     invoke<void>("voice_set_participant_volume", { identity, volume }),

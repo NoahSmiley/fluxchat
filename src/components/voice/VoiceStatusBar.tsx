@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Headphones, HeadphoneOff, Lock, Mic, MicOff, PhoneOff } from "lucide-react";
+import { Headphones, HeadphoneOff, Lock, PhoneOff } from "lucide-react";
 import type { E2EEState } from "@/lib/e2ee/call.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -11,6 +11,7 @@ import { AnimatedList } from "@/components/AnimatedList.js";
 import { ROW_MOTION_MS } from "@/components/sidebar/JoinVoiceHelpers.js";
 import { qualityDetail, qualityLabel, useCallQuality, type CallQuality } from "./callQuality.js";
 import { SignalBars } from "./ConnectionReadout.js";
+import { MicButton } from "./MicButton.js";
 
 const MEASURING: CallQuality = { grade: "unknown", reconnecting: false, rttMs: null, jitterMs: null };
 
@@ -46,10 +47,10 @@ function panelState(quality: CallQuality, encryption: E2EEState | null): string 
  * the room you're in on the left, mute, deafen and disconnect on the right.
  */
 function LiveVoicePanel() {
-  const { connectedChannelId, isMuted, isDeafened, encryption, leaveVoiceChannel, toggleMute, toggleDeafen } =
+  const { connectedChannelId, isMuted, isDeafened, encryption, leaveVoiceChannel, toggleDeafen } =
     useVoiceStore(useShallow((s) => ({
       connectedChannelId: s.connectedChannelId, isMuted: s.isMuted, isDeafened: s.isDeafened, encryption: s.e2ee?.state ?? null,
-      leaveVoiceChannel: s.leaveVoiceChannel, toggleMute: s.toggleMute, toggleDeafen: s.toggleDeafen,
+      leaveVoiceChannel: s.leaveVoiceChannel, toggleDeafen: s.toggleDeafen,
     })));
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
   if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
@@ -96,15 +97,7 @@ function LiveVoicePanel() {
         <button type="button" className="voice-panel-room" onClick={openRoom}>{known?.name ?? "Room"}</button>
       </div>
       <div className="voice-panel-controls">
-        <IconButton
-          label={muted ? "Unmute" : "Mute"}
-          shortcut={muteShortcut}
-          pressed={muted}
-          pressedTone="danger"
-          variant="ghost"
-          icon={muted ? <MicOff /> : <Mic />}
-          onClick={toggleMute}
-        />
+        <MicButton variant="ghost" muted={muted} shortcut={muteShortcut} />
         <IconButton
           label={deafened ? "Undeafen" : "Deafen"}
           shortcut={deafenShortcut}

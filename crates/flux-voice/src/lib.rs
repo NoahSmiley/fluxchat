@@ -53,11 +53,11 @@ pub mod stream;
 mod stretch;
 
 pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
-pub use client::{ClientConfig, JoinInfo, JoinRequest, VoiceClient};
+pub use client::{ClientConfig, HoldKey, HoldSource, JoinInfo, JoinRequest, VoiceClient};
 pub use cpal_backend::CpalBackend;
 pub use e2ee::EncryptionState;
 pub use events::{ConnectionState, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats};
-pub use settings::{SettingsPatch, VoiceSettings};
+pub use settings::{InputMode, SettingsPatch, VoiceSettings};
 pub use stream::{
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamMode, StreamPreset, StreamRequest,
     StreamState, StreamStats, StreamTarget,

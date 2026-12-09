@@ -24,6 +24,8 @@ interface KeybindsState {
    * Monitoring); null until checked, and on Windows, whose hook needs nothing.
    */
   inputMonitoring: boolean | null;
+  /** Why the last key or button pressed while recording can't be used; recording goes on. */
+  recordingError: string | null;
 
   setKeybind: (action: KeybindAction, key: string, label: string) => void;
   clearKeybind: (action: KeybindAction) => void;
@@ -39,17 +41,19 @@ export const useKeybindsStore = create<KeybindsState>()(
       keybinds: ACTIONS.map((action) => ({ action, key: null, label: null })),
       recording: null,
       inputMonitoring: null,
+      recordingError: null,
 
       setKeybind: (action, key, label) => set((state) => ({
         keybinds: state.keybinds.map((kb) => (kb.action === action ? { ...kb, key, label } : kb)),
         recording: null,
+        recordingError: null,
       })),
       clearKeybind: (action) => set((state) => ({
         keybinds: state.keybinds.map((kb) => (kb.action === action ? { ...kb, key: null, label: null } : kb)),
       })),
 
-      startRecording: (action) => set({ recording: action }),
-      stopRecording: () => set({ recording: null }),
+      startRecording: (action) => set({ recording: action, recordingError: null }),
+      stopRecording: () => set({ recording: null, recordingError: null }),
     }),
     {
       name: "flux-keybinds",
@@ -58,7 +62,10 @@ export const useKeybindsStore = create<KeybindsState>()(
   )
 );
 
-/** With push-to-talk bound, the mic idles muted and voice gating stands down. */
-export function hasPushToTalk(): boolean {
-  return useKeybindsStore.getState().keybinds.some((kb) => kb.action === "push-to-talk" && kb.key !== null);
+/**
+ * The key bound to push to talk, or null. A key alone doesn't turn push to talk on: the switch in
+ * Settings, Voice & Audio does (`audioSettings.pushToTalk`), and the key is kept while it's off.
+ */
+export function pushToTalkKey(keybinds = useKeybindsStore.getState().keybinds): string | null {
+  return keybinds.find((kb) => kb.action === "push-to-talk")?.key ?? null;
 }

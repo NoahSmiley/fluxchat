@@ -1,11 +1,13 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
+import { copyDiagnostics } from "@/lib/diagnostics.js";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore, type NativeDevice } from "@/stores/voice/native.js";
 import { useKeybindsStore } from "@/stores/keybinds.js";
 import { useMusicStore } from "@/stores/music/index.js";
-import { Select, Slider, type SelectOption } from "@/components/ui/index.js";
+import { Button, Select, Slider, type SelectOption } from "@/components/ui/index.js";
 import { GlobalKeyAccessRow } from "./GlobalKeyAccessRow.js";
+import { KeybindField, RecordingError } from "./KeybindsTab.js";
 import { IntroExitSounds } from "./IntroExitSounds.js";
 import { MicTest, NoiseSuppressionRow, ms, useNativeDevices } from "./NativeVoiceSettings.js";
 import { SettingsError, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
@@ -143,12 +145,69 @@ function SensitivityRow() {
   );
 }
 
+/**
+ * The push to talk switch, with its key right under it. On with no key, the key is being recorded,
+ * and voice activity carries on until one is set; the row says so.
+ */
+function PushToTalkRows() {
+  const { on, setPushToTalk } = useVoiceStore(useShallow((s) => ({
+    on: s.audioSettings.pushToTalk, setPushToTalk: s.setPushToTalk,
+  })));
+  const entry = useKeybindsStore((s) => s.keybinds.find((kb) => kb.action === "push-to-talk"));
+  const recording = useKeybindsStore((s) => s.recording === "push-to-talk");
+  const keyDescription = entry?.key
+    ? "Hold it to talk, in Flux or in another app."
+    : recording
+      ? "Press the key or mouse button you want to hold. Escape cancels."
+      : "Push to talk starts once a key is set. Until then your voice is sent as before.";
+  return (
+    <>
+      <ToggleRow
+        label="Push to talk"
+        description="Send your voice only while you hold a key"
+        checked={on}
+        onChange={setPushToTalk}
+      />
+      {on && entry && (
+        <SettingsRow label="Key" description={keyDescription}>
+          <KeybindField entry={entry} />
+        </SettingsRow>
+      )}
+      {on && <RecordingError />}
+      <GlobalKeyAccessRow />
+      {on && <DiagnosticsRow />}
+    </>
+  );
+}
+
+/** For a key that does nothing on someone's computer: what each step did, ready to paste. */
+function DiagnosticsRow() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <SettingsRow label="Key not working?" description="Copy what Flux saw of it, to paste into a bug report.">
+      <Button
+        onClick={() => {
+          void copyDiagnostics().then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          });
+        }}
+      >
+        {copied ? "Copied" : "Copy diagnostics"}
+      </Button>
+    </SettingsRow>
+  );
+}
+
 export function VoiceTab() {
   const { audioSettings, updateAudioSetting } = useVoiceStore(useShallow((s) => ({
     audioSettings: s.audioSettings, updateAudioSetting: s.updateAudioSetting,
   })));
-  const pushToTalk = useKeybindsStore((s) => s.keybinds.some((kb) => kb.action === "push-to-talk" && kb.key !== null));
+  const pushToTalk = useKeybindsStore((s) => audioSettings.pushToTalk && s.keybinds.some((kb) => kb.action === "push-to-talk" && kb.key !== null));
   const devices = useNativeDevices();
+
+  // Leaving the tab (or closing settings) abandons a half-recorded key.
+  useEffect(() => () => useKeybindsStore.getState().stopRecording(), []);
 
   return (
     <>
@@ -192,15 +251,18 @@ export function VoiceTab() {
         <MicTest />
       </SettingsSection>
 
+      <SettingsSection label="Push to talk">
+        <PushToTalkRows />
+      </SettingsSection>
+
       <SettingsSection label="Voice activity">
         <ToggleRow
           label="Voice gating"
-          description={pushToTalk ? "Push to talk is bound, so the gate stands down and the key decides." : "Only send your voice while you are speaking"}
+          description={pushToTalk ? "Push to talk is on, so the key decides when you are heard." : "Only send your voice while you are speaking"}
           checked={audioSettings.voiceGating}
           onChange={(v) => updateAudioSetting("voiceGating", v)}
         />
-        {audioSettings.voiceGating && <SensitivityRow />}
-        <GlobalKeyAccessRow />
+        {audioSettings.voiceGating && !pushToTalk && <SensitivityRow />}
       </SettingsSection>
 
       <SettingsSection label="Room music">

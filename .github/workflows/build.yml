@@ -75,10 +75,13 @@ jobs:
 
       # On the release build just made, whose build script fetched the noise model's weights.
       # flux-stream's tests need a hardware encoder and screen capture, which CI machines lack,
-      # so they run on developer machines only.
+      # so they run on developer machines only. On Windows the push-to-talk hook is fed real input
+      # with SendInput (the runner has a signed-in desktop): it types into whatever has the focus,
+      # so it runs only here, where it is asked for.
       - name: Test the native crates
         env:
           FLUX_AUDIO_MODELS_DIR: ${{ github.workspace }}/src-tauri/resources/models
+          FLUX_INPUT_INJECTION_TEST: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: cargo test --release --tests -p flux-audio -p flux-voice -p flux-e2ee -p flux-tauri
 
       # Real Windows pictures of the installer just built: it is run on the runner (at 100%) and each

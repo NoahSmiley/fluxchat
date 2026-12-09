@@ -20,7 +20,18 @@ export interface AudioSettings {
   micVolume: number;
   /** Linear gain, 0–2. */
   speakerVolume: number;
+  /**
+   * Push to talk: the microphone is sent only while the push-to-talk key is held. Takes effect once
+   * a key is bound; turning it off keeps the key for next time.
+   */
+  pushToTalk: boolean;
 }
+
+/** The engine's input mode: push to talk once it's on and a key is bound, voice activity otherwise. */
+export type InputMode = "voiceActivity" | "pushToTalk";
+
+/** A key held to talk, or to keep quiet (push to mute). */
+export type HoldKey = "talk" | "mute";
 
 export const DEFAULT_SETTINGS: AudioSettings = {
   audioInputDeviceId: "",
@@ -33,6 +44,7 @@ export const DEFAULT_SETTINGS: AudioSettings = {
   sensitivity: 0.5,
   micVolume: 1.0,
   speakerVolume: 1.0,
+  pushToTalk: false,
 };
 
 export interface VoiceUser {
@@ -64,8 +76,18 @@ export interface VoiceState {
   connecting: boolean;
   connectionError: string | null;
 
+  /** The user's own mute (the mute button, the toggle-mute key). */
   isMuted: boolean;
   isDeafened: boolean;
+  /**
+   * The microphone is being sent right now, as the engine says: unmuted, undeafened, not held back
+   * by the server and, under push to talk, the key held. Speaking indicators and the mic button
+   * follow it, never `isMuted` alone.
+   */
+  transmitting: boolean;
+  /** A moderator muted or deafened us in this server (enforced by the server, shown here). */
+  serverMuted: boolean;
+  serverDeafened: boolean;
   audioSettings: AudioSettings;
   participantVolumes: Record<string, number>;
   speakingUserIds: Set<string>;
@@ -99,8 +121,13 @@ export interface VoiceState {
   leaveVoiceChannel: () => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
-  /** Push-to-talk / push-to-mute; `silent` skips the mute click. */
-  setMuted: (muted: boolean, silent?: boolean) => void;
+  /**
+   * The bound push-to-talk or push-to-mute key went down or up in the app window. Only that key's
+   * own layer of the engine's gate moves; it never touches the mute.
+   */
+  holdKey: (key: HoldKey, down: boolean) => void;
+  /** Turns push to talk on or off, in a call or not; on with no key bound starts recording one. */
+  setPushToTalk: (on: boolean) => void;
   setParticipantVolume: (participantId: string, volume: number) => void;
   updateAudioSetting: <K extends keyof AudioSettings>(key: K, value: AudioSettings[K]) => void;
   /** Applies a new channel bitrate to the live connection. */

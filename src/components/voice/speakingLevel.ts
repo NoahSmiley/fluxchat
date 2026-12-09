@@ -14,7 +14,7 @@ function watchSources() {
   if (watching) return;
   watching = true;
   useVoiceStore.subscribe((s, prev) => {
-    if (s.speakingUserIds !== prev.speakingUserIds || s.isMuted !== prev.isMuted
+    if (s.speakingUserIds !== prev.speakingUserIds || s.isMuted !== prev.isMuted || s.transmitting !== prev.transmitting
       || s.participants !== prev.participants || s.localIdentity !== prev.localIdentity) wakeLevels();
   });
 }
@@ -34,8 +34,10 @@ export function speakingLevelOf(userId: string): () => number {
   if (!level) {
     level = () => {
       const voice = useVoiceStore.getState();
+      // Our own ring lights only while the microphone is actually sent: never while push to talk
+      // waits for its key, or the server holds it back.
       const muted = userId === voice.localIdentity
-        ? voice.isMuted
+        ? voice.isMuted || !voice.transmitting
         : !!voice.participants.find((p) => p.userId === userId)?.isMuted;
       if (muted) return OFF_NOW;
       return voice.speakingUserIds.has(userId) ? SPEAKING_LEVEL : 0;

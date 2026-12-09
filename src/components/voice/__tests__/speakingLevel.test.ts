@@ -12,11 +12,20 @@ afterEach(() => {
 
 describe("speaking rings and muting", () => {
   it("switch off at once when you mute, even while you're still flagged as speaking", () => {
-    useVoiceStore.setState({ localIdentity: "me", isMuted: false, speakingUserIds: new Set(["me"]), participants: [] });
+    useVoiceStore.setState({ localIdentity: "me", isMuted: false, transmitting: true, speakingUserIds: new Set(["me"]), participants: [] });
     expect(speakingLevelOf("me")()).toBeGreaterThan(0);
 
     useVoiceStore.setState({ isMuted: true });
     expect(speakingLevelOf("me")()).toBeLessThan(0);
+  });
+
+  // Push to talk waiting for its key, or the server holding the microphone back: not muted, but
+  // nothing is sent, so your ring never lights.
+  it("stay off for you while the microphone isn't sent, muted or not", () => {
+    useVoiceStore.setState({ localIdentity: "me", isMuted: false, transmitting: false, speakingUserIds: new Set(["me"]), participants: [] });
+    expect(speakingLevelOf("me")()).toBeLessThan(0);
+    useVoiceStore.setState({ transmitting: true });
+    expect(speakingLevelOf("me")()).toBeGreaterThan(0);
   });
 
   it("switch off at once when someone else mutes", () => {

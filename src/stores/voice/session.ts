@@ -5,7 +5,7 @@ import { dbg } from "@/lib/debug.js";
 import { audioContext } from "@/lib/audioContext.js";
 import { playPresenceSound } from "@/lib/sounds.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { hasPushToTalk, useKeybindsStore } from "@/stores/keybinds.js";
+import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
 import { useMusicStore } from "@/stores/music/store.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
 import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
@@ -19,7 +19,7 @@ import { initNativeStream, stopNativeStream, type StreamContext } from "./native
 import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom } from "./room-events.js";
-import type { AudioSettings, VoiceState, VoiceStore, VoiceUser } from "./types.js";
+import type { AudioSettings, HoldKey, InputMode, VoiceState, VoiceStore, VoiceUser } from "./types.js";
 
 type ChatStore = typeof import("@/stores/chat/store.js").useChatStore;
 
@@ -42,6 +42,8 @@ class VoiceSession {
   readonly remoteAudio: RemoteAudio;
   /** Restored on undeafen, so deafening never unmutes someone who was muted. */
   mutedBeforeDeafen = false;
+  /** The engine's latest word on the microphone, kept from before the call counts as joined. */
+  mic = { transmitting: false, serverMuted: false, serverDeafened: false };
   disposed = false;
   readonly workers: Worker[] = [];
   /** Frame keys for the screen room. */
@@ -101,6 +103,11 @@ class VoiceSession {
 
   setMicrophoneMuted(muted: boolean) {
     nativeVoice.setMuted(muted).catch((e) => dbg("voice", "Native mute failed", e));
+  }
+
+  /** The bound hold key went down or up in the window. */
+  setHold(key: HoldKey, down: boolean) {
+    nativeVoice.setHold(key, down).catch((e) => dbg("keys", `Native ${key} key ${down ? "down" : "up"} failed`, e));
   }
 
   /** Silences everything we hear and tells the others. */
@@ -165,6 +172,9 @@ function disconnectedState(): Partial<VoiceState> {
     connecting: false,
     isMuted: false,
     isDeafened: false,
+    transmitting: false,
+    serverMuted: false,
+    serverDeafened: false,
     participants: [],
     speakingUserIds: new Set<string>(),
     isScreenSharing: false,
@@ -206,8 +216,9 @@ async function join(store: VoiceStore, session: VoiceSession, channelId: string)
   chatStore ??= (await import("@/stores/chat/store.js")).useChatStore;
   const bitrate = chatStore.getState().channels.find((c) => c.id === channelId)?.bitrate ?? DEFAULT_BITRATE;
   const { audioSettings, participantVolumes } = store.getState();
-  // Push-to-talk idles muted.
-  const muted = hasPushToTalk();
+  // Every call starts unmuted; push to talk (sent with the settings) holds the microphone back
+  // until its key is held.
+  const muted = false;
   await nativeVoice.configure(nativeSettings(audioSettings));
   const { identity, name } = await nativeVoice.join({
     url, token, bitrate, dtx: audioSettings.dtx, muted, deafened: false, volumes: participantVolumes,
@@ -244,6 +255,7 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
       connectedChannelId: channelId,
       localIdentity: identity,
       isMuted: muted,
+      ...session.mic,
       channelParticipants,
     });
     refreshParticipants(store);
@@ -300,6 +312,11 @@ export function applyBitrate(bitrate: number) {
   nativeVoice.setBitrate(bitrate).catch((e) => dbg("voice", "Native bitrate change failed", e));
 }
 
+/** Push to talk once it's switched on and a key is bound; voice activity until then. */
+function inputMode(s: AudioSettings, key = pushToTalkKey()): InputMode {
+  return s.pushToTalk && key ? "pushToTalk" : "voiceActivity";
+}
+
 /** The engine's settings from the store's. */
 function nativeSettings(s: AudioSettings): NativeSettings {
   return {
@@ -308,11 +325,12 @@ function nativeSettings(s: AudioSettings): NativeSettings {
     noiseSuppression: s.noiseSuppression,
     echoCancellation: s.echoCancellation,
     autoGainControl: s.autoGainControl,
-    // Push-to-talk stands the speech gate down.
-    voiceGating: s.voiceGating && !hasPushToTalk(),
+    // The engine stands the speech gate down itself under push to talk.
+    voiceGating: s.voiceGating,
     sensitivity: s.sensitivity,
     micVolume: s.micVolume,
     speakerVolume: s.speakerVolume,
+    inputMode: inputMode(s),
   };
 }
 
@@ -327,6 +345,7 @@ const NATIVE_SETTING: Partial<Record<keyof AudioSettings, (s: NativeSettings) =>
   sensitivity: ({ sensitivity }) => ({ sensitivity }),
   micVolume: ({ micVolume }) => ({ micVolume }),
   speakerVolume: ({ speakerVolume }) => ({ speakerVolume }),
+  pushToTalk: ({ inputMode }) => ({ inputMode }),
 };
 
 /**
@@ -373,6 +392,13 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
         updateLobbyMusic(store);
       }
       return;
+    case "mic": {
+      if (!session) return;
+      session.mic = { transmitting: event.transmitting, serverMuted: event.serverMuted, serverDeafened: event.serverDeafened };
+      dbg("voice", `Microphone ${event.transmitting ? "sent" : "not sent"}`, session.mic);
+      if (connected) store.setState(session.mic);
+      return;
+    }
     case "speaking": {
       if (!connected) return;
       const speaking = new Set(event.identities);
@@ -435,11 +461,17 @@ export function initNativeVoice(store: VoiceStore) {
   const push = () => nativeVoice.configure(nativeSettings(store.getState().audioSettings))
     .catch((e) => dbg("voice", "Configuring native voice failed", e));
   void push();
-  // Binding or clearing push-to-talk turns the engine's speech gate off or back on.
-  let pushToTalk = hasPushToTalk();
-  useKeybindsStore.subscribe(() => {
-    if (hasPushToTalk() === pushToTalk) return;
-    pushToTalk = hasPushToTalk();
-    void push();
+  // Binding or clearing the push-to-talk key mid-call switches the engine's mode at once, as the
+  // switch does (applyAudioSetting).
+  let mode = inputMode(store.getState().audioSettings);
+  useKeybindsStore.subscribe(({ keybinds }) => {
+    const next = inputMode(store.getState().audioSettings, pushToTalkKey(keybinds));
+    if (next === mode) return;
+    mode = next;
+    dbg("keys", `Input mode: ${next}`);
+    nativeVoice.configure({ inputMode: next }).catch((e) => dbg("voice", "Switching the input mode failed", e));
+  });
+  store.subscribe((state, prev) => {
+    if (state.audioSettings !== prev.audioSettings) mode = inputMode(state.audioSettings);
   });
 }

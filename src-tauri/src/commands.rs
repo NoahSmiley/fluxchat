@@ -25,6 +25,7 @@ pub const COMMANDS: &[&str] = &[
     "voice_set_bitrate",
     "voice_set_deafened",
     "voice_set_e2ee_key",
+    "voice_set_hold",
     "voice_set_muted",
     "voice_set_participant_volume",
     "voice_set_send_key_index",
@@ -41,4 +42,5 @@ pub const COMMANDS: &[&str] = &[
     "stop_global_key_listen",
     "global_key_access",
     "open_global_key_settings",
+    "global_key_status",
 ];
