@@ -371,7 +371,13 @@ extension DMKeyAccount {
     }
 
     func keptWire(_ known: ContactKey, _ keyId: String) -> String? {
-        if same(known.keyId, keyId) { return known.publicKey }
+        if same(known.keyId, keyId) {
+            guard known.wellKeyed else {
+                raise(.tampered)
+                return nil
+            }
+            return known.publicKey
+        }
         return (known.opened ?? []).first { same(Keys.wireKeyId($0), keyId) }
     }
 
@@ -380,7 +386,8 @@ extension DMKeyAccount {
         guard let id = try await conversation(dmChannelId, otherUserId).openedWith() else { return }
         let known = contacts()[otherUserId]
         let info: Theirs? = if let cached = theirsCache[otherUserId] { try? await cached.value } else { nil }
-        let wire = info?.keys.first(where: { same($0.id, id) })?.wire ?? (same(id, known?.keyId) ? known?.publicKey : nil)
+        let fetched = info?.keys.first(where: { same($0.id, id) })?.wire
+        let wire = fetched ?? known.flatMap { keptWire($0, id) }
         if let wire { try await keep(otherUserId, wire) }
     }
 

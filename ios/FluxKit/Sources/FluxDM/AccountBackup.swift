@@ -86,7 +86,7 @@ extension DMKeyAccount {
         var devices: [RingDevice] = []
         var tampered = false
         for d in ring.devices {
-            if removed.contains(d.id) { continue }
+            if removed.contains(where: { same($0, d.id) }) { continue }
             if let k = known[d.id] {
                 let sameKeys = Rings.samePoint(k.publicKey, d.publicKey) && (k.signingKey == nil || d.signingKey == nil || Rings.samePoint(k.signingKey, d.signingKey))
                 if !sameKeys { tampered = true }
@@ -115,11 +115,21 @@ extension DMKeyAccount {
         let listed = ServerListing(api: api)
         var refresh: [String] = []
         let before = state.ring?.contacts ?? [:]
-        let removedSet = Set(removed)
         for id in unique(ring.contacts.keys.sorted(by: JS.less) + before.keys.sorted(by: JS.less)) {
             var mine = had[id]
-            if let m = mine, let by = m.by, !by.isEmpty, !same(by, state.deviceId), removedSet.contains(by) { mine = try signedContact(id, m) }
-            guard let offered = ring.contacts[id] ?? mine else { continue }
+            // An entry whose key isn't the one its id names goes, wherever it is kept.
+            if let m = mine, !m.wellKeyed {
+                mine = nil
+                tampered = true
+                if let kept = state.contacts[id], !kept.wellKeyed { state.contacts[id] = nil }
+            }
+            var fromRing = ring.contacts[id]
+            if let o = fromRing, !o.wellKeyed {
+                fromRing = nil
+                tampered = true
+            }
+            if let m = mine, let by = m.by, !by.isEmpty, !same(by, state.deviceId), removed.contains(where: { same($0, by) }) { mine = try signedContact(id, m) }
+            guard let offered = fromRing ?? mine else { continue }
             let differs = mine == nil || !same(offered.keyId, mine!.keyId) || offered.setUp != mine!.setUp
             // The desktop tells an entry it already keeps by its object; here by its value, which takes
             // nothing a different one would (taking an equal entry changes nothing).
@@ -127,12 +137,12 @@ extension DMKeyAccount {
             if offered == mine {
                 takeable = true
             } else if differs {
-                takeable = await self.takeable(id, offered, removedSet, listed)
+                takeable = await self.takeable(id, offered, removed, listed)
             } else {
-                takeable = vouched(id, offered, removedSet)
+                takeable = vouched(id, offered, removed)
             }
             var taken: ContactKey? = takeable ? offered : mine
-            if firstLook, takeable, ring.contacts[id] != nil {
+            if firstLook, takeable, fromRing != nil {
                 state.contacts[id] = nil
                 state.contactKeys?[id] = nil
                 notices[id] = nil
@@ -165,20 +175,20 @@ extension DMKeyAccount {
 
     /// Whether `c`, an entry for `contactId`, is signed by a computer of the account this one knows
     /// and that wasn't removed.
-    func vouched(_ contactId: String, _ c: ContactKey, _ removed: Set<String>) -> Bool {
-        guard let by = c.by, !by.isEmpty, let sig = c.sig, !sig.isEmpty, !removed.contains(by),
+    func vouched(_ contactId: String, _ c: ContactKey, _ removed: [String]) -> Bool {
+        guard c.wellKeyed, let by = c.by, !by.isEmpty, let sig = c.sig, !sig.isEmpty, !removed.contains(where: { same($0, by) }),
               let key = knownHere()[by]?.signingKey else { return false }
         return Signing.verify(key, sig, Rings.contactStatement(userId, contactId, c))
     }
 
     /// Whether another computer's entry may be taken here: vouched for, and naming a key the server lists.
-    func takeable(_ contactId: String, _ c: ContactKey, _ removed: Set<String>, _ listed: ServerListing) async -> Bool {
+    func takeable(_ contactId: String, _ c: ContactKey, _ removed: [String], _ listed: ServerListing) async -> Bool {
         guard vouched(contactId, c, removed), c.keyId.isASCII else { return false }
         return await listed(contactId)?.ids.contains(c.keyId) ?? false
     }
 
     func ownIfCurrent(_ contactId: String, _ c: ContactKey, _ listed: ServerListing) async -> ContactKey? {
-        guard same(await listed(contactId)?.current, c.keyId) else { return nil }
+        guard c.wellKeyed, same(await listed(contactId)?.current, c.keyId) else { return nil }
         return try? signedContact(contactId, c)
     }
 
@@ -188,9 +198,13 @@ extension DMKeyAccount {
         let held = contacts()
         var out = ring
         var kept: [String: ContactKey] = [:]
+        var tampered = false
         for (id, c) in ring.contacts {
             let entry: ContactKey?
-            if !same(c.by, deviceId) {
+            if !c.wellKeyed {
+                tampered = true
+                entry = nil
+            } else if !same(c.by, deviceId) {
                 entry = c
             } else if same(held[id]?.keyId, c.keyId) {
                 entry = try? signedContact(id, c)
@@ -199,6 +213,7 @@ extension DMKeyAccount {
             }
             if let entry { kept[id] = entry }
         }
+        if tampered { raise(.tampered) }
         out.contacts = kept
         return out
     }
@@ -213,8 +228,10 @@ extension DMKeyAccount {
     }
 
     /// Ids of a contact's keys: the accepted one, the ones seen, and the ones that opened messages.
+    /// None for an entry whose key isn't the one its id names.
     func idsOf(_ contact: ContactKey) -> [String] {
-        unique([contact.keyId] + (contact.seen ?? []) + (contact.opened ?? []).compactMap(Keys.wireKeyId))
+        guard contact.wellKeyed else { return [] }
+        return unique([contact.keyId] + (contact.seen ?? []) + (contact.opened ?? []).compactMap(Keys.wireKeyId))
     }
 
     /// From now on, these keys of theirs count here.

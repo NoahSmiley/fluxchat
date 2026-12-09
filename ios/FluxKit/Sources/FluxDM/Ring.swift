@@ -95,6 +95,13 @@ public struct RingDevice: Codable, Equatable, Sendable {
 }
 
 /// The key last accepted for someone (ring.ts ContactKey).
+extension ContactKey {
+    /// The kept key is the key its id names. An entry whose key isn't (another computer's, or one
+    /// kept here from before this check) would make one key count as another: it is taken, signed
+    /// or kept nowhere, and its account is told its backup was tampered with.
+    var wellKeyed: Bool { same(Keys.wireKeyId(publicKey), keyId) }
+}
+
 public struct ContactKey: Codable, Equatable, Sendable {
     public var keyId: String
     /// As the server hands it out (base64 JWK).
@@ -211,10 +218,10 @@ enum Rings {
         deviceStatement(userId, id: d.id, publicKey: d.publicKey, signingKey: d.signingKey)
     }
 
-    /// Whether two public keys are the same point.
+    /// Whether two public keys are the same point (compared by code unit, as the desktop compares).
     static func samePoint(_ a: JWK?, _ b: JWK?) -> Bool {
         guard let a, let b else { return false }
-        return a.crv == b.crv && a.x == b.x && a.y == b.y
+        return same(a.crv, b.crv) && same(a.x, b.x) && same(a.y, b.y)
     }
 
     /// How far in the future a sighting may be dated (clocks differ); one later than that is ignored.
@@ -372,7 +379,7 @@ enum Rings {
         let plain = try Seal.open(SymmetricKey(data: backupKey), data, Bytes.aad(backupLabel, userId, String(version), currentKeyId))
         // Read as JSON.parse reads it, so a ring holds the same on the phone as on the desktop.
         guard let json = try? JSJSON.data(Bytes.text(plain)), let ring = try? JSONDecoder().decode(Ring.self, from: json),
-              ring.v == 1, ring.userId == userId, ring.current == currentKeyId else { throw DMCryptoError.notOpened }
+              ring.v == 1, same(ring.userId, userId), same(ring.current, currentKeyId) else { throw DMCryptoError.notOpened }
         return ring
     }
 

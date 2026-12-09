@@ -40,6 +40,7 @@ extension DMKeyAccount {
     /// Keeps a key for someone: on this phone until a version holds it, then synced.
     func remember(_ userId: String, _ contactIn: ContactKey, sync: Bool = true) async throws {
         guard local != nil else { return }
+        guard contactIn.wellKeyed else { return raise(.tampered) }
         var contact = contactIn
         let opened = Array(unique((contacts()[userId]?.opened ?? []) + (contact.opened ?? [])).suffix(Ring.maxOpened))
         if !opened.isEmpty { contact.opened = opened }
