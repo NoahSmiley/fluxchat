@@ -144,11 +144,18 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
   sender is in the group. Who is streaming is what decrypted, not the server's list. A share the
   server forces on the phone anyway is stopped and let go, and a track is stopped before it is
   unsubscribed.
-- The phone stops sending (its sending key replaced with random bytes, the source silent) on a
-  reset, when the group fails, when it leaves, and when `e2ee_execute` doesn't come within 5
-  seconds of `e2ee_ready`; someone who leaves the group has every key of theirs, at every index,
-  replaced. Who is talking comes from the decrypted audio of the people in the group, not the
-  server's list of speakers.
+- The phone follows the desktop's rules for its own key: it stops sending (its sending key
+  replaced with random bytes, the source silent) on a reset, when the group fails and when it
+  leaves; an `e2ee_execute` that doesn't come within 5 seconds of entering an epoch is taken as
+  given (the epoch's key goes in); one for an epoch it never entered resets it. Keys nobody in the
+  group may use any more are replaced with random bytes: all sixteen of someone who left, and a
+  member's older than the epoch before. Who is talking comes from the decrypted audio of the
+  people in the group, not the server's list of speakers.
+- A LiveKit disconnect ends the phone's call whatever ended it (the server takes people out of
+  LiveKit when they leave, are moved or removed, or drop past the grace); it never reconnects on
+  the old token. A way back is a new join: a new token, a new gateway join. LiveKit's Swift SDK
+  keeps the token LiveKit refreshes during a call for its own reconnects, as the JS and Rust ones
+  do, so a call outlives the 10 minutes of the token it joined with.
 
 ## Call code
 

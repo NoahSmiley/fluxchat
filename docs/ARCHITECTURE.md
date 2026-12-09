@@ -1101,7 +1101,10 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     background (closed when the call ends there). After an interruption (a phone call) the session
     and LiveKit's engine start again. Without the microphone permission a call is listen-only.
   - After a gateway reconnect the join is said again and the encryption starts over as a
-    newcomer, as the desktop does (`resume` is not used).
+    newcomer, as the desktop does (`resume` is not used). Within the 15 seconds a dropped seat is
+    held, that takes the seat over, so the server never counts the phone as gone (no removal from
+    LiveKit, no sweep). Each join asks for a fresh voice token (they last 10 minutes); a LiveKit
+    disconnect, the server's removal included, ends the call.
   - `CallBar` hangs above the tab bar and under a conversation's header: the room, the time, the
     faces (the one talking ringed green, mute and deafen marked), Mute, Deafen and Leave, and a line
     for what needs saying (a moderator's mute, listen-only, someone who can't be heard, a device
