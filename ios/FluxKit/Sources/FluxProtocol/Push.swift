@@ -75,16 +75,30 @@ public struct MessageView: Decodable, Sendable, Equatable {
     public let sender: Sender
 }
 
-/// A direct conversation, as `GET /api/dms` lists it.
+/// A direct conversation, as `GET /api/dms` lists it and `POST /api/dms` answers it. With
+/// oneself, it is one's notes.
 public struct DirectConversation: Decodable, Sendable, Equatable, Identifiable {
     public struct Person: Decodable, Sendable, Equatable {
         public let id: String
         public let username: String
         public let image: String?
+
+        public init(id: String, username: String, image: String? = nil) {
+            self.id = id
+            self.username = username
+            self.image = image
+        }
     }
 
     public let id: String
     public let otherUser: Person
+    public let createdAt: String?
+
+    public init(id: String, otherUser: Person, createdAt: String? = nil) {
+        self.id = id
+        self.otherUser = otherUser
+        self.createdAt = createdAt
+    }
 }
 
 /// A DM as the server keeps it: sealed on the sender's device, opened only on the two people's.
@@ -95,12 +109,51 @@ public struct DirectMessage: Decodable, Sendable, Equatable, Identifiable {
     public let ciphertext: String
     public let mlsEpoch: Int
     public let createdAt: String
+    /// Sent by a sign-in that isn't one of the account's computers once the account set up its DM
+    /// keys: a 0.6 app's, which nobody can open (the apps say so). The server sends it only when true.
+    public let fromOldApp: Bool
+
+    public init(id: String, dmChannelId: String, senderId: String, ciphertext: String, mlsEpoch: Int, createdAt: String,
+                fromOldApp: Bool = false) {
+        self.id = id
+        self.dmChannelId = dmChannelId
+        self.senderId = senderId
+        self.ciphertext = ciphertext
+        self.mlsEpoch = mlsEpoch
+        self.createdAt = createdAt
+        self.fromOldApp = fromOldApp
+    }
+
+    private enum Key: String, CodingKey {
+        case id, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt, fromOldApp
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            dmChannelId: try c.decode(String.self, forKey: .dmChannelId),
+            senderId: try c.decode(String.self, forKey: .senderId),
+            ciphertext: try c.decode(String.self, forKey: .ciphertext),
+            mlsEpoch: try c.decode(Int.self, forKey: .mlsEpoch),
+            createdAt: try c.decode(String.self, forKey: .createdAt),
+            fromOldApp: try c.decodeIfPresent(Bool.self, forKey: .fromOldApp) ?? false
+        )
+    }
 }
 
-/// A page of a DM conversation, oldest first.
+/// A page of a DM conversation, oldest first. `cursor` is its oldest message's time: passed back,
+/// it gives the page before.
 public struct DirectMessagesPage: Decodable, Sendable, Equatable {
     public let items: [DirectMessage]
+    public let cursor: String?
     public let hasMore: Bool
+
+    public init(items: [DirectMessage], cursor: String?, hasMore: Bool) {
+        self.items = items
+        self.cursor = cursor
+        self.hasMore = hasMore
+    }
 }
 
 extension APIClient {
@@ -151,6 +204,27 @@ extension APIClient {
     /// The newest page of a DM conversation.
     public func directMessages(in conversationId: String) async throws -> DirectMessagesPage {
         try await request("GET", "/api/dms/\(conversationId.pathSafe)/messages")
+    }
+
+    /// The conversation with that person, made the first time; with one's own id, one's notes.
+    public func createDirectConversation(with userId: String) async throws -> DirectConversation {
+        struct Body: Encodable, Sendable { let userId: String }
+        return try await request("POST", "/api/dms", body: Body(userId: userId))
+    }
+
+    /// The newest page of a DM conversation, or the page before `cursor` (a page's own).
+    public func directMessages(in conversationId: String, before cursor: String?) async throws -> DirectMessagesPage {
+        // As the desktop's cursorQuery: no cursor, or an empty one, is the newest page.
+        let query = cursor.flatMap { $0.isEmpty ? nil : [URLQueryItem(name: "cursor", value: $0)] } ?? []
+        return try await request("GET", "/api/dms/\(conversationId.pathSafe)/messages", query: query)
+    }
+
+    /// The newest messages of a DM, to open and search on the phone: the server can't read them,
+    /// so what is searched for is never sent (docs/E2EE.md, "Links and search").
+    public func directMessagesToSearch(in conversationId: String) async throws -> [DirectMessage] {
+        struct Results: Decodable { let items: [DirectMessage] }
+        let results: Results = try await request("GET", "/api/dms/\(conversationId.pathSafe)/messages/search")
+        return results.items
     }
 }
 

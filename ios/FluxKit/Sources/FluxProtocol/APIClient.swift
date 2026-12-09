@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct APIError: Error, Sendable, Equatable, LocalizedError {
@@ -9,10 +10,32 @@ public struct APIError: Error, Sendable, Equatable, LocalizedError {
     /// The server's own words (`{"error": ...}`) when it gave any.
     public let message: String
     public let status: Int?
+    /// The error answer's JSON, when it parses (the desktop's `ApiError.body`): what the status alone
+    /// doesn't say, such as a `reason`, `reauth`, or the latest `version` beside a 409.
+    public let body: JSONValue?
 
     public var errorDescription: String? { message }
 
-    init(status: Int, message: String?) {
+    /// The answer's `reason`, when it names one (`upgrade`, `invalid`, `exists`, `epoch`, `changed`, `busy`).
+    public var reason: String? {
+        if case .string(let reason) = body?["reason"] { reason } else { nil }
+    }
+
+    /// A 403 `{"reauth": true}`: the key change needs a fresh approval with the password.
+    public var wantsApproval: Bool {
+        status == 403 && body?["reauth"] == .bool(true)
+    }
+
+    /// A refusal as the server answered it: its status and its JSON, whose `error` is the message.
+    public init(status: Int, body: JSONValue?) {
+        if case .string(let error) = body?["error"] {
+            self.init(status: status, message: error, body: body)
+        } else {
+            self.init(status: status, message: nil, body: body)
+        }
+    }
+
+    init(status: Int, message: String?, body: JSONValue? = nil) {
         self.status = status
         switch status {
         case 400: kind = .badRequest
@@ -23,12 +46,14 @@ public struct APIError: Error, Sendable, Equatable, LocalizedError {
         default: kind = .server
         }
         self.message = message ?? "The server answered \(status)."
+        self.body = body
     }
 
     init(unreadable: String) {
         kind = .unreadable
         message = unreadable
         status = nil
+        body = nil
     }
 }
 
@@ -47,6 +72,14 @@ public final class APIClient: Sendable {
 
     public func signedIn(as token: String) -> APIClient {
         APIClient(baseURL: baseURL, token: token, session: session)
+    }
+
+    /// SHA-256 of this client's session token (its UTF-8; none is ""), standard base64 with padding
+    /// as btoa makes it: what a computer signs to claim the session (src/lib/api/dmKeys.ts
+    /// sessionHash, crates/server/src/routes/keys.rs). Here, beside the token it hashes, which
+    /// nothing else in the app can read.
+    public func sessionHash() async throws -> String {
+        Data(SHA256.hash(data: Data((token ?? "").utf8))).base64EncodedString()
     }
 
     /// The gateway's address: the same host, `ws` or `wss`.
@@ -259,18 +292,20 @@ public final class APIClient: Sendable {
         let (data, response) = try await session.upload(for: request, fromFile: body, delegate: UploadProgress(progress))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw APIError(status: status, message: try? JSONDecoder().decode(Problem.self, from: data).error)
+            throw APIError(status: status, body: try? JSONDecoder().decode(JSONValue.self, from: data))
         }
         return try JSONDecoder().decode(UploadedFile.self, from: data)
     }
 
     // MARK: Transport
 
+    /// `headers`: beside the session's, for the few routes that take one (a key change's grant).
     func request<Response: Decodable>(
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],
-        body: (some Encodable & Sendable)? = Optional<String>.none
+        body: (some Encodable & Sendable)? = Optional<String>.none,
+        headers: [String: String] = [:]
     ) async throws -> Response {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.percentEncodedPath = parts.percentEncodedPath.trimmingSuffix("/") + path
@@ -285,6 +320,7 @@ public final class APIClient: Sendable {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
@@ -293,7 +329,8 @@ public final class APIClient: Sendable {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw APIError(status: status, message: try? JSONDecoder().decode(Problem.self, from: data).error)
+            // The whole answer is kept: a refusal's `reason` or `reauth` says what to do next.
+            throw APIError(status: status, body: try? JSONDecoder().decode(JSONValue.self, from: data))
         }
         if let none = NoContent() as? Response { return none }
         do {
@@ -307,11 +344,6 @@ public final class APIClient: Sendable {
 /// An answer with nothing to read (204).
 public struct NoContent: Decodable, Sendable {
     public init() {}
-}
-
-/// The server's error answers: `{"error": "..."}`.
-private struct Problem: Decodable {
-    let error: String?
 }
 
 private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {

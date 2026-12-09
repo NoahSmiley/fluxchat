@@ -37,4 +37,9 @@ public enum JSONValue: Codable, Sendable, Equatable {
         case .object(let value): try c.encode(value)
         }
     }
+
+    /// An object's field; nil when it has none, or this isn't an object.
+    public subscript(key: String) -> JSONValue? {
+        if case .object(let fields) = self { fields[key] } else { nil }
+    }
 }
