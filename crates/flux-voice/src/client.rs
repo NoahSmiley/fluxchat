@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 
 use crate::audio::{build_noise_model, AudioConfig, AudioRuntime, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
-use crate::e2ee::{self, EncryptionState, FrameKeys};
+use crate::e2ee::{self, E2eeGroup, EncryptionState, KeyStore};
 use crate::events::{
     ConnectionState, EchoStats, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats,
 };
@@ -259,7 +259,7 @@ struct Inner {
     /// or until the user turns it off and on again.
     noise_off: Mutex<Option<NoiseOff>>,
     /// Frame keys and the send index for the next or current call.
-    e2ee: Mutex<FrameKeys>,
+    e2ee: KeyStore,
     /// Wakes the ticker when the audio runtime starts: with nothing running
     /// it sleeps instead of waking 20 times a second.
     ticker_wake: Arc<tokio::sync::Notify>,
@@ -314,7 +314,7 @@ impl VoiceClient {
             gate_logs: AtomicU32::new(0),
             gains: Mutex::new(HashMap::new()),
             noise_off: Mutex::new(None),
-            e2ee: Mutex::new(FrameKeys::default()),
+            e2ee: KeyStore::default(),
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             rt: runtime.handle().clone(),
         });
@@ -463,9 +463,34 @@ impl VoiceClient {
         e2ee::check_key(index, &key)?;
         let inner = self.inner.clone();
         // LiveKit derives the AES key here (PBKDF2, 100,000 rounds).
-        self.blocking(move || inner.set_e2ee_key(&identity, index, key))
+        self.blocking(move || inner.e2ee.install_key(&identity, index, key))
             .await;
         Ok(())
+    }
+
+    /// The call's group as of its latest epoch (every member's identity,
+    /// ours included), or `None` while there is none: the call's MLS member
+    /// is joining it, resetting, or has failed. Only members are played, from
+    /// the moment this returns: anyone else in the LiveKit room (someone who
+    /// left, back with an old token) is not, whatever keys they send with.
+    /// Keys nobody in the group may use are overwritten with random bytes in
+    /// the background: all 16 slots of anyone who isn't a member, and a
+    /// member's keys older than the epoch before. Like the keys, it is kept
+    /// for the next call until [`Self::leave`].
+    pub fn set_e2ee_group(&self, group: Option<E2eeGroup>) {
+        let (provider, overwrites) = self.inner.e2ee.lock().set_group(group.as_ref());
+        if let Some(call) = self.inner.call() {
+            // In the runtime, as the room's events are: a new source may start a task.
+            let _rt = self.inner.rt.enter();
+            self.inner.play_members(&call);
+        }
+        if !overwrites.is_empty() {
+            let inner = self.inner.clone();
+            // Not awaited: a PBKDF2 run per slot, and nobody is played meanwhile anyway.
+            self.inner
+                .rt
+                .spawn_blocking(move || inner.e2ee.apply_all(&provider, overwrites));
+        }
     }
 
     /// Our sender switches to the key at `index` (set it on `e2ee_execute`).
@@ -477,6 +502,18 @@ impl VoiceClient {
             e2ee::apply_send_index(&call.room, send);
         }
         Ok(())
+    }
+
+    /// Our sender goes back to no key, as before the first `e2ee_execute`:
+    /// nothing goes out until [`Self::set_send_key_index`] picks one again.
+    /// For when the call's group resets, fails, or is joined anew: the others
+    /// move on to keys this client doesn't have yet, and the old one may be
+    /// known to someone who left.
+    pub fn clear_send_key(&self) {
+        let send = self.inner.e2ee.lock().clear_send_index();
+        if let Some(call) = self.inner.call() {
+            e2ee::apply_send_index(&call.room, send);
+        }
     }
 
     /// The channel bitrate changed: republishes the microphone with the new
@@ -733,10 +770,44 @@ impl Inner {
             .clone()
     }
 
-    fn set_e2ee_key(&self, identity: &str, index: u32, key: Vec<u8>) {
-        let (provider, generation) = self.e2ee.lock().provider();
-        e2ee::install(&provider, identity, index, key.clone());
-        self.e2ee.lock().record(generation, identity, index, key);
+    /// Plays the microphones of the group's members that are subscribed and
+    /// encrypted, and stops anyone else's (the group changed).
+    fn play_members(&self, call: &Arc<Call>) {
+        if call.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        let stop: Vec<TrackSid> = {
+            let keys = self.e2ee.lock();
+            call.remote
+                .lock()
+                .iter()
+                .filter(|(_, r)| !keys.plays(&r.identity))
+                .map(|(sid, _)| sid.clone())
+                .collect()
+        };
+        for sid in &stop {
+            log::info!("no longer in the call's group: not playing {sid:?}");
+            self.remove_remote(call, sid);
+        }
+        for participant in call.room.remote_participants().into_values() {
+            let identity = participant.identity();
+            if !self.e2ee.lock().plays(&identity.0) {
+                continue;
+            }
+            for (sid, publication) in participant.track_publications() {
+                let Some(RemoteTrack::Audio(track)) = publication.track() else {
+                    continue;
+                };
+                let encryption = publication.encryption_type();
+                if call.remote.lock().contains_key(&sid)
+                    || !remote_audio_encrypted(&call.room, &identity, &sid, encryption)
+                {
+                    continue;
+                }
+                self.add_remote(call, track, publication, participant.clone());
+            }
+        }
+        self.emit_participants(call);
     }
 
     /// Feeds the microphone to LiveKit only while its publication (the room's only one) is
@@ -782,7 +853,7 @@ impl Inner {
     /// failures, until one of them is set again. Their latest key goes in
     /// again (once a second while they fail), so when their sender moves to
     /// a key that matches (a new epoch, a reset) they are heard again.
-    fn rearm_failed(&self, call: &Call) {
+    fn rearm_failed(self: &Arc<Self>, call: &Call) {
         let failed: Vec<String> = call
             .encryption
             .lock()
@@ -791,11 +862,13 @@ impl Inner {
             .map(|(id, _)| id.clone())
             .collect();
         for identity in failed {
-            let Some((provider, index, key)) = self.e2ee.lock().rearm(&identity) else {
+            // Only a member's: someone who left has no key to be re-armed with.
+            let Some((index, key)) = self.e2ee.lock().rearm(&identity) else {
                 continue;
             };
+            let inner = self.clone();
             self.rt
-                .spawn_blocking(move || e2ee::install(&provider, &identity, index, key));
+                .spawn_blocking(move || inner.e2ee.install_key(&identity, index, key));
         }
     }
 
@@ -1721,7 +1794,14 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
                 let identity = participant.identity();
                 let encryption = publication.encryption_type();
                 if remote_audio_encrypted(&call.room, &identity, &publication.sid(), encryption) {
-                    inner.add_remote(&call, track, publication, participant);
+                    // Only a member of the call's group is played; someone else (who left,
+                    // back with an old token) never is. A member whose group update comes
+                    // later is picked up then (`play_members`).
+                    if inner.e2ee.lock().plays(&identity.0) {
+                        inner.add_remote(&call, track, publication, participant);
+                    } else {
+                        log::warn!("{identity} is not in the call's group; not playing them");
+                    }
                 } else {
                     // Fail closed: an unencrypted microphone is not played.
                     log::warn!(
@@ -2013,6 +2093,156 @@ mod tests {
             assert!(Instant::now() < deadline, "never happened: {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// A LiveKit server of the test's own (`livekit-server` on PATH, or `LIVEKIT_SERVER`), on
+    /// ports nothing else uses, stopped and its files gone when dropped.
+    struct LiveKit {
+        child: std::process::Child,
+        dir: std::path::PathBuf,
+        url: String,
+    }
+
+    const LK_KEY: &str = "flux-voice-test";
+    const LK_SECRET: &str = "flux-voice-test-secret-at-least-32-characters";
+
+    impl LiveKit {
+        fn start() -> Self {
+            let free = || {
+                std::net::TcpListener::bind("127.0.0.1:0")
+                    .unwrap()
+                    .local_addr()
+                    .unwrap()
+                    .port()
+            };
+            let (port, tcp) = (free(), free());
+            let udp = 54_000 + (std::process::id() % 1_000) as u16 * 2;
+            let dir = std::env::temp_dir().join(format!("flux-voice-livekit-{port}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let config = dir.join("livekit.yaml");
+            std::fs::write(
+                &config,
+                format!(
+                    "port: {port}\nkeys:\n  {LK_KEY}: {LK_SECRET}\nrtc:\n  port_range_start: {udp}\n  port_range_end: {}\n  tcp_port: {tcp}\n  node_ip: 127.0.0.1\n  use_external_ip: false\nroom:\n  auto_create: true\nlogging:\n  level: warn\n",
+                    udp + 40
+                ),
+            )
+            .unwrap();
+            let binary = std::env::var("LIVEKIT_SERVER").unwrap_or_else(|_| "livekit-server".into());
+            let child = std::process::Command::new(binary)
+                .arg("--config")
+                .arg(&config)
+                .args(["--bind", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("livekit-server on PATH");
+            let lk = Self {
+                child,
+                dir,
+                url: format!("ws://127.0.0.1:{port}"),
+            };
+            wait_until("LiveKit listens", || {
+                std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+            });
+            lk
+        }
+
+        /// A token for `identity` in `room`, as flux-server signs them (HS256).
+        fn token(&self, identity: &str, room: &str) -> String {
+            use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+            use base64::Engine;
+            use hmac::Mac;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let claims = serde_json::json!({
+                "iss": LK_KEY, "sub": identity, "name": identity, "nbf": now - 5, "exp": now + 600,
+                "video": { "room": room, "roomJoin": true, "canPublish": true, "canSubscribe": true },
+            });
+            let body = format!(
+                "{}.{}",
+                URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#),
+                URL_SAFE_NO_PAD.encode(claims.to_string())
+            );
+            let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(LK_SECRET.as_bytes()).unwrap();
+            mac.update(body.as_bytes());
+            format!("{body}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+        }
+    }
+
+    impl Drop for LiveKit {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Whose microphones `c` plays now, sorted.
+    fn playing(c: &VoiceClient) -> Vec<String> {
+        let mut who: Vec<String> = c
+            .inner
+            .call()
+            .map(|call| call.remote.lock().values().map(|r| r.identity.clone()).collect())
+            .unwrap_or_default();
+        who.sort();
+        who
+    }
+
+    fn group(epoch: u64, members: &[&str]) -> Option<E2eeGroup> {
+        Some(E2eeGroup {
+            epoch,
+            members: members.iter().map(|m| m.to_string()).collect(),
+        })
+    }
+
+    #[test]
+    #[ignore = "runs a LiveKit server: needs livekit-server on PATH (cargo test -p flux-voice -- --ignored)"]
+    fn only_the_calls_group_is_played_in_a_real_room() {
+        let lk = LiveKit::start();
+        let rt = runtime();
+        let clients: Vec<VoiceClient> = (0..3).map(|_| client_with(false, NsOptions::default(), quiet())).collect();
+        for (client, who) in clients.iter().zip(["me", "bob", "eve"]) {
+            let request = JoinRequest {
+                url: lk.url.clone(),
+                token: lk.token(who, "lounge"),
+                bitrate: 32_000,
+                dtx: false,
+                muted: false,
+                deafened: false,
+                volumes: HashMap::new(),
+            };
+            rt.block_on(client.join(request)).expect("joined");
+        }
+        let me = &clients[0];
+        // In the room, encrypted, subscribed, and no group yet: nobody is played.
+        wait_until("both microphones arrive", || {
+            me.inner.call().is_some_and(|call| call.room.remote_participants().len() == 2)
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(playing(me).is_empty());
+
+        // bob is in the group; eve left it, and is back in the room with an old token.
+        me.set_e2ee_group(group(4, &["me", "bob"]));
+        wait_until("bob is played", || playing(me) == ["bob"]);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(playing(me), ["bob"], "eve is never played");
+
+        // eve comes back into the group: played. bob leaves it: not, at once.
+        me.set_e2ee_group(group(5, &["me", "bob", "eve"]));
+        wait_until("eve is played", || playing(me) == ["bob", "eve"]);
+        me.set_e2ee_group(group(6, &["me", "eve"]));
+        assert_eq!(playing(me), ["eve"]);
+        // Out of the group (a reset): nobody.
+        me.set_e2ee_group(None);
+        assert!(playing(me).is_empty());
+
+        for client in &clients {
+            rt.block_on(client.leave());
+        }
+        drop(lk);
     }
 
     /// Waits until no model is being built ahead.

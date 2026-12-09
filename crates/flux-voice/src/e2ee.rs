@@ -13,15 +13,26 @@
 //! when the epoch changes and is used only once [`FrameKeys::send_index`] is
 //! set at `e2ee_execute`. Until an index is chosen the sender's index lies
 //! outside the ring, so libwebrtc finds no key and drops every frame: a call
-//! fails closed, it never goes out in clear.
+//! fails closed, it never goes out in clear. A reset of the call's group, its
+//! failure, or the app rejoining it points the sender back there
+//! ([`FrameKeys::clear_send_index`]): nothing goes out under an old key while
+//! the group moves on.
+//!
+//! Only the group's members are played ([`FrameKeys::set_group`]), and LiveKit
+//! can't forget a key, so one nobody may use any more is overwritten with
+//! random bytes: all 16 slots of someone who left the group, and a member's
+//! keys older than the epoch before the current one. Someone who left and
+//! comes back into the LiveKit room with an old token is neither played nor
+//! decrypted.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::prelude::Room;
 use livekit::webrtc::native::frame_cryptor::EncryptionState as LkEncryptionState;
-use serde::Serialize;
+use parking_lot::{Mutex, MutexGuard};
+use serde::{Deserialize, Serialize};
 
 use crate::VoiceError;
 
@@ -102,6 +113,28 @@ fn provider_options() -> KeyProviderOptions {
     }
 }
 
+/// The call's group as of its latest epoch, as the call's MLS member reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct E2eeGroup {
+    pub epoch: u64,
+    /// Every member's identity (their user id), ours included.
+    pub members: Vec<String>,
+}
+
+/// A change to one ring slot, decided under [`FrameKeys`]'s lock and made
+/// outside it (a PBKDF2 derivation). It is made only while it is still the
+/// slot's latest change, so an overwrite never lands on a key given after it.
+pub(crate) struct KeyWrite {
+    identity: String,
+    index: u32,
+    key: Vec<u8>,
+    /// A real key (kept for [`FrameKeys::rearm`]), not random bytes.
+    real: bool,
+    version: u64,
+    generation: u64,
+}
+
 /// The keys of the next or current call. A fresh set per call: a key
 /// provider cannot forget a key, and one call's keys must never encrypt
 /// another's audio.
@@ -113,6 +146,15 @@ pub(crate) struct FrameKeys {
     /// participant libwebrtc gave up on.
     latest: HashMap<String, (u32, Vec<u8>)>,
     send_index: Option<u32>,
+    /// The group's members as of its latest epoch (ours included): only they
+    /// are played. Empty until the first epoch, and while the group is being
+    /// joined again.
+    group: HashSet<String>,
+    /// Ring slots holding a real key, by identity.
+    real: HashMap<String, BTreeSet<u32>>,
+    /// Each slot's latest change.
+    versions: HashMap<(String, u32), u64>,
+    next_version: u64,
 }
 
 impl Default for FrameKeys {
@@ -122,6 +164,10 @@ impl Default for FrameKeys {
             provider: KeyProvider::new(provider_options()),
             latest: HashMap::new(),
             send_index: None,
+            group: HashSet::new(),
+            real: HashMap::new(),
+            versions: HashMap::new(),
+            next_version: 0,
         }
     }
 }
@@ -135,7 +181,7 @@ impl FrameKeys {
         }
     }
 
-    /// Drops every key and the send index: the call is over.
+    /// Drops every key, the group and the send index: the call is over.
     pub fn reset(&mut self) {
         *self = Self {
             generation: self.generation + 1,
@@ -143,19 +189,106 @@ impl FrameKeys {
         };
     }
 
-    /// The provider (shared with the room once connected) and the current
-    /// generation, for installing a key outside the lock: deriving one costs
-    /// a PBKDF2 run.
-    pub fn provider(&self) -> (KeyProvider, u64) {
-        (self.provider.clone(), self.generation)
+    /// A real key for `identity` at `index`, to make with [`KeyStore::apply_all`].
+    fn write(&mut self, identity: &str, index: u32, key: Vec<u8>) -> (KeyProvider, KeyWrite) {
+        self.real
+            .entry(identity.to_string())
+            .or_default()
+            .insert(index);
+        let write = self.next_write(identity, index, key, true);
+        (self.provider.clone(), write)
     }
 
-    /// Records a key installed through [`Self::provider`], unless the keys
-    /// were reset meanwhile.
-    pub fn record(&mut self, generation: u64, identity: &str, index: u32, key: Vec<u8>) {
-        if generation == self.generation {
-            self.latest.insert(identity.to_string(), (index, key));
+    fn next_write(&mut self, identity: &str, index: u32, key: Vec<u8>, real: bool) -> KeyWrite {
+        self.next_version += 1;
+        self.versions
+            .insert((identity.to_string(), index), self.next_version);
+        KeyWrite {
+            identity: identity.to_string(),
+            index,
+            key,
+            real,
+            version: self.next_version,
+            generation: self.generation,
         }
+    }
+
+    /// Random bytes for `identity` at `index`.
+    fn overwrite(&mut self, identity: &str, index: u32) -> KeyWrite {
+        let mut key = vec![0u8; KEY_LEN];
+        if let Err(e) = getrandom::getrandom(&mut key) {
+            // Zeros are still no key anyone was given.
+            log::error!("no random bytes to overwrite a frame key with: {e}");
+        }
+        self.next_write(identity, index, key, false)
+    }
+
+    /// Whether `write` is still its slot's latest change, in this call.
+    fn is_latest(&self, write: &KeyWrite) -> bool {
+        write.generation == self.generation
+            && self
+                .versions
+                .get(&(write.identity.clone(), write.index))
+                == Some(&write.version)
+    }
+
+    /// `write` went in: a real key is the one to re-arm with.
+    fn made(&mut self, write: KeyWrite) {
+        if write.real && write.generation == self.generation {
+            self.latest.insert(write.identity, (write.index, write.key));
+        }
+    }
+
+    /// The group as of its latest epoch, or `None` while there is none
+    /// (joining, resetting, failed: nobody is played). Returns the overwrites
+    /// to make: every slot of anyone holding keys who isn't a member, and each
+    /// member's keys other than the epoch's, the one before it and our send
+    /// index's. With `None` nothing is overwritten until the next group.
+    pub fn set_group(&mut self, group: Option<&E2eeGroup>) -> (KeyProvider, Vec<KeyWrite>) {
+        let Some(group) = group else {
+            self.group.clear();
+            return (self.provider.clone(), Vec::new());
+        };
+        let ring = u64::from(KEY_RING_SIZE);
+        let keep = [
+            (group.epoch % ring) as u32,
+            ((group.epoch + ring - 1) % ring) as u32,
+        ];
+        let members: HashSet<String> = group.members.iter().cloned().collect();
+        let send = self.send_index;
+        let mut holders: Vec<String> = self.real.keys().cloned().collect();
+        holders.sort();
+        let mut writes = Vec::new();
+        for identity in holders {
+            let slots: Vec<u32> = if members.contains(&identity) {
+                let Some(real) = self.real.get_mut(&identity) else {
+                    continue;
+                };
+                let stale: Vec<u32> = real
+                    .iter()
+                    .copied()
+                    .filter(|i| !keep.contains(i) && Some(*i) != send)
+                    .collect();
+                for i in &stale {
+                    real.remove(i);
+                }
+                stale
+            } else {
+                self.real.remove(&identity);
+                self.latest.remove(&identity);
+                (0..KEY_RING_SIZE).collect()
+            };
+            for index in slots {
+                writes.push(self.overwrite(&identity, index));
+            }
+        }
+        self.group = members;
+        (self.provider.clone(), writes)
+    }
+
+    /// Whether `identity` is in the group, so may be played.
+    pub fn plays(&self, identity: &str) -> bool {
+        self.group.contains(identity)
     }
 
     /// Our sender switches to the key at `index`: returns the index to point the room's frame
@@ -166,16 +299,64 @@ impl FrameKeys {
         Ok(self.send_index())
     }
 
+    /// Our sender goes back to no key: nothing it sends goes out until the
+    /// next [`Self::set_send_index`]. Returns the index to apply.
+    pub fn clear_send_index(&mut self) -> i32 {
+        self.send_index = None;
+        self.send_index()
+    }
+
     /// The index our sender uses: the protocol's, or one with no key.
     pub fn send_index(&self) -> i32 {
         self.send_index.map_or(NO_SEND_INDEX, |i| i as i32)
     }
 
     /// The key to install again for `identity` so libwebrtc tries its keys
-    /// once more (installing any key clears its failure count).
-    pub fn rearm(&self, identity: &str) -> Option<(KeyProvider, u32, Vec<u8>)> {
-        let (index, key) = self.latest.get(identity)?;
-        Some((self.provider.clone(), *index, key.clone()))
+    /// once more (installing any key clears its failure count): a member's
+    /// latest.
+    pub fn rearm(&self, identity: &str) -> Option<(u32, Vec<u8>)> {
+        if !self.plays(identity) {
+            return None;
+        }
+        self.latest.get(identity).cloned()
+    }
+}
+
+/// [`FrameKeys`], and a lock every key change holds while it derives, so the
+/// changes to a slot land in the order they were decided.
+#[derive(Default)]
+pub(crate) struct KeyStore {
+    keys: Mutex<FrameKeys>,
+    installing: Mutex<()>,
+}
+
+impl KeyStore {
+    pub fn lock(&self) -> MutexGuard<'_, FrameKeys> {
+        self.keys.lock()
+    }
+
+    /// Installs a real key for `identity` at `index` (a PBKDF2 derivation:
+    /// run it off latency-sensitive threads).
+    pub fn install_key(&self, identity: &str, index: u32, key: Vec<u8>) {
+        let (provider, write) = self.keys.lock().write(identity, index, key);
+        self.apply(&provider, write);
+    }
+
+    /// Makes each of `writes` that is still its slot's latest change
+    /// (blocking, a PBKDF2 derivation each).
+    pub fn apply_all(&self, provider: &KeyProvider, writes: Vec<KeyWrite>) {
+        for write in writes {
+            self.apply(provider, write);
+        }
+    }
+
+    fn apply(&self, provider: &KeyProvider, write: KeyWrite) {
+        let _installing = self.installing.lock();
+        if !self.keys.lock().is_latest(&write) {
+            return;
+        }
+        install(provider, &write.identity, write.index, write.key.clone());
+        self.keys.lock().made(write);
     }
 }
 
@@ -222,6 +403,29 @@ pub(crate) fn local_encrypted(room: &Room, send_index: i32) -> Option<bool> {
 mod tests {
     use super::*;
 
+    fn id(name: &str) -> livekit::prelude::ParticipantIdentity {
+        livekit::prelude::ParticipantIdentity(name.into())
+    }
+
+    fn group(epoch: u64, members: &[&str]) -> E2eeGroup {
+        E2eeGroup {
+            epoch,
+            members: members.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+
+    /// Sets the group and makes its overwrites, as the client does.
+    fn set_group(store: &KeyStore, g: Option<&E2eeGroup>) -> usize {
+        let (provider, writes) = store.lock().set_group(g);
+        let n = writes.len();
+        store.apply_all(&provider, writes);
+        n
+    }
+
+    fn provider(store: &KeyStore) -> KeyProvider {
+        store.lock().provider.clone()
+    }
+
     #[test]
     fn keys_and_indexes_are_checked() {
         assert!(check_key(0, &[7; KEY_LEN]).is_ok());
@@ -235,56 +439,147 @@ mod tests {
 
     #[test]
     fn no_send_index_has_no_key() {
-        let keys = FrameKeys::default();
-        assert_eq!(keys.send_index(), KEY_RING_SIZE as i32);
+        let store = KeyStore::default();
+        assert_eq!(store.lock().send_index(), KEY_RING_SIZE as i32);
         // Every slot of the ring filled: the sender's default still has none.
-        let (provider, _) = keys.provider();
-        let me = livekit::prelude::ParticipantIdentity("me".into());
         for i in 0..KEY_RING_SIZE {
-            install(&provider, "me", i, vec![i as u8; KEY_LEN]);
-            assert!(provider.get_key(&me, i as i32).is_some());
+            store.install_key("me", i, vec![i as u8; KEY_LEN]);
+            assert!(provider(&store).get_key(&id("me"), i as i32).is_some());
         }
-        assert!(provider.get_key(&me, keys.send_index()).is_none());
+        let none = store.lock().send_index();
+        assert!(provider(&store).get_key(&id("me"), none).is_none());
     }
 
     #[test]
     fn installed_keys_are_kept_per_identity_and_index() {
-        let mut keys = FrameKeys::default();
-        let (provider, generation) = keys.provider();
-        install(&provider, "a", 3, vec![1; KEY_LEN]);
-        keys.record(generation, "a", 3, vec![1; KEY_LEN]);
-        install(&provider, "a", 4, vec![2; KEY_LEN]);
-        keys.record(generation, "a", 4, vec![2; KEY_LEN]);
-        let a = livekit::prelude::ParticipantIdentity("a".into());
-        let b = livekit::prelude::ParticipantIdentity("b".into());
+        let store = KeyStore::default();
+        store.install_key("a", 3, vec![1; KEY_LEN]);
+        store.install_key("a", 4, vec![2; KEY_LEN]);
+        let p = provider(&store);
         // The material is what was given; the old index still holds its key.
-        assert_eq!(provider.get_key(&a, 3), Some(vec![1; KEY_LEN]));
-        assert_eq!(provider.get_key(&a, 4), Some(vec![2; KEY_LEN]));
-        assert_eq!(provider.get_key(&b, 3), None);
-        let (_, index, key) = keys.rearm("a").expect("a has keys");
-        assert_eq!((index, key), (4, vec![2; KEY_LEN]));
+        assert_eq!(p.get_key(&id("a"), 3), Some(vec![1; KEY_LEN]));
+        assert_eq!(p.get_key(&id("a"), 4), Some(vec![2; KEY_LEN]));
+        assert_eq!(p.get_key(&id("b"), 3), None);
+        set_group(&store, Some(&group(4, &["me", "a"])));
+        let mut keys = store.lock();
+        assert_eq!(keys.rearm("a"), Some((4, vec![2; KEY_LEN])));
         assert!(keys.rearm("b").is_none());
         assert_eq!(keys.set_send_index(4).unwrap(), 4);
         assert_eq!(keys.send_index(), 4);
         assert!(keys.set_send_index(16).is_err());
+        assert_eq!(keys.clear_send_index(), NO_SEND_INDEX);
+        assert_eq!(keys.send_index(), NO_SEND_INDEX);
     }
 
     #[test]
     fn a_reset_forgets_the_call() {
-        let mut keys = FrameKeys::default();
-        let (old, generation) = keys.provider();
-        install(&old, "a", 0, vec![1; KEY_LEN]);
-        keys.record(generation, "a", 0, vec![1; KEY_LEN]);
-        keys.set_send_index(0).unwrap();
-        keys.reset();
-        let (new, _) = keys.provider();
-        let a = livekit::prelude::ParticipantIdentity("a".into());
-        assert_eq!(new.get_key(&a, 0), None);
+        let store = KeyStore::default();
+        store.install_key("a", 0, vec![1; KEY_LEN]);
+        set_group(&store, Some(&group(0, &["me", "a"])));
+        store.lock().set_send_index(0).unwrap();
+        // A key decided for the old call and made after it ended goes nowhere.
+        let (old, late) = store.lock().write("a", 1, vec![2; KEY_LEN]);
+        store.lock().reset();
+        store.apply_all(&old, vec![late]);
+        assert_eq!(old.get_key(&id("a"), 1), None);
+        let new = provider(&store);
+        assert_eq!(new.get_key(&id("a"), 0), None);
+        let keys = store.lock();
         assert!(keys.rearm("a").is_none());
+        assert!(!keys.plays("a"));
         assert_eq!(keys.send_index(), KEY_RING_SIZE as i32);
-        // A key derived for the old call while it ended is not recorded.
-        keys.record(generation, "a", 1, vec![2; KEY_LEN]);
-        assert!(keys.rearm("a").is_none());
+    }
+
+    #[test]
+    fn only_the_groups_members_are_played() {
+        let store = KeyStore::default();
+        store.install_key("a", 0, vec![1; KEY_LEN]);
+        // Keys alone don't make a member: nothing is played before the first group.
+        assert!(!store.lock().plays("a"));
+        set_group(&store, Some(&group(0, &["me", "a"])));
+        assert!(store.lock().plays("a"));
+        assert!(!store.lock().plays("eve"));
+        // No group (a reset): nobody, and nothing overwritten until the next one.
+        assert_eq!(set_group(&store, None), 0);
+        assert!(!store.lock().plays("a"));
+        assert_eq!(provider(&store).get_key(&id("a"), 0), Some(vec![1; KEY_LEN]));
+    }
+
+    #[test]
+    fn someone_who_left_has_every_slot_overwritten() {
+        let store = KeyStore::default();
+        store.install_key("a", 3, vec![1; KEY_LEN]);
+        store.install_key("b", 2, vec![2; KEY_LEN]);
+        store.install_key("b", 3, vec![3; KEY_LEN]);
+        set_group(&store, Some(&group(3, &["me", "a", "b"])));
+        // b leaves at epoch 4.
+        assert_eq!(set_group(&store, Some(&group(4, &["me", "a"]))), KEY_RING_SIZE as usize);
+        let p = provider(&store);
+        let mut seen = HashSet::new();
+        for i in 0..KEY_RING_SIZE as i32 {
+            let key = p.get_key(&id("b"), i).expect("every slot holds something");
+            assert_eq!(key.len(), KEY_LEN);
+            assert!(key != vec![2; KEY_LEN] && key != vec![3; KEY_LEN], "slot {i}");
+            seen.insert(key);
+        }
+        assert_eq!(seen.len(), KEY_RING_SIZE as usize, "random, not one value");
+        assert_eq!(p.get_key(&id("a"), 3), Some(vec![1; KEY_LEN]));
+        let keys = store.lock();
+        assert!(!keys.plays("b"));
+        // Never re-armed with the key they had.
+        assert!(keys.rearm("b").is_none());
+    }
+
+    #[test]
+    fn a_members_keys_before_the_last_epoch_are_overwritten() {
+        let store = KeyStore::default();
+        for (epoch, byte) in [(1u32, 1u8), (2, 2), (3, 3)] {
+            store.install_key("a", epoch, vec![byte; KEY_LEN]);
+        }
+        assert_eq!(set_group(&store, Some(&group(3, &["me", "a"]))), 1);
+        let p = provider(&store);
+        let one = p.get_key(&id("a"), 1).unwrap();
+        assert_ne!(one, vec![1; KEY_LEN]);
+        assert_eq!(p.get_key(&id("a"), 2), Some(vec![2; KEY_LEN]));
+        assert_eq!(p.get_key(&id("a"), 3), Some(vec![3; KEY_LEN]));
+        // The ring wraps: epoch 17 keeps 1 (17 mod 16) and 0, so 2 and 3 go.
+        store.install_key("a", 1, vec![17; KEY_LEN]);
+        assert_eq!(set_group(&store, Some(&group(17, &["me", "a"]))), 2);
+        let p = provider(&store);
+        assert_eq!(p.get_key(&id("a"), 1), Some(vec![17; KEY_LEN]));
+        assert_ne!(p.get_key(&id("a"), 3), Some(vec![3; KEY_LEN]));
+    }
+
+    #[test]
+    fn our_send_key_stays_while_the_sender_uses_it() {
+        let store = KeyStore::default();
+        store.install_key("me", 1, vec![1; KEY_LEN]);
+        store.lock().set_send_index(1).unwrap();
+        // Epoch 5's execute hasn't come: the sender is still on 1.
+        assert_eq!(set_group(&store, Some(&group(5, &["me"]))), 0);
+        assert_eq!(provider(&store).get_key(&id("me"), 1), Some(vec![1; KEY_LEN]));
+    }
+
+    #[test]
+    fn an_overwrite_never_lands_on_a_newer_key() {
+        let store = KeyStore::default();
+        store.install_key("b", 5, vec![5; KEY_LEN]);
+        set_group(&store, Some(&group(5, &["me", "b"])));
+        // b leaves, and is back with a new key at 6 before the overwrites are made.
+        let (p, writes) = store.lock().set_group(Some(&group(6, &["me"])));
+        assert_eq!(writes.len(), KEY_RING_SIZE as usize);
+        store.install_key("b", 6, vec![6; KEY_LEN]);
+        store.apply_all(&p, writes);
+        assert_eq!(p.get_key(&id("b"), 6), Some(vec![6; KEY_LEN]));
+        assert_ne!(p.get_key(&id("b"), 5), Some(vec![5; KEY_LEN]));
+        set_group(&store, Some(&group(7, &["me", "b"])));
+        assert_eq!(store.lock().rearm("b"), Some((6, vec![6; KEY_LEN])));
+    }
+
+    #[test]
+    fn the_group_comes_in_camel_case() {
+        let g: E2eeGroup = serde_json::from_str(r#"{"epoch": 3, "members": ["a", "b"]}"#).unwrap();
+        assert_eq!(g, group(3, &["a", "b"]));
     }
 
     #[test]

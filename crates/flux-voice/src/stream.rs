@@ -38,7 +38,7 @@ use tokio::task::JoinHandle;
 pub use ladder::{floor_bps, rungs};
 use pipeline::{Counters, Pipeline, PipelineConfig, SlotHandle};
 
-use crate::e2ee::{self, EncryptionState, FrameKeys};
+use crate::e2ee::{self, EncryptionState, FrameKeys, KeyStore};
 use crate::events::{EventSink, VoiceEvent};
 use crate::VoiceError;
 
@@ -286,7 +286,7 @@ impl Session {
 
 struct Inner {
     events: EventSink,
-    keys: Mutex<FrameKeys>,
+    keys: KeyStore,
     session: Mutex<Option<Arc<Session>>>,
     op: tokio::sync::Mutex<()>,
     rt: tokio::runtime::Handle,
@@ -351,7 +351,7 @@ impl StreamClient {
             .map_err(|e| VoiceError::Audio(format!("cannot start the stream runtime: {e}")))?;
         let inner = Arc::new(Inner {
             events,
-            keys: Mutex::new(FrameKeys::default()),
+            keys: KeyStore::default(),
             session: Mutex::new(None),
             op: tokio::sync::Mutex::new(()),
             rt: runtime.handle().clone(),
@@ -457,11 +457,7 @@ impl StreamClient {
         // PBKDF2 (100,000 rounds) runs here: off the media threads.
         self.inner
             .rt
-            .spawn_blocking(move || {
-                let (provider, generation) = inner.keys.lock().provider();
-                e2ee::install(&provider, &identity, index, key.clone());
-                inner.keys.lock().record(generation, &identity, index, key);
-            })
+            .spawn_blocking(move || inner.keys.install_key(&identity, index, key))
             .await
             .map_err(|e| VoiceError::Stream(e.to_string()))
     }
@@ -474,6 +470,16 @@ impl StreamClient {
             e2ee::apply_send_index(&s.room, send);
         }
         Ok(())
+    }
+
+    /// The stream's sender goes back to no key (the call's group reset, failed, or is being
+    /// joined anew): LiveKit drops every frame until [`Self::set_stream_send_key_index`] picks
+    /// one again.
+    pub fn clear_stream_send_key(&self) {
+        let send = self.inner.keys.lock().clear_send_index();
+        if let Some(s) = self.inner.session() {
+            e2ee::apply_send_index(&s.room, send);
+        }
     }
 
     pub fn shutdown(&mut self) {

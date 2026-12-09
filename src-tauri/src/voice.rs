@@ -7,7 +7,7 @@
 //! `streamStats` once a second, `streamEncryption`). The webview still watches screen shares.
 
 use flux_voice::{
-    ClientConfig, CpalBackend, DeviceList, EncryptionState, HoldKey, HoldSource, JoinInfo,
+    ClientConfig, CpalBackend, DeviceList, E2eeGroup, EncryptionState, HoldKey, HoldSource, JoinInfo,
     JoinRequest, SettingsPatch,
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
     VoiceEvent, VoiceSettings,
@@ -200,6 +200,21 @@ pub fn voice_set_send_key_index(voice: State<'_, Voice>, index: u32) -> Result<(
     voice.0.set_send_key_index(index).map_err(|e| e.to_string())
 }
 
+/// The call's group as of its latest epoch, `{ epoch, members }` (every member's user id, ours
+/// included), or null while there is none: only members are played, and keys nobody in it may
+/// use are overwritten (docs/E2EE.md, "Who is heard").
+#[tauri::command]
+pub fn voice_set_e2ee_group(voice: State<'_, Voice>, group: Option<E2eeGroup>) {
+    voice.0.set_e2ee_group(group);
+}
+
+/// Our sender goes back to no key: nothing is sent until `voice_set_send_key_index` again (the
+/// call's group reset, failed, or is being joined anew).
+#[tauri::command]
+pub fn voice_clear_send_key(voice: State<'_, Voice>) {
+    voice.0.clear_send_key();
+}
+
 #[tauri::command]
 pub async fn voice_set_bitrate(voice: State<'_, Voice>, bitrate: u32) -> Result<(), String> {
     voice
@@ -369,6 +384,13 @@ pub fn stream_set_send_key_index(stream: State<'_, Stream>, index: u32) -> Resul
         .0
         .set_stream_send_key_index(index)
         .map_err(|e| e.to_string())
+}
+
+/// The stream's sender goes back to no key: nothing it sends can be decrypted until
+/// `stream_set_send_key_index` again.
+#[tauri::command]
+pub fn stream_clear_send_key(stream: State<'_, Stream>) {
+    stream.0.clear_stream_send_key();
 }
 
 /// Moves the running stream to another codec (a viewer who can't decode the current one

@@ -2170,10 +2170,13 @@ dependencies = [
 name = "flux-voice"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "cpal",
  "flux-audio",
  "flux-stream",
  "futures-util",
+ "getrandom 0.2.17",
+ "hmac 0.12.1",
  "libc",
  "livekit",
  "log",
@@ -2182,6 +2185,7 @@ dependencies = [
  "rubato",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
  "tokio",
  "webrtc-sys",

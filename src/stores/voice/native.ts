@@ -266,6 +266,8 @@ export const nativeStream = {
     invoke<void>("stream_set_key", { identity, index, key: Array.from(key) }),
   /** The stream's sender switches to the key at `index` (on `e2ee_execute`). */
   setSendKeyIndex: (index: number) => invoke<void>("stream_set_send_key_index", { index }),
+  /** The stream's sender goes back to no key: nothing it sends can be decrypted until `setSendKeyIndex`. */
+  clearSendKey: () => invoke<void>("stream_clear_send_key"),
   /**
    * Moves the running stream to `codec` (docs/STREAMING.md, "Codec choice": a viewer who can't
    * decode the current codec joined, or the last one who couldn't left). The first frame in the
@@ -334,6 +336,14 @@ export const nativeVoice = {
     invoke<void>("voice_set_e2ee_key", { identity, index, key: Array.from(key) }),
   /** Our sender switches to the key at `index`. Until the first call, nothing is sent. */
   setSendKeyIndex: (index: number) => invoke<void>("voice_set_send_key_index", { index }),
+  /**
+   * The call's group as of its latest epoch (every member's user id, ours included), or null
+   * while there is none (joining, resetting, failed). Only members are played; keys nobody in it
+   * may use are overwritten with random bytes. Kept, like the keys, until `leave`.
+   */
+  setE2EEGroup: (group: { epoch: number; members: string[] } | null) => invoke<void>("voice_set_e2ee_group", { group }),
+  /** Our sender goes back to no key: nothing is sent until `setSendKeyIndex` again. */
+  clearSendKey: () => invoke<void>("voice_clear_send_key"),
   /** Subscribes to the engine's notifications; resolves to the unsubscribe function. */
   onEvent: (handler: (event: NativeVoiceEvent) => void): Promise<() => void> =>
     listen<NativeVoiceEvent>("voice-event", (e) => handler(e.payload)),

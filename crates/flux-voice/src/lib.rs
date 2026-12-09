@@ -55,7 +55,7 @@ mod stretch;
 pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
 pub use client::{ClientConfig, HoldKey, HoldSource, JoinInfo, JoinRequest, VoiceClient};
 pub use cpal_backend::CpalBackend;
-pub use e2ee::EncryptionState;
+pub use e2ee::{E2eeGroup, EncryptionState};
 pub use events::{ConnectionState, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats};
 pub use settings::{InputMode, SettingsPatch, VoiceSettings};
 pub use stream::{
