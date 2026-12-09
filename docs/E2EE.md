@@ -239,10 +239,12 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   A 0.7 recovery key opens the backup versions it sealed (until the server prunes them), and the keys
   in them.
 - The password is the way in: whoever has it, or guesses it from a stolen copy of Athion's database
-  (each guess an Argon2id run at 128 MiB), reads the account's messages. A reset by email loses what no
-  computer of the account still has (each one that has the keys asks for the new password when it
-  next runs, and keeps them). A hacked athion.me could serve a sign-in page that copies the
-  password. These are accepted ("The password").
+  (each guess an Argon2id run at 128 MiB), reads the account's messages, until the password is
+  changed or reset (which drops the vault and ends every other Flux session) and the computers they
+  joined are removed (each removal puts a new vault key in the vault): then what they had opens
+  nothing written after. A reset by email loses what no computer of the account still has (each one
+  that has the keys asks for the new password when it next runs, and keeps them). A hacked athion.me
+  could serve a sign-in page that copies the password. These are accepted ("The password").
 - The server can't read messages or add a reader to existing keys. It could hand out a key of its own
   as someone's new key: a person is warned when a set-up contact's key changes, nothing is sent to that
   contact until the person accepts the new key, and comparing the safety code shows the swap. A
@@ -667,19 +669,25 @@ recovery key and no linking with codes (0.7 had both; see "Moving from a recover
 Flux's server nor Athion's ever gets the password, or anything that opens the keys.
 
 **Derivation.** Every client (the Flux app, athion.me's own pages, later the iPhone app) turns the
-password into two keys the same way: `master = Argon2id(NFKC(password), salt, m, t, p, 32 bytes)`,
-then HKDF-SHA-256 with an empty salt: `authKey` (info `athion-auth-v1`) and `unlockKey` (info
-`athion-dm-unlock-v1`). The salt is 16 random bytes per account; Athion's prelogin serves it and
-the cost (issued: 128 MiB, 3 passes, 1 lane). For a login it doesn't know, prelogin answers a
-salt made from the login with a server secret, so the answer doesn't say whether the account
-exists. Each client refuses a cost below 64 MiB and 3 passes (a server serving a cheap cost would
-make the authKey it receives cheap to guess the password from) or above 1 GiB, 10 passes, 4 lanes.
-In the browser and the app, Argon2id is hash-wasm 4.12.0 (WebAssembly; the Content Security Policy
-allows `'wasm-unsafe-eval'`).
+password into three keys the same way: `master = Argon2id(NFKC(password), salt, m, t, p, 32 bytes)`,
+then HKDF-SHA-256 with an empty salt: Flux's key (`authKey` in Flux; info `athion-auth-flux-v1`),
+athion.me's key (info `athion-auth-web-v1`) and `unlockKey` (info `athion-dm-unlock-v1`). The salt
+is 16 random bytes per account; Athion's prelogin serves it and the cost (issued: 128 MiB, 3 passes,
+1 lane). For a login it doesn't know, prelogin answers a salt made from the login with a server
+secret, so the answer doesn't say whether the account exists. Each client refuses a cost below 64
+MiB and 3 passes (a server serving a cheap cost would make the key it receives cheap to guess the
+password from) or above 1 GiB, 10 passes, 4 lanes, and the Flux app also refuses a cost lower than
+the one it last derived that login's keys with and Athion took. In the browser and the app,
+Argon2id is hash-wasm 4.12.0 (WebAssembly; the Content Security Policy allows `'wasm-unsafe-eval'`).
 
-**What leaves the computer.** Only `authKey`: Athion keeps an scrypt hash of it (N 2^15, r 8, p 1,
-a random salt), and checks it to sign in, to confirm a key change, and to change the password.
-`unlockKey` never leaves the computer and is never stored.
+**What leaves the computer.** The Flux app sends Flux's key, and only to Flux's server, which passes
+it on to Athion; athion.me's pages send athion.me's key, and only to athion.me. Athion keeps a
+verifier for each (scrypt, N 2^15, r 8, p 1, a random salt, over the key's SHA-256) and checks Flux's
+routes against Flux's only and its own sign-in and settings against its own only: Flux's key, which
+Flux's server sees at every sign-in, signs in to nothing on athion.me (which holds the owner's admin
+and member resets). Where a password is set (a new one, a first one), the client sends its own key
+and only the SHA-256 of the other audience's, from which Athion makes that verifier. `unlockKey`
+never leaves the computer and is never stored.
 
 **The vault.** V, 32 random bytes the app makes the first time an account sets up its DM keys, seals
 every key backup version's backup key (`sealedKey`: `"vault1."` then AES-256-GCM under
@@ -687,9 +695,20 @@ HKDF-SHA-256(V, salt `flux-dm-vault-backup-v1`, info the user id)). Athion keeps
 the unlockKey (`dm_vault`: `"v1." base64url(IV) "." base64url(AES-256-GCM(unlockKey, V, associated
 data "athion-dm-vault-v1"))`), which it can't open. A computer holds V only while the person is
 signing in or confirming a change, and never stores it, nor the unlockKey: a stolen computer has
-neither. So removing a computer doesn't change V: the new backup key the removal makes is sealed with
-V, which the removed computer never held. A password change seals V with the new unlockKey and
-touches nothing at Flux (athion.me's page does the same in the browser).
+neither. V doesn't outlive what it was given for: whoever once had it (a password that got out, a
+session that asked for the vault with it, a copy of Athion's database with the password) would open
+every later backup with it. So:
+- Every key change (removing a computer, starting over) makes a new V with its new account key
+  (`prepareKeyChange`). The app confirms the change with the password, puts the new V in the vault in
+  place of the old one (`vault-replace`, a compare and swap on the vault as the confirmation read it;
+  `vault` where there is none), and then makes the change, which seals its new backup key with the
+  new V. If the change fails after the vault was replaced, and didn't land after all, the old vault
+  goes back; if even that fails, this computer seals its keys with the new V (anchor). The epoch
+  stays: no other computer needs to do anything (they get the new backup key through their device
+  keys).
+- Every password change (in Flux or on athion.me) drops the vault and moves its epoch on, as a reset
+  by email does ("A password changed or reset"). Changed in Flux on a computer that holds the keys,
+  that computer makes the new V and moves the keys to it at once.
 
 **Signing in.** In Flux: email or username and password. The app asks Flux's server for the salt
 (prelogin), derives, and sends the authKey; Flux's server asks Athion (with its app secret, as for
@@ -706,8 +725,11 @@ keys, before they are dropped:
   after a reset, which a tampering alert here may have kept from showing), the computer takes it in
   as unlocking does, bringing its own keys into it; if it can't, it says so and goes on asking.
 An account whose password Athion still keeps as a bcrypt hash (from before this scheme) can't sign in
-in Flux until it signs in once on athion.me, whose page derives the keys, sends the password one
-last time so Athion can check the old hash, and then keeps only the authKey's hash.
+in Flux until it signs in once on athion.me. That page asks for the old password and a new one (the
+rules below; not the old one again), derives the keys from the new one, and sends the old password
+one last time so Athion can check the bcrypt hash; Athion then keeps only the new keys' verifiers
+and forgets the bcrypt hash. The old password, which Athion saw in the clear for the account's whole
+life, opens nothing after.
 
 **Choosing a password.** Where one is chosen (a member added with a setup code chooses theirs in
 Flux, before anything about DM keys; changing it in Settings or on athion.me) the app checks it,
@@ -717,47 +739,61 @@ entries), nor such a password with digits or punctuation added at either end; no
 character or a run of digits, letters or keyboard keys; not containing the username or the email's
 local part. No outside service is asked.
 
+**A first password**, for a member added with a setup code: the app keeps a random token T. What
+chooses the password is the credential SHA-256(T), sent once, then; at the code's redemption and on
+every start until then, the server sees only the commitment SHA-256(credential), which Athion keeps
+(for 30 days, once) and checks the credential against. So Flux's server, which sees the commitment,
+can't choose the member's password.
+
 **Accepted risks**, said where a password is chosen and here:
 - A weak or reused password can be guessed offline from a stolen copy of Athion's database (each
   guess costs an Argon2id run), or used by anyone who has it: they read the account's messages.
 - A password reset by email can't open the vault, which Athion then drops: every computer that still
   has the account's keys learns of it and asks for the new password, which moves them to a new vault,
-  and nothing is lost ("A reset by email"); with none, a new computer can only start over, and
-  earlier messages are lost there.
+  and nothing is lost ("A password changed or reset"); with none, a new computer can only start
+  over, and earlier messages are lost there.
 - A hacked athion.me could serve a sign-in page that copies the password. (The Flux app's own
   sign-in sends only the authKey; Flux's server, hacked, could not read the password from it, but
   could from a sign-in page it served, as any page can.)
+- A hacked Flux server serves the salt: it could serve one salt to everyone, so the keys it then
+  receives can be guessed at together, and it sees Flux's key at every sign-in (which signs in to
+  nothing on athion.me, and with which it could replace the account's vault: a denial of service,
+  since it can't seal one the password opens). The app refuses a lower Argon2 cost than it last
+  used for a login; pinning the salt too wouldn't help, since a server that answers "wrong
+  password" to the pinned salt makes the app try the one it serves, as a real password change would.
 
-## A reset by email
+## A password changed or reset
 
-A reset by email sets a new password without the old one, so it can't open the vault: Athion drops
-it and adds 1 to the account's vault epoch (`dm_vault_epoch`; a setup code claimed over a password
-does the same). The keys are still on the computers that had them, sealed in the backup with the
-old V, which no new computer can now get. So every computer that holds them learns of the reset and
-asks for the new password before anything can be lost:
-- Each computer keeps, with its other data, the epoch at which the password was last entered there
-  (signing in, entering it, a removal or start over confirmed with it, at the epoch the vault had
-  then, never a later one).
-- On every start, every reconnect and every ten minutes, a computer that holds the keys asks Flux's
+A new password, whether changed (in Flux or on athion.me) or reset by email, drops the vault: Athion
+clears it and adds 1 to the account's vault epoch (`dm_vault_epoch`; a setup code claimed over a
+password and the one-time upgrade do the same). Whoever had the old password, or V, opens nothing
+written from then on. The keys are still on the computers that had them, sealed in the backup with
+the old V, which no new computer can now get. So:
+- Every other Flux session of the account ends. A change made in Flux signs the others out at once.
+  For one made elsewhere, Flux's server keeps the newest epoch it learned for the account
+  (`user.vault_epoch`): when any answer from Athion names a higher one (a sign-in with the new
+  password, a confirmation, a computer's check), it ends every session of the account but the one
+  that just proved the new password, closing their connections. Before a sign-in that doesn't use
+  the password (a setup code, the browser sign-in), it asks Athion for the epoch first, so the new
+  session isn't ended for a change that came before it.
+- A computer whose session ended says so on the sign-in page ("If your Athion password changed,
+  sign in with the new one: this computer keeps your messages"). Sign-out keeps the keys on the
+  computer ("Keys"), and signing in with the new password on one that has them makes the new V (or
+  opens the one another computer already put in the vault) and seals the backup with it under a new
+  backup key, as moving from a recovery key does.
+- Each computer also keeps, with its other data, the epoch at which the password was last entered
+  there (signing in, entering it, a removal or start over confirmed with it, at the epoch the vault
+  had then, never a later one). On every start, every reconnect and every ten minutes, it asks Flux's
   server for the vault's status (`GET /api/auth/password/vault-status`, which asks Athion's
-  `vault-status` for the session's own account and keeps the answer 30 seconds).
-- An epoch past its own means a reset: the computer asks for the new password at once (a dialog,
-  once per reset; then a notice in conversations and in Settings, Privacy, until it is entered),
-  and says not to reinstall Flux or clear its data there until then. Entering it makes the new V
-  (or opens the one another computer already put in the vault) and seals the backup with it under a
-  new backup key, as moving from a recovery key does; the computer then keeps the new epoch.
-- A computer asleep through the reset asks as soon as it wakes and the app runs, so the question
+  `vault-status` for the session's own account and keeps the answer 30 seconds). A 401 there means
+  its session ended: it is signed out as above. An epoch past its own on a computer that holds the
+  keys and is still signed in (its move failed, say) means it asks for the new password: a dialog
+  once per change, then a notice in conversations and in Settings, Privacy, until it is entered, and
+  it says not to reinstall Flux or clear its data there until then.
+- A computer asleep through the change asks as soon as it wakes and the app runs, so the question
   comes before a reinstall there could lose anything. What remains lost is what was only on
-  computers that didn't run the app again after the reset (a disk that died, a computer wiped
-  without opening Flux), or whose person never entered the new password, as the accepted risk says.
-
-A reset doesn't end the account's other Flux sessions: each computer marks itself as needing the
-new password instead. Ending them wouldn't ask for the password any sooner (a signed-out computer
-asks at sign-in, which comes no earlier than its next start), a computer whose move failed would
-still need the epoch check, and it would need Flux's server to track each account's epoch and
-refresh it before every sign-in that doesn't use the password. It also wouldn't take the messages
-from a computer that has the keys: removing that computer does (and signs it out). Sign-out keeps
-the keys on the computer ("Keys"), so it loses nothing either way.
+  computers that didn't run the app again (a disk that died, a computer wiped without opening Flux),
+  or whose person never entered the new password, as the accepted risk says.
 
 ## Setting up
 
@@ -985,9 +1021,10 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/password/login {login, authKey}` | Signs in: `{user, token, vault: {dmVault, epoch}}`; 401 `invalid`, 409 `upgrade` (sign in once on athion.me). |
 | `POST /api/auth/password/confirm {authKey, binding?}` | `{vault, grant?}`: with `binding` (`setup`, `start-over`, or `remove` naming the computer, and the new key's id), a grant for exactly that change by this session, within the approval budgets; 401 `invalid`. |
 | `POST /api/auth/password/vault {authKey, dmVault, epoch}` | Keeps the account's first vault at Athion; 409 `exists` (another computer kept one) or `epoch` (a reset by email since). |
-| `GET /api/auth/password/vault-status` | `{epoch, vault}` for the session's own account, from Athion, kept 30 seconds (dropped when the vault is kept or changed through this server); 30 a minute per session, then 429 `busy`; 404 `unknown` for an account Athion doesn't know; not a password check, so the approval budgets don't count it ("A reset by email"). |
-| `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, dmVault}` | Changes the password; the vault sealed anew with the new unlockKey. |
-| `POST /api/auth/password/first {passwordToken, salt, kdf, authKey}` | A setup-code member's first password, for the session's own account; 410 `invalid`, 409 `has_password`. |
+| `POST /api/auth/password/vault-replace {authKey, dmVault, current}` | Replaces the vault (`current`, as this computer read it) with a key change's new one; 409 `changed` if it isn't `current` any more. The epoch stays. |
+| `GET /api/auth/password/vault-status` | `{epoch, vault}` for the session's own account, from Athion, kept 30 seconds (dropped when the vault is kept or changed through this server); 30 a minute per session, then 429 `busy`; not a password check, so the approval budgets don't count it. An epoch above the one this server knew ends every session of the account, this one too: 401 `password_changed` ("A password changed or reset"). |
+| `POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, webKeyHash}` | Changes the password: Athion drops the vault and moves its epoch on (`{epoch}`), and every other session of the account ends. |
+| `POST /api/auth/password/first {passwordToken, salt, kdf, authKey, webKeyHash}` | A setup-code member's first password (`passwordToken` the credential, checked against the commitment), for the session's own account; 410 `invalid`, 409 `has_password`. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without the password; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
 | `GET /api/users/me/dm-devices` | When each computer last started. |
