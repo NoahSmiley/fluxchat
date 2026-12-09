@@ -130,7 +130,7 @@ describe("a conversation's keys around its composer", () => {
     useCryptoStore.setState({ mode: "locked", notices: {}, stuck: true, openChange });
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     expect(document.querySelector(".dm-keys-unlock")!.textContent).toContain(STUCK_TEXT);
-    expect(STUCK_TEXT).toContain("open Flux there and enter your password in Settings, Privacy");
+    expect(STUCK_TEXT).toContain("open Flux there and enter your password when it asks (or in Settings, Privacy)");
     expect(STUCK_TEXT).toContain("messages none of your computers has are lost");
     // Still there, to try again once a computer that has the keys moved them.
     expect(document.querySelector('input[aria-label="Password"]')).not.toBeNull();
@@ -177,6 +177,22 @@ describe("a conversation's keys around its composer", () => {
     expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.");
     expect(button("Enter password")).toBeTruthy();
     act(() => useCryptoStore.setState({ onRecoveryKey: false }));
+    expect(document.querySelector(".dm-keys-notice")).toBeNull();
+  });
+
+  it("after a reset by email, a computer that has the messages asks for the new password, and says why", async () => {
+    const enterPassword = vi.fn(async () => null);
+    useCryptoStore.setState({ mode: "ready", notices: {}, resetByEmail: true, enterPassword });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    // Sending goes on meanwhile: the keys are here.
+    expect(document.querySelector(".composer-stand-in")).not.toBeNull();
+    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Your password was reset by email. Enter the new one on this computer so your other computers can open your messages.");
+    await act(async () => button("Enter password")!.click());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Until then, don't reinstall Flux or clear its data on this computer.");
+    act(() => type(document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Password"]')!, "correct horse battery staple"));
+    await act(async () => button("Continue")!.click());
+    expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
+    act(() => useCryptoStore.setState({ resetByEmail: false }));
     expect(document.querySelector(".dm-keys-notice")).toBeNull();
   });
 

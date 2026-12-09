@@ -4,7 +4,7 @@
 // with, and the DM vault sealed with the unlockKey, which Athion can't open.
 import type { SessionUser } from "@/types/shared.js";
 import type { Kdf } from "@/lib/password/derive.js";
-import { post, setStoredToken } from "./base.js";
+import { get, post, setStoredToken } from "./base.js";
 import type { KeyChange } from "./dmKeys.js";
 
 /** The account's DM vault at Athion: V sealed with the password's unlockKey, or null, and its epoch. */
@@ -13,6 +13,13 @@ export interface DmVault {
   /** Goes up when a reset by email clears the vault: a vault is made only at the current one. */
   epoch: number;
 }
+
+/**
+ * The account's vault as Athion has it now: its epoch and whether it holds one (not the vault).
+ * An epoch above the one this computer last had the password entered at means a reset by email
+ * replaced the vault (src/lib/password/epoch.ts).
+ */
+export const passwordVaultStatus = () => get<{ epoch: number; vault: boolean }>("/auth/password/vault-status");
 
 /** The salt and Argon2 cost to derive with for `login` (an email or a username). */
 export const passwordPrelogin = (login: string) => post<{ salt: string; kdf: unknown }>("/auth/password/prelogin", { login });

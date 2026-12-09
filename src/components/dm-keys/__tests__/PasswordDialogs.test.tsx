@@ -1,6 +1,7 @@
 // The dialogs that take the Athion password (docs/E2EE.md, "The password"): removing a computer
 // and starting over, confirmed with it; a first password for someone who joined with a code; a
-// new password; and putting the keys back when that changes the account's key. The store is the
+// new password; putting the keys back when that changes the account's key; and the new password
+// after a reset by email. The store is the
 // real one; the account and the server are stand-ins, and the derivation a fast fake.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -14,7 +15,7 @@ import { useCryptoStore } from "@/stores/crypto.js";
 import { fakeKeys, KDF, openFor, SALT, vaultFor } from "@/stores/__tests__/password-fakes.js";
 import { render, setupRender } from "@/test/render.js";
 import { KeyChangeDialog } from "../KeyChangeDialog.js";
-import { ChangePasswordDialog, ChoosePasswordDialog } from "../PasswordDialogs.js";
+import { ChangePasswordDialog, ChoosePasswordDialog, ResetPasswordDialog } from "../PasswordDialogs.js";
 import { RestoreDialog } from "../RestoreDialog.js";
 
 vi.mock("@/lib/password/derive.js", async (original) => {
@@ -29,6 +30,7 @@ vi.mock("@/lib/api/index.js", async (original) => ({
   passwordVault: vi.fn(),
   passwordChange: vi.fn(),
   passwordFirst: vi.fn(),
+  passwordVaultStatus: vi.fn(),
   setupCodePasswordUsable: vi.fn(),
 }));
 
@@ -78,10 +80,13 @@ beforeEach(async () => {
   Object.assign(globalThis, { indexedDB: new IDBFactory() });
   localStorage.clear();
   useCryptoStore.setState(initial, true);
-  for (const fn of [api.passwordPrelogin, api.passwordConfirm, api.passwordVault, api.passwordChange, api.passwordFirst, api.setupCodePasswordUsable]) {
+  for (const fn of [
+    api.passwordPrelogin, api.passwordConfirm, api.passwordVault, api.passwordChange, api.passwordFirst, api.passwordVaultStatus, api.setupCodePasswordUsable,
+  ]) {
     vi.mocked(fn).mockReset();
   }
   vi.mocked(api.passwordPrelogin).mockResolvedValue({ salt: SALT, kdf: KDF });
+  vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 0, vault: true });
   vi.spyOn(DMKeyAccount.prototype, "start").mockImplementation(async function (this: DMKeyAccount) {
     this.mode = mode;
   });
@@ -240,5 +245,37 @@ describe("putting the keys back", () => {
     expect(api.passwordConfirm).toHaveBeenCalledWith({ authKey: (await fakeKeys(PASSWORD, SALT)).authKey, binding: change });
     expect(restoreServer).toHaveBeenCalledWith("grant-restore");
     expect(useCryptoStore.getState().restore).toBeNull();
+  });
+});
+
+describe("the new password, after a reset by email", () => {
+  it("opens by itself on a computer that has the messages, says why, and moves the keys to the new vault with it", async () => {
+    mode = "ready";
+    const anchor = vi.spyOn(DMKeyAccount.prototype, "anchor").mockResolvedValue(true);
+    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: true });
+    render(<ResetPasswordDialog />);
+    await act(async () => useCryptoStore.getState().initialize());
+    expect(heading()).toBe("Your password was reset");
+    expect(dialogText()).toContain("this computer has your messages, and moves them to it so your other computers can open them");
+    expect(dialogText()).toContain("Until then, don't reinstall Flux or clear its data on this computer.");
+    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: await vaultFor(V, PASSWORD), epoch: 1 } });
+    await type("Password", PASSWORD);
+    await click("Continue");
+    await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(anchor).toHaveBeenCalledWith(V);
+    expect(useCryptoStore.getState().resetByEmail).toBe(false);
+  });
+
+  it("closed, it doesn't open again for the same reset; the notices go on asking", async () => {
+    mode = "ready";
+    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: false });
+    render(<ResetPasswordDialog />);
+    await act(async () => useCryptoStore.getState().initialize());
+    expect(heading()).toBe("Your password was reset");
+    act(() => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => useCryptoStore.getState().initialize());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(useCryptoStore.getState().resetByEmail).toBe(true);
   });
 });

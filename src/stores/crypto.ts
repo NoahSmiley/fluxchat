@@ -8,6 +8,7 @@ import {
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
 import { derivePasswordKeys, ISSUED_KDF, newSalt } from "@/lib/password/derive.js";
+import { sawVaultEpoch, vaultEpochSeen } from "@/lib/password/epoch.js";
 import { PASSWORD_PROBLEM_TEXT, passwordProblem } from "@/lib/password/rules.js";
 import { openVault, sealVault } from "@/lib/password/vault.js";
 import { forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
@@ -67,6 +68,16 @@ interface CryptoState {
   dismissJoinedWhile: () => void;
   /** Ready, but the account's keys still open with a 0.7 recovery key: the password moves them, once. */
   onRecoveryKey: boolean;
+  /**
+   * Ready, and the password was reset by email since it was last entered here (Athion's vault
+   * epoch, through the server, is ahead of this computer's): the new one moves the keys this
+   * computer holds to the new vault, before a reinstall could lose them (docs/E2EE.md, "A reset by
+   * email").
+   */
+  resetByEmail: boolean;
+  /** Asking for the new password after a reset by email: the dialog is open. */
+  resetAsk: boolean;
+  closeResetAsk: () => void;
   /**
    * Locked, and the password didn't open the account's keys here: no vault, or one whose key
    * doesn't open the latest backup (no computer has moved the keys to it yet). Another computer
@@ -145,6 +156,13 @@ const realApi: DMKeysApi = {
 };
 
 let account: DMKeyAccount | null = null;
+/** How often a running app asks the server for the vault's epoch, besides each start and reconnect. */
+const VAULT_CHECK_MS = 10 * 60_000;
+/** The newest vault epoch Athion reported for the signed-in account. */
+let athionEpoch = 0;
+/** The epoch the reset dialog last opened for: once each, until the app starts again. */
+let askedResetAt = -1;
+let vaultTimer: ReturnType<typeof setInterval> | undefined;
 /** Asked this session to choose a first password: not again until the app starts again. */
 let askedToChoose = false;
 let changeAttempt = 0;
@@ -184,10 +202,17 @@ async function withGrant(keys: PasswordKeys, binding: api.KeyChange, run: (grant
   }
 }
 
-/** A key change that seals the backup with V: the grant, then V from the account's vault (or a new vault). */
-async function changeKeys(keys: PasswordKeys, binding: api.KeyChange, run: (vaultKey: string, grant: string) => Promise<void>) {
-  let opened: string | null = null;
-  await withGrant(keys, binding, async (grant, vault) => run((opened ??= await vaultKey(keys, vault)), grant));
+/**
+ * A key change that seals the backup with V: the grant, then V from the account's vault (or a new
+ * vault). The vault's epoch when V was taken.
+ */
+async function changeKeys(keys: PasswordKeys, binding: api.KeyChange, run: (vaultKey: string, grant: string) => Promise<void>): Promise<number> {
+  let opened: { key: string; epoch: number } | null = null;
+  await withGrant(keys, binding, async (grant, vault) => {
+    opened ??= { key: await vaultKey(keys, vault), epoch: vault.epoch };
+    await run(opened.key, grant);
+  });
+  return opened!.epoch;
 }
 
 /**
@@ -230,6 +255,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, joined: [...account!.joined],
       joinedWhile: account!.joinedWhile, lostRemoval: account!.lostRemoval, serverBehind: account!.serverBehind,
       onRecoveryKey: account!.onRecoveryKey, stuck: s.stuck && account!.mode === "locked",
+      resetByEmail: s.resetByEmail && account!.mode === "ready",
       keysVersion: s.keysVersion + 1,
     }));
   };
@@ -242,11 +268,55 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     return account;
   };
 
+  /**
+   * Whether this computer asks for the new password: it holds the account's keys, and Athion's
+   * vault epoch is past the one the password was last entered at here. The dialog opens once for
+   * each new epoch; the notices ask until it is entered.
+   */
+  const reckonReset = (a: DMKeyAccount) => {
+    if (account !== a) return;
+    const behind = a.mode === "ready" && athionEpoch > vaultEpochSeen(a.userId);
+    if (behind && athionEpoch > askedResetAt) {
+      askedResetAt = athionEpoch;
+      set({ resetByEmail: true, resetAsk: true });
+    } else if (behind !== get().resetByEmail) {
+      set(behind ? { resetByEmail: true } : { resetByEmail: false, resetAsk: false });
+    }
+  };
+
+  /** The password was entered here at `epoch`, and the keys finished with its V. */
+  const entered = (a: DMKeyAccount, epoch: number) => {
+    if (a.mode !== "ready") return;
+    sawVaultEpoch(a.userId, epoch);
+    reckonReset(a);
+  };
+
+  /**
+   * Asks the server for the vault's epoch (on every start and reconnect, and every ten minutes):
+   * a reset by email moves it on. Unanswered, nothing changes.
+   */
+  const checkVault = async (a: DMKeyAccount) => {
+    if (a.mode !== "ready" || !signedIn()) return;
+    let epoch: number;
+    try {
+      ({ epoch } = await api.passwordVaultStatus());
+    } catch (e) {
+      dbg("crypto", "Checking the vault's epoch failed:", e);
+      return;
+    }
+    if (account !== a || !Number.isSafeInteger(epoch)) return;
+    athionEpoch = Math.max(athionEpoch, epoch);
+    reckonReset(a);
+  };
+
   /** Flow D: the DM keys with the password's keys, saying when this computer is stuck. */
   const finish = async (a: DMKeyAccount, keys: PasswordKeys, vault: api.DmVault) => {
     try {
       const outcome = await finishKeys(a, keys, vault);
       if (account === a) set({ stuck: outcome === "stuck" && a.mode === "locked" });
+      // The epoch the vault had when the password was entered, never a later one: a reset meanwhile
+      // still asks.
+      if (outcome === "done") entered(a, vault.epoch);
     } finally {
       sync();
     }
@@ -277,6 +347,8 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     lostRemoval: null,
     serverBehind: false,
     onRecoveryKey: false,
+    resetByEmail: false,
+    resetAsk: false,
     stuck: false,
     finishing: false,
     needsPassword: false,
@@ -307,16 +379,25 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
         }
       }
       await checkFirstPassword(a).catch((e) => dbg("crypto", "Checking the password token failed:", e));
+      // A reset by email while this computer slept, or while it ran: it asks for the new password.
+      clearInterval(vaultTimer);
+      vaultTimer = setInterval(() => {
+        if (account === a) void checkVault(a);
+      }, VAULT_CHECK_MS);
+      await checkVault(a);
     },
 
     reset: () => {
       account = null;
       askedToChoose = false;
+      athionEpoch = 0;
+      askedResetAt = -1;
+      clearInterval(vaultTimer);
       changeAttempt++;
       restoreAttempt++;
       set({
         mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, lostRemoval: null, serverBehind: false, onRecoveryKey: false,
-        stuck: false, finishing: false, needsPassword: false, choosing: false, askLater: false, change: null, restore: null,
+        resetByEmail: false, resetAsk: false, stuck: false, finishing: false, needsPassword: false, choosing: false, askLater: false, change: null, restore: null,
         keysVersion: get().keysVersion + 1,
       });
     },
@@ -348,6 +429,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     },
 
     later: () => set({ askLater: true }),
+    closeResetAsk: () => set({ resetAsk: false }),
     openChoosePassword: () => set({ choosing: true }),
     closeChoosePassword: () => set({ choosing: false }),
 
@@ -456,12 +538,13 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       try {
         const keys = await passwordKeys(user.email, password);
         const what = dialog.what;
+        // The change seals the keys with the vault's V, as entering the password does.
         if (what.kind === "remove") {
           const binding = { action: "remove" as const, deviceId: what.deviceId, keyId: await a.prepareKeyChange() };
-          await changeKeys(keys, binding, (v, grant) => a.removeDevice(what.deviceId, v, grant));
+          entered(a, await changeKeys(keys, binding, (v, grant) => a.removeDevice(what.deviceId, v, grant)));
         } else {
           const binding = { action: "start-over" as const, keyId: await a.prepareKeyChange() };
-          await changeKeys(keys, binding, (v, grant) => a.startOver(v, grant));
+          entered(a, await changeKeys(keys, binding, (v, grant) => a.startOver(v, grant)));
           set({ stuck: false });
         }
         if (still()) set({ change: null });

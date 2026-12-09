@@ -4,6 +4,7 @@ import { useCryptoStore } from "@/stores/crypto.js";
 import { Badge, Button } from "@/components/ui/index.js";
 import { RemoveAgain, STUCK_TEXT } from "@/components/dm-keys/DMKeysGate.js";
 import { PasswordDialog, PasswordField } from "@/components/dm-keys/PasswordField.js";
+import { RESET_TEXT } from "@/components/dm-keys/PasswordDialogs.js";
 import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 function lastSeen(device: AccountDevice): string {
@@ -103,13 +104,20 @@ function KeysOnServer() {
 /**
  * On a computer that has the messages: the password moves the account's keys to it. Once, from a
  * 0.7 recovery key; and after a reset by email, which leaves new computers nothing to open until
- * a computer that has them gets the new password (a computer can't tell that happened by itself).
+ * a computer that has them gets the new password (this one asks once it learns of the reset; the
+ * row below is there for whenever the person wants to make sure).
  */
 function OpenOnNewComputers() {
   const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
+  const resetByEmail = useCryptoStore((s) => s.resetByEmail);
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
   const { enterPassword } = useCryptoStore.getState();
+  if (resetByEmail) {
+    return (
+      <SettingsRow label="Enter your new password" description={RESET_TEXT} below={<PasswordField action="Continue" onSubmit={enterPassword} />} />
+    );
+  }
   if (onRecoveryKey) {
     return (
       <SettingsRow

@@ -75,6 +75,19 @@ describe("Settings, Privacy", () => {
     expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
   });
 
+  it("after a reset by email: the new password, right here, and why it matters on this computer", async () => {
+    const enterPassword = vi.fn(async () => null);
+    useCryptoStore.setState({ mode: "ready", resetByEmail: true, enterPassword });
+    await show();
+    expect(text()).toContain("Your Athion password was reset by email. Enter the new one here: this computer has your messages");
+    expect(text()).toContain("Until then, don't reinstall Flux or clear its data on this computer.");
+    // One way in, not two.
+    expect(text()).not.toContain("Let a new computer open your messages");
+    act(() => type(document.querySelector<HTMLInputElement>('input[aria-label="Password"]')!, "correct horse battery staple"));
+    await act(async () => button("Continue")!.click());
+    expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
+  });
+
   it.each(["ready", "unset", "locked"] as const)("has no recovery key and no linking left (%s)", async (mode) => {
     useCryptoStore.setState({ mode });
     await show();
@@ -105,7 +118,7 @@ describe("Settings, Privacy", () => {
     await act(async () => button("Unlock")!.click());
     expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
     act(() => useCryptoStore.setState({ stuck: true }));
-    expect(text()).toContain("open Flux there and enter your password in Settings, Privacy");
+    expect(text()).toContain("open Flux there and enter your password when it asks (or in Settings, Privacy)");
     await act(async () => button("Start over")!.click());
     expect(openChange).toHaveBeenCalledWith({ kind: "start-over" });
   });

@@ -4,7 +4,25 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Dialog, Input } from "@/components/ui/index.js";
 import { DialogError, DialogField } from "@/components/modals/DialogField.js";
+import { PasswordDialog } from "./PasswordField.js";
 import "./dm-keys.css";
+
+/** Why a computer that has the messages asks for the password after a reset by email. */
+export const RESET_TEXT = "Your Athion password was reset by email. Enter the new one here: this computer has your messages, and moves them to it so your other computers can open them. Until then, don't reinstall Flux or clear its data on this computer.";
+
+/**
+ * After a reset by email, on a computer that has the messages (docs/E2EE.md, "A reset by email"):
+ * the new password moves the keys to the new vault. It opens once when the app finds the reset;
+ * the notice in a conversation and Settings, Privacy go on asking until the password is entered.
+ */
+export function ResetPasswordDialog() {
+  const open = useCryptoStore((s) => s.resetAsk);
+  return (
+    <PasswordDialog open={open} onClose={useCryptoStore.getState().closeResetAsk} title="Your password was reset" action="Continue">
+      {RESET_TEXT}
+    </PasswordDialog>
+  );
+}
 
 /** What someone accepts with a password, said wherever one is chosen or changed (docs/E2EE.md). */
 function PasswordRisks() {

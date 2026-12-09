@@ -5,6 +5,7 @@ import type { KeyNotice } from "@/lib/dm-keys/account.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Spinner } from "@/components/ui/index.js";
 import { PasswordDialog, PasswordField } from "./PasswordField.js";
+import { RESET_TEXT } from "./PasswordDialogs.js";
 import { SafetyCodeDialog } from "./SafetyCodeDialog.js";
 import "./dm-keys.css";
 
@@ -13,8 +14,8 @@ import "./dm-keys.css";
  * one no computer has moved its keys to (a 0.7 recovery key, a reset by email). A computer that
  * still has them moves them when the password is entered there.
  */
-export const STUCK_TEXT = "Your messages can be opened on a computer that still has them: open Flux there and enter your password in "
-  + "Settings, Privacy, then unlock here again. Or start over here: messages none of your computers has are lost.";
+export const STUCK_TEXT = "Your messages can be opened on a computer that still has them: open Flux there and enter your password when it "
+  + "asks (or in Settings, Privacy), then unlock here again. Or start over here: messages none of your computers has are lost.";
 
 const startOver = () => useCryptoStore.getState().openChange({ kind: "start-over" });
 
@@ -75,26 +76,30 @@ function LockedPanel() {
 
 /**
  * Above the composer on a computer that reads its messages but hasn't had the password yet: an
- * account not set up (signed in before passwords), or one whose keys still open with a 0.7
- * recovery key. Entering it once sets up, or moves the keys to it. Later puts it off until the
- * app starts again.
+ * account not set up (signed in before passwords), one whose keys still open with a 0.7 recovery
+ * key, or one whose password was reset by email since. Entering it once sets up, or moves the keys
+ * to it. Later puts it off until the app starts again.
  */
 function PasswordNotice() {
   const mode = useCryptoStore((s) => s.mode);
   const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
+  const resetByEmail = useCryptoStore((s) => s.resetByEmail);
   const needsPassword = useCryptoStore((s) => s.needsPassword);
   const later = useCryptoStore((s) => s.askLater);
   // Just signed in with the password: it is setting up or moving with it already.
   const finishing = useCryptoStore((s) => s.finishing);
   const [open, setOpen] = useState(false);
   const setUp = mode === "unset";
-  if (later || finishing || !(setUp || (mode === "ready" && onRecoveryKey))) return null;
+  const reset = mode === "ready" && resetByEmail;
+  if (later || finishing || !(setUp || reset || (mode === "ready" && onRecoveryKey))) return null;
   const { openChoosePassword, later: putOff } = useCryptoStore.getState();
   const text = setUp
     ? needsPassword
       ? "Your messages are only on this computer. Choose a password, and any computer you sign in on can read them."
       : "Your messages are only on this computer. Enter your password once, and any computer you sign in on can read them."
-    : "Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.";
+    : reset
+      ? "Your password was reset by email. Enter the new one on this computer so your other computers can open your messages."
+      : "Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.";
   return (
     <div className="dm-keys-notice" role="status">
       <KeyRound aria-hidden="true" />
@@ -106,7 +111,9 @@ function PasswordNotice() {
       <PasswordDialog open={open} onClose={() => setOpen(false)} title="Enter your password" action="Continue">
         {setUp
           ? "It's your Athion password. With it, any computer you sign in on can read your messages."
-          : "It's your Athion password. Your messages then open with it on a new computer, in place of your recovery key."}
+          : reset
+            ? RESET_TEXT
+            : "It's your Athion password. Your messages then open with it on a new computer, in place of your recovery key."}
       </PasswordDialog>
     </div>
   );
