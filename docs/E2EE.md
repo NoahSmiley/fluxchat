@@ -63,7 +63,7 @@ messages", below).
 | Webview viewer | `src/lib/e2ee/worker-patch.ts`, `src/lib/e2ee/verified-frames.ts` | livekit-client's worker patched to decrypt every frame; shows only what decrypted under a current member's key |
 | Client | `src/lib/e2ee/` (TS + the WASM build) | Runs the call's MLS member, hands frame keys to LiveKit |
 | Native voice | `crates/flux-voice` | Encrypts and decrypts voice frames with the keys it is given |
-| iPhone | `crates/flux-e2ee-ffi` (the core behind a C interface), `ios/FluxKit/Sources/FluxCall` (CallE2EE, a port of the client's call.ts), `ios/Flux/Call/VoiceRoom.swift` (LiveKit's Swift SDK) | The same member and frame keys on the phone, voice room only |
+| iPhone | `crates/flux-e2ee-ffi` (the core behind a C interface), `ios/FluxKit/Sources/FluxCall` (CallE2EE, a port of the client's call.ts), `ios/Flux/Call/VoiceRoom.swift` and `ScreenRoom.swift` (LiveKit's Swift SDK) | The same member and frame keys on the phone; it watches screen shares but never shares |
 
 ## Identity
 
@@ -128,6 +128,14 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
   - A remote microphone plays only once a frame of it has decrypted and its sender is in the
     group now; anyone else (marked unencrypted, a former member still sending, a stream nobody
     can map) stays at volume 0 and is let go.
+- Screen shares, which the phone only watches (`ios/Flux/Call/ScreenRoom.swift`), follow the same
+  rule (`PlaybackPolicy`): each member's `screen` key is installed for `<userId>` and
+  `<userId>-stream` and forgotten at every index when they leave; a screen share is subscribed to
+  only if the server marks it encrypted and its sender maps to a member of the group, starts
+  stopped, and is drawn (its sound turned up) only once a frame of it has decrypted and while its
+  sender is in the group. Who is streaming is what decrypted, not the server's list. A share the
+  server forces on the phone anyway is stopped and let go, and a track is stopped before it is
+  unsubscribed.
 - The phone stops sending (its sending key replaced with random bytes, the source silent) on a
   reset, when the group fails, when it leaves, and when `e2ee_execute` doesn't come within 5
   seconds of `e2ee_ready`; someone who leaves the group has every key of theirs, at every index,

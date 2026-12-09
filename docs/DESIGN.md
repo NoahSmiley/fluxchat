@@ -455,10 +455,21 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 ## iPhone
 
 The phone app (`ios/`) uses these tokens, type steps, icons and copy as they are, in Liminal, dark
-only and portrait. It differs only where touch needs it:
+only and portrait (a stream full screen alone turns). It differs only where touch needs it:
 
 - Rows you tap are at least 44pt tall (channels, sheet actions). Reaction chips are 30pt rather than
   26.
+- In a call, the call bar carries the room's line: a stream someone shares (the solid Live badge,
+  "maya's screen", Watch; with two or more, "Streams, 2 live"), the room's track as the desktop's
+  music strip shows it (the cover with its pause mark or spinner, title, artist, the credits'
+  first and last part, Play or Pause, Skip), and Streams, Music and Sounds, which open a sheet with
+  the desktop's call tabs of those names and their words. The strip's volume is in the Music tab.
+- A stream is watched full screen rather than pinned in a grid: Live and whose, the desktop's
+  figures (a tap shows how it arrives), Close, picture in picture, its volume and full screen,
+  fading after four seconds and back on a tap. It is the one screen that turns with the phone. The
+  pop-out's words say where it stands ("Waiting for a screen share", "Screen share ended"), and the
+  call security panel's that it can't be decrypted. Controls arrive and leave on the menu step
+  (`--dur-2`), a double tap zooms on the layout step (`--dur-4`), with the desktop's easings.
 - A long press on a message opens a sheet: quick reactions (your favorites first), then Reply, Edit
   message and Delete message (your own; Delete in red, asked first in the desktop's words), and Copy
   text. That is where the desktop has the hover toolbar and the right-click menu. A reaction that is

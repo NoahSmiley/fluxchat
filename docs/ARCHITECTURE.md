@@ -1016,8 +1016,9 @@ its notification extension `me.athion.flux.notifications`, team 8656625Z2P). It 
 the channel list with unread and mention counts, history and live messages, formatting, sending,
 uploads, link embeds, replies, editing and deleting, reactions, @ and :emoji: suggestions, search,
 typing, presence, status, notification settings, stickers, forwarded messages, polls, push
-notifications with the app badge, and calls (joining a room, talking and listening, end-to-end
-encrypted as on the desktop); DMs come later.
+notifications with the app badge, and calls (joining a room, talking and listening, watching
+streams, the room's music and its soundboard, end-to-end encrypted as on the desktop); DMs come
+later.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -1070,8 +1071,9 @@ encrypted as on the desktop); DMs come later.
 - **Calls** (`ios/Flux/Call`, `FluxCall` in FluxKit). Join (Home's live rooms, a room's sheet, the
   people) goes through `Navigator.joining` to `CallController.join`, the one way into a call; a
   locked room the person may not enter is knocked on instead, and they join when let in.
-  - The join is the desktop's: `POST /api/voice/token`, then the voice room (only that one: screen
-    shares are the desktop's), then the gateway's join with `e2ee: 1` and the call's MLS member.
+  - The join is the desktop's: `POST /api/voice/token`, then the voice room, the screen room beside
+    it (`ScreenRoom`, for watching; the phone never shares its screen), then the gateway's join
+    with `e2ee: 1` and the call's MLS member.
     The member is `crates/flux-e2ee` itself, built for the phone (`ios/scripts/build-e2ee.sh`, an
     XCFramework that isn't committed) behind `crates/flux-e2ee-ffi`'s C interface, and `CallE2EE`
     is `src/lib/e2ee/call.ts` ported rule for rule. docs/E2EE.md has the frame keys.
@@ -1094,7 +1096,45 @@ encrypted as on the desktop); DMs come later.
     for what needs saying (a moderator's mute, listen-only, someone who can't be heard, a device
     key not seen before for someone). The room's name opens the desktop's call security panel
     (`CallDetails`): the call code, who can hear the call with their device fingerprints, and a
-    warning when someone holds the call's keys without being shown in it.
+    warning when someone holds the call's keys without being shown in it. Under the faces, the
+    room's line (`Screens/Room/RoomStrip.swift`): a stream someone shares, with Watch; the room's
+    track (the desktop's music strip); and Streams, Music and Sounds, which open the room's sheet at
+    the desktop's call tab of that name (`RoomPanel`). A room's sheet shows the streams and track of
+    the room the phone is in.
+  - **Streams** (`Call/ScreenRoom.swift`, `Screens/Room/StreamViewer.swift`). The phone is in the
+    call's screen room (`<channel>:screen`) as `<userId>`, publishes nothing, and tells the room
+    what it decodes (`flux.decode`: H.264 only, until the native cryptor's HEVC path is checked
+    against the desktop's streams) and whose stream it watches (`flux.watching`). Its screen keys
+    are each member's `screen` key under `<userId>` and `<userId>-stream`, kept as the voice room's
+    keys are. A stream is listed only once it has shown itself: a group member's new screen share is
+    subscribed to, stopped, until a frame of it decrypts with the call's keys (10 s at most), and let
+    go again unless it is the one watched. Past that the phone subscribes only to the stream it
+    shows (the desktop's webview takes every stream, for its thumbnails), but the streamer still
+    counts the phone as a copy in its upload share, as it counts every member of the screen room.
+    A watched stream's picture is drawn into its own `AVSampleBufferDisplayLayer` and its sound
+    turned up only by `PlaybackPolicy` (docs/E2EE.md, "Frame keys"). The viewer is full screen: as
+    wide as the phone in portrait, edge to edge turned (the only screen that turns; `OrientationLock`),
+    pinch and drag to zoom, picture in picture (the same layer, which floats on when the app
+    leaves the screen), the stream's volume, and the desktop's figures (size, frame rate and codec,
+    and on a tap how the stream arrives). It plays the desktop's cues as streams start and end and
+    as the phone opens and closes one.
+  - **Room music** (`Call/RoomMusicController.swift`, `Call/RoomPlayer.swift`,
+    `Screens/Room/MusicTab.swift`). The desktop's music store and player: `music_state` and each
+    change's answer (the newer by `serverTime` wins), one search over the library and YouTube, play,
+    pause, skip, seek, add and remove for anyone in the room, and an admin's album request. The
+    clock is measured as `clock.ts` does, and the player follows the room's timeline with
+    `sync.ts`'s rules on an AVPlayer, pitch kept while its rate is nudged. It starts tracks on the
+    host clock (`setRate(_:time:atHostTime:)`) at the instant the room does, so it is in step within
+    a millisecond or two rather than learning a start's lead; the next track is loaded 15 s before
+    this one ends (the server holds a preload's requests past its first seconds, and AVFoundation
+    reads an Ogg file's end) and starts at its end. It asks for Opus where AVFoundation opens Ogg
+    (iOS 26) and is given the lossless feed otherwise; Lossless, the volume (the square of the
+    slider) and the track's gain are the desktop's. A YouTube track the server has as Opus in WebM
+    can't be opened by AVFoundation: the phone says so and stays silent for it.
+  - **Soundboard** (`Call/SoundboardController.swift`, `Screens/Room/SoundsTab.swift`). The
+    community's sounds grouped as the desktop groups them; a tap sends `play_sound`, a long press
+    previews or makes a favorite, and `soundboard_play` is heard at the sound's volume times this
+    listener's, unless deafened. Adding and editing sounds stay on the desktop.
 - **Opening offline.** Going to the background saves the community, its channels, members, emoji,
   read state and each open channel's newest 50 messages to the caches folder; the next launch shows
   them at once and the server's answers replace them. The file is the account's own and is deleted
@@ -1166,6 +1206,16 @@ encrypted as on the desktop); DMs come later.
   sending with an old key. Mute, Deafen, Leave and rejoining are tapped on the call bar. In the test the app's call
   has no audio device at all (LiveKit's manual rendering, `-FluxCallProbe`), so it opens no
   microphone and plays nothing; Chrome runs with `--mute-audio`.
+  Then `ios/scripts/roomtest.sh` runs a call's streams, music and sounds the same way (ports 5280
+  to 5283 and 7905, with a Jellyfin and yt-dlp of its harness's own, `ios/scripts/room-interop`):
+  dana shares her screen as the desktop's native stream does and the phone decodes her picture
+  (the colour of each quarter of a test pattern) and her stream's tone, through a change of keys;
+  a member keyed wrong, a member in clear, someone outside the call and two identities a server
+  could inject are never listed, drawn or heard, even when the harness forces the phone onto all of
+  them; the phone's player follows the room's timeline and its tap hears each track's tone; its
+  controls round-trip through the server, dana's changes reach it; and the soundboard plays both
+  ways. The music and sounds play at volume 0 under `-FluxSilent`, and the music's tap silences
+  what it reads.
   Tests make no sound: the simulator's keyboard clicks and lock sound are off, the app runs with
   `-FluxSilent` (videos muted, web players unable to start), and the fake push service leaves out
   every push's sound. Debug builds talk to 127.0.0.1:5250 (`-FluxServerURL` points them elsewhere);

@@ -366,6 +366,14 @@ The pinned tile's stats show size, frame rate and codec; hovering them shows how
 arrives: receive delay, network jitter, packets lost, frames dropped before decoding, frames
 decoded but not shown, and freezes since the tile opened. Read them when a stream stutters.
 
+The iPhone watches too (`ios/Flux/Call/ScreenRoom.swift`), as `<userId>` in the screen room. It
+reports `flux.decode` as `h264` (every iPhone decodes HEVC in hardware, but the native frame
+cryptor's HEVC path hasn't been run against the desktop's streams, so a phone in a call holds its
+streams to H.264), and `flux.watching` as the desktop does, so streamers hear it start and stop
+watching. It subscribes to a new stream only until a frame of it decrypts, and otherwise only to
+the one it shows, full screen; the streamer still counts it as a copy ("Upload"). It plays the same
+cues, but none for viewers: it never streams.
+
 ## In the desktop app
 
 `src/stores/voice/native-stream.ts` drives the stream for a call; the Go Live picker
