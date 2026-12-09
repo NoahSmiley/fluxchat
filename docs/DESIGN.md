@@ -371,12 +371,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   (18/24 semibold, wrapping to two lines) with their role as a badge, the username under it in
   `--text-secondary` only when that is a nickname, their status (yours a status Select), then on
   hairlines what they're doing (the room they're in, Live while they stream, a game or a song)
-  and "Member since" over the date, and last Message (on yours Message yourself, your notes, and
-  Edit profile) beside More: Change nickname, and for admins by the server's rules Make admin or
-  Remove admin, Server mute and Server deafen while they're in a call, and Remove from server in
-  the danger color. In direct messages the card is the account's: the username, no role, date or
-  More. Settings, Profile shows your own as others see it, under it Server profile with your
-  nickname.
+  and "Member since" over the date, and last Message (on yours Edit profile, under Message
+  yourself, your notes, on a row of its own) beside More: Change nickname, and for admins by the
+  server's rules Make admin or Remove admin, Server mute and Server deafen while they're in a
+  call, and Remove from server in the danger color. In direct messages the card is the account's:
+  the username, no role, date or More. Settings, Profile shows your own as others see it, under it
+  Server profile with your nickname.
 - **Nicknames** are Discord's: what a server calls someone, wherever it shows them (messages and
   their reply quotes, mentions, the rail and its order, rooms, call tiles and streams, typing,
   thread faces, pins, room music and soundboard credits, notifications, Members). A mention still
@@ -389,7 +389,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   conversation. The conversations with people follow, by name. Its header says "Notes to yourself"
   where a person's status goes, with no Verify (there's nobody to compare a code with); its start
   says only your computers can read them, with the end-to-end lock; the composer says "Note to
-  yourself". Your own profile card offers Message yourself beside Edit profile, wherever it opens,
+  yourself". Your own profile card, wherever it opens, offers Message yourself on a row of its own
+  above Edit profile and More (beside them the label would need 155px of the 132 the row leaves),
   and the Forward dialog marks your notes "You" as it marks a channel's category. Direct messages
   keep account names, so your notes show your username, never a server's nickname.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left

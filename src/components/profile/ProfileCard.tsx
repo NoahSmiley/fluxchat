@@ -251,7 +251,7 @@ export const ProfileCard = memo(function ProfileCard({ userId, scope, preview = 
       {error && <p className="profile-card-error" role="alert">{error}</p>}
 
       {!preview && actions && (
-        <div className="profile-card-actions">
+        <div className="profile-card-actions" data-self={isSelf || undefined}>
           {isSelf ? (
             <>
               {/* Your notes to yourself (docs/E2EE.md, "Notes to yourself"). */}

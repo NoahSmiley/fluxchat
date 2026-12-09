@@ -220,6 +220,14 @@
   flex: 1;
   min-width: 0;
 }
+/* Your own: Message yourself (your notes) takes a row of its own, above Edit profile and More:
+   beside them it would need 155px of the 132 the row leaves it. */
+.profile-card-actions[data-self] {
+  flex-wrap: wrap;
+}
+.profile-card-actions[data-self] > .ui-btn:first-child {
+  flex-basis: 100%;
+}
 
 /* Settings shows your own card as others see it, on the page's surface. */
 .profile-card[data-preview] {
