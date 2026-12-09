@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Play, Square, Trash2, Upload } from "lucide-react";
 import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
+import { playsOnOutput } from "@/lib/audioOutput.js";
 import { dbg } from "@/lib/debug.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { audioBufferToWav, decodeAudioFile, WaveformCanvas } from "@/components/music/SoundboardWaveform.js";
@@ -79,7 +80,7 @@ function SoundRow({ label, when, currentUrl, onSave, onRemove }: {
       const res = await fetch(`${API_BASE}${currentUrl}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blobUrl = URL.createObjectURL(await res.blob());
-      const audio = new Audio(blobUrl);
+      const audio = playsOnOutput(new Audio(blobUrl));
       audio.volume = PREVIEW_VOLUME;
       const finish = () => {
         URL.revokeObjectURL(blobUrl);

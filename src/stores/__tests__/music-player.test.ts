@@ -95,6 +95,9 @@ class FakeAudio {
   addEventListener(type: string, fn: () => void) {
     (this.listeners[type] ??= []).push(fn);
   }
+  removeEventListener(type: string, fn: () => void) {
+    this.listeners[type] = (this.listeners[type] ?? []).filter((f) => f !== fn);
+  }
   emit(type: string) {
     for (const fn of this.listeners[type] ?? []) fn();
   }

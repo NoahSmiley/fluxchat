@@ -8,12 +8,17 @@
  * audio thread waking every few milliseconds even in silence. So there is one, made when the app
  * is idle after starting, and it sleeps (suspended) whenever nothing holds it: whatever plays
  * holds it for as long as it plays, and wakes it on the way.
+ *
+ * It plays on the output device the app's sound goes to (`setContextSink`, lib/audioOutput.ts):
+ * the one chosen for voice, where the webview can pick it.
  */
 
 /** How long a context left running with nothing to play (LiveKit resumes it as a room connects) stays awake. */
 const SUSPEND_AFTER_MS = 2000;
 
 let ctx: AudioContext | null | undefined;
+/** The webview's id for the output device ("": the system default). */
+let sinkId = "";
 let holds = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -23,12 +28,32 @@ export function audioContext(): AudioContext | null {
     try {
       ctx = new AudioContext({ latencyHint: "interactive" });
       ctx.addEventListener?.("statechange", settle);
+      if (sinkId) applySink(ctx);
     } catch {
       ctx = null;
     }
     settle();
   }
   return ctx;
+}
+
+/** What a context can do about its output device where the engine has it (Chromium's, since 110). */
+type SinkContext = AudioContext & { sinkId?: unknown; setSinkId?: (sinkId: string) => Promise<void> };
+
+function applySink(context: AudioContext) {
+  const c = context as SinkContext;
+  // WebKit (the macOS webview) has no setSinkId on a context: it plays on the system default.
+  if (typeof c.setSinkId !== "function" || c.sinkId === sinkId) return;
+  c.setSinkId(sinkId).catch(() => {});
+}
+
+/**
+ * Plays the context on the output device `id` (the webview's id for it; "" for the system
+ * default), from now on and for a context made later.
+ */
+export function setContextSink(id: string) {
+  sinkId = id;
+  if (ctx) applySink(ctx);
 }
 
 /** Makes the context while the app is idle after starting, so no sound or call waits for it. */
@@ -91,5 +116,6 @@ function settle() {
 export function resetAudioContext() {
   clearIdle();
   holds = 0;
+  sinkId = "";
   ctx = undefined;
 }

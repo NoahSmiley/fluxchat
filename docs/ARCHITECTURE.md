@@ -356,6 +356,20 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   that person's volume times the speaker volume (0 while deafened). Whatever plays holds the
   context; with nothing held it is suspended, and its audio thread sleeps. Room music plays
   through its own elements.
+- **Sound on the chosen device** (`src/lib/audioOutput.ts`, `src/stores/voice/output.ts`). The
+  engine plays voice on the output device chosen in settings; it plays nothing else (screen share
+  audio is the webview's, on both platforms). Everything the webview plays follows the same device:
+  the AudioContext above (stream audio, interface sounds and chimes, lobby music, previews) through
+  `AudioContext.setSinkId`, and media elements (intro and exit sounds, the soundboard, room music,
+  media in the chat) through `HTMLMediaElement.setSinkId` as they play. The device is the chosen
+  one while the engine lists it, the system default otherwise (the engine's own fallback), found
+  among the webview's outputs by its name; it follows a new choice, the engine's device changes and
+  the webview's `devicechange` at once. WebView2 lists output devices with their names only to a
+  page holding the microphone permission, so on Windows the shell grants it to the app's own
+  origins as a stored state (`src-tauri/src/output_devices.rs`; no capture starts, and other sites'
+  frames get nothing). The macOS webview (WebKit) has no `setSinkId` on an AudioContext and lists no
+  output devices to a page that hasn't captured: there the webview's sound stays on the system
+  default. Players framed from other sites (YouTube, SoundCloud) stay on the default everywhere.
 - **Verification.** `cargo test -p flux-audio` and `-p flux-voice` cover the capture chain and the
   playout. The end-to-end harnesses the measurements here came from (two native clients through a
   LiveKit server with simulated real-time devices, a Chromium receiver, the mic test on the real

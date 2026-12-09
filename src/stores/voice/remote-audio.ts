@@ -1,5 +1,6 @@
 import type { RemoteAudioTrack, RemoteTrack } from "livekit-client";
 import { holdAudio } from "@/lib/audioContext.js";
+import { playsOnOutput } from "@/lib/audioOutput.js";
 
 interface PlayingTrack {
   identity: string;
@@ -41,7 +42,8 @@ export class RemoteAudio {
       (track as RemoteAudioTrack).setWebAudioPlugins([gain]);
     }
     const element = track.attach();
-    if (!gain) element.volume = clampUnit(volume * this.masterVolume);
+    // Without Web Audio the element itself plays (with it, the context does, on the same device).
+    if (!gain) playsOnOutput(element).volume = clampUnit(volume * this.masterVolume);
     this.tracks.set(trackSid, { identity, track, element, volume, gain, release: holdAudio() });
   }
 

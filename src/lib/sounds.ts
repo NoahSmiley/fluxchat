@@ -1,5 +1,6 @@
 import { API_BASE } from "@/lib/serverUrl.js";
 import { audioContextFor } from "@/lib/audioContext.js";
+import { playsOnOutput } from "@/lib/audioOutput.js";
 
 /** Interface sounds, synthesized with Web Audio (the app's one context) so no files ship for them. */
 
@@ -38,7 +39,7 @@ function playCustomSound(url: string) {
     })
     .then((blob) => {
       const blobUrl = URL.createObjectURL(blob);
-      const audio = new Audio(blobUrl);
+      const audio = playsOnOutput(new Audio(blobUrl));
       audio.volume = 0.5;
       audio.onended = () => URL.revokeObjectURL(blobUrl);
       audio.onerror = () => URL.revokeObjectURL(blobUrl);

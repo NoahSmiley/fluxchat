@@ -1,3 +1,4 @@
+import { playsOnOutput } from "@/lib/audioOutput.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import type { SoundboardSound } from "@/types/shared.js";
 
@@ -19,7 +20,7 @@ export function setSoundboardVolume(volume: number) {
 
 /** Fire-and-forget playback. */
 export function playSoundboardClip(url: string, volume: number) {
-  const audio = new Audio(url);
+  const audio = playsOnOutput(new Audio(url));
   audio.volume = Math.min(1, Math.max(0, volume));
   audio.play().catch(() => {});
 }

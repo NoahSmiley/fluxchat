@@ -59,6 +59,8 @@ vi.mock("@/stores/chat/store.js", () => ({
   },
 }));
 
+import { audioContext } from "@/lib/audioContext.js";
+import { resetAudioOutput } from "@/lib/audioOutput.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore } from "@/stores/voice/native.js";
 import { useKeybindsStore } from "@/stores/keybinds.js";
@@ -454,5 +456,61 @@ describe("deafen", () => {
     expect(gain()).toBe(0);
     toggleDeafen();
     expect(gain()).toBe(0.8);
+  });
+});
+
+describe("the webview's sound on voice's output device", () => {
+  const SPEAKERS = { id: "{0.0.0.00000000}.{speakers}", name: "Speakers (Realtek(R) Audio)", isDefault: true };
+  const HEADSET = { id: "{0.0.0.00000000}.{headset}", name: "Headset Earphone (Arctis 7 Chat)", isDefault: false };
+  const STATUS = { input: null, output: null, inputError: null, outputError: null, inputFallback: false, outputFallback: false };
+  /** What WebView2 lists to the app's pages (granted the microphone permission by the shell). */
+  const WEBVIEW_OUTPUTS = [
+    { kind: "audiooutput", deviceId: "default", label: "Default - Speakers (Realtek(R) Audio)" },
+    { kind: "audiooutput", deviceId: "spk", label: "Speakers (Realtek(R) Audio)" },
+    { kind: "audiooutput", deviceId: "hs", label: "Headset Earphone (Arctis 7 Chat)" },
+  ];
+  let engineOutputs = [SPEAKERS, HEADSET];
+
+  beforeEach(() => {
+    resetAudioOutput();
+    engineOutputs = [SPEAKERS, HEADSET];
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { enumerateDevices: async () => WEBVIEW_OUTPUTS } });
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "voice_join") return { identity: "me", name: "Me" };
+      if (command === "voice_devices") return { inputs: [], outputs: engineOutputs };
+      return undefined;
+    });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const context = () => audioContext() as unknown as FakeAudioContext;
+
+  it("plays stream audio and the app's sounds on the device chosen for voice, live as it changes", async () => {
+    await join();
+    const { updateAudioSetting } = useVoiceStore.getState();
+    updateAudioSetting("audioOutputDeviceId", HEADSET.id);
+    await vi.waitFor(() => expect(context().sinkId).toBe("hs"));
+    // Stream audio plays through that context (the screen room's webAudioMix).
+    expect((FakeRoom.created[0].options as { webAudioMix?: { audioContext: unknown } }).webAudioMix?.audioContext).toBe(context());
+    // The engine was told too.
+    expect(calls("voice_configure")).toContainEqual({ settings: { outputDevice: HEADSET.id } });
+
+    updateAudioSetting("audioOutputDeviceId", SPEAKERS.id);
+    await vi.waitFor(() => expect(context().sinkId).toBe("spk"));
+    // The system default: the webview's own default too, so it follows Windows' choice.
+    updateAudioSetting("audioOutputDeviceId", "");
+    await vi.waitFor(() => expect(context().sinkId).toBe(""));
+  });
+
+  it("falls back to the system default while the chosen device is unplugged, as voice does, and goes back", async () => {
+    useVoiceStore.getState().updateAudioSetting("audioOutputDeviceId", HEADSET.id);
+    await vi.waitFor(() => expect(context().sinkId).toBe("hs"));
+
+    // The engine says the device list changed: the headset is gone.
+    emit({ type: "devices", devices: { inputs: [], outputs: [SPEAKERS] }, status: STATUS });
+    await vi.waitFor(() => expect(context().sinkId).toBe(""));
+    emit({ type: "devices", devices: { inputs: [], outputs: [SPEAKERS, HEADSET] }, status: STATUS });
+    await vi.waitFor(() => expect(context().sinkId).toBe("hs"));
   });
 });

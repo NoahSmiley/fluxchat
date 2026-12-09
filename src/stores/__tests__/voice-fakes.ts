@@ -73,6 +73,11 @@ export class FakeAudioContext {
   close = vi.fn(async () => this.become("closed"));
   resume = vi.fn(async () => this.become("running"));
   suspend = vi.fn(async () => this.become("suspended"));
+  /** The output device, as Chromium's context has it ("": the system default). */
+  sinkId = "";
+  setSinkId = vi.fn(async (sinkId: string) => {
+    this.sinkId = sinkId;
+  });
 
   constructor() {
     FakeAudioContext.created.push(this);
@@ -118,6 +123,8 @@ export class FakeMediaElement {
   volume = 1;
   srcObject: unknown = {};
   pause = vi.fn();
+  addEventListener = vi.fn();
+  removeEventListener = vi.fn();
 }
 
 export class FakeRemoteTrack {

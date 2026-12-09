@@ -16,6 +16,7 @@ import {
 } from "./native.js";
 import { reportDecoders } from "./decode-caps.js";
 import { initNativeStream, stopNativeStream, type StreamContext } from "./native-stream.js";
+import { followChosenOutput } from "./output.js";
 import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom } from "./room-events.js";
@@ -331,7 +332,8 @@ const NATIVE_SETTING: Partial<Record<keyof AudioSettings, (s: NativeSettings) =>
 
 /**
  * Applies a changed audio setting: the engine takes everything live, in a call or not (DTX from
- * the next join), and the speaker volume also sets screen share audio and the lobby music.
+ * the next join), the speaker volume also sets screen share audio and the lobby music, and the
+ * output device also takes the webview's sound with it.
  */
 export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
   const { audioSettings, isDeafened } = store.getState();
@@ -339,6 +341,7 @@ export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
     active?.remoteAudio.setMasterVolume(isDeafened ? 0 : audioSettings.speakerVolume);
     rampLobbyMusic(store);
   }
+  if (key === "audioOutputDeviceId") void followChosenOutput(store);
   const patch = NATIVE_SETTING[key]?.(nativeSettings(audioSettings));
   if (!patch) return;
   if (key === "noiseSuppression") useNativeVoiceStore.setState({ noiseError: null });
@@ -406,6 +409,8 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
     }
     case "devices":
       useNativeVoiceStore.setState({ devices: event.devices, deviceStatus: event.status });
+      // The chosen output device may have come or gone: the webview's sound follows voice's.
+      void followChosenOutput(store, event.devices);
       return;
     case "noise":
       useNativeVoiceStore.setState({ noiseOff: event.off });
@@ -435,6 +440,9 @@ export function initNativeVoice(store: VoiceStore) {
   const push = () => nativeVoice.configure(nativeSettings(store.getState().audioSettings))
     .catch((e) => dbg("voice", "Configuring native voice failed", e));
   void push();
+  // The webview's sound on the output device voice uses, and again when devices come and go.
+  void followChosenOutput(store);
+  navigator.mediaDevices?.addEventListener?.("devicechange", () => void followChosenOutput(store));
   // Binding or clearing push-to-talk turns the engine's speech gate off or back on.
   let pushToTalk = hasPushToTalk();
   useKeybindsStore.subscribe(() => {
