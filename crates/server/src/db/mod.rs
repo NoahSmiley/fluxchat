@@ -76,6 +76,8 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "servers" ADD COLUMN thread_cleanup INTEGER NOT NULL DEFAULT 1"#,
     // The badge each phone was last given (crate::push).
     r#"ALTER TABLE "push_devices" ADD COLUMN badge INTEGER"#,
+    // The newest DM vault epoch learned from Athion (routes::auth::password, take_epoch).
+    r#"ALTER TABLE "user" ADD COLUMN vault_epoch INTEGER NOT NULL DEFAULT 0"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

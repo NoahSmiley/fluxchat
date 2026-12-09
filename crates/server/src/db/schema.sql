@@ -16,7 +16,11 @@ CREATE TABLE IF NOT EXISTS "user" (
     banner_css TEXT,
     status TEXT NOT NULL DEFAULT 'online',
     intro_sound_attachment_id TEXT,
-    exit_sound_attachment_id TEXT
+    exit_sound_attachment_id TEXT,
+    -- The newest epoch of the account's DM vault this server learned from Athion (the times it
+    -- was dropped: password changes, resets by email). When it goes up, the user's sessions end
+    -- (routes::auth::password, take_epoch).
+    vault_epoch INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS "session" (

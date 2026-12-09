@@ -1,19 +1,29 @@
 //! Signing in with the Athion password, and confirming it's the person with it (docs/ARCHITECTURE.md,
 //! "Authentication"). The app derives everything from the password itself (Argon2id, then HKDF):
-//! this server sees only the authKey Athion checks, the salt and Argon2id parameters it is derived
-//! with, and the account's DM vault, which Athion keeps for the app and neither server can open.
-//! Each route checks what it is given, then relays it to Athion's `/api/auth/flux/*`, server to
-//! server, with this server's app secret, as setup codes do: 503 without the secret, 502 when Athion
-//! can't be reached or doesn't take the secret. Nothing here ever forwards a field it wasn't built
-//! to: a request's body is made anew from the fields checked.
+//! this server sees only the key Athion checks for Flux (`authKey`, the fluxKey), the hash of the
+//! one athion.me's pages use (`webKeyHash`, when a password is set), the salt and Argon2id
+//! parameters they are derived with, and the account's DM vault, which Athion keeps for the app and
+//! neither server can open. Each route checks what it is given, then relays it to Athion's
+//! `/api/auth/flux/*`, server to server, with this server's app secret, as setup codes do: 503
+//! without the secret, 502 when Athion can't be reached or doesn't take the secret. Nothing here
+//! ever forwards a field it wasn't built to: a request's body is made anew from the fields checked.
+//! Each check of a key from a session names the session to Athion (`session`, the SHA-256 of its
+//! token), whose failure limits are per account and session.
+//!
+//! The vault's epoch counts the times Athion dropped it (a password change, a reset by email).
+//! This server keeps the newest it learned for each account (`user.vault_epoch`, take_epoch):
+//! when it goes up, every session of the user ends but the one that just proved the new password.
 
 use axum::{
     extract::{ConnectInfo, State},
-    http::{header::SET_COOKIE, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -25,16 +35,20 @@ use std::time::{Duration, Instant};
 use super::{provision, setup_code, sso};
 use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::limits::address_bucket;
 use crate::reauth::Binding;
 use crate::AppState;
 
 /// Prelogins (each asks Athion for an account's salt) one address may ask for a minute.
 pub const PRELOGINS_PER_MINUTE: usize = 20;
-/// Sign-ins one address may try in SIGN_IN_WINDOW, and tries at one login (an email or a
-/// username, however it is written). Each try counts against both, as at Athion, so neither gets
-/// around the other.
+/// Sign-ins one address may try in SIGN_IN_WINDOW, every try counted.
 pub const SIGN_INS_PER_ADDRESS: usize = 10;
-pub const SIGN_INS_PER_LOGIN: usize = 10;
+/// Wrong passwords at one login (an email or a username, however it is written) in SIGN_IN_WINDOW,
+/// counted only once the address's limit let the try through and only when Athion says the
+/// password is wrong: a sign-in that works, or one held off by its address, counts nothing, so
+/// nobody can lock a member out of signing in from a few addresses with tries that never reach a
+/// check of the password.
+pub const WRONG_PASSWORDS_PER_LOGIN: usize = 10;
 pub const SIGN_IN_WINDOW: Duration = Duration::from_secs(15 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
 /// Vault statuses one session may ask for a minute. The app asks on every start, every reconnect
@@ -56,9 +70,11 @@ pub struct Fields {
     login: Value,
     auth_key: Value,
     old_auth_key: Value,
+    web_key_hash: Value,
     salt: Value,
     kdf: Value,
     dm_vault: Value,
+    current: Value,
     epoch: Value,
     binding: Value,
     password_token: Value,
@@ -71,6 +87,11 @@ fn base64url(value: &str, len: usize) -> bool {
 
 /// An authKey: 32 bytes, base64url.
 fn is_auth_key(value: &str) -> bool {
+    base64url(value, 43)
+}
+
+/// A key's hash (`webKeyHash`): a SHA-256, base64url.
+fn is_key_hash(value: &str) -> bool {
     base64url(value, 43)
 }
 
@@ -88,9 +109,22 @@ fn is_dm_vault(value: &str) -> bool {
         .is_some_and(|(iv, sealed)| base64url(iv, 16) && base64url(sealed, 64))
 }
 
-/// A login as Athion takes it: trimmed, 1 to MAX_LOGIN_CHARS characters.
+/// A login as every client and Athion compare them: trimmed of what JavaScript's `trim` strips
+/// (Unicode White_Space but U+0085, and U+FEFF), then lowercased. Nothing else.
+fn normalize_login(login: &str) -> String {
+    login
+        .trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}')
+        .to_lowercase()
+}
+
+/// A login as Athion takes it (normalized): 1 to MAX_LOGIN_CHARS characters.
 fn is_login(value: &str) -> bool {
     !value.is_empty() && value.chars().count() <= MAX_LOGIN_CHARS
+}
+
+/// What Athion knows a Flux session by: base64url (unpadded) of the SHA-256 of its token.
+fn session_id(token: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
 
 /// The Argon2id parameters in `value`, if they are exactly `{alg: "argon2id", m, t, p}` with
@@ -149,16 +183,6 @@ fn refused_by_athion(route: &str, status: StatusCode, reason: &str) -> AppError 
             "upgrade",
             "Sign in once on athion.me to upgrade your account, then sign in here",
         ),
-        (StatusCode::CONFLICT, "epoch") => refused(
-            status,
-            "epoch",
-            "Your Athion password was reset meanwhile. Sign in again.",
-        ),
-        (StatusCode::CONFLICT, "exists") => refused(
-            status,
-            "exists",
-            "Another of your computers set up your messages' keys meanwhile",
-        ),
         (StatusCode::CONFLICT, "has_password") => refused(
             status,
             "has_password",
@@ -169,7 +193,6 @@ fn refused_by_athion(route: &str, status: StatusCode, reason: &str) -> AppError 
             "invalid",
             "This computer can't choose your Athion password any more. Choose it on athion.me.",
         ),
-        (StatusCode::NOT_FOUND, "unknown") => refused(status, "unknown", "Athion doesn't know this account"),
         (StatusCode::BAD_REQUEST, _) => AppError::bad_request("Athion didn't take that"),
         _ => {
             tracing::error!("Athion password {route} returned {status} ({reason:?})");
@@ -181,11 +204,11 @@ fn refused_by_athion(route: &str, status: StatusCode, reason: &str) -> AppError 
 /// How long an Athion answer may take before the person is told it can't be reached.
 const ATHION_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Asks Athion's `/api/auth/flux/{route}` with `body` and this server's app secret: its answer,
-/// or what to tell the person when it turns the request down. A 401 with reason `invalid` is a
-/// wrong password; any other 401 is Athion refusing this server's secret. The person's address
-/// goes along as `clientAddress`, so Athion's per-address limits count people, not this server.
-async fn ask_athion(state: &AppState, route: &str, mut body: Value, address: &str) -> AppResult<Value> {
+/// Asks Athion's `/api/auth/flux/{route}` with `body` and this server's app secret: the status and
+/// body it answered, unless it couldn't be asked or refused this server (a 401 without reason
+/// `invalid`: a 401 with it is a wrong password). The person's address goes along as
+/// `clientAddress`, so Athion's per-address limits count people, not this server.
+async fn athion_answer(state: &AppState, route: &str, mut body: Value, address: &str) -> AppResult<(StatusCode, Value)> {
     if !address.is_empty() && address != "unknown" {
         body["clientAddress"] = json!(address.chars().take(64).collect::<String>());
     }
@@ -209,22 +232,27 @@ async fn ask_athion(state: &AppState, route: &str, mut body: Value, address: &st
         })?;
     let status = response.status();
     let answer: Value = response.json().await.unwrap_or(Value::Null);
-    if status.is_success() {
-        return Ok(answer);
-    }
-    let reason = answer["reason"].as_str().unwrap_or_default();
-    if status == StatusCode::UNAUTHORIZED && reason != "invalid" {
+    if status == StatusCode::UNAUTHORIZED && answer["reason"] != "invalid" {
         tracing::error!("Athion refused this server's app secret (ATHION_APP_SECRET) for password {route}");
         return Err(AppError::new(
             StatusCode::BAD_GATEWAY,
             "Athion doesn't accept this Flux server yet, so it can't check your password. Ask whoever runs it.",
         ));
     }
-    Err(refused_by_athion(route, status, reason))
+    Ok((status, answer))
+}
+
+/// athion_answer, with a refusal as what to tell the person.
+async fn ask_athion(state: &AppState, route: &str, body: Value, address: &str) -> AppResult<Value> {
+    let (status, answer) = athion_answer(state, route, body, address).await?;
+    if status.is_success() {
+        return Ok(answer);
+    }
+    Err(refused_by_athion(route, status, answer["reason"].as_str().unwrap_or_default()))
 }
 
 /// The DM vault in Athion's answer, `{dmVault, epoch}`: none (null) or one as the app seals them,
-/// and the count of resets by email.
+/// and the vault's epoch.
 fn vault_in(route: &str, answer: &Value) -> AppResult<Value> {
     let vault = &answer["vault"];
     let dm_vault = match &vault["dmVault"] {
@@ -236,13 +264,64 @@ fn vault_in(route: &str, answer: &Value) -> AppResult<Value> {
     Ok(json!({ "dmVault": dm_vault, "epoch": epoch }))
 }
 
-/// The email the user's Athion account has: the one they sign in with (provision::sign_in).
+/// The email the user's Athion account has: the one they sign in with (provision::account).
 async fn email_of(state: &AppState, user_id: &str) -> AppResult<String> {
     let email: String = sqlx::query_scalar(r#"SELECT email FROM "user" WHERE id = ?"#)
         .bind(user_id)
         .fetch_one(&state.db)
         .await?;
     Ok(email.trim().to_lowercase())
+}
+
+/// Takes in `epoch`, an epoch Athion just named for `user_id`'s account. If it is newer than the
+/// newest this server knew, it is kept, and every session of the user ends (deleted, connections
+/// closed) but `keep`, the one that just proved the password at that epoch, if any. The compare
+/// and the raise are one write (`WHERE vault_epoch < ?`), so of two requests learning the same
+/// epoch at once only one ends sessions; an older or equal epoch changes nothing, so a stale answer
+/// never lowers it. Whether it went up, and the newest epoch known now.
+pub(super) async fn take_epoch(state: &AppState, user_id: &str, epoch: u64, keep: Option<&str>) -> AppResult<(bool, u64)> {
+    let epoch = i64::try_from(epoch).unwrap_or(i64::MAX);
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let raised = sqlx::query(r#"UPDATE "user" SET vault_epoch = ? WHERE id = ? AND vault_epoch < ?"#)
+        .bind(epoch)
+        .bind(user_id)
+        .bind(epoch)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 1;
+    let ended = if raised {
+        crate::routes::keys::sign_out_others(&mut tx, user_id, keep.unwrap_or_default()).await?
+    } else {
+        Vec::new()
+    };
+    let known: i64 = sqlx::query_scalar(r#"SELECT vault_epoch FROM "user" WHERE id = ?"#)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    if raised {
+        tracing::info!("The DM vault epoch of {user_id} went up to {known}: {} sessions ended", ended.len());
+        state.gateway.close_sessions(&ended).await;
+        state.vault_statuses.forget(user_id);
+    }
+    Ok((raised, u64::try_from(known).unwrap_or(0)))
+}
+
+/// Before a sign-in that doesn't use the password (Athion's page, a setup code): asks Athion which
+/// epoch the account's vault is at and takes it in, ending the sessions from before a change, so
+/// the session about to start isn't ended later for a change that came before it. If Athion can't
+/// tell (out of reach, no app secret, an answer not as agreed), the sign-in goes on.
+pub(super) async fn epoch_before_sign_in(state: &AppState, user_id: &str, email: &str, address: &str) -> AppResult<()> {
+    let answer = ask_athion(state, "vault-status", json!({ "email": email }), address).await;
+    match answer.map(|a| a["epoch"].as_u64()) {
+        Ok(Some(epoch)) => {
+            take_epoch(state, user_id, epoch, None).await?;
+        }
+        Ok(None) => tracing::warn!("Athion's vault status before a sign-in had no epoch; signing in all the same"),
+        Err(e) => tracing::warn!("Athion's vault status before a sign-in failed ({e:?}); signing in all the same"),
+    }
+    Ok(())
 }
 
 /// Every check of the password from a signed-in session counts as a confirmation, within the
@@ -256,23 +335,28 @@ async fn may_confirm(state: &AppState, user_id: &str, session: &str) -> AppResul
     }
 }
 
+fn address_of(state: &AppState, headers: &HeaderMap, peer: Option<Extension<ConnectInfo<SocketAddr>>>) -> String {
+    crate::limits::client_address(headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies)
+}
+
 /// POST /api/auth/password/prelogin {login}
 ///
 /// The salt and Argon2id parameters the app derives the password's keys with, `{salt, kdf}`, as
-/// Athion gives them (and only within the floor and ceiling: else 502). Athion answers for a login
-/// it doesn't know as well, so this says nothing of who has an account. PRELOGINS_PER_MINUTE per
-/// address (429).
+/// Athion gives them (and only within the floor and ceiling: else 502), for the login normalized
+/// (normalize_login). Athion answers for a login it doesn't know as well, so this says nothing of
+/// who has an account. PRELOGINS_PER_MINUTE per address (an IPv6 one by its /64; 429).
 pub async fn prelogin(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<Fields>,
 ) -> AppResult<Json<Value>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
-    if !state.limits.allow(&format!("password-prelogin:{address}"), PRELOGINS_PER_MINUTE, MINUTE) {
+    let address = address_of(&state, &headers, peer);
+    let bucket = format!("password-prelogin:{}", address_bucket(&address));
+    if !state.limits.allow(&bucket, PRELOGINS_PER_MINUTE, MINUTE) {
         return Err(busy());
     }
-    let login = body.login.as_str().map(str::trim).filter(|l| is_login(l)).ok_or_else(invalid_request)?;
+    let login = body.login.as_str().map(normalize_login).filter(|l| is_login(l)).ok_or_else(invalid_request)?;
     let answer = ask_athion(&state, "prelogin", json!({ "login": login }), &address).await?;
     let salt = answer["salt"].as_str().filter(|s| is_salt(s)).ok_or_else(|| invalid_response("prelogin"))?;
     let kdf = kdf(&answer["kdf"]).ok_or_else(|| invalid_response("prelogin"))?;
@@ -289,55 +373,66 @@ struct AthionMember {
 /// POST /api/auth/password/login {login, authKey}
 ///
 /// Signs in with the Athion password: once Athion takes the authKey for the login (an email or a
-/// username), signs in the account it names exactly as Athion sign-in and setup codes do
-/// (provision::sign_in), and answers `{user, token, vault: {dmVault, epoch}}` with the session
-/// cookie. 401 `invalid` for a wrong login or password, 409 `upgrade` for an account that has to
-/// sign in on athion.me once first, 429 `busy` past SIGN_INS_PER_ADDRESS or SIGN_INS_PER_LOGIN in
-/// SIGN_IN_WINDOW (counted before anything is checked) or past Athion's own limits.
+/// username, normalized), signs in the account it names as Athion sign-in and setup codes do
+/// (provision), and answers `{user, token, vault: {dmVault, epoch}}` with the session cookie. The
+/// vault's epoch is taken in first: a newer one ends every other session of the user, and the new
+/// one starts after. 401 `invalid` for a wrong login or password, 409 `upgrade` for an account that
+/// has to sign in on athion.me once first, 429 `busy` past SIGN_INS_PER_ADDRESS (an IPv6 address by
+/// its /64; every try counts, before anything is checked) or WRONG_PASSWORDS_PER_LOGIN (only wrong
+/// passwords count) in SIGN_IN_WINDOW, or past Athion's own limits.
 pub async fn login(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<Fields>,
 ) -> AppResult<Response> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
-    let login = body.login.as_str().map(str::trim).unwrap_or_default();
-    let by_address = format!("password-login:address:{address}");
-    let by_login = format!("password-login:login:{}", STANDARD.encode(Sha256::digest(login.to_lowercase().as_bytes())));
+    let address = address_of(&state, &headers, peer);
+    let login = body.login.as_str().map(normalize_login).unwrap_or_default();
+    let by_address = format!("password-login:address:{}", address_bucket(&address));
+    let by_login = format!("password-login:login:{}", STANDARD.encode(Sha256::digest(login.as_bytes())));
     let limits = &state.limits;
-    if limits.reached(&by_address, SIGN_INS_PER_ADDRESS, SIGN_IN_WINDOW)
-        || limits.reached(&by_login, SIGN_INS_PER_LOGIN, SIGN_IN_WINDOW)
-    {
+    if limits.reached(&by_address, SIGN_INS_PER_ADDRESS, SIGN_IN_WINDOW) {
         return Err(busy());
     }
     limits.count(&by_address, SIGN_IN_WINDOW);
-    limits.count(&by_login, SIGN_IN_WINDOW);
+    if limits.reached(&by_login, WRONG_PASSWORDS_PER_LOGIN, SIGN_IN_WINDOW) {
+        return Err(busy());
+    }
 
-    if !is_login(login) {
+    if !is_login(&login) {
         return Err(invalid_request());
     }
     let auth_key = required(&body.auth_key, is_auth_key)?;
-    let answer = ask_athion(&state, "login", json!({ "login": login, "authKey": auth_key }), &address).await?;
+    let answer = match ask_athion(&state, "login", json!({ "login": login, "authKey": auth_key }), &address).await {
+        Err(wrong @ AppError::Refused(StatusCode::UNAUTHORIZED, "invalid", _)) => {
+            limits.count(&by_login, SIGN_IN_WINDOW);
+            return Err(wrong);
+        }
+        answered => answered?,
+    };
     let member = serde_json::from_value::<AthionMember>(answer["member"].clone())
         .ok()
         .filter(|m| !m.email.trim().is_empty())
         .ok_or_else(|| invalid_response("login"))?;
     let vault = vault_in("login", &answer)?;
 
-    let session = provision::sign_in(&state, &member.email, &member.display_name).await?;
+    let signing_in = provision::account(&state, &member.email, &member.display_name).await?;
+    take_epoch(&state, &signing_in.user.id, vault["epoch"].as_u64().unwrap_or_default(), None).await?;
+    let session = provision::start_session(&state, signing_in).await?;
     let cookie = auth::session_cookie(&session.token)?;
     let reply = json!({ "user": session.user, "token": session.token, "vault": vault });
-    Ok(([(SET_COOKIE, cookie)], Json(reply)).into_response())
+    Ok(([(axum::http::header::SET_COOKIE, cookie)], Json(reply)).into_response())
 }
 
 /// POST /api/auth/password/confirm {authKey, binding?}
 ///
 /// Confirms it's the person, with their Athion password, on a computer already signed in: Athion
-/// checks the authKey for the session user's account (by its email) and gives its DM vault,
-/// `{vault: {dmVault, epoch}}`. With `binding` (crate::reauth::Binding: the key change about to be
-/// made), the answer also carries a grant for exactly that change by this session (`grant`), which
-/// the key backup routes take in `x-flux-reauth`. 400 for a binding that isn't one, 401 `invalid`
-/// for the wrong password, 429 `busy` past the budgets (may_confirm) or Athion's limits.
+/// checks the authKey for the session user's account (by its email, naming the session) and gives
+/// its DM vault, `{vault: {dmVault, epoch}}`; the epoch is taken in (a newer one ends the user's
+/// other sessions). With `binding` (crate::reauth::Binding: the key change about to be made), the
+/// answer also carries a grant for exactly that change by this session (`grant`), which the key
+/// backup routes take in `x-flux-reauth`. 400 for a binding that isn't one, 401 `invalid` for the
+/// wrong password, 429 `busy` past the budgets (may_confirm) or Athion's limits.
 pub async fn confirm(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -345,7 +440,7 @@ pub async fn confirm(
     headers: HeaderMap,
     Json(body): Json<Fields>,
 ) -> AppResult<Json<Value>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
+    let address = address_of(&state, &headers, peer);
     let session = auth::session_token(&headers).unwrap_or_default();
     let auth_key = required(&body.auth_key, is_auth_key)?;
     let binding = match body.binding {
@@ -359,51 +454,109 @@ pub async fn confirm(
     };
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    let answer = ask_athion(&state, "confirm", json!({ "email": email, "authKey": auth_key }), &address).await?;
-    let mut reply = json!({ "vault": vault_in("confirm", &answer)? });
+    let ask = json!({ "email": email, "authKey": auth_key, "session": session_id(session) });
+    let answer = ask_athion(&state, "confirm", ask, &address).await?;
+    let vault = vault_in("confirm", &answer)?;
+    take_epoch(&state, &user.id, vault["epoch"].as_u64().unwrap_or_default(), Some(session)).await?;
+    let mut reply = json!({ "vault": vault });
     if let Some(binding) = binding {
         reply["grant"] = json!(state.reauth.issue(&user.id, session, binding, state.config.reauth_window));
     }
     Ok(Json(reply))
 }
 
+/// Athion's answer to a vault write (`vault`, `vault-replace`) by `session`, which proved the
+/// password: `{epoch}`, or a 409 that names the epoch the vault is at (`exists`, `epoch`,
+/// `changed`), passed on with it. Either way the epoch is taken in, keeping the caller's session,
+/// and the vault's kept status is forgotten. Any other refusal is told as ask_athion tells it; an
+/// answer without a whole epoch is 502.
+async fn vault_written(
+    state: &AppState,
+    route: &str,
+    user_id: &str,
+    session: &str,
+    (status, answer): (StatusCode, Value),
+) -> AppResult<Response> {
+    let reason = answer["reason"].as_str().unwrap_or_default();
+    let names_epoch = status == StatusCode::CONFLICT && matches!(reason, "exists" | "epoch" | "changed");
+    if !status.is_success() && !names_epoch {
+        return Err(refused_by_athion(route, status, reason));
+    }
+    let epoch = answer["epoch"].as_u64().ok_or_else(|| invalid_response(route))?;
+    take_epoch(state, user_id, epoch, Some(session)).await?;
+    state.vault_statuses.forget(user_id);
+    if status.is_success() {
+        return Ok(Json(json!({ "epoch": epoch })).into_response());
+    }
+    let message = match reason {
+        "exists" => "Another of your computers set up your messages' keys meanwhile",
+        "epoch" => "Your Athion password changed meanwhile. Sign in again.",
+        _ => "Your messages' keys changed meanwhile on another of your computers",
+    };
+    Ok((StatusCode::CONFLICT, Json(json!({ "error": message, "reason": reason, "epoch": epoch }))).into_response())
+}
+
 /// POST /api/auth/password/vault {authKey, dmVault, epoch}
 ///
 /// Keeps the account's first DM vault at Athion, which sets one only where there is none:
 /// `{epoch}`. 409 `exists` when another computer kept one first (the app then gets that one with
-/// `confirm`), 409 `epoch` when the password was reset by email since `epoch`, 401 `invalid` for
-/// the wrong password, 429 `busy` as `confirm`.
+/// `confirm`), 409 `epoch` when the vault was dropped since `epoch` (each with the epoch now:
+/// vault_written), 401 `invalid` for the wrong password, 429 `busy` as `confirm`.
 pub async fn vault(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     user: AuthUser,
     headers: HeaderMap,
     Json(body): Json<Fields>,
-) -> AppResult<Json<Value>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
+) -> AppResult<Response> {
+    let address = address_of(&state, &headers, peer);
     let session = auth::session_token(&headers).unwrap_or_default();
     let auth_key = required(&body.auth_key, is_auth_key)?;
     let dm_vault = required(&body.dm_vault, is_dm_vault)?;
     let epoch = body.epoch.as_u64().ok_or_else(invalid_request)?;
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    let answer = ask_athion(
-        &state,
-        "vault",
-        json!({ "email": email, "authKey": auth_key, "dmVault": dm_vault, "epoch": epoch }),
-        &address,
-    )
-    .await?;
-    let epoch = answer["epoch"].as_u64().ok_or_else(|| invalid_response("vault"))?;
-    state.vault_statuses.forget(&user.id);
-    Ok(Json(json!({ "epoch": epoch })))
+    let ask = json!({
+        "email": email, "authKey": auth_key, "dmVault": dm_vault, "epoch": epoch, "session": session_id(session),
+    });
+    let answered = athion_answer(&state, "vault", ask, &address).await?;
+    vault_written(&state, "vault", &user.id, session, answered).await
 }
 
-/// POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, dmVault}
+/// POST /api/auth/password/vault-replace {authKey, dmVault, current}
+///
+/// Replaces the account's DM vault with `dmVault` (a key change: removing a computer, starting
+/// over), if the vault Athion holds is still `current`: `{epoch}`, which stays as it was. 409
+/// `changed`, with the epoch, when it isn't (none included); 401 `invalid` for the wrong password,
+/// 409 `upgrade`, 400, 429 `busy` as `confirm`, which it is counted as.
+pub async fn vault_replace(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    user: AuthUser,
+    headers: HeaderMap,
+    Json(body): Json<Fields>,
+) -> AppResult<Response> {
+    let address = address_of(&state, &headers, peer);
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let auth_key = required(&body.auth_key, is_auth_key)?;
+    let dm_vault = required(&body.dm_vault, is_dm_vault)?;
+    let current = required(&body.current, is_dm_vault)?;
+    may_confirm(&state, &user.id, session).await?;
+    let email = email_of(&state, &user.id).await?;
+    let ask = json!({
+        "email": email, "authKey": auth_key, "dmVault": dm_vault, "current": current, "session": session_id(session),
+    });
+    let answered = athion_answer(&state, "vault-replace", ask, &address).await?;
+    vault_written(&state, "vault-replace", &user.id, session, answered).await
+}
+
+/// POST /api/auth/password/change {oldAuthKey, salt, kdf, authKey, webKeyHash}
 ///
 /// Changes the Athion password: the old one's authKey, the new one's salt, parameters and authKey,
-/// and the DM vault sealed anew with it (null only for an account that has none: Athion refuses it
-/// otherwise, 400). `{}`; 401 `invalid` for the wrong old password, 429 `busy` as `confirm`.
+/// and the hash of the key athion.me's pages will derive from it (`webKeyHash`). Athion drops the
+/// vault and raises its epoch: `{epoch}`, the new one. Every other session of the user ends
+/// (deleted, connections closed); the caller's stays. 401 `invalid` for the wrong old password, 400,
+/// 429 `busy` as `confirm`.
 pub async fn change(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -411,40 +564,40 @@ pub async fn change(
     headers: HeaderMap,
     Json(body): Json<Fields>,
 ) -> AppResult<Json<Value>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
+    let address = address_of(&state, &headers, peer);
     let session = auth::session_token(&headers).unwrap_or_default();
     let old_auth_key = required(&body.old_auth_key, is_auth_key)?;
     let salt = required(&body.salt, is_salt)?;
     let kdf = kdf_of(&body.kdf)?;
     let auth_key = required(&body.auth_key, is_auth_key)?;
-    let dm_vault = match &body.dm_vault {
-        Value::Null => Value::Null,
-        sealed => json!(required(sealed, is_dm_vault)?),
-    };
+    let web_key_hash = required(&body.web_key_hash, is_key_hash)?;
     may_confirm(&state, &user.id, session).await?;
     let email = email_of(&state, &user.id).await?;
-    ask_athion(
-        &state,
-        "password",
-        json!({
-            "email": email, "oldAuthKey": old_auth_key, "salt": salt, "kdf": kdf,
-            "authKey": auth_key, "dmVault": dm_vault,
-        }),
-        &address,
-    )
-    .await?;
+    let ask = json!({
+        "email": email, "oldAuthKey": old_auth_key, "salt": salt, "kdf": kdf,
+        "authKey": auth_key, "webKeyHash": web_key_hash, "session": session_id(session),
+    });
+    let answer = ask_athion(&state, "password", ask, &address).await?;
+    // The password changed: whatever the answer says next, the other sessions end.
+    let mut conn = state.db.acquire().await?;
+    let ended = crate::routes::keys::sign_out_others(&mut conn, &user.id, session).await?;
+    drop(conn);
+    state.gateway.close_sessions(&ended).await;
     state.vault_statuses.forget(&user.id);
-    Ok(Json(json!({})))
+    let epoch = answer["epoch"].as_u64().ok_or_else(|| invalid_response("password"))?;
+    take_epoch(&state, &user.id, epoch, Some(session)).await?;
+    Ok(Json(json!({ "epoch": epoch })))
 }
 
-/// POST /api/auth/password/first {passwordToken, salt, kdf, authKey}
+/// POST /api/auth/password/first {passwordToken, salt, kdf, authKey, webKeyHash}
 ///
-/// Chooses the first Athion password of a member who joined with a setup code: the password
-/// token's hash (the one the code's redemption registered, as /setup-code/password checks), and
-/// the new password's salt, parameters and authKey, for the session's own account (its email:
-/// Athion takes the token only for that account). `{}`; 410 `invalid` once the token no longer
-/// works, 409 `has_password` if the member already chose one; the session's password-token asks
-/// count (setup_code::may_ask, 429 `busy`).
+/// Chooses the first Athion password of a member who joined with a setup code: the credential
+/// (`passwordToken`, hex SHA-256 of the token the app keeps; the code's redemption registered the
+/// SHA-256 of it, the commitment), and the new password's salt, parameters, authKey and
+/// `webKeyHash`, for the session's own account (its email: Athion takes the credential only for
+/// that account, once). `{}`; 410 `invalid` once it no longer works, 409 `has_password` if the
+/// member already chose one; the session's password-token asks count (setup_code::may_ask, 429
+/// `busy`).
 pub async fn first(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -452,7 +605,7 @@ pub async fn first(
     headers: HeaderMap,
     Json(body): Json<Fields>,
 ) -> AppResult<Json<Value>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
+    let address = address_of(&state, &headers, peer);
     if !setup_code::may_ask(&state, auth::session_token(&headers).unwrap_or_default()) {
         return Err(busy());
     }
@@ -460,29 +613,28 @@ pub async fn first(
     let salt = required(&body.salt, is_salt)?;
     let kdf = kdf_of(&body.kdf)?;
     let auth_key = required(&body.auth_key, is_auth_key)?;
+    let web_key_hash = required(&body.web_key_hash, is_key_hash)?;
     let email = email_of(&state, &user.id).await?;
-    ask_athion(
-        &state,
-        "first-password",
-        json!({ "email": email, "passwordToken": password_token, "salt": salt, "kdf": kdf, "authKey": auth_key }),
-        &address,
-    )
-    .await?;
+    let ask = json!({
+        "email": email, "passwordToken": password_token, "salt": salt, "kdf": kdf,
+        "authKey": auth_key, "webKeyHash": web_key_hash,
+    });
+    ask_athion(&state, "first-password", ask, &address).await?;
     Ok(Json(json!({})))
 }
 
-/// Athion's latest answer about each user's DM vault, and when it came: `{epoch, vault}`, or None
-/// for an account Athion doesn't know. In memory; a restart drops it.
+/// Athion's latest answer about each user's DM vault, `{epoch, vault}`, and when it came. In
+/// memory; a restart drops it.
 #[derive(Default)]
-pub struct VaultStatuses(Mutex<HashMap<String, (Instant, Option<Value>)>>);
+pub struct VaultStatuses(Mutex<HashMap<String, (Instant, Value)>>);
 
 impl VaultStatuses {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Option<Value>)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Value)>> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The answer kept for `user_id`, if it came within `fresh`.
-    fn kept(&self, user_id: &str, fresh: Duration) -> Option<Option<Value>> {
+    fn kept(&self, user_id: &str, fresh: Duration) -> Option<Value> {
         self.lock()
             .get(user_id)
             .filter(|(at, _)| at.elapsed() < fresh)
@@ -490,64 +642,74 @@ impl VaultStatuses {
     }
 
     /// Keeps `status` for `user_id`, and drops the answers older than `fresh`.
-    fn keep(&self, user_id: &str, status: Option<Value>, fresh: Duration) {
+    fn keep(&self, user_id: &str, status: Value, fresh: Duration) {
         let mut statuses = self.lock();
         statuses.retain(|_, (at, _)| at.elapsed() < fresh);
         statuses.insert(user_id.to_string(), (Instant::now(), status));
     }
 
-    /// Drops what was kept for `user_id`: its vault changed through this server.
+    /// Drops what was kept for `user_id`: its vault changed, or its epoch went up.
     fn forget(&self, user_id: &str) {
         self.lock().remove(user_id);
     }
 }
 
-fn unknown_account() -> AppError {
-    AppError::refused(StatusCode::NOT_FOUND, "unknown", "Athion doesn't know this account")
-}
-
 /// GET /api/auth/password/vault-status
 ///
-/// The session's own account's DM vault as Athion has it: `{epoch, vault}`, the count of its
-/// password's resets by email and whether it holds a vault. The app compares the epoch with the
-/// one it saw when the password was last entered on that computer: a higher one means a reset
-/// replaced the vault, so it asks for the new password before a reinstall can lose the keys. It
-/// asks on every start, every reconnect and every ten minutes, so Athion's answer is kept per
-/// user for `vault_status_fresh` (30 seconds; forgotten when the vault changes through this
-/// server), and a session may ask VAULT_STATUSES_PER_MINUTE (429 `busy`). Not a check of the
-/// password: the confirmation budgets don't count it. 404 `unknown` when Athion doesn't know the
-/// account's email; 502 for an answer that isn't a whole epoch and a yes or no.
+/// The session's own account's DM vault as Athion has it: `{epoch, vault}`, the times the vault
+/// was dropped (a password change, a reset by email) and whether it holds one. It is not a proof
+/// of the password: when its epoch is newer than the newest this server knew, it is taken in and
+/// every session of the user ends, the caller's too, which is answered 401 `password_changed`
+/// (the app signs out, and asks for the password at the next sign-in). It is asked on every start,
+/// every reconnect and every ten minutes, so Athion's answer is kept per user for
+/// `vault_status_fresh` (30 seconds; forgotten when the vault changes or the epoch goes up), but
+/// one older than the epoch known here is asked again, and the answer never names an older epoch
+/// than that. A session may ask VAULT_STATUSES_PER_MINUTE (429 `busy`). Not a check of the
+/// password: the confirmation budgets don't count it. An account Athion doesn't know is
+/// `{epoch: 0, vault: false}`; 502 for an answer that isn't a whole epoch and a yes or no.
 pub async fn vault_status(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     user: AuthUser,
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(a))| a), &state.config.trusted_proxies);
+    let address = address_of(&state, &headers, peer);
     let session = auth::session_token(&headers).unwrap_or_default();
     let asks = format!("vault-status:{}", STANDARD.encode(Sha256::digest(session.as_bytes())));
     if !state.limits.allow(&asks, VAULT_STATUSES_PER_MINUTE, MINUTE) {
         return Err(busy());
     }
+    let known: i64 = sqlx::query_scalar(r#"SELECT vault_epoch FROM "user" WHERE id = ?"#)
+        .bind(&user.id)
+        .fetch_one(&state.db)
+        .await?;
     let fresh = state.config.vault_status_fresh;
-    if let Some(kept) = state.vault_statuses.kept(&user.id, fresh) {
-        return kept.map(Json).ok_or_else(unknown_account);
-    }
-    let email = email_of(&state, &user.id).await?;
-    let answer = match ask_athion(&state, "vault-status", json!({ "email": email }), &address).await {
-        Ok(answer) => answer,
-        Err(AppError::Refused(StatusCode::NOT_FOUND, "unknown", _)) => {
-            state.vault_statuses.keep(&user.id, None, fresh);
-            return Err(unknown_account());
+    let kept = state
+        .vault_statuses
+        .kept(&user.id, fresh)
+        .filter(|status| status["epoch"].as_i64().is_some_and(|epoch| epoch >= known));
+    let status = match kept {
+        Some(status) => status,
+        None => {
+            let email = email_of(&state, &user.id).await?;
+            let answer = ask_athion(&state, "vault-status", json!({ "email": email }), &address).await?;
+            let (Some(epoch), Some(vault)) = (answer["epoch"].as_u64(), answer["vault"].as_bool()) else {
+                return Err(invalid_response("vault-status"));
+            };
+            let status = json!({ "epoch": epoch, "vault": vault });
+            state.vault_statuses.keep(&user.id, status.clone(), fresh);
+            status
         }
-        Err(refused) => return Err(refused),
     };
-    let (Some(epoch), Some(vault)) = (answer["epoch"].as_u64(), answer["vault"].as_bool()) else {
-        return Err(invalid_response("vault-status"));
-    };
-    let status = json!({ "epoch": epoch, "vault": vault });
-    state.vault_statuses.keep(&user.id, Some(status.clone()), fresh);
-    Ok(Json(status))
+    let (raised, epoch) = take_epoch(&state, &user.id, status["epoch"].as_u64().unwrap_or_default(), None).await?;
+    if raised {
+        return Err(AppError::refused(
+            StatusCode::UNAUTHORIZED,
+            "password_changed",
+            "Your Athion password changed. Sign in again.",
+        ));
+    }
+    Ok(Json(json!({ "epoch": epoch, "vault": status["vault"] })))
 }
 
 #[cfg(test)]
@@ -597,6 +759,22 @@ mod tests {
         ] {
             assert_eq!(kdf(&weak_or_huge), None, "{weak_or_huge}");
         }
+    }
+
+    #[test]
+    fn a_login_is_trimmed_as_javascript_trims_and_lowercased() {
+        assert_eq!(normalize_login("\u{FEFF}\u{3000} Alice@Example.COM\t\u{2028}\u{FEFF}"), "alice@example.com");
+        // U+0085 isn't trimmed (JavaScript's trim keeps it); nothing inside is touched.
+        assert_eq!(normalize_login("\u{85}Bob\u{85}"), "\u{85}bob\u{85}");
+        assert_eq!(normalize_login("  Mary Ann "), "mary ann");
+        assert_eq!(normalize_login("\u{3000}\u{FEFF}"), "");
+    }
+
+    #[test]
+    fn a_session_is_named_by_its_tokens_sha256_in_base64url() {
+        let id = session_id("token");
+        assert_eq!(id.len(), 43);
+        assert_eq!(id, "PEaenWxYddN6Q_NT1PiOYfz4EsZu7jRXRlpAsNpBU-A");
     }
 
     #[test]

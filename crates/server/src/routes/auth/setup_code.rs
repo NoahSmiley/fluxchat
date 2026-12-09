@@ -2,9 +2,11 @@
 //! on Athion and hands them a 12-digit code; typed into Flux, it signs them in, with no browser
 //! and no password. This server redeems it with Athion, server to server, with its app secret.
 //!
-//! The app makes a secret of its own, the password token, and sends only its SHA-256 with the
-//! code. Athion keeps it: it lets the member choose their Athion password in Flux
-//! (super::password, `first`) before they set up their DM keys, which the password opens.
+//! The app makes a secret of its own, the password token, and sends with the code only a
+//! commitment to it (a SHA-256, of the credential that is itself the SHA-256 of the token). Athion
+//! keeps it: the credential then lets the member choose their Athion password in Flux
+//! (super::password, `first`) before they set up their DM keys, which the password opens. This
+//! server passes on what the app sends and checks only its shape.
 
 use axum::{
     extract::{ConnectInfo, State},
@@ -59,7 +61,7 @@ pub(super) fn may_ask(state: &AppState, session: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct RedeemRequest {
     code: String,
-    /// SHA-256 (hex) of the password token the app keeps.
+    /// The commitment to the app's password token: a SHA-256, hex (only its shape is checked).
     password_token: String,
 }
 
@@ -121,7 +123,8 @@ pub async fn redeem(
     Json(body): Json<RedeemRequest>,
 ) -> AppResult<Response> {
     let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
-    let (minute, hour) = (format!("setup-code:minute:{address}"), format!("setup-code:hour:{address}"));
+    let bucket = crate::limits::address_bucket(&address);
+    let (minute, hour) = (format!("setup-code:minute:{bucket}"), format!("setup-code:hour:{bucket}"));
     if state.limits.reached(&minute, TRIES_PER_MINUTE, MINUTE) || state.limits.reached(&hour, TRIES_PER_HOUR, HOUR) {
         return Err(refused("busy"));
     }
@@ -170,7 +173,9 @@ pub async fn redeem(
         unavailable()
     })?;
 
-    let session = provision::sign_in(&state, &member.email, &member.display_name).await?;
+    let signing_in = provision::account(&state, &member.email, &member.display_name).await?;
+    super::password::epoch_before_sign_in(&state, &signing_in.user.id, &signing_in.email, &address).await?;
+    let session = provision::start_session(&state, signing_in).await?;
     let cookie = auth::session_cookie(&session.token)?;
     let reply = json!({ "user": session.user, "token": session.token, "passwordToken": member.password_token });
     Ok(([(SET_COOKIE, cookie)], Json(reply)).into_response())
@@ -179,7 +184,7 @@ pub async fn redeem(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordTokenRequest {
-    /// SHA-256 (hex) of the password token the app keeps.
+    /// The commitment to the app's password token: a SHA-256, hex (only its shape is checked).
     password_token: String,
 }
 

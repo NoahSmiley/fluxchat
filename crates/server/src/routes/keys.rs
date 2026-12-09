@@ -825,9 +825,10 @@ async fn remove_devices(
     Ok(revoked)
 }
 
-/// Signs out every session of the user but `current` (whatever computer, if any, it is), and
-/// returns their tokens, whose connections are to be closed.
-async fn sign_out_others(
+/// Signs out every session of the user but `current` (whatever computer, if any, it is; none for
+/// ""), and returns their tokens, whose connections are to be closed. Also when the Athion password
+/// changes (routes::auth::password).
+pub(crate) async fn sign_out_others(
     conn: &mut sqlx::SqliteConnection,
     user_id: &str,
     current: &str,

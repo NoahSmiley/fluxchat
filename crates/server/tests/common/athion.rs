@@ -1,7 +1,9 @@
 //! A stand-in for Athion's `/api/auth/flux/*`, what the Flux server relays the Athion password's
-//! routes to (crates/server/src/routes/auth/password.rs): accounts with an authKey, a salt, a DM
-//! vault and its epoch, and members who joined with a setup code and have no password yet. It
-//! answers only Flux's app secret, as Athion does.
+//! routes to (crates/server/src/routes/auth/password.rs), with the bodies of the round 7 contract:
+//! accounts with a fluxKey (`authKey`), a salt, a DM vault and its epoch (the times the vault was
+//! dropped), and members who joined with a setup code and have no password yet. It answers only
+//! Flux's app secret, as Athion does, and refuses (400) a key check that doesn't name the Flux
+//! session (`session`), or a password change that still sends a vault.
 //!
 //! The Flux server must never send Athion a password: the fake records any request with a field
 //! named `password` (or `...Password`) anywhere in it, or with PASSWORD in its text, and the test
@@ -44,9 +46,30 @@ pub fn dm_vault(n: u8) -> String {
     format!("v1.{}.{}", URL_SAFE_NO_PAD.encode([n; 12]), URL_SAFE_NO_PAD.encode([n; 48]))
 }
 
-/// The SHA-256 (hex) of a password token, as apps send it and Athion keeps it.
-pub fn token_hash(token: &str) -> String {
-    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+/// The SHA-256 of `value`, hex.
+pub fn token_hash(value: &str) -> String {
+    Sha256::digest(value.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What an app sends to choose its first password with the setup code's token `token`: hex
+/// SHA-256 of it.
+pub fn credential(token: &str) -> String {
+    token_hash(token)
+}
+
+/// What an app sends at a code's redemption, and Athion keeps: hex SHA-256 of the credential.
+pub fn commitment(token: &str) -> String {
+    token_hash(&credential(token))
+}
+
+/// What Athion knows a Flux session by: base64url of the SHA-256 of its token.
+pub fn session_id(token: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+}
+
+/// A webKeyHash as apps send them (43 characters of base64url), here from `seed`.
+pub fn web_key_hash(seed: &str) -> String {
+    auth_key(&format!("web:{seed}"))
 }
 
 #[derive(Clone, Debug)]
@@ -61,8 +84,10 @@ pub struct Account {
     pub kdf: Value,
     pub dm_vault: Option<String>,
     pub epoch: u64,
-    /// The hash of the password token a setup code's redemption registered (no password yet).
+    /// The commitment a setup code's redemption registered (no password yet; commitment()).
     pub password_token: Option<String>,
+    /// The hash of the key athion.me's pages check, as the last password set from Flux sent it.
+    pub web_key_hash: Option<String>,
 }
 
 impl Account {
@@ -79,6 +104,7 @@ impl Account {
             dm_vault: None,
             epoch: 0,
             password_token: None,
+            web_key_hash: None,
         }
     }
 }
@@ -139,9 +165,19 @@ fn vault_of(account: &Account) -> Value {
     json!({ "dmVault": account.dm_vault, "epoch": account.epoch })
 }
 
+/// A refusal that names the vault's epoch.
+fn refuse_at(reason: &str, epoch: u64) -> (StatusCode, Json<Value>) {
+    (StatusCode::CONFLICT, Json(json!({ "error": "refused", "reason": reason, "epoch": epoch })))
+}
+
+/// Whether `value` is 43 characters of base64url: a session id, a key hash.
+fn is_43(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| s.len() == 43 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+}
+
 impl Shared {
     fn by_login(&mut self, login: &str) -> Option<&mut Account> {
-        let login = login.trim().to_lowercase();
+        let login = login.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}').to_lowercase();
         self.accounts.iter_mut().find(|a| a.email == login || a.username.to_lowercase() == login)
     }
 
@@ -155,6 +191,9 @@ impl Shared {
         let ok = |answer: Value| (StatusCode::OK, Json(answer));
         let invalid = || refuse(StatusCode::UNAUTHORIZED, "invalid");
         let key = |name: &str| body[name].as_str().map(str::to_string);
+        if matches!(route, "confirm" | "vault" | "vault-replace" | "password") && !is_43(&body["session"]) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "A key check names its Flux session" })));
+        }
         match route {
             "prelogin" => match self.by_login(body["login"].as_str().unwrap_or_default()) {
                 Some(account) => ok(json!({ "salt": account.salt, "kdf": account.kdf })),
@@ -186,48 +225,67 @@ impl Shared {
             "vault" => match self.by_email(&body["email"]) {
                 Some(account) if account.auth_key.is_some() && account.auth_key == key("authKey") => {
                     if body["epoch"].as_u64() != Some(account.epoch) {
-                        return refuse(StatusCode::CONFLICT, "epoch");
+                        return refuse_at("epoch", account.epoch);
                     }
                     if account.dm_vault.is_some() {
-                        return refuse(StatusCode::CONFLICT, "exists");
+                        return refuse_at("exists", account.epoch);
                     }
                     account.dm_vault = key("dmVault");
                     ok(json!({ "epoch": account.epoch }))
                 }
                 _ => invalid(),
             },
-            "password" => match self.by_email(&body["email"]) {
-                Some(account) if account.auth_key.is_some() && account.auth_key == key("oldAuthKey") => {
-                    if account.dm_vault.is_some() && body["dmVault"].is_null() {
-                        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "The vault is required" })));
+            // A compare-and-swap on the vault: the epoch stays.
+            "vault-replace" => match self.by_email(&body["email"]) {
+                Some(account) if account.auth_key.is_some() && account.auth_key == key("authKey") => {
+                    if account.dm_vault.is_none() || account.dm_vault != key("current") {
+                        return refuse_at("changed", account.epoch);
                     }
-                    account.auth_key = key("authKey");
-                    account.salt = key("salt").unwrap_or_default();
-                    account.kdf = body["kdf"].clone();
-                    if let Some(sealed) = key("dmVault") {
-                        account.dm_vault = Some(sealed);
-                    }
-                    ok(json!({}))
+                    account.dm_vault = key("dmVault");
+                    ok(json!({ "epoch": account.epoch }))
                 }
                 _ => invalid(),
             },
+            // Both verifiers from the new keys; the vault dropped, the epoch up by one.
+            "password" => match self.by_email(&body["email"]) {
+                Some(account) if account.auth_key.is_some() && account.auth_key == key("oldAuthKey") => {
+                    if !body["dmVault"].is_null() || !is_43(&body["webKeyHash"]) {
+                        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Not a password change" })));
+                    }
+                    account.auth_key = key("authKey");
+                    account.web_key_hash = key("webKeyHash");
+                    account.salt = key("salt").unwrap_or_default();
+                    account.kdf = body["kdf"].clone();
+                    account.dm_vault = None;
+                    account.epoch += 1;
+                    ok(json!({ "epoch": account.epoch }))
+                }
+                _ => invalid(),
+            },
+            // The credential, whose SHA-256 is the commitment kept; once.
             "first-password" => {
-                let token = key("passwordToken");
+                let commitment = key("passwordToken").map(|credential| token_hash(&credential));
                 let email = key("email");
-                let Some(account) = self.accounts.iter_mut().find(|a| a.password_token.is_some() && a.password_token == token && Some(&a.email) == email.as_ref()) else {
+                let Some(account) = self.accounts.iter_mut().find(|a| a.password_token.is_some() && a.password_token == commitment && Some(&a.email) == email.as_ref()) else {
                     return refuse(StatusCode::GONE, "invalid");
                 };
                 if account.auth_key.is_some() {
                     return refuse(StatusCode::CONFLICT, "has_password");
                 }
+                if !is_43(&body["webKeyHash"]) {
+                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": "No webKeyHash" })));
+                }
+                account.password_token = None;
                 account.auth_key = key("authKey");
+                account.web_key_hash = key("webKeyHash");
                 account.salt = key("salt").unwrap_or_default();
                 account.kdf = body["kdf"].clone();
                 ok(json!({ "member": { "id": account.id, "email": account.email, "displayName": account.display_name, "username": account.username } }))
             }
+            // An email it doesn't know looks like an account with no vault yet.
             "vault-status" => match self.by_email(&body["email"]) {
                 Some(account) => ok(json!({ "epoch": account.epoch, "vault": account.dm_vault.is_some() })),
-                None => refuse(StatusCode::NOT_FOUND, "unknown"),
+                None => ok(json!({ "epoch": 0, "vault": false })),
             },
             _ => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))),
         }

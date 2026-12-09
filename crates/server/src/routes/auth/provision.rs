@@ -14,12 +14,20 @@ use crate::validation::{is_username_char, MAX_USERNAME_LENGTH, MIN_USERNAME_LENG
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
-/// Signs in the Athion account with `email`, as both ways in end: Athion's sign-in in the
-/// browser (sso_poll) and a setup code (setup_code::redeem). Finds its user by email, or makes
-/// one (a username from `display_name`, a place in the first server, the Lobby if it founds
-/// that server, and news of the new member for everyone), records that it signs in through
-/// Athion, and starts a session.
-pub(super) async fn sign_in(state: &AppState, email: &str, display_name: &str) -> AppResult<SessionResponse> {
+/// The local account of the Athion account with `email`, about to be signed in by any way in:
+/// the Athion password (password::login), Athion's sign-in in the browser (sso_poll) and a setup
+/// code (setup_code::redeem). Between this and start_session, each way takes in the account's
+/// vault epoch (password::take_epoch), so the session it starts isn't ended for a password change
+/// from before it.
+pub(super) struct SigningIn {
+    pub user: User,
+    pub email: String,
+}
+
+/// Finds the user with `email`, or makes one (a username from `display_name`, a place in the
+/// first server, the Lobby if it founds that server, and news of the new member for everyone),
+/// and records that it signs in through Athion.
+pub(super) async fn account(state: &AppState, email: &str, display_name: &str) -> AppResult<SigningIn> {
     let email = email.trim().to_lowercase();
     let display_name = display_name.trim();
 
@@ -51,7 +59,12 @@ pub(super) async fn sign_in(state: &AppState, email: &str, display_name: &str) -
             })
             .await;
     }
+    Ok(SigningIn { user, email })
+}
 
+/// Starts the session of the account being signed in.
+pub(super) async fn start_session(state: &AppState, signing_in: SigningIn) -> AppResult<SessionResponse> {
+    let SigningIn { user, email } = signing_in;
     let token = auth::create_session(&state.db, &user.id).await?;
     Ok(SessionResponse {
         user: SessionUser {

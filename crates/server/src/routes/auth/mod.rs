@@ -6,7 +6,8 @@ mod sso;
 
 pub use password::{
     change as password_change, confirm as password_confirm, first as password_first, login as password_login,
-    prelogin as password_prelogin, vault as password_vault, vault_status as password_vault_status, VaultStatuses,
+    prelogin as password_prelogin, vault as password_vault, vault_replace as password_vault_replace,
+    vault_status as password_vault_status, VaultStatuses,
 };
 pub use session::{get_session, sign_out};
 pub use setup_code::{password_token as setup_code_password, redeem as setup_code_redeem};

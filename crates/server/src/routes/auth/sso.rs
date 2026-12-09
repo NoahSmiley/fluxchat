@@ -101,7 +101,8 @@ pub async fn sso_initiate(
     headers: HeaderMap,
 ) -> AppResult<Json<InitiateResponse>> {
     let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
-    if !state.limits.allow(&format!("sign-in-start:{address}"), state.config.sign_in_starts_per_minute, MINUTE) {
+    let bucket = crate::limits::address_bucket(&address);
+    if !state.limits.allow(&format!("sign-in-start:{bucket}"), state.config.sign_in_starts_per_minute, MINUTE) {
         return Err(too_many("Too many sign-ins from here. Try again in a minute."));
     }
     let athion = &state.config.athion_url;
@@ -167,10 +168,14 @@ async fn polled_user(state: &AppState, poll: AthionPoll) -> AppResult<AthionUser
 ///
 /// While the user has not finished signing in, responds `{"status": ...}` with
 /// Athion's status. Once they have, finds or creates their local account and
-/// starts a Flux session. A code that confirms a change (one Athion says is a
-/// re-auth code) never signs in: 403.
+/// starts a Flux session, after taking in the account's vault epoch from Athion
+/// (password::epoch_before_sign_in), so a password change from before doesn't end
+/// it later. A code that confirms a change (one Athion says is a re-auth code)
+/// never signs in: 403.
 pub async fn sso_poll(
     State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
     Json(body): Json<PollRequest>,
 ) -> AppResult<Response> {
     let poll = poll_athion(&state, &body.code).await?;
@@ -182,7 +187,10 @@ pub async fn sso_poll(
         return Ok(Json(json!({ "status": poll.status })).into_response());
     }
     let athion_user = polled_user(&state, poll).await?;
-    provision::signed_in(provision::sign_in(&state, &athion_user.email, &athion_user.display_name).await?)
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
+    let signing_in = provision::account(&state, &athion_user.email, &athion_user.display_name).await?;
+    super::password::epoch_before_sign_in(&state, &signing_in.user.id, &signing_in.email, &address).await?;
+    provision::signed_in(provision::start_session(&state, signing_in).await?)
 }
 
 /// Whether `session` of `user_id` may confirm it's the person now (each confirmation asks Athion
