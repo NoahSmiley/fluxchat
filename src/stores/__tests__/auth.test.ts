@@ -114,7 +114,6 @@ describe("useAuthStore", () => {
 
   it("a session this computer kept that the server ended (a password changed): signed out, and the sign-in page says why", async () => {
     localStorage.setItem("flux-session-token", "kept");
-    mockedApi.getStoredToken.mockReturnValueOnce("kept");
     mockedApi.getSession.mockResolvedValue(null);
 
     await useAuthStore.getState().initialize();

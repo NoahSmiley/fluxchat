@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
-import { setStoredToken } from "@/lib/api/base.js";
+import { getStoredToken, setStoredToken } from "@/lib/api/base.js";
 import { dbg } from "@/lib/debug.js";
 import { signInWithCode } from "@/lib/setup-code.js";
 import { needsUpgrade, passwordErrorText, passwordKeys, pinKdf, type PasswordKeys } from "./password.js";
@@ -112,7 +112,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     });
     // A session this computer kept that the server no longer takes was ended there (the password
     // changed): the sign-in page says so. The keys stay on this computer.
-    const hadSession = !!api.getStoredToken();
+    const hadSession = !!getStoredToken();
     try {
       const session = await Promise.race([api.getSession(), timedOut]);
       if (session === "timeout") dbg("auth", "the session check got no answer");
