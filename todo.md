@@ -65,6 +65,15 @@
   stolen computer can write in its own name a key the server does list for someone (an older one of
   theirs, which a computer they removed may hold), and a computer taking its first look at the
   account then takes it. Comparing codes shows it; the removal ends it.
+- DM contacts: until it is removed, a stolen computer can write someone's entry over with a key of
+  its own dated a few minutes ahead. The account's computers don't take it, and keep their own view,
+  but an entry dated ahead isn't written over (it looks like another computer's newer acceptance),
+  so no version holds the keys of that person's a computer sealed to since. Reinstalled then, while
+  the server hides that person's real key (or after the person here accepted the server's key on
+  another computer), that computer can't read what it sent them. The simulator finds it at scale;
+  `scenarios-review6.test.ts` keeps it as an expected failure ("a known issue"), which turns red
+  once it is fixed. Writing the keys a computer sealed to into the served entry, without taking
+  that entry's key, would close it.
 - DMs to and from people who aren't set up stay v1: the server could pass one off as the other
   person's or show it twice. Every DM still carries the time the server says it was sent.
 - DM keys after a restore: Put mine back removes again only the first computer whose removal the

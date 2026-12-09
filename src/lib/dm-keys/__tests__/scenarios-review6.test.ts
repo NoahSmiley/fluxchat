@@ -328,3 +328,20 @@ describe("scenario simulator, review 6's reproductions", () => {
     }, 60_000);
   }
 });
+
+describe("scenario simulator, a known issue (todo.md)", () => {
+  // Found at scale (extended seed 100339, 60 steps), and reproduced with no reset at all. The server
+  // lies about Bob's key; the person accepts the lie on one computer while the Mac keeps Bob's real
+  // key and sends to it; the thief, holding the laptop, writes Bob's entry over with a key of its
+  // own dated ahead; the Mac keeps its own view, but no version holds the key it sealed to (an entry
+  // dated ahead isn't written over, as another computer's acceptance isn't). Reinstalled, the Mac
+  // can't read what it sent. Removing the stolen computer first prevents it. When this passes, the
+  // issue is fixed: move it to the reproductions above.
+  it.fails("a stolen computer's entry dated ahead, then a reinstall: the Mac can't read what it sent Bob", async () => {
+    const { violation } = await trace([
+      { op: "addByKey", a: 524, b: 507 }, { op: "lie", a: 624, b: 470 }, { op: "race", a: 297, b: 466 }, { op: "steal", a: 427, b: 720 },
+      { op: "remove", a: 492, b: 597 }, { op: "aliceSends", a: 341, b: 60 }, { op: "hostileWrite", a: 237, b: 464 }, { op: "reinstall", a: 660, b: 402 },
+    ], { extended: true });
+    expect(violation?.message ?? null).toBeNull();
+  }, 60_000);
+});
