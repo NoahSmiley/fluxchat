@@ -54,8 +54,18 @@ made=""
 cleanup() {
   curl -fsS -X POST "http://127.0.0.1:$harness_port/quit" >/dev/null 2>&1
   sleep 0.5
-  # Only what this script started, by PID.
+  # Only what this script started, by PID. LiveKit drains on a TERM, waiting for its rooms to
+  # empty; whatever is still up after 5 seconds is stopped, so the ports are free for the next run.
   for pid in $pids; do kill "$pid" 2>/dev/null; done
+  alive=$pids
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    still=""
+    for pid in $alive; do kill -0 "$pid" 2>/dev/null && still="$still $pid"; done
+    alive=$still
+    [ -z "$alive" ] && break
+    sleep 0.5
+  done
+  for pid in $alive; do kill -9 "$pid" 2>/dev/null; done
   if [ -n "$made" ]; then
     xcrun simctl shutdown "$made" 2>/dev/null
     xcrun simctl delete "$made"
