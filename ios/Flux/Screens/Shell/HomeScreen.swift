@@ -139,6 +139,7 @@ private struct OnlineStrip: View {
                 ForEach(people) { person in
                     Button { nav.person = person.id } label: { face(person) }
                         .buttonStyle(.plain)
+                        .personActions(person.id)
                         .accessibilityLabel("\(person.shownName), \(person.detail)")
                         .accessibilityIdentifier("online-\(person.member.username)")
                 }

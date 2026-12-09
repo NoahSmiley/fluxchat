@@ -40,8 +40,9 @@ enum Theme {
     static let pressed = modifierActive
     /// A message row's tint (`--msg-hover`), here while it is pressed or its sheet is open.
     static let messageActive = textPrimary.opacity(0.03)
-    /// Your own messages (`--msg-own`, the desktop's "highlight own messages", on by default).
-    static let ownMessage = textPrimary.opacity(0.016)
+    /// Your own messages (`--msg-own`, the desktop's "highlight own messages", on by default;
+    /// You, Appearance turns it off).
+    static var ownMessage: Color { AppearancePrefs.highlightOwnMessages ? textPrimary.opacity(0.016) : .clear }
     /// An avatar's face: the text color at 10% over the page.
     static let avatarFace = Color(hex: 0x202122)
     /// The line a reply quote and a thread's card hang from (`--thread-spine`).

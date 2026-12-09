@@ -18,15 +18,8 @@ struct ChannelMenu: View {
             Button { chat.markRead(channel.id) } label: { Label { Text("Mark as read") } icon: { Image(Icon.check.rawValue) } }
         }
         let settings = chat.notificationSettings
-        Button {
-            var next = settings
-            if chat.isMuted(channel) { next.mutedChannels[channel.id] = nil } else { next.mutedChannels[channel.id] = -1 }
-            Task { await chat.setNotificationSettings(next) }
-        } label: {
-            Label { Text(chat.isMuted(channel) ? "Unmute channel" : "Mute channel") } icon: {
-                Image(chat.isMuted(channel) ? Icon.bell.rawValue : Icon.bellOff.rawValue)
-            }
-        }
+        // For a while or for good, and its @mentions (You, Actions.swift).
+        MuteMenu(channel: channel)
         Picker(selection: Binding(
             get: { settings.channelSettings[channel.id] ?? "default" },
             set: { value in
@@ -41,6 +34,8 @@ struct ChannelMenu: View {
             Label { Text("Notifications") } icon: { Image(Icon.bell.rawValue) }
         }
         .pickerStyle(.menu)
+        // Edit and delete, for those who may.
+        ChannelManageItems(channel: channel)
     }
 }
 

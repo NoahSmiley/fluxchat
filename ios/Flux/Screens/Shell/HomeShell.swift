@@ -30,11 +30,13 @@ struct HomeShell: View {
         }
         .background(Theme.bgPrimary)
         .sheet(item: Binding(get: { nav.person.map(PersonID.init) }, set: { nav.person = $0?.id })) { person in
-            PersonCard(userId: person.id)
+            ProfileSheet(userId: person.id)
         }
         .sheet(item: Binding(get: { nav.room.map(PersonID.init) }, set: { nav.room = $0?.id })) { room in
             RoomSheet(roomId: room.id)
         }
+        // A person's and a channel's actions (You, Admin), over everything.
+        .youActions()
         // Outside the sheets, so what they hold has it too.
         .environment(nav)
         // Join, from Home, a room's sheet or the people: into the call, the sheet closing for it.
@@ -63,7 +65,7 @@ struct HomeShell: View {
                 case .home: HomeScreen()
                 case .channels: ChannelsScreen()
                 case .messages: MessagesScreen()
-                case .you: YouScreen()
+                case .you: YouTab()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

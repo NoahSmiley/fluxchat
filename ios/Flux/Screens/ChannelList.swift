@@ -251,6 +251,7 @@ struct ChannelList: View {
             .accessibilityIdentifier("\(style == .menu ? "menu" : "list")-room-\(room.name)")
             JoinButton(room: room.id)
         }
+        .contextMenu { ChannelManageItems(channel: room) }
         .padding(.horizontal, style == .menu ? 10 : 8)
         .frame(height: style == .menu ? 44 : channelHeight)
         .padding(.horizontal, style == .menu ? 6 : 8)
@@ -318,6 +319,7 @@ struct ChannelList: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu { CategoryMenu(category: category) }
             .padding(.top, 14)
             .accessibilityLabel(category.name)
             .accessibilityValue(folded ? "collapsed" : "expanded")
