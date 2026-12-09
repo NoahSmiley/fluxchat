@@ -30,20 +30,24 @@ struct StreamViewer: View {
                 Color.clear.onChange(of: geometry.size, initial: true) { _, size in media.viewerSize = size }
                 #endif
                 Color.black.ignoresSafeArea()
-                StreamVideoView(layer: screen.renderer?.layer)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .gesture(zoom(in: geometry.size).simultaneously(with: pan(in: geometry.size)))
-                    .onTapGesture(count: 2) { toggleZoom() }
-                    .onTapGesture { toggleControls() }
-                    .accessibilityElement()
-                    .accessibilityLabel("\(name)'s screen")
-                    .accessibilityValue(phaseLabel)
-                    .accessibilityIdentifier("stream-video")
-                    .ignoresSafeArea(edges: landscape ? .all : [])
+                // The picture takes the whole screen, past the safe areas (centred in it, as wide
+                // as it goes); the controls keep to them.
+                GeometryReader { screenArea in
+                    StreamVideoView(layer: screen.renderer?.layer)
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .frame(width: screenArea.size.width, height: screenArea.size.height)
+                        .clipped()
+                        .contentShape(Rectangle())
+                        .gesture(zoom(in: screenArea.size).simultaneously(with: pan(in: screenArea.size)))
+                        .onTapGesture(count: 2) { toggleZoom() }
+                        .onTapGesture { toggleControls() }
+                        .accessibilityElement()
+                        .accessibilityLabel("\(name)'s screen")
+                        .accessibilityValue(phaseLabel)
+                        .accessibilityIdentifier("stream-video")
+                }
+                .ignoresSafeArea()
                 notice
                 if controls {
                     VStack(spacing: 0) {
