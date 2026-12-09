@@ -448,6 +448,65 @@ of the forwarder's DMs (and keeps who sent that DM, which it knows), stores the 
 From one DM into another the forward stays end to end, and nothing is asked; whose message it was is
 still the forwarder's word.
 
+## Notes to yourself
+
+A person's notes to themselves are a DM whose two people are both them (`POST /api/dms` with their own
+id: one per person, made the first time it is opened, the same one after). It lists and reads like any
+DM (replies, search on this computer, forwards in and out, stickers and GIFs; DMs have no edits,
+deletes, pins or files, so neither do notes), first in the list as the person's name with "You". Its
+messages are notes, and only the account's own keys take part:
+
+- **Sealing.** A note is v2, sealed with the account's current key to that same key: conversation key
+  = HKDF-SHA-256(ECDH(current private, current public), salt the DM channel id, info `flux-dm`), as
+  any conversation key; its header names the current key's id as both sender's and recipient's, and
+  set up `1`. Every computer that holds the account's ring derives it, and nothing else can: no other
+  person's key is in it, and the server holds no private key of the account. Nothing about how keys
+  are made, kept or changed is new for notes.
+- **Reading.** Only a v2 note, sent by the account itself, naming one key twice, opened with that key
+  as this computer holds it (the ring's keys, its install key): the private half must be here. Never
+  with a key the server lists (the account's own keys aren't asked for, `GET /users/{id}/public-keys`),
+  nor with a re-shared conversation key (the server refuses key shares in notes, and the app takes
+  none, so one a stolen computer wrote into the ring opens nothing). A v1 message names no key and can
+  be shown again under another id: in notes it shows as unreadable. As for every message, a note
+  sealed with one of the account's keys dated after a version replaced that key isn't shown
+  ("Sending"): whoever held that key then (a removed computer, the old password) could have made it.
+- **Writing.** Only from a computer that is ready: not one locked ("Unlock this computer"), nor one of
+  an account not set up ("Notes to yourself are sealed with your account's key, which isn't set up
+  yet"), nor behind a server from before key backups; not one the latest version doesn't seal (as any
+  DM), nor while the server's latest version names another key than this computer's (a change it
+  couldn't follow, or a server gone back: Put mine back first).
+- **The server** takes a note only as the apps seal one: v2, under the id it names, set up `1`, from and
+  to the id of the latest version's public key, from one of the account's sealed computers, and none
+  before the account set up. It checks and stores in one transaction, dating the note inside it, after
+  any version written before (which a version's write dates inside its own), so no note is stored
+  dated after the version that replaced its key. A computer that hasn't heard of a rotation or a
+  removal yet (its `dm_key_backup_changed` on the way, or its connection down) is refused, with an
+  `error` naming the note ("Not sent: your account's key changed just now. Send it again."), and
+  sends again once it has the new key: no note of the account's is stored only to be hidden by its
+  own computers.
+- **Key changes.** A rotation (a password changed or reset), a removal and a start over keep every
+  earlier key in the ring, so earlier notes stay readable on every computer that has the ring, and on
+  one that joins later with the password; later ones are sealed with the new key. A removed computer
+  opens nothing written after its removal. After a start over by a computer that had none of the keys,
+  earlier notes come back once a computer that had them is unlocked with the password, which merges
+  its keys in; if none is left, they are lost, as other DMs are. Nobody re-shares notes.
+- **No contact key.** There is no safety code, Verify, key change notice or unknown-key notice for
+  oneself, and the account's own key is never kept as a contact's. The account's key changing isn't
+  news to itself (`dm_key_changed` goes to the people it has DMs with, not to the account).
+- Nobody is notified of their own note, and notes are never unread. A note goes to the account's
+  connections that have the notes open; the others load them when they open them.
+- **What it doesn't protect**, as for any DM: when notes are written and how long they are. A stolen
+  computer, until it is removed, reads and writes notes as the account's own computers do; once
+  removed, and with the server's help, it can still show a note dated before its removal (as any
+  message, "Sending"). It can also show one dated after, sealed with a key pair it wrote into the ring
+  while it was in that was never the account's current key: the computers that were in the account
+  then never mark such a key replaced (a computer joining later marks it replaced as of the version it
+  joins from). The same holds for the account's own messages in every DM; it is open (todo.md).
+- **A server gone back.** While the server's database is restored to before a rotation or a removal,
+  a computer that never saw that change can store notes under the key it replaced (the server's
+  latest names it again). The computers that saw the change don't show them (as they don't show the
+  account's other messages sealed with that key then); the computer that wrote them does.
+
 ## Modes
 
 Worked out on every gateway connection, per account and computer:
@@ -1121,7 +1180,9 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without the password; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. At most 10 new computer ids a day that aren't sealed in the latest version, shared by the sessions that never proved the password (429 `busy`), so sessions minted from a stolen athion.me sign-in can't each claim a computer and its budgets; a session that proved it (signed in with it, chose the first one, or Athion took a key from it since) claims on its own allowance, which those can't use up. The app, refused, claims again before it next writes the keys: by then a session that entered the password to unlock is proven (review 9, R9-2). |
 | `GET /api/users/me/dm-devices` | When each computer last started. |
-| `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; once the sender's account set up, `POST` only from one of its computers the latest version seals (403 else), as for sending; `GET` gives the shares kept for the caller, oldest first. |
+| `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; once the sender's account set up, `POST` only from one of its computers the latest version seals (403 else), as for sending, and never in notes to yourself (400); `GET` gives the shares kept for the caller, oldest first. |
+| `POST /api/dms {userId}` | The DM with that person, made once; with the caller's own id, their notes to themselves ("Notes to yourself"). |
+| `send_dm` (gateway) into notes to yourself | Taken only as v2 under the id it names, set up `1`, from and to the latest version's key, from a sealed computer, and checked and stored in one transaction; else an `error` naming it. |
 
 | Event | To |
 | --- | --- |

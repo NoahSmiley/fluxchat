@@ -353,6 +353,13 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   The rail rings people in your room only in the DM view, where no room card shows them. It lists
   you first, then who is online, with the offline people together at its far end: the bottom of a
   column, the right end of a bar (they follow straight on once the list fills and scrolls).
+- **Notes to yourself**: the DM list starts with them, always there: your avatar (no status dot),
+  your name and a quiet "You" right after it (12px, muted); opening it the first time makes the
+  conversation. The conversations with people follow, by name. Its header says "Notes to yourself"
+  where a person's status goes, with no Verify (there's nobody to compare a code with); its start
+  says only your computers can read them, with the end-to-end lock; the composer says "Note to
+  yourself". Your own profile card offers Message yourself above Edit profile, and the Forward dialog
+  marks your notes "You" as it marks a channel's category.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
