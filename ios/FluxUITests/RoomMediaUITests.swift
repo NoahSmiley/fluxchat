@@ -288,8 +288,13 @@ final class RoomMediaUITests: XCTestCase {
     /// Scrolls the panel until `element` can be tapped (and the keyboard is out of its way).
     @discardableResult
     private func reveal(_ element: XCUIElement) -> XCUIElement {
-        for _ in 0..<5 where !element.isHittable {
+        // A row cut off by the sheet's bottom edge still counts as hittable, and a tap there lands
+        // on the edge rather than the button: it is scrolled clear of the bottom 60 points, and
+        // left to settle, since a tap while the list still glides only stops it.
+        let bottom = app.windows.firstMatch.frame.maxY - 60
+        for _ in 0..<5 where !element.isHittable || element.frame.maxY > bottom {
             app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.6)
         }
         return element
     }
