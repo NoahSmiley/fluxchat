@@ -56,6 +56,10 @@ async function makePeople() {
   }
   const [community] = await api("GET", "/api/servers", people.dana.token);
   const lounge = await api("POST", `/api/servers/${community.id}/channels`, people.dana.token, { name: "lounge", type: "voice" });
+  // Something said in general, so Home lists it (the test opens it in a call).
+  const channels = await api("GET", `/api/servers/${community.id}/channels`, people.dana.token);
+  const general = channels.find((c) => c.name === "general");
+  await api("POST", `/api/channels/${general.id}/messages`, people.dana.token, { content: "Who's around for a call?" });
   return { people, community, room: { id: lounge.id, name: lounge.name } };
 }
 
