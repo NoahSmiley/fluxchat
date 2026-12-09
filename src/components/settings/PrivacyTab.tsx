@@ -133,7 +133,7 @@ function OpenOnNewComputers() {
         label="Let a new computer open your messages"
         description={done
           ? "Done. A new computer opens your messages when you sign in on it with your password."
-          : "After a password reset by email, a new computer can't open your messages until you enter your new password on a computer that has them."}
+          : "After your password changes or is reset by email, a new computer can't open your messages until you enter the new password on a computer that has them."}
       >
         <Button onClick={() => setOpen(true)}>Enter password</Button>
       </SettingsRow>

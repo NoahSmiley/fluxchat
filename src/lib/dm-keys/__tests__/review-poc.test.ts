@@ -85,7 +85,7 @@ describe("review PoCs", () => {
     const laptopId = laptop.account.local!.deviceId;
     const thief = server.apiFor("alice");
 
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const keyAfterRemoval = server.user("alice").current!;
@@ -206,7 +206,7 @@ describe("review PoCs", () => {
     // Bob really loses everything and starts over; Alice is warned, and they compare codes.
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(newVaultKey(), server.approve("bob"));
+    await pc.account.startOver(server.approve("bob"));
     await server.settle();
     expect([...mac.account.notices.keys()]).toEqual(["bob"]);
     expect(await mac.account.safetyCode("bob")).toBe(await pc.account.safetyCode("alice"));
@@ -266,9 +266,10 @@ describe("review PoCs", () => {
 
     // The removal (Mac) and an ordinary write (Windows meets Dave, so it writes his key down)
     // both read the same version; the removal lands first.
-    const newRecovery = newVaultKey();
+    await mac.account.prepareKeyChange();
+    const newRecovery = mac.account.preparedVaultKey!;
     server.holdWrites("alice");
-    const removal = mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"));
+    const removal = mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.writesWaiting(1);
     const hello = win.send("dm-ad", "dave", "hi dave");
     await server.writesWaiting(2);
@@ -493,7 +494,7 @@ describe("review PoCs", () => {
     }
     await mac.account.receiveShares(DM, "bob");
     await server.settle();
-    const removed = await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice")).then(() => "removed", (e: Error) => e.message);
+    const removed = await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice")).then(() => "removed", (e: Error) => e.message);
     expect(removed).toBe("removed");
   }, 60_000);
 

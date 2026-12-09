@@ -77,7 +77,7 @@ function LockedPanel() {
 /**
  * Above the composer on a computer that reads its messages but hasn't had the password yet: an
  * account not set up (signed in before passwords), one whose keys still open with a 0.7 recovery
- * key, or one whose password was reset by email since. Entering it once sets up, or moves the keys
+ * key, or one whose password was changed or reset since. Entering it once sets up, or moves the keys
  * to it. Later puts it off until the app starts again.
  */
 function PasswordNotice() {
@@ -98,7 +98,7 @@ function PasswordNotice() {
       ? "Your messages are only on this computer. Choose a password, and any computer you sign in on can read them."
       : "Your messages are only on this computer. Enter your password once, and any computer you sign in on can read them."
     : reset
-      ? "Your password was reset by email. Enter the new one on this computer so your other computers can open your messages."
+      ? "Your password changed. Enter the new one on this computer so your other computers can open your messages."
       : "Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.";
   return (
     <div className="dm-keys-notice" role="status">

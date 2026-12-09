@@ -1,7 +1,8 @@
-// The vault epoch this computer last had the password entered at (docs/E2EE.md, "A reset by
-// email"). Athion moves the epoch on when a reset by email replaces the vault, so a computer that
-// holds the account's keys and is behind asks for the new password, which moves the keys to the
-// new vault. It is kept with the computer's other data: a reinstall forgets it with the keys.
+// The vault epoch this computer last had the password entered at (docs/E2EE.md, "A password
+// changed or reset"). Athion moves the epoch on when a password changed or reset drops the vault,
+// so a computer that holds the account's keys and is behind asks for the new password, which moves
+// the keys to a new vault. It is kept with the computer's other data: a reinstall forgets it with
+// the keys.
 
 const key = (userId: string) => `flux-vault-epoch:${userId}`;
 

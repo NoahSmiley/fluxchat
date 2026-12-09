@@ -15,7 +15,7 @@ vi.mock("@/lib/password/derive.js", async (original) => {
   return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fakeKeys) };
 });
 
-import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
+import { SESSION_ENDED_TEXT, takeSignInKeys, useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
 import { ApiError } from "@/lib/api/base.js";
 import { fakeKeys, KDF, SALT } from "./password-fakes.js";
@@ -110,6 +110,17 @@ describe("useAuthStore", () => {
     expect(useAuthStore.getState().user).toBeNull();
     expect(useAuthStore.getState().loading).toBe(false);
     expect(useAuthStore.getState().error).toBeNull();
+  });
+
+  it("a session this computer kept that the server ended (a password changed): signed out, and the sign-in page says why", async () => {
+    localStorage.setItem("flux-session-token", "kept");
+    mockedApi.getStoredToken.mockReturnValueOnce("kept");
+    mockedApi.getSession.mockResolvedValue(null);
+
+    await useAuthStore.getState().initialize();
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, loading: false, error: SESSION_ENDED_TEXT });
+    expect(localStorage.getItem("flux-session-token")).toBeNull();
   });
 
   it("gives up on a session check that never answers after 10 seconds, saying why", async () => {

@@ -186,7 +186,7 @@ describe("a conversation's keys around its composer", () => {
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     // Sending goes on meanwhile: the keys are here.
     expect(document.querySelector(".composer-stand-in")).not.toBeNull();
-    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Your password was reset by email. Enter the new one on this computer so your other computers can open your messages.");
+    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("Your password changed. Enter the new one on this computer so your other computers can open your messages.");
     await act(async () => button("Enter password")!.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Until then, don't reinstall Flux or clear its data on this computer.");
     act(() => type(document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Password"]')!, "correct horse battery staple"));

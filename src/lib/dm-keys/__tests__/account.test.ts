@@ -94,17 +94,18 @@ describe("DM keys on one computer", () => {
     const keyBefore = server.user("alice").current;
     const laptopBackupKey = old.account.local!.backupKey!;
 
-    const newRecovery = newVaultKey();
+    await mac.account.prepareKeyChange();
+    const newRecovery = mac.account.preparedVaultKey!;
     // It changes the account's key, so the server wants a fresh Athion approval: refused
     // without one, and nothing changes.
-    await expect(mac.account.removeDevice(oldId, newRecovery)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await expect(mac.account.removeDevice(oldId)).rejects.toBeInstanceOf(ApprovalNeeded);
     expect(server.user("alice").current).toBe(keyBefore);
     const grant = server.approve("alice");
-    await mac.account.removeDevice(oldId, newRecovery, grant);
+    await mac.account.removeDevice(oldId, grant);
     await server.settle();
     // An approval works once.
     const winId = devices.find((d) => d.name === "Windows")!.id;
-    await expect(mac.account.removeDevice(winId, newVaultKey(), grant)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await expect(mac.account.removeDevice(winId, grant)).rejects.toBeInstanceOf(ApprovalNeeded);
     expect(server.user("alice").current).not.toBe(keyBefore);
     // Whatever the removed laptop runs, its backup key opens nothing written since, and no
     // copy of the new one is sealed for it.
@@ -180,8 +181,9 @@ describe("DM keys on one computer", () => {
     // She loses everything and starts over on a new computer.
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
-    const second = newVaultKey();
-    await laptop.account.startOver(second, server.approve("alice"));
+    await laptop.account.prepareKeyChange();
+    const second = laptop.account.preparedVaultKey!;
+    await laptop.account.startOver(server.approve("alice"));
     await server.settle();
     expect(await laptop.read(early, "bob")).toBe(DECRYPTION_FAILED);
     // Elsewhere, the first key is recognised as replaced, not as a typo.
@@ -211,8 +213,9 @@ describe("DM keys on one computer", () => {
     const oldApp = server.apiFor("alice"); // a 0.6 install: never joined the account's keys
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
-    const key = newVaultKey();
-    await laptop.account.startOver(key, server.approve("alice"));
+    await laptop.account.prepareKeyChange();
+    const key = laptop.account.preparedVaultKey!;
+    await laptop.account.startOver(server.approve("alice"));
     await server.settle();
     const refused = (p: Promise<unknown>) => p.then(() => null, (e: { status?: number }) => e.status ?? "error");
     expect({
@@ -228,7 +231,7 @@ describe("DM keys on one computer", () => {
       await computer.signIn("alice");
       expect(await computer.account.unlock(key)).toEqual({ ok: true });
     }
-    await laptop.account.removeDevice(signedInAgain[1].account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await laptop.account.removeDevice(signedInAgain[1].account.local!.deviceId, server.approve("alice"));
     expect({ mac: await refused(signedInAgain[0].api.listDevices()), laptop: await refused(laptop.api.listDevices()) })
       .toEqual({ mac: null, laptop: null });
   });
@@ -248,10 +251,10 @@ describe("DM keys on one computer", () => {
     const keyId = await mac.account.prepareKeyChange();
     expect(await mac.account.prepareKeyChange()).toBe(keyId);
     const forAnother = server.approve("alice", { action: "remove", deviceId: "another-computer", keyId });
-    await expect(mac.account.removeDevice(laptopId, newVaultKey(), forAnother)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await expect(mac.account.removeDevice(laptopId, forAnother)).rejects.toBeInstanceOf(ApprovalNeeded);
     const forAnotherKey = server.approve("alice", { action: "remove", deviceId: laptopId, keyId: "k".repeat(43) });
-    await expect(mac.account.removeDevice(laptopId, newVaultKey(), forAnotherKey)).rejects.toBeInstanceOf(ApprovalNeeded);
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice", { action: "remove", deviceId: laptopId, keyId }));
+    await expect(mac.account.removeDevice(laptopId, forAnotherKey)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await mac.account.removeDevice(laptopId, server.approve("alice", { action: "remove", deviceId: laptopId, keyId }));
     expect(await keyId_(server.user("alice").current!)).toBe(keyId);
     // Used up: the next change makes a new key.
     expect(await mac.account.prepareKeyChange()).not.toBe(keyId);
@@ -343,7 +346,7 @@ describe("DM keys on one computer", () => {
     // Once set up, a change is: he lost everything and started over.
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(newVaultKey(), server.approve("bob"));
+    await pc.account.startOver(server.approve("bob"));
     await server.settle();
     expect([...mac.account.notices.keys()]).toEqual(["bob"]);
     await mac.account.acknowledge("bob");

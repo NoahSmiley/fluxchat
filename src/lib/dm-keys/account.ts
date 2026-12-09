@@ -33,6 +33,7 @@ import {
   toWireKey, utf8, verify,
 } from "./primitives.js";
 import { isVaultSeal, openBackupKey, sealBackupKey } from "./vault-key.js";
+import { newVaultKey } from "@/lib/password/vault.js";
 import {
   addKeys, after, contactStatement, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings,
   newStoredKey, nowIso, deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
@@ -384,6 +385,12 @@ export class DMKeyAccount {
   private claimed: Promise<void> = Promise.resolve();
   /** The new account key the next start over or removal uses, made before its approval names it. */
   private pendingKey: StoredKey | null = null;
+  /**
+   * The new vault key the next start over or removal seals the new backup key with (made with
+   * pendingKey): a key change never keeps the vault key, which a password that got out, or a
+   * session that once had the vault, would go on opening.
+   */
+  private pendingVault: string | null = null;
   private readonly theirs = new Map<string, Promise<Theirs>>();
   /** People whose keys were fetched before this computer's latest start: fetched again before sending. */
   private readonly stale = new Set<string>();
@@ -1990,26 +1997,46 @@ export class DMKeyAccount {
   }
 
   /**
-   * For someone with no recovery key and no other computer: a new account key, backup key and
-   * recovery key, and the server signs out every other session of the account (the lost
-   * computers', and old apps'). Others keep reading earlier messages; this account's earlier keys
-   * come back when an old computer, signed in again, is unlocked or an old recovery key is added.
-   */
-  /**
-   * Makes the new account key the next start over or removal will use (once; again after it is
-   * used), and gives its id: the approval names it, and allows no other key.
+   * Makes the new account key and the new vault key the next start over or removal will use
+   * (once; again after they are used), and gives the key's id: the approval names it, and allows
+   * no other key. The app puts the vault key in the account's vault (preparedVaultKey) before it
+   * makes the change.
    */
   async prepareKeyChange(): Promise<string> {
-    this.pendingKey ??= await newStoredKey();
+    // Two at once keep the first: the key an approval names is the one the change uses.
+    if (!this.pendingKey) {
+      const made = await newStoredKey();
+      this.pendingKey ??= made;
+    }
+    this.pendingVault ??= newVaultKey();
     return storedKeyId(this.pendingKey);
   }
 
-  startOver(vaultKey: string, grant?: string): Promise<void> {
+  /** The new vault key the prepared key change seals with (prepareKeyChange), or null. */
+  get preparedVaultKey(): string | null {
+    return this.pendingVault;
+  }
+
+  /** Whether the server's latest version is sealed with `vaultKey` (a change whose answer was lost landed). */
+  async sealedWith(vaultKey: string): Promise<boolean> {
+    const latest = (await this.api.getKeyBackup()).backup;
+    return !!latest && (await openBackupKey(latest.sealedKey, vaultKey, this.userId).then(() => true, () => false));
+  }
+
+  /**
+   * Starts over, for a computer that can't open the account's keys (none of its computers has
+   * them, or none is at hand): a new account key, backup key and vault key (the prepared ones),
+   * and the server signs out every other session of the account (the lost computers', and old
+   * apps'). Others keep reading earlier messages; their keys come back into the account when such
+   * a computer, signed in again, is unlocked. The vault key the new backup key is sealed with.
+   */
+  startOver(grant?: string): Promise<string> {
     return this.serial(async () => {
       // A removed computer has its new id first (touch).
       await this.claimed;
       if (this.mode !== "locked" && !(await this.cantOpenServer())) throw new Error("Only a computer that can't open the backup starts over");
       const account = this.pendingKey ?? (await newStoredKey());
+      const vaultKey = (this.pendingVault ??= newVaultKey());
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       let replaced: string | null = null;
@@ -2024,8 +2051,10 @@ export class DMKeyAccount {
       // with that key since is a removed computer's, or the server's.
       if (replaced && replaced !== (await storedKeyId(account))) this.keysReplaced({ [replaced]: this.writtenAt ?? nowIso() });
       this.pendingKey = null;
+      this.pendingVault = null;
       await this.save();
       this.touch();
+      return vaultKey;
     });
   }
 
@@ -2231,14 +2260,16 @@ export class DMKeyAccount {
   }
 
   /**
-   * Removes a computer: a new account key and backup key (sealed with the vault key, which the
-   * removed computer never held). It keeps what it could read but opens nothing written after,
-   * and the server signs it out.
+   * Removes a computer: a new account key, backup key and vault key (the prepared ones). The
+   * removed computer, and anyone who had the old vault key, keeps what it could read but opens
+   * nothing written after, and the server signs it out. The vault key the new backup key is
+   * sealed with.
    */
-  removeDevice(deviceId: string, vaultKey: string, grant?: string): Promise<void> {
+  removeDevice(deviceId: string, grant?: string): Promise<string> {
     return this.serial(async () => {
       if (deviceId === this.state.deviceId) throw new Error("A computer can't remove itself");
       const account = this.pendingKey ?? (await newStoredKey());
+      const vaultKey = (this.pendingVault ??= newVaultKey());
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, vaultKey, this.userId);
       let removed: RingDevice | undefined;
@@ -2255,7 +2286,9 @@ export class DMKeyAccount {
         removed = await this.putBack(grant, { deviceId, account, backupKey, sealedKey });
       }
       this.pendingKey = null;
+      this.pendingVault = null;
       if (removed) this.noteJoinedWhile(removed);
+      return vaultKey;
     });
   }
 

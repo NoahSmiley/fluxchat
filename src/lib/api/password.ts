@@ -46,14 +46,25 @@ export const passwordConfirm = (body: { authKey: string; binding?: KeyChange }) 
 export const passwordVault = (body: { authKey: string; dmVault: string; epoch: number }) =>
   post<{ epoch: number }>("/auth/password/vault", body);
 
-/** A new password: its salt, cost and authKey, and the vault sealed again with its unlockKey. */
-export const passwordChange = (body: { oldAuthKey: string; salt: string; kdf: Kdf; authKey: string; dmVault: string | null }) =>
-  post<Record<string, never>>("/auth/password/change", body);
+/**
+ * Replaces the account's vault (`current`, as this computer read it) with `dmVault`, for a key
+ * change, which seals its new backup key with the new vault key; 409 `changed` when the vault
+ * isn't `current` any more. The epoch stays.
+ */
+export const passwordVaultReplace = (body: { authKey: string; dmVault: string; current: string }) =>
+  post<{ epoch: number }>("/auth/password/vault-replace", body);
 
 /**
- * The first password of someone who joined with a setup code: `passwordToken` is the SHA-256 of
- * the token this computer keeps (src/lib/setup-code.ts). 410 a token Athion no longer takes, 409
- * an account that has a password already.
+ * A new password: its salt and cost, Flux's authKey and the hash of athion.me's key. Athion drops
+ * the vault and moves its epoch on (the new epoch), and the server signs out every other session.
  */
-export const passwordFirst = (body: { passwordToken: string; salt: string; kdf: Kdf; authKey: string }) =>
+export const passwordChange = (body: { oldAuthKey: string; salt: string; kdf: Kdf; authKey: string; webKeyHash: string }) =>
+  post<{ epoch: number }>("/auth/password/change", body);
+
+/**
+ * The first password of someone who joined with a setup code: `passwordToken` is the credential
+ * (src/lib/setup-code.ts), which Athion checks against the commitment it kept. 410 a token Athion
+ * no longer takes, 409 an account that has a password already.
+ */
+export const passwordFirst = (body: { passwordToken: string; salt: string; kdf: Kdf; authKey: string; webKeyHash: string }) =>
   post<Record<string, never>>("/auth/password/first", body);

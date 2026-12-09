@@ -1,12 +1,15 @@
 import { create } from "zustand";
 import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
+import { setStoredToken } from "@/lib/api/base.js";
 import { dbg } from "@/lib/debug.js";
 import { signInWithCode } from "@/lib/setup-code.js";
-import { needsUpgrade, passwordErrorText, passwordKeys, type PasswordKeys } from "./password.js";
+import { needsUpgrade, passwordErrorText, passwordKeys, pinKdf, type PasswordKeys } from "./password.js";
 
 /** How long the session check at launch may take before sign-in says the server is out of reach. */
 const SESSION_CHECK_TIMEOUT_MS = 10_000;
+/** Why the sign-in page shows after the server ended this session. */
+export const SESSION_ENDED_TEXT = "You were signed out. If your Athion password changed, sign in with the new one: this computer keeps your messages.";
 /** How long a password sign-in's keys wait for the DM keys to start, at most (src/stores/crypto.ts). */
 const SIGN_IN_KEYS_MS = 5 * 60_000;
 
@@ -29,6 +32,8 @@ interface AuthState {
   clearError: () => void;
   localSignIn: (username: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** The server ended this session (the password changed): signed out here, keys kept, and told why. */
+  sessionEnded: () => void;
   updateProfile: (update: ProfileUpdate) => Promise<void>;
 }
 
@@ -67,7 +72,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const keys = await passwordKeys(login, password);
       const result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
-      holdSignInKeys({ userId: result.user.id, keys, vault: result.vault });
+      pinKdf(login, keys.kdf);
+      pinKdf(result.user.email ?? login, keys.kdf);
+      const { kdf: _kdf, ...derived } = keys;
+      holdSignInKeys({ userId: result.user.id, keys: derived, vault: result.vault });
       set({ user: (await api.getSession()) ?? result.user, signingIn: false });
       return true;
     } catch (err) {
@@ -102,12 +110,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const timedOut = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), SESSION_CHECK_TIMEOUT_MS);
     });
+    // A session this computer kept that the server no longer takes was ended there (the password
+    // changed): the sign-in page says so. The keys stay on this computer.
+    const hadSession = !!api.getStoredToken();
     try {
       const session = await Promise.race([api.getSession(), timedOut]);
       if (session === "timeout") dbg("auth", "the session check got no answer");
+      if (session === null && hadSession) setStoredToken(null);
       set(session === "timeout"
         ? { user: null, loading: false, error: "Can't reach the server" }
-        : { user: session ?? null, loading: false });
+        : { user: session ?? null, loading: false, ...(session === null && hadSession && { error: SESSION_ENDED_TEXT }) });
     } catch (err) {
       dbg("auth", "initialize failed", err);
       set({ user: null, loading: false, error: "Can't reach the server" });
@@ -134,6 +146,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       dbg("auth", "sign-out request failed", err);
     }
     set({ user: null });
+  },
+
+  sessionEnded: () => {
+    holdSignInKeys(null);
+    setStoredToken(null);
+    set({ user: null, error: SESSION_ENDED_TEXT });
   },
 
   updateProfile: async (update) => {

@@ -105,19 +105,20 @@ describe("the vault key", () => {
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
     expect(await laptop.account.unlock(second)).toEqual({ ok: false, reason: "mismatch" });
-    await laptop.account.startOver(second, server.approve("alice"));
+    // Starting over puts a new vault key in the vault: what the password opens from now on.
+    const third = await laptop.account.startOver(server.approve("alice"));
     await server.settle();
     // The Mac, signed in again, has a tampering alert from before (which keeps a version it can't
     // check from showing as one): the new password takes the start over in, with the Mac's keys.
     await mac.signIn("alice");
     mac.account.alert = "tampered";
-    expect(await mac.account.anchor(second)).toBe(true);
+    expect(await mac.account.anchor(third)).toBe(true);
     await server.settle();
-    expect(await mac.account.anchor(second)).toBe(false);
+    expect(await mac.account.anchor(third)).toBe(false);
     // So a computer that comes in now (or the Mac reinstalled) reads what came before.
     const desk = new Computer(server, "Desk");
     await desk.signIn("alice");
-    expect(await desk.account.unlock(second)).toEqual({ ok: true });
+    expect(await desk.account.unlock(third)).toEqual({ ok: true });
     await server.settle();
     expect(await desk.read(early, "bob")).toBe("before the reset");
   });
@@ -137,13 +138,14 @@ describe("the vault key", () => {
     await laptop.signIn("alice");
     expect(await laptop.account.anchor(second)).toBe(false);
     expect(await laptop.account.unlock(second)).toEqual({ ok: false, reason: "mismatch" });
-    await laptop.account.startOver(second, server.approve("alice"));
+    // Starting over puts a new vault key in the vault (the start over's own).
+    const third = await laptop.account.startOver(server.approve("alice"));
     await server.settle();
     expect(laptop.account.mode).toBe("ready");
     expect(await laptop.read(early, "bob")).toBe(DECRYPTION_FAILED);
     // A computer that comes in after reads from the new start, with the new vault.
     const desk = new Computer(server, "Desk");
     await desk.signIn("alice");
-    expect(await desk.account.unlock(second)).toEqual({ ok: true });
+    expect(await desk.account.unlock(third)).toEqual({ ok: true });
   });
 });

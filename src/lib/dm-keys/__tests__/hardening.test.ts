@@ -368,7 +368,7 @@ describe("DM keys, hardened", () => {
     mac.goOffline();
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(newVaultKey(), server.approve("bob"));
+    await pc.account.startOver(server.approve("bob"));
     await server.settle();
     expect(await laptop.account.acknowledge("bob")).toBe(true);
     await server.settle();
@@ -436,7 +436,7 @@ describe("DM keys, hardened", () => {
     let old: StoredKey | undefined;
     for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
     if (!old) throw new Error("the laptop holds the account key");
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     // A message to the old key, dated after the removal: made with the laptop's copy of it.
     const bob = server.user("bob").current!;
@@ -470,7 +470,7 @@ describe("DM keys, hardened", () => {
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     expect(await pc.account.acknowledge("alice")).toBe(true);
     const newKey = mac.account.ring!.current;
@@ -523,7 +523,7 @@ describe("DM keys, hardened", () => {
     expect({ removed: fresh.account.local!.removedDevices ?? [], pc: fresh.account.ring!.devices.some((d) => d.id === pcId) }).toEqual({ removed: [], pc: true });
     // Removing the laptop, with its approval, is the removal: the PC stays in and keeps reading.
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     await pc.signIn("alice");
     expect({ pc: pc.account.mode, removed: pc.account.local!.removedDevices }).toEqual({ pc: "ready", removed: [laptopId] });
@@ -554,8 +554,9 @@ describe("DM keys, hardened", () => {
     await pc.account.safetyCodeFor("carol");
     await server.settle();
     pc.goOffline();
-    const newRecovery = newVaultKey();
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"));
+    await mac.account.prepareKeyChange();
+    const newRecovery = mac.account.preparedVaultKey!;
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     // The server goes back; the Mac puts its version back (under a lower number than the PC's).
     Object.assign(alice, snapshot);
@@ -590,7 +591,7 @@ describe("DM keys, hardened", () => {
     const ring = laptop.account.ring!;
     let old = ring.keys[0];
     for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     // With the old key, and a server that stores what it likes: v1 messages as Bob's and as Alice's.
     const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(server.user("bob").current!)!), DM);
@@ -621,7 +622,7 @@ describe("DM keys, hardened", () => {
     await mac.signIn("alice");
     expect(mac.account.joined).toEqual([]);
     // Removing the laptop names the computer that joined while it was in, across a restart too.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     await mac.signIn("alice");
     expect(mac.account.joinedWhile).toEqual({ removed: "Stolen laptop", devices: [expect.objectContaining({ name: "Thief's machine" })] });
@@ -678,7 +679,7 @@ describe("DM keys, hardened", () => {
     // The Mac is lost with its recovery key; Alice starts over on a new PC.
     const pc = new Computer(server, "PC");
     await pc.signIn("alice");
-    await pc.account.startOver(newVaultKey(), server.approve("alice"));
+    await pc.account.startOver(server.approve("alice"));
     const started = pc.account.ring!.current;
     // The server's database goes back to before that; Alice signs in again.
     Object.assign(alice, { ...before, backups: [...before.backups], history: new Map(before.history), verifiers: new Map(before.verifiers) });
@@ -713,7 +714,7 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(await pc.send(DM, "alice", "hi"), "bob")).toBe("hi");
     const met = await keyId_(server.user("alice").current!);
     pc.goOffline();
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     // Bob's laptop, before his account sets up, meets her new key and writes to her.
     await bobLaptop.signIn("bob");
@@ -827,7 +828,7 @@ describe("DM keys, hardened", () => {
       alice.removedDevices.clear();
     };
     const laptopId = laptop.account.local!.deviceId;
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     // A restore loses the removal; a new PC joins that copy and removes the Mac: the PC's new key
     // is sealed for the laptop too, as the copy has it.
@@ -836,8 +837,9 @@ describe("DM keys, hardened", () => {
     const pc = new Computer(server, "PC");
     await pc.signIn("alice");
     expect(await pc.account.unlock(recovery)).toEqual({ ok: true });
-    const latest = newVaultKey();
-    await pc.account.removeDevice(mac.account.local!.deviceId, latest, server.approve("alice"));
+    await pc.account.prepareKeyChange();
+    const latest = pc.account.preparedVaultKey!;
+    await pc.account.removeDevice(mac.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     const exposed = await keyId_(alice.current!);
     expect(alice.backups[alice.backups.length - 1].deviceKeys[laptopId]).toBeDefined();
@@ -857,7 +859,7 @@ describe("DM keys, hardened", () => {
     // Removing the laptop again puts the Mac's version back without it, under new keys. (No tamper
     // alert: the copy that dropped the laptop's removal seals the laptop again, which only a version
     // from before the removal does: a restore, which removal-lost is about.)
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     const now = alice.backups[alice.backups.length - 1];
     expect({ current: await keyId_(alice.current!), alert: mac.account.alert, lost: mac.account.lostRemoval, laptopSealed: !!now.deviceKeys[laptopId], removed: alice.removedDevices.has(laptopId) })
@@ -882,7 +884,7 @@ describe("DM keys, hardened", () => {
     await server.settle();
     const alice = server.user("alice");
     const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     const newKey = mac.account.ring!.current;
     Object.assign(alice, snapshot);
@@ -1016,8 +1018,9 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(real, "bob")).toBe("the real Bob");
     // Removing the laptop writes Bob's keys as the Mac counts them: a computer that joins after
     // doesn't take the thief's either.
-    const fresh = newVaultKey();
-    await mac.account.removeDevice(laptop.account.local!.deviceId, fresh, server.approve("alice"));
+    await mac.account.prepareKeyChange();
+    const fresh = mac.account.preparedVaultKey!;
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     const backups = server.user("alice").backups;
     const newest = backups[backups.length - 1];
@@ -1045,7 +1048,7 @@ describe("DM keys, hardened", () => {
     }
     await server.settle();
     const oldEntry = mac.account.ring!.devices.find((d) => d.name === "Old laptop")!;
-    await mac.account.removeDevice(oldEntry.id, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(oldEntry.id, server.approve("alice"));
     await server.settle();
     mac.account.dismissAlert();
     // A version, with the backup key the laptop holds, lists the old laptop again and no removals.
@@ -1088,8 +1091,9 @@ describe("DM keys, hardened", () => {
     // never took in signed it): it keeps its keys and says so.
     laptop.clearData();
     await laptop.signIn("alice");
-    const fresh = newVaultKey();
-    await laptop.account.startOver(fresh, server.approve("alice"));
+    await laptop.account.prepareKeyChange();
+    const fresh = laptop.account.preparedVaultKey!;
+    await laptop.account.startOver(server.approve("alice"));
     const pc = new Computer(server, "New PC");
     await pc.signIn("alice");
     expect(await pc.account.unlock(fresh)).toEqual({ ok: true });
@@ -1123,7 +1127,7 @@ describe("DM keys, hardened", () => {
     await server.settle();
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(newVaultKey(), server.approve("bob"));
+    await pc.account.startOver(server.approve("bob"));
     await server.settle();
     // Alice accepts Bob's new key on her laptop; her Mac still waits for her.
     expect(await laptop.account.acknowledge("bob")).toBe(true);

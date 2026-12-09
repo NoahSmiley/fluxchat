@@ -110,7 +110,7 @@ describe("review 3 PoCs", () => {
     expect(mac.account.alert).toBe("tampered");
 
     // Alice removes the stolen laptop, with a fresh approval and a new recovery key.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
@@ -160,7 +160,7 @@ describe("review 3 PoCs", () => {
       },
     });
     // Alice removes the laptop before her Mac looks at Bob's key again.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
 
     // From now on the server hands out the planted key as Bob's, to Alice only.
@@ -254,7 +254,7 @@ describe("review 3 PoCs", () => {
     // computer its latest version doesn't seal sends: the Mac says so rather than send into nothing.
     const refused = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
     // Removing the laptop, as the alert says, needs no write key: its version seals the Mac again.
-    await mac.account.removeDevice(laptop.account.local!.deviceId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptop.account.local!.deviceId, server.approve("alice"));
     await server.settle();
     const sent = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
     expect({ modes, unlock, refused: refused !== "sent", sent })

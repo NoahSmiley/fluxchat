@@ -200,7 +200,7 @@ describe("from 0.6 to key backups", () => {
     expect(pc.account.mode).toBe("locked");
     expect(await pc.account.unlock("1234")).toEqual({ ok: false, reason: "format" });
     expect(await pc.account.unlock(newVaultKey())).toEqual({ ok: false, reason: "mismatch" });
-    await pc.account.startOver(newVaultKey(), server.approve("bob"));
+    await pc.account.startOver(server.approve("bob"));
     await server.settle();
     expect(pc.account.mode).toBe("ready");
     for (const m of [...messages, later]) expect(await pc.read(m, "alice")).toBe(DECRYPTION_FAILED);

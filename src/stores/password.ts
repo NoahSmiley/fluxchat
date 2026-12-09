@@ -2,7 +2,7 @@
 // salt and cost Athion keeps for the account, the account's vault key V from its vault, and what
 // to tell the person when a step fails. Nothing here keeps a key: callers hold them for one flow.
 import * as api from "@/lib/api/index.js";
-import { derivePasswordKeys, WeakKdf, type PasswordKeys } from "@/lib/password/derive.js";
+import { acceptableKdf, derivePasswordKeys, WeakKdf, type Kdf, type PasswordKeys } from "@/lib/password/derive.js";
 import { newVaultKey, openVault, sealVault, VaultMismatch } from "@/lib/password/vault.js";
 
 export type { PasswordKeys };
@@ -16,10 +16,41 @@ const reasonOf = (e: unknown) => (statusOf(e) !== undefined ? (e as { body?: { r
 /** A 409 from login or confirm for an account Athion hasn't upgraded yet. */
 export const needsUpgrade = (e: unknown) => statusOf(e) === 409 && reasonOf(e) === "upgrade";
 
-/** The password's keys for the account `login` names (an email or a username). The password isn't sent. */
-export async function passwordKeys(login: string, password: string): Promise<PasswordKeys> {
+const KDF_PIN = "flux-kdf:";
+
+/** A login as Athion and the server match it: the ends trimmed (as JavaScript trims), lowercased. */
+const loginKey = (login: string) => KDF_PIN + login.trim().toLowerCase();
+
+/**
+ * The Argon2 cost this computer last derived `login`'s keys with and Athion took: a server can't
+ * make it derive with a lower one (whose authKey would be cheaper to guess the password from).
+ */
+function pinnedKdf(login: string): Kdf | null {
+  try {
+    const pinned = JSON.parse(localStorage.getItem(loginKey(login)) ?? "null") as unknown;
+    return acceptableKdf(pinned) ? pinned : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Athion took keys derived with `kdf` for `login`: a lower cost is refused from now on. */
+export function pinKdf(login: string, kdf: Kdf): void {
+  const pinned = pinnedKdf(login);
+  const higher = !pinned || kdf.m >= pinned.m && kdf.t >= pinned.t && kdf.p >= pinned.p;
+  try {
+    if (higher) localStorage.setItem(loginKey(login), JSON.stringify({ alg: kdf.alg, m: kdf.m, t: kdf.t, p: kdf.p }));
+  } catch {
+    // Not kept: the floor still holds.
+  }
+}
+
+/** The password's keys for the account `login` names (an email or a username), with the cost they took. The password isn't sent. */
+export async function passwordKeys(login: string, password: string): Promise<PasswordKeys & { kdf: Kdf }> {
   const { salt, kdf } = await api.passwordPrelogin(login.trim());
-  return derivePasswordKeys(password, salt, kdf);
+  const pinned = pinnedKdf(login);
+  if (!acceptableKdf(kdf) || (pinned && (kdf.m < pinned.m || kdf.t < pinned.t || kdf.p < pinned.p))) throw new WeakKdf();
+  return { ...(await derivePasswordKeys(password, salt, kdf)), kdf };
 }
 
 /**

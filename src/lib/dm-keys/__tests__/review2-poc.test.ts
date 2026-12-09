@@ -180,7 +180,7 @@ describe("review 2 PoCs", () => {
     const old = [...server.user("alice").backups].reverse().find((b) => b.writer && b.deviceKeys[winId])!;
     expect(old).toBeTruthy();
 
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const removal = server.user("alice").backups[server.user("alice").backups.length - 1].version;
@@ -292,7 +292,7 @@ describe("review 2 PoCs", () => {
     // Settings > Privacy shows the same three computers, same names: nothing to see.
     expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Mac", "Stolen laptop", "Windows"]);
 
-    await mac.account.removeDevice(laptopId, newVaultKey(), server.approve("alice"));
+    await mac.account.removeDevice(laptopId, server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
@@ -380,7 +380,7 @@ describe("review 2 PoCs", () => {
 
     // Alice's Mac sleeps (its gateway connection drops) while Bob removes his stolen laptop.
     mac.goOffline();
-    await bobPc.account.removeDevice(bobLaptop.account.local!.deviceId, newVaultKey(), server.approve("bob"));
+    await bobPc.account.removeDevice(bobLaptop.account.local!.deviceId, server.approve("bob"));
     await server.settle();
     // The Mac wakes: the gateway reconnects and the store runs initialize() -> start() again.
     mac.goOnline();
@@ -411,7 +411,7 @@ describe("review 2 PoCs", () => {
     // fresh Athion approval), which signs out every other session.
     const fresh = new Computer(server, "New computer");
     await fresh.signIn("alice");
-    await fresh.account.startOver(newVaultKey(), server.approve("alice"));
+    await fresh.account.startOver(server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     // She signs in on her Mac again. It can't check the new version, keeps its keys (by design)...
