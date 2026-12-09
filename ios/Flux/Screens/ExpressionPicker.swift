@@ -260,6 +260,9 @@ private struct GifTab: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(gif.title.isEmpty ? "GIF" : gif.title)
+        .accessibilityHint("Sends it")
+        .accessibilityIdentifier("gif-\(gif.id)")
         .overlay(alignment: .topTrailing) {
             Button { Task { await toggle(gif) } } label: {
                 IconView(icon: .star, size: 14)
@@ -269,9 +272,8 @@ private struct GifTab: View {
                     .padding(4)
             }
             .accessibilityLabel(favorite ? "Remove \(gif.title) from favorites" : "Add \(gif.title) to favorites")
+            .accessibilityIdentifier("gif-star-\(gif.id)")
         }
-        .accessibilityLabel(gif.title.isEmpty ? "GIF" : gif.title)
-        .accessibilityIdentifier("gif-\(gif.id)")
     }
 
     private func load(_ query: String, page: Int) async {

@@ -136,6 +136,11 @@ public final class ChatStore {
     /// Where the list was left in each channel, so coming back opens there.
     @ObservationIgnored public var scrollSpots: [String: ScrollSpot] = [:]
     @ObservationIgnored var jumps = 0
+    /// The server's read states have come this session: until then what is shown is a snapshot's,
+    /// which neither places a divider nor is acknowledged over.
+    @ObservationIgnored private var readStatesLoaded = false
+    /// The open channels whose divider was placed from the server's read state.
+    @ObservationIgnored private var placedFromServer: Set<String> = []
     /// Who is in each voice channel and room, in the order they joined.
     public private(set) var voiceStates: [String: [VoiceParticipant]] = [:]
     public private(set) var isConnected = false
@@ -311,8 +316,10 @@ public final class ChatStore {
     /// Subscribed first, then the newest page asked for: nothing sent in between is missed.
     public func open(_ channelId: String) async {
         openChannelId = channelId
-        // Where it was read to before this look: the "New" divider's place.
+        // Where it was read to before this look: the "New" divider's place, once the server has
+        // said where that is (a cold start opens on the snapshot first).
         openedReadStates[channelId] = readState(channelId)
+        if readStatesLoaded { placedFromServer.insert(channelId) } else { placedFromServer.remove(channelId) }
         if let gateway, gateway.isConnected, !subscribed.contains(channelId), gateway.send(.joinChannel(channelId: channelId)) {
             subscribed.insert(channelId)
         }
@@ -362,7 +369,7 @@ public final class ChatStore {
         }
         readStates[channelId] = state
         onRead?(channelId, newest?.createdAt)
-        guard let newest, acked[channelId] != newest.id, let gateway, gateway.isConnected else { return }
+        guard readStatesLoaded, let newest, acked[channelId] != newest.id, let gateway, gateway.isConnected else { return }
         if gateway.send(.ack(channelId: channelId, messageId: newest.id)) { acked[channelId] = newest.id }
     }
 
@@ -381,6 +388,13 @@ public final class ChatStore {
     private func loadReadState() async {
         if let states = try? await service.readStates() {
             readStates = Dictionary(states.map { ($0.channelId, $0) }, uniquingKeysWith: { first, _ in first })
+            readStatesLoaded = true
+            // A channel opened before they came: its divider from them, then read.
+            if let open = openChannelId, !placedFromServer.contains(open) {
+                openedReadStates[open] = readState(open)
+                placedFromServer.insert(open)
+                markRead(open)
+            }
         }
         if let stored = try? await service.notificationSettings() { notificationSettings = stored.settings }
     }

@@ -431,7 +431,7 @@ private struct FilterPicker: View {
     private var options: some View {
         switch key {
         case .from, .mentions:
-            ForEach(SearchText.members(matching: search, among: Array(chat.members.values))) { member in
+            ForEach(SearchText.members(matching: search, among: Array(chat.members.values), limit: .max)) { member in
                 row(member.displayName, detail: member.nickname == nil ? nil : member.username) {
                     Avatar(name: member.displayName, url: member.image, size: 28)
                 } pick: {

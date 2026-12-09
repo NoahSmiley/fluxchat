@@ -104,9 +104,8 @@ import Testing
         // A read point older than all that is loaded, with more before it: no divider it can't place.
         let long = message("x", at: 0).createdAt
         #expect(Unread.firstUnread(in: Array(messages.dropFirst()), after: ReadState(channelId: "general", lastReadAt: long), me: "me", hasOlder: true) == nil)
-        // Never read: all of it, when all of it is here.
-        #expect(Unread.firstUnread(in: messages, after: ReadState(channelId: "general"), me: "me", hasOlder: false) == "m1")
-        #expect(Unread.firstUnread(in: messages, after: ReadState(channelId: "general"), me: "me", hasOlder: true) == nil)
+        // Never read: no divider, as the desktop draws none without a point it last saw.
+        #expect(Unread.firstUnread(in: messages, after: ReadState(channelId: "general"), me: "me", hasOlder: false) == nil)
         // What arrived while the channel was open isn't unread.
         let opened = Timestamp.parse(message("x", at: 2).createdAt)!
         #expect(Unread.firstUnread(in: messages, after: ReadState(channelId: "general", lastReadMessageId: "m1"), me: "me", hasOlder: true, openedAt: opened) == nil)
@@ -123,6 +122,26 @@ import Testing
         // Read now, but the divider stays where the reading began.
         #expect(!store.readState("general").unread)
         #expect(store.unreadMarker(in: "general") == "m2")
+    }
+
+    /// A cold start opens on the snapshot before the server has said where things were read to:
+    /// the divider waits for the server's read point, and nothing is acknowledged until then.
+    @Test func aColdStartPlacesTheDividerFromTheServerNotTheSnapshot() async throws {
+        let service = FakeService()
+        service.states = [ReadState(channelId: "general", lastReadMessageId: "m1", unread: true)]
+        let messages = [message("m1", at: 1), message("m2", at: 2), message("m3", at: 3)]
+        service.setPages("general", [MessagesPage(items: messages, cursor: nil, hasMore: false)])
+        let gateway = FakeGateway()
+        let store = ChatStore(me: User(id: "me", username: "noah"), service: service, gateway: gateway)
+        let community = try #require(try await service.servers().first)
+        store.restore(ChatSnapshot(community: community, channels: FakeService.standardChannels, members: [], customEmojis: [],
+                                   readStates: [ReadState(channelId: "general")], messages: ["general": messages]))
+        await store.open("general")
+        #expect(store.unreadMarker(in: "general") == nil)
+        #expect(!gateway.sent.contains { if case .ack = $0 { true } else { false } })
+        await store.load()
+        #expect(store.unreadMarker(in: "general") == "m2")
+        #expect(gateway.sent.contains(.ack(channelId: "general", messageId: "m3")))
     }
 
     // MARK: Search

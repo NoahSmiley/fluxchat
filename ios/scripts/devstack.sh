@@ -36,12 +36,13 @@ start)
     PUSH_LOG="$dir/pushes.jsonl" FLUX_SIMULATOR=${FLUX_SIMULATOR:-} \
     node "$here/fake-apns.mjs" >"$dir/apns.log" 2>&1 &
   echo $! >"$dir/apns.pid"
-  # A `test-` secret turns on test-signup, which the app's debug sign-in and the seed use.
+  # A `test-` secret turns on test-signup, which the app's debug sign-in and the seed use. GIFs
+  # come from the server's built-in test provider, which reaches nothing outside.
   env HOST=127.0.0.1 PORT=5250 PUBLIC_URL=http://127.0.0.1:5250 \
     DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
     BETTER_AUTH_SECRET=test-ios-devstack ATHION_URL=http://127.0.0.1:5251 \
     APNS_KEY_PATH="$dir/apns.p8" APNS_KEY_ID=FAKEKEY123 APNS_TEAM_ID=8656625Z2P \
-    APNS_ORIGIN=http://127.0.0.1:5252 \
+    APNS_ORIGIN=http://127.0.0.1:5252 GIF_PROVIDER=fake \
     RUST_LOG=${RUST_LOG:-info} "$FLUX_SERVER_BIN" >"$dir/server.log" 2>&1 &
   echo $! >"$dir/server.pid"
   for _ in $(seq 1 50); do

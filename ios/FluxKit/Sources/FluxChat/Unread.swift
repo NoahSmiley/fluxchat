@@ -23,9 +23,8 @@ public enum Unread {
             guard let first = messages.first.flatMap({ Timestamp.parse($0.createdAt) }), first <= readAt || !hasOlder else { return nil }
             from = messages.firstIndex { (Timestamp.parse($0.createdAt) ?? .distantPast) > readAt } ?? messages.endIndex
         } else {
-            // Never read: all of it is new only when all of it is here.
-            guard !hasOlder else { return nil }
-            from = 0
+            // Never read: no divider, as the desktop draws none without a point it last saw.
+            return nil
         }
         while from < messages.count {
             let message = messages[from]

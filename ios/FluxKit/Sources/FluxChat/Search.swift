@@ -151,13 +151,14 @@ public enum SearchText {
         return members.first { $0.username.lowercased() == name.lowercased() }
     }
 
-    /// Members whose username or nickname holds `partial`, at most eight: the filter's suggestions.
-    public static func members(matching partial: String, among members: [Member]) -> [Member] {
+    /// Members whose username or nickname holds `partial`, by name, at most `limit` (eight: the
+    /// suggestions as a filter is typed).
+    public static func members(matching partial: String, among members: [Member], limit: Int = 8) -> [Member] {
         let q = partial.lowercased()
         return members
             .filter { q.isEmpty || $0.username.lowercased().contains(q) || ($0.nickname?.lowercased().contains(q) ?? false) }
             .sorted { $0.displayName.lowercased() < $1.displayName.lowercased() }
-            .prefix(8)
+            .prefix(limit)
             .map { $0 }
     }
 
