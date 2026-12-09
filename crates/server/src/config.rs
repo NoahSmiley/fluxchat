@@ -116,6 +116,9 @@ pub struct Config {
     /// GIFs: the provider and its key (`GIF_PROVIDER`, `GIF_API_KEY`, `GIF_CONTENT_FILTER`,
     /// `GIF_LOCALE`; crate::gifs).
     pub gifs: crate::gifs::GifConfig,
+    /// Voice tokens' life and LiveKit sweeps' pace (crate::voice_access::Timing): the defaults,
+    /// or a test deployment's `FLUX_TEST_VOICE_*`.
+    pub voice_timing: crate::voice_access::Timing,
 }
 
 /// How the server reaches Apple's push service (crate::push): `APNS_KEY_PATH` (the .p8 key Apple
@@ -202,6 +205,7 @@ impl Default for Config {
             link_preview_allow: Vec::new(),
             link_preview_endpoints: crate::embeds::Endpoints::default(),
             gifs: crate::gifs::GifConfig::default(),
+            voice_timing: crate::voice_access::Timing::default(),
         }
     }
 }
@@ -210,6 +214,11 @@ impl Config {
     pub fn from_env() -> Result<Self, String> {
         let defaults = Self::default();
         let port = parsed("PORT", defaults.port);
+        let auth_secret = env::var("BETTER_AUTH_SECRET")
+            .map_err(|_| "BETTER_AUTH_SECRET must be set".to_string())?;
+        let voice_timing = crate::voice_access::Timing::from_env(
+            crate::routes::auth::is_test_deployment(&auth_secret),
+        );
         Ok(Self {
             host: string("HOST", defaults.host),
             port,
@@ -218,8 +227,7 @@ impl Config {
                 |url| url.trim().trim_end_matches('/').to_string(),
             ),
             database_path: string("DATABASE_PATH", defaults.database_path),
-            auth_secret: env::var("BETTER_AUTH_SECRET")
-                .map_err(|_| "BETTER_AUTH_SECRET must be set".to_string())?,
+            auth_secret,
             livekit_api_key: string("LIVEKIT_API_KEY", defaults.livekit_api_key),
             livekit_api_secret: string("LIVEKIT_API_SECRET", defaults.livekit_api_secret),
             livekit_url: string("LIVEKIT_URL", defaults.livekit_url),
@@ -281,6 +289,7 @@ impl Config {
             link_preview_allow: Vec::new(),
             link_preview_endpoints: defaults.link_preview_endpoints,
             gifs: crate::gifs::GifConfig::from_env(),
+            voice_timing,
         })
     }
 }

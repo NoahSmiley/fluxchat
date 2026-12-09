@@ -75,12 +75,13 @@ struct Participant<'a> {
 fn livekit_token(
     api_key: &str,
     api_secret: &str,
+    ttl: std::time::Duration,
     who: &Participant,
 ) -> Result<String, AccessTokenError> {
     AccessToken::with_api_key(api_key, api_secret)
         // For connecting, not for the whole call: LiveKit refreshes a connected participant's
         // token itself (crate::voice_access).
-        .with_ttl(crate::voice_access::TOKEN_TTL)
+        .with_ttl(ttl)
         .with_identity(who.identity)
         .with_name(who.name)
         .with_grants(VideoGrants {
@@ -125,7 +126,14 @@ pub async fn get_token(
         ));
     }
     let sign = |who: &Participant| {
-        livekit_token(&config.livekit_api_key, &config.livekit_api_secret, who).map_err(|e| {
+        let ttl = state.voice_access.timing().token_ttl;
+        livekit_token(
+            &config.livekit_api_key,
+            &config.livekit_api_secret,
+            ttl,
+            who,
+        )
+        .map_err(|e| {
             tracing::error!("LiveKit token generation failed: {e}");
             AppError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,

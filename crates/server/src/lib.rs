@@ -82,6 +82,7 @@ impl AppState {
             config.link_preview_endpoints.clone(),
             gifs.clone(),
         ));
+        let voice_timing = config.voice_timing;
         Ok(Self {
             music: music::Music::new(http.clone(), db.clone(), &config),
             db,
@@ -97,7 +98,7 @@ impl AppState {
             key_announcements: routes::keys::Announcements::default(),
             limits: limits::Limits::default(),
             sent_nonces: sending::Nonces::default(),
-            voice_access: voice_access::VoiceAccess::default(),
+            voice_access: voice_access::VoiceAccess::new(voice_timing),
         })
     }
 }

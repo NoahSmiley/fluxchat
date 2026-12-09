@@ -48,6 +48,49 @@ pub const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// No sweep removes anyone this long after the server starts.
 pub const STARTUP_GRACE: Duration = Duration::from_secs(120);
 
+/// The token life and the sweep's pace: [`TOKEN_TTL`], [`SWEEP_EVERY`] and [`STARTUP_GRACE`],
+/// unless a test deployment (an auth secret starting `test-` or `e2e-`) sets
+/// `FLUX_TEST_VOICE_TOKEN_TTL_SECS`, `FLUX_TEST_VOICE_SWEEP_SECS` or
+/// `FLUX_TEST_VOICE_SWEEP_GRACE_SECS`, so a test can outlive a token (ios/scripts/voicetest.sh).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    pub token_ttl: Duration,
+    pub sweep_every: Duration,
+    pub startup_grace: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            token_ttl: TOKEN_TTL,
+            sweep_every: SWEEP_EVERY,
+            startup_grace: STARTUP_GRACE,
+        }
+    }
+}
+
+impl Timing {
+    /// The test overrides, read only for a test deployment.
+    pub fn from_env(test_deployment: bool) -> Self {
+        let defaults = Self::default();
+        if !test_deployment {
+            return defaults;
+        }
+        let secs = |name: &str, default: Duration| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map_or(default, Duration::from_secs)
+        };
+        Self {
+            token_ttl: secs("FLUX_TEST_VOICE_TOKEN_TTL_SECS", defaults.token_ttl),
+            sweep_every: secs("FLUX_TEST_VOICE_SWEEP_SECS", defaults.sweep_every)
+                .max(Duration::from_secs(1)),
+            startup_grace: secs("FLUX_TEST_VOICE_SWEEP_GRACE_SECS", defaults.startup_grace),
+        }
+    }
+}
+
 const SCREEN_SUFFIX: &str = ":screen";
 
 /// The longest a token request waits for a removal of the same user from the same call that is
@@ -62,14 +105,12 @@ const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct VoiceAccess {
     inner: Arc<Mutex<Inner>>,
     started: Instant,
+    timing: Timing,
 }
 
 impl Default for VoiceAccess {
     fn default() -> Self {
-        Self {
-            inner: Arc::default(),
-            started: Instant::now(),
-        }
+        Self::new(Timing::default())
     }
 }
 
@@ -95,6 +136,18 @@ struct Access {
 }
 
 impl VoiceAccess {
+    pub fn new(timing: Timing) -> Self {
+        Self {
+            inner: Arc::default(),
+            started: Instant::now(),
+            timing,
+        }
+    }
+
+    pub fn timing(&self) -> Timing {
+        self.timing
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner
             .lock()
@@ -161,7 +214,7 @@ impl VoiceAccess {
         };
         match (access.issued, access.left) {
             (Some(issued), left) => {
-                issued.elapsed() < TOKEN_TTL && left.is_none_or(|left| issued > left)
+                issued.elapsed() < self.timing.token_ttl && left.is_none_or(|left| issued > left)
             }
             (None, _) => false,
         }
@@ -172,7 +225,7 @@ impl VoiceAccess {
         let mut inner = self.lock();
         inner.calls.retain(|_, access| {
             let last = access.issued.max(access.left);
-            last.is_some_and(|t| t.elapsed() < TOKEN_TTL * 2)
+            last.is_some_and(|t| t.elapsed() < self.timing.token_ttl * 2)
         });
     }
 }
@@ -381,9 +434,10 @@ pub fn spawn_sweeper(state: Arc<crate::AppState>) {
         return;
     };
     tokio::spawn(async move {
+        let timing = state.voice_access.timing;
         let since_start = state.voice_access.started.elapsed();
-        tokio::time::sleep(STARTUP_GRACE.saturating_sub(since_start)).await;
-        let mut every = tokio::time::interval(SWEEP_EVERY);
+        tokio::time::sleep(timing.startup_grace.saturating_sub(since_start)).await;
+        let mut every = tokio::time::interval(timing.sweep_every);
         loop {
             every.tick().await;
             let voice_channels: HashSet<String> =
@@ -487,6 +541,15 @@ mod tests {
             .unwrap()
             .issued = Instant::now().checked_sub(TOKEN_TTL + Duration::from_secs(1));
         assert!(!access.joining("c", "u"));
+    }
+
+    #[test]
+    fn only_a_test_deployment_takes_the_test_timing() {
+        assert_eq!(Timing::from_env(false), Timing::default());
+        let access = VoiceAccess::default();
+        assert_eq!(access.timing().token_ttl, TOKEN_TTL);
+        assert_eq!(access.timing().sweep_every, SWEEP_EVERY);
+        assert_eq!(access.timing().startup_grace, STARTUP_GRACE);
     }
 
     #[test]
