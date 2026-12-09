@@ -780,12 +780,9 @@ export class DMKeyAccount {
     await this.claimed;
     const local = this.local;
     if (!this.claimRefused || !local) return;
-    try {
-      await this.api.touchDevice(local.deviceId, await this.claimSession());
-    } catch (e) {
-      if (statusOf(e) === 429) throw new Error("Too many new computers joined your account today. Try again tomorrow.", { cause: e });
-      throw e;
-    }
+    const refused = await this.api.touchDevice(local.deviceId, await this.claimSession()).then(() => null, (e: unknown) => ({ e }));
+    if (refused && statusOf(refused.e) === 429) throw new Error("Too many new computers joined your account today. Try again tomorrow.");
+    if (refused) throw refused.e;
     this.claimRefused = false;
   }
 
