@@ -16,6 +16,8 @@ struct DMChatScreen: View {
     @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav
     @State private var draft = ""
+    /// Bumped when the draft is put in from here, so the composer's caret goes to its end.
+    @State private var filled = 0
     @State private var mode = ComposerMode.writing
     @State private var acting: Message?
     @State private var cache = ParseCache()
@@ -67,7 +69,8 @@ struct DMChatScreen: View {
                         uploads: session.uploads(for: "dm-\(dmChannelId)"),
                         source: SuggestionSource(members: members, presence: chat.presence, customEmoji: chat.customEmojis, emojiImages: emojiImages),
                         send: send,
-                        allowsFiles: false
+                        allowsFiles: false,
+                        filled: filled
                     )
                 }
             }
@@ -83,6 +86,7 @@ struct DMChatScreen: View {
         }
         .task(id: dmChannelId) {
             draft = session.drafts["dm-\(dmChannelId)"] ?? ""
+            filled += 1
             await dms.open(dmChannelId)
         }
         .task(id: chat.customEmojis.count) { await loadEmojiImages() }
@@ -153,6 +157,7 @@ struct DMChatScreen: View {
             }
             if !sent, draft.isEmpty {
                 draft = text
+                filled += 1
                 mode = replying
             }
             if sent { session.drafts["dm-\(dmChannelId)"] = nil }
