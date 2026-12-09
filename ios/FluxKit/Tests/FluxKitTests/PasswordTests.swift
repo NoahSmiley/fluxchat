@@ -57,6 +57,9 @@ import Testing
         for v in vectors {
             let master = try Password.argon2Master(password: v.password, salt: try #require(Password.fromBase64URL(v.salt)), kdf: v.kdf)
             #expect(Password.base64URL(master) == v.master, "\(v.password) at \(v.kdf)")
+            let fromMaster = Password.keys(master: master)
+            #expect(fromMaster.authKey == v.fluxKey)
+            #expect(fromMaster.unlockKey.withUnsafeBytes { Password.base64URL(Data($0)) } == v.unlockKey)
             if v.kdf.acceptable {
                 let keys = try Password.derive(password: v.password, salt: v.salt, kdf: v.kdf)
                 #expect(keys.authKey == v.fluxKey)
