@@ -96,6 +96,25 @@ else
   grep -E "error: -\[|error:" "$build/ui.log" | head -10
 fi
 
+echo "== The extension can't reach the DM keys' own Keychain group"
+# The app's whole DM record is in its own group (Shared/DMKeychain.swift); the notification
+# extension, which runs on any push, is entitled to the shared one only. Checked in the
+# entitlements as written and as this build signed them in.
+groups_ok=1
+for f in "$ios"/Flux/Flux*.entitlements; do
+  grep -q 'me.athion.flux.keys<' "$f" || { echo "$f lacks the DM keys' group"; groups_ok=0; }
+done
+for f in "$ios"/FluxNotifications/*.entitlements; do
+  if grep -qE 'me\.athion\.flux\.(keys|calls)<' "$f"; then echo "$f reaches an app-only group"; groups_ok=0; fi
+done
+built="$build/DerivedData/Build/Intermediates.noindex/Flux.build/Debug-iphonesimulator"
+ext_groups=$(plutil -extract keychain-access-groups json -o - "$built/FluxNotifications.build/FluxNotifications.appex-Simulated.xcent" 2>/dev/null)
+app_groups=$(plutil -extract keychain-access-groups json -o - "$built/Flux.build/Flux.app-Simulated.xcent" 2>/dev/null)
+case "$app_groups" in *me.athion.flux.keys*) ;; *) echo "the built app lacks the DM keys' group: $app_groups"; groups_ok=0 ;; esac
+case "$ext_groups" in *'me.athion.flux"'*) ;; *) echo "the built extension lacks the shared group: $ext_groups"; groups_ok=0 ;; esac
+case "$ext_groups" in *flux.keys*|*flux.calls*) echo "the built extension reaches an app-only group: $ext_groups"; groups_ok=0 ;; esac
+if [ "$groups_ok" -eq 1 ]; then echo "extension: $ext_groups; app: $app_groups"; else failures=$((failures + 1)); fi
+
 # Calls: the same simulator and build, a stack of their own.
 FLUX_SERVER_BIN=$FLUX_SERVER_BIN FLUX_SIMULATOR=$simulator FLUX_IOS_BUILD=$build FLUX_VOICE_NO_GENERATE=1 \
   "$here/voicetest.sh" >"$build/voicetest.out" 2>&1
