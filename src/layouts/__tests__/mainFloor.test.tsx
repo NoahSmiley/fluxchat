@@ -72,6 +72,29 @@ describe("useMainFloor", () => {
     expect(floor()).toBe("86px");
   });
 
+  it("counts the call's controls where they come to rest, not where their rise has them", async () => {
+    render(<Main view="chat" />);
+    await act(async () => {});
+    // As the call opens, its controls start 70px lower and rise into place (src/lib/glide.ts, handIn).
+    TOPS["call-controls-tray"] = 800;
+    const computed = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) =>
+      el.className === "call-controls" ? ({ transform: "matrix(1, 0, 0, 1, 0, 70)" } as CSSStyleDeclaration) : computed(el));
+    vi.stubGlobal("DOMMatrixReadOnly", class {
+      m42: number;
+      constructor(text: string) {
+        this.m42 = Number(/matrix\(([^)]+)\)/.exec(text)![1].split(",")[5]);
+      }
+    });
+    try {
+      await act(async () => root.render(<Main view="call" />));
+      expect(floor()).toBe("70px");
+    } finally {
+      TOPS["call-controls-tray"] = 730;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lets go of the floor when the main view goes", async () => {
     render(<Main view="chat" />);
     await act(async () => {});

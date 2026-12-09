@@ -111,6 +111,10 @@
   --dur-2: 150ms;  /* menus, popovers, toggles */
   --dur-3: 220ms;  /* modals, panels */
   --dur-4: 320ms;  /* layout changes */
+  /* The voice panel's handoff with the call's controls (HANDOFF in src/lib/glide.ts): what moves
+     because the open view changed starts at once and settles with it. */
+  --dur-handoff: 240ms;
+  --ease-handoff: cubic-bezier(0.2, 0, 0, 1);
   --dur-1-exit: calc(var(--dur-1) * 0.7);
   --dur-2-exit: calc(var(--dur-2) * 0.7);
   --dur-3-exit: calc(var(--dur-3) * 0.7);

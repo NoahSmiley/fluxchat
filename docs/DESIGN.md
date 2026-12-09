@@ -110,7 +110,14 @@ labels. No emoji in UI copy, no exclamation marks.
   is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
   from behind it, covering "Create room"; leaving, both slide back down out of the edge and
   uncover it. Opening your connected room slides the panel away the same way, and looking
-  elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
+  elsewhere brings it back up. Nothing in that swap fades. The panel's comings and goings are a
+  handoff with the call's controls, so they move on the handoff's timing instead (`--dur-handoff`
+  240ms, `--ease-handoff` `cubic-bezier(0.2, 0, 0, 1)`, HANDOFF in glide.ts): the main view
+  changes at once, and a curve that eases in would leave the sidebar a beat behind it, so this one
+  moves from the first frame and settles. Opening your room, the call view's control tray rises
+  from the main view's foot as the panel sinks, both started in the same frame: the controls leave
+  one edge as they arrive at the other, and never show in both places. The toast stack follows the
+  view's bottom bar on the same timing, by transform. Elsewhere new pieces fade in rising
   8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
   surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
