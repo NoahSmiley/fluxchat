@@ -631,10 +631,11 @@ final class FakeServer: @unchecked Sendable {
         return (try? Keys.importPublic(jwk)) != nil
     }
 
-    /// `/^[A-Za-z0-9_-]{1,64}$/`.
+    /// A computer's id as both apps make it, and as the server takes it (keys.rs valid_device_id): 16
+    /// characters of base64url, `/^[A-Za-z0-9_-]{16}$/`.
     static func validDeviceId(_ id: String) -> Bool {
         let units = Array(id.utf16)
-        return (1...64).contains(units.count) && units.allSatisfy { u in
+        return units.count == 16 && units.allSatisfy { u in
             (0x30...0x39).contains(u) || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u) || u == 0x5F || u == 0x2D
         }
     }
