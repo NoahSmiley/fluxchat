@@ -75,18 +75,29 @@ extension DMKeyAccount {
         let (e, _) = thiefKey()
         var ring = try #require(await a.stolen.account.ring)
         ring.contacts["bob"] = try await lyingEntry(a, e)
+        // The thief's is the next version (by the time its write returns, a computer of Alice's may
+        // have written over it already).
+        let thiefs = try #require(a.server.user("alice").backups.last).version + 1
         #expect(try await ordinaryWrite(a.stolen, ring) == true)
         await a.server.settle()
         await a.mac.idle()
+        await a.stolen.idle()
 
         // The Mac walked to the thief's version: Bob's entry is still his real key, and it says so.
         let kept = try #require(await a.mac.account.contacts()["bob"])
         #expect(kept.keyId == a.bobId && kept.publicKey == a.bobWire)
         #expect(await a.mac.account.alert == .tampered)
         #expect(await a.mac.account.ring?.contacts["bob"]?.publicKey != e)
-        // And it wrote over the thief's version, so the server holds the account's own ring again.
-        let macId = try #require(await a.mac.account.local).deviceId
-        #expect(a.server.user("alice").backups.last?.writer == macId)
+        // The thief's version is written over (by the laptop's own app, which sees it too, or the
+        // Mac's next sync, though its ring hasn't changed): the server holds the account's own ring
+        // again, Bob's entry his real key.
+        try await a.mac.account.sync()
+        await a.server.settle()
+        let latest = try #require(a.server.user("alice").backups.last)
+        #expect(latest.version > thiefs)
+        let held = try #require(await a.mac.account.local)
+        let opened = await a.mac.account.openWith(latest, try #require(Base64.decode(try #require(held.backupKey))))
+        #expect(opened?.contacts["bob"]?.publicKey == a.bobWire)
 
         // A new computer of Alice's, joining with her password, takes none of it either.
         let fresh = Computer(a.server, "New laptop")
