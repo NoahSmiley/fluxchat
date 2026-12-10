@@ -44,7 +44,9 @@ extension DMKeyAccount {
         var contact = contactIn
         let opened = Array(unique((contacts()[userId]?.opened ?? []) + (contact.opened ?? [])).suffix(Ring.maxOpened))
         if !opened.isEmpty { contact.opened = opened }
-        let signed = try signedContact(userId, contact)
+        // A reader (the notification extension's copy) has no signing key and saves nothing: what it
+        // learns is kept for this run only, unsigned.
+        let signed = readOnly ? contact : try signedContact(userId, contact)
         let ids = idsOf(signed)
         guard local != nil else { return }
         countHere(userId, ids)
