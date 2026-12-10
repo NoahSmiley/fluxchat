@@ -68,6 +68,13 @@ extension ChatStore {
         }
     }
 
+    /// The rooms and voice channels as the desktop lists them (JoinVoiceSection.tsx): the ones
+    /// someone is in, and the one your call is in. An empty room is closing: the server deletes it
+    /// once it has stayed empty a while (`room_deleted`), and until then nobody sees it.
+    public func visibleRooms(connectedRoom: String?) -> [Channel] {
+        rooms.filter { !(voiceStates[$0.id] ?? []).isEmpty || $0.id == connectedRoom }
+    }
+
     /// Why you can't open a room now, or nil when you can.
     public func openRoomBlock(connectedRoom: String?) -> RoomRules.Block? {
         RoomRules.block(roomOccupancy(connectedRoom: connectedRoom), selfId: me.id)

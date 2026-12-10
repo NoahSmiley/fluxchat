@@ -14,6 +14,9 @@ public struct User: Codable, Sendable, Equatable, Identifiable {
     /// The header across the top of their card: an absolute URL (or, from before the server kept
     /// headers as files, an image data URL).
     public var bannerCss: String?
+    /// Their own join and leave sounds ("/files/<id>/<name>" under /api); only `get-session` sends them.
+    public var introSoundUrl: String?
+    public var exitSoundUrl: String?
 
     public init(id: String, username: String, email: String? = nil, image: String? = nil, status: String? = nil,
                 bannerCss: String? = nil) {

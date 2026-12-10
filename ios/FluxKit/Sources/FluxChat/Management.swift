@@ -34,7 +34,7 @@ public struct ManagementError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? { message }
 
-    /// `fallback` says what didn't happen ("Couldn't rename the channel.").
+    /// `fallback` says what didn't happen, in the desktop's words ("Failed to update channel.").
     public static func from(_ error: Error, fallback: String) -> ManagementError {
         if let known = error as? ManagementError { return known }
         if let api = error as? APIError {
@@ -111,7 +111,7 @@ public struct Management {
         let before = chat.myStatus
         chat.setStatus(status)
         if chat.myStatus == before, before != status {
-            throw ManagementError("You're offline. Try again once Flux reconnects.")
+            throw ManagementError("Not connected. Try again in a moment.")
         }
     }
 
@@ -148,7 +148,7 @@ public struct Management {
     public func setRole(_ userId: String, to role: String) async throws {
         _ = try serverId
         let before = chat.members[userId]?.role
-        try await optimistic(role == "admin" ? "Couldn't make them an admin." : "Couldn't change their role.",
+        try await optimistic("Couldn't change their role.",
                              change: { chat.members[userId]?.role = role }, undo: { if let before { chat.members[userId]?.role = before } }) {
             try await service.updateMemberRole(userId: userId, role: role)
         }
@@ -197,7 +197,7 @@ public struct Management {
     /// Leaves the community; the app finds it has none once the server says so.
     public func leaveServer() async throws {
         let server = try serverId
-        try await plain("Couldn't leave the server.") { try await service.leaveServer(serverId: server) }
+        try await plain("Failed to leave server.") { try await service.leaveServer(serverId: server) }
     }
 
     // MARK: Channels
@@ -211,7 +211,7 @@ public struct Management {
             throw ManagementError("Categories go at most three deep.")
         }
         let server = try serverId
-        let channel = try await plain(type == .category ? "Couldn't create the category." : "Couldn't create the channel.") {
+        let channel = try await plain(type == .category ? "Failed to create category." : "Failed to create channel.") {
             try await service.createChannel(serverId: server, name: name, type: type, parentId: parentId)
         }
         // The gateway may have brought it already.
@@ -228,7 +228,7 @@ public struct Management {
         let before = chat.channels[index].name
         guard before != name else { return }
         let server = try serverId
-        try await optimistic(chat.channels[index].type == .category ? "Couldn't rename the category." : "Couldn't rename the channel.",
+        try await optimistic(chat.channels[index].type == .category ? "Failed to update category." : "Failed to update channel.",
                              change: { setChannel(channelId) { $0.name = name } },
                              undo: { setChannel(channelId) { $0.name = before } }) {
             _ = try await service.updateChannel(serverId: server, channelId: channelId, name: name, bitrate: nil, isLocked: nil)
@@ -242,7 +242,7 @@ public struct Management {
         if let block = chat.openRoomBlock(connectedRoom: connectedRoom) { throw ManagementError(block.sentence) }
         let server = try serverId
         let name = chat.nextRoomName(connectedRoom: connectedRoom)
-        let room = try await plain("Couldn't open a room.") { try await service.createRoom(serverId: server, name: name) }
+        let room = try await plain("Couldn't create the room.") { try await service.createRoom(serverId: server, name: name) }
         chat.handle(.channelCreated(room))
         return room
     }
@@ -271,8 +271,9 @@ public struct Management {
     /// Deletes a channel (a category with everything in it) once the server has.
     public func deleteChannel(_ channelId: String) async throws {
         let server = try serverId
-        let kind = chat.channel(channelId)?.type
-        try await plain(kind == .category ? "Couldn't delete the category." : "Couldn't delete the channel.") {
+        let channel = chat.channel(channelId)
+        let noun = channel?.type == .category ? "category" : channel.map { $0.isRoom || $0.type == .voice } == true ? "room" : "channel"
+        try await plain("Failed to delete \(noun).") {
             try await service.deleteChannel(serverId: server, channelId: channelId)
         }
         for id in ChannelReorder.descendants(of: channelId, in: chat.channels).union([channelId]) {
@@ -307,7 +308,7 @@ public struct Management {
     public func addEmoji(_ name: String, attachmentId: String) async throws {
         if let problem = Naming.emojiProblem(name) { throw ManagementError(problem + ".") }
         let server = try serverId
-        let emoji = try await plain("Couldn't add the emoji.") {
+        let emoji = try await plain("Upload failed.") {
             try await service.createEmoji(serverId: server, name: name, attachmentId: attachmentId)
         }
         if !chat.customEmojis.contains(where: { $0.id == emoji.id }) { chat.customEmojis.append(emoji) }
@@ -316,7 +317,7 @@ public struct Management {
     public func deleteEmoji(_ emojiId: String) async throws {
         let server = try serverId
         let before = chat.customEmojis
-        try await optimistic("Couldn't delete the emoji.", change: { chat.customEmojis.removeAll { $0.id == emojiId } },
+        try await optimistic("Failed to delete emoji.", change: { chat.customEmojis.removeAll { $0.id == emojiId } },
                              undo: { chat.customEmojis = before }) {
             try await service.deleteEmoji(serverId: server, emojiId: emojiId)
         }
@@ -326,7 +327,7 @@ public struct Management {
     public func addSticker(_ typed: String, attachmentId: String) async throws {
         if let problem = Naming.stickerProblem(typed) { throw ManagementError(problem + ".") }
         let server = try serverId
-        let sticker = try await plain("Couldn't add the sticker.") {
+        let sticker = try await plain("Upload failed.") {
             try await service.createSticker(serverId: server, name: Naming.stickerName(typed), attachmentId: attachmentId)
         }
         chat.stickers[sticker.id] = sticker

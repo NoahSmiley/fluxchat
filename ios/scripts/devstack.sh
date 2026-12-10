@@ -38,8 +38,10 @@ start)
   echo $! >"$dir/apns.pid"
   # A `test-` secret turns on test-signup, which the app's debug sign-in and the seed use. GIFs
   # come from the server's built-in test provider, which reaches nothing outside.
+  # An empty room closes 3 seconds after its last person leaves (production waits 2 minutes), so
+  # the tests can see one go.
   env HOST=127.0.0.1 PORT=5250 PUBLIC_URL=http://127.0.0.1:5250 \
-    DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
+    DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" ROOM_CLEANUP_DELAY_SECS=${ROOM_CLEANUP_DELAY_SECS:-3} \
     BETTER_AUTH_SECRET=test-ios-devstack ATHION_URL=http://127.0.0.1:5251 \
     APNS_KEY_PATH="$dir/apns.p8" APNS_KEY_ID=FAKEKEY123 APNS_TEAM_ID=8656625Z2P \
     APNS_ORIGIN=http://127.0.0.1:5252 GIF_PROVIDER=fake \

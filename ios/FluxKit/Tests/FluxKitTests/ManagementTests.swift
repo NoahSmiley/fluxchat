@@ -175,7 +175,7 @@ final class FakeManagement: ManagementService, @unchecked Sendable {
         try await manage.renameChannel("general", to: "lobby")
         #expect(store.channel("general")?.name == "lobby")
         service.refusing = APIError(status: 500, message: nil)
-        await #expect(throws: ManagementError("Couldn't rename the channel.")) { try await manage.renameChannel("general", to: "hall") }
+        await #expect(throws: ManagementError("Failed to update channel.")) { try await manage.renameChannel("general", to: "hall") }
         #expect(store.channel("general")?.name == "lobby")
         // The server's rule, before it is asked.
         await #expect(throws: ManagementError("Channel name can only contain lowercase letters, numbers, hyphens, and underscores.")) {

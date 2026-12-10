@@ -270,6 +270,12 @@ public final class ChatStore {
 
     public func gatewayConnected() {
         isConnected = true
+        // Who is in which call, who is online and who is typing are the new socket's to say: it
+        // sends the calls that have people and the people who are on, straight away, and nothing
+        // of what emptied or went offline while this one was away, so what was known goes.
+        voiceStates = [:]
+        presence = [:]
+        typing = [:]
         // Subscriptions belonged to the old socket.
         subscribed = []
         subscribeToText()

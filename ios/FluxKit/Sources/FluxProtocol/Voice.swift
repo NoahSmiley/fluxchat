@@ -14,8 +14,9 @@ public enum VoiceEvent: Sendable, Equatable {
     case e2eeWelcome(channelId: String, epoch: UInt64, welcome: String)
     /// To every member of `epoch`: start sending with its key.
     case e2eeExecute(channelId: String, epoch: UInt64)
-    /// Someone joined or left a call (`action` is "join" or "leave").
-    case joinLeave(channelId: String, userId: String, username: String, action: String)
+    /// Someone joined or left a call (`action` is "join" or "leave"), with their own intro or exit
+    /// sound's path under /api when they have one.
+    case joinLeave(channelId: String, userId: String, username: String, action: String, soundUrl: String? = nil)
     /// A knock on a locked room was let in: join it.
     case knockAccepted(channelId: String)
     /// An admin moved this person into another call.
@@ -26,7 +27,7 @@ public enum VoiceEvent: Sendable, Equatable {
     public var channelId: String {
         switch self {
         case let .e2eeCreate(id), let .e2eeProposals(id, _, _, _), let .e2eeCommit(id, _, _),
-             let .e2eeWelcome(id, _, _), let .e2eeExecute(id, _), let .joinLeave(id, _, _, _),
+             let .e2eeWelcome(id, _, _), let .e2eeExecute(id, _), let .joinLeave(id, _, _, _, _),
              let .knockAccepted(id), let .forceMove(id, _), let .lockToggled(id, _):
             id
         }
@@ -41,7 +42,7 @@ public enum VoiceEvent: Sendable, Equatable {
 
     private enum Key: String, CodingKey {
         case channelId, epoch, add, remove, commit, welcome, userId, username, action
-        case targetChannelId, targetChannelName, isLocked
+        case targetChannelId, targetChannelName, isLocked, soundUrl
     }
 
     /// The event for gateway `type`, or nil when it isn't one of these.
@@ -79,7 +80,8 @@ public enum VoiceEvent: Sendable, Equatable {
                 channelId: try c.decode(String.self, forKey: .channelId),
                 userId: try c.decode(String.self, forKey: .userId),
                 username: try c.decode(String.self, forKey: .username),
-                action: try c.decode(String.self, forKey: .action)
+                action: try c.decode(String.self, forKey: .action),
+                soundUrl: try? c.decodeIfPresent(String.self, forKey: .soundUrl)
             )
         case "room_knock_accepted":
             return .knockAccepted(channelId: try c.decode(String.self, forKey: .channelId))

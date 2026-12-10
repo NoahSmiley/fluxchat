@@ -100,7 +100,7 @@ import Testing
         #expect(try voice("gateway-e2ee_commit") == .e2eeCommit(channelId: room, epoch: 1, commit: "Y29tbWl0LTE="))
         #expect(try voice("gateway-e2ee_welcome") == .e2eeWelcome(channelId: room, epoch: 1, welcome: "d2VsY29tZS0x"))
         #expect(try voice("gateway-e2ee_execute") == .e2eeExecute(channelId: room, epoch: 1))
-        guard case let .joinLeave(_, userId, username, action) = try voice("gateway-voice_join_leave-leave") else { throw Unread() }
+        guard case let .joinLeave(_, userId, username, action, _) = try voice("gateway-voice_join_leave-leave") else { throw Unread() }
         #expect(!userId.isEmpty && username == "maya" && action == "leave")
         #expect(try voice("gateway-room_knock_accepted") == .knockAccepted(channelId: room))
         guard case let .forceMove(target, name) = try voice("gateway-room_force_move") else { throw Unread() }
