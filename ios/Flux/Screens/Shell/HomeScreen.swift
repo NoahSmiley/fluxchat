@@ -23,6 +23,7 @@ struct HomeScreen: View {
                 setSwitching(false)
                 showingPeople = true
             }
+            .equatable()
             ChannelBar(channelId: nav.channel, menuOpen: switching) { setSwitching(!switching) }
             // The call you're in, between the channel bar and the conversation.
             CallBar(call: session.call, edge: .top)
@@ -30,6 +31,7 @@ struct HomeScreen: View {
                 Group {
                     if let channel = nav.channel {
                         ChatScreen(channelId: channel, embedded: true)
+                            .equatable()
                             .id(channel)
                             .transition(.opacity)
                     } else {
@@ -37,16 +39,23 @@ struct HomeScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if switching, let channel = nav.channel {
+                // The channel menu stays in place, shown and hidden: making its rows (each with its
+                // own menu) and taking them down again cost a late frame each way, every time it
+                // opened and closed. Hidden, nothing in it can be touched or read out.
+                if let channel = nav.channel {
                     Theme.scrim
                         .ignoresSafeArea(edges: .bottom)
                         .onTapGesture { setSwitching(false) }
-                        .transition(.opacity)
+                        .opacity(switching ? 1 : 0)
+                        .allowsHitTesting(switching)
                         .accessibilityHidden(true)
-                    ChannelSwitcher(current: channel) { setSwitching(false) }
+                    ChannelSwitcher(current: channel, open: switching) { setSwitching(false) }
                         .padding(.top, 6)
                         .padding(.bottom, 24)
-                        .transition(.opacity.combined(with: .offset(y: -8)))
+                        .opacity(switching ? 1 : 0)
+                        .offset(y: switching ? 0 : -8)
+                        .allowsHitTesting(switching)
+                        .accessibilityHidden(!switching)
                 }
             }
         }
@@ -180,10 +189,14 @@ private struct HeaderIconStyle: ButtonStyle {
 /// them while they're in it), then online, idle and do not disturb, offline last and faded; each
 /// keeps its status dot. A face opens their card, a long press what you may do to them; the
 /// chevron opens everyone, in the people sheet.
-private struct FacesRow: View {
+private struct FacesRow: View, Equatable {
     let people: [MemberEntry]
     let showEveryone: () -> Void
     @Environment(Navigator.self) private var nav
+
+    /// Redrawn when the people change, not each time Home redraws (its menu opening and closing,
+    /// a channel swapping in).
+    nonisolated static func == (lhs: FacesRow, rhs: FacesRow) -> Bool { lhs.people == rhs.people }
 
     var body: some View {
         HStack(spacing: 0) {

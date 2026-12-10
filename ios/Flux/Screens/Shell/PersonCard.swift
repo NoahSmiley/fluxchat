@@ -3,7 +3,7 @@ import FluxProtocol
 import SwiftUI
 
 /// A member as Home's faces, the people sheet and the card show them.
-struct MemberEntry: Identifiable {
+struct MemberEntry: Identifiable, Equatable {
     let member: Member
     /// online, idle, dnd or offline (yours as you set it).
     let status: String

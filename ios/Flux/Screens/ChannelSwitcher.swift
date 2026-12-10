@@ -8,17 +8,47 @@ import SwiftUI
 /// Home's chat to it in place; a thread opens over it.
 struct ChannelSwitcher: View {
     let current: String
+    /// Whether it shows: Home keeps it in place, hidden, and each opening starts as a new one
+    /// would, with no name typed and the list at its top.
+    var open = true
     let close: () -> Void
     @Environment(Navigator.self) private var nav
     @State private var query = ""
+    private static let top = "channel-switcher-top"
+    /// The list's own height, once laid out: the card is as tall as it, up to the room there is.
+    /// It starts from the last opening's, so the card opens at its height rather than settling.
+    @State private var listHeight: CGFloat? = Self.lastHeight
+    @MainActor private static var lastHeight: CGFloat?
 
     var body: some View {
-        VStack(spacing: 0) {
-            ChannelFind(query: $query)
-            ViewThatFits(in: .vertical) {
-                list
-                ScrollView { list }
-                    .scrollDismissesKeyboard(.immediately)
+        ScrollViewReader { scroller in
+            VStack(spacing: 0) {
+                ChannelFind(query: $query)
+                    // Hidden, it can't take the keyboard: coming back to Home from a screen pushed
+                    // over it, UIKit gave the keyboard back to the field typed in last.
+                    .disabled(!open)
+                // One list, scrolling when it doesn't fit. (A ViewThatFits held two, and measured
+                // the whole first one on every layout, each frame of the menu's and the chat's
+                // fades.)
+                ScrollView {
+                    list.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        listHeight = height
+                        Self.lastHeight = height
+                    }
+                    .id(Self.top)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.immediately)
+                .frame(maxHeight: listHeight ?? .infinity)
+            }
+            // Hidden, it starts again: the find field lets the keyboard go, as it did when the
+            // menu went away, nothing is typed, and the list is at its top. (Its scroll isn't
+            // watched: that redrew the menu on every frame of a scroll.)
+            .onChange(of: open) { _, open in
+                guard !open else { return }
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                if !query.isEmpty { query = "" }
+                scroller.scrollTo(Self.top, anchor: .top)
             }
         }
         .padding(.vertical, 10)
@@ -27,7 +57,9 @@ struct ChannelSwitcher: View {
         .shadow(color: .black.opacity(0.5), radius: 20, y: 16)
         .padding(.horizontal, 8)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("channel-switcher")
+        // Hidden in Home, its rows are out of reach; the card, which stays an element, takes
+        // another name, so "the menu is open" means it is.
+        .accessibilityIdentifier(open ? "channel-switcher" : "channel-switcher-hidden")
     }
 
     private var list: some View {
@@ -35,6 +67,7 @@ struct ChannelSwitcher: View {
             close()
             nav.switchTo(id)
         }, leaving: close)
+        .equatable()
         .padding(.top, 4)
     }
 }

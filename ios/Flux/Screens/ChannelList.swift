@@ -48,12 +48,18 @@ struct ChannelFind: View {
 /// It is the channel menu's list (Home's channel bar, a thread's header): the open channel is
 /// checked, the rooms come first with Create room at their foot, and every category is open, its
 /// name held for what may be done with it.
-struct ChannelList: View {
+struct ChannelList: View, Equatable {
     var current: String?
     let query: String
     let pick: (String) -> Void
     /// What a room's row does first, before its sheet opens (the menu goes away).
     var leaving: () -> Void = {}
+
+    /// Redrawn for the open channel and the name typed, and for what it reads of the store; not
+    /// each time the menu around it opens or closes, every row with it.
+    nonisolated static func == (lhs: ChannelList, rhs: ChannelList) -> Bool {
+        lhs.current == rhs.current && lhs.query == rhs.query
+    }
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
     @Environment(Session.self) private var session
