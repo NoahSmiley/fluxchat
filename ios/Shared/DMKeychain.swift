@@ -225,7 +225,7 @@ final class PhonePasswordMemory: PasswordMemory, @unchecked Sendable {
     }
 
     func pinKdf(_ owner: Password.PinOwner, _ kdf: Password.Kdf) {
-        guard let raised = Password.raisedPin(pinnedKdf(owner), kdf), let data = try? JSONEncoder().encode(raised) else { return }
+        guard let data = try? JSONEncoder().encode(Password.raisedPin(pinnedKdf(owner), kdf)) else { return }
         try? KeychainItems.write(data, Self.pinService, owner.key, KeychainItems.app)
     }
 
@@ -237,7 +237,7 @@ final class PhonePasswordMemory: PasswordMemory, @unchecked Sendable {
         guard let data = defaults.data(forKey: key) else { return }
         defaults.removeObject(forKey: key)
         guard let kdf = try? JSONDecoder().decode(Password.Kdf.self, from: data), kdf.acceptable,
-              let raised = Password.raisedPin(pinnedKdf(.login(login)), kdf), let encoded = try? JSONEncoder().encode(raised) else { return }
+              let encoded = try? JSONEncoder().encode(Password.raisedPin(pinnedKdf(.login(login)), kdf)) else { return }
         try? KeychainItems.write(encoded, Self.pinService, Password.PinOwner.login(login).key, KeychainItems.app)
     }
 }

@@ -44,7 +44,7 @@ struct DMPinAndReaderTests {
         func sawVaultEpoch(_ userId: String, _ epoch: Int) { epochs[userId] = max(epochs[userId] ?? 0, epoch) }
         func pinnedKdf(_ owner: Password.PinOwner) -> Password.Kdf? { pins[owner.key] }
         func pinKdf(_ owner: Password.PinOwner, _ kdf: Password.Kdf) {
-            if let raised = Password.raisedPin(pins[owner.key], kdf) { pins[owner.key] = raised }
+            pins[owner.key] = Password.raisedPin(pins[owner.key], kdf)
         }
     }
 
@@ -77,20 +77,31 @@ struct DMPinAndReaderTests {
         memory.pinKdf(.login("  Tim@Example.com\u{FEFF}"), Password.issued)
         let model = Self.model(email: "tim@example.com", kdf: Self.weaker, memory: memory)
         await #expect(throws: Password.WeakKdf.self) { _ = try await model.passwordKeys("a password") }
-        // Athion took a cost: both the account and its login are pinned to it.
+        // Athion took a cost: the account and each of its logins (its email, its username) are pinned to it.
         model.pin(Password.issued)
         #expect(memory.pinnedKdf(.user("user-1")) == Password.issued)
         #expect(memory.pinnedKdf(.login("tim@example.com")) == Password.issued)
+        #expect(memory.pinnedKdf(.login("tim")) == Password.issued)
+    }
+
+    @Test("a pin on the account's username holds too")
+    @MainActor
+    func theUsernamesPinHolds() async throws {
+        let memory = Memory()
+        memory.pinKdf(.login("TIM"), Password.issued)
+        let model = Self.model(email: "someone-else@example.com", kdf: Self.weaker, memory: memory)
+        await #expect(throws: Password.WeakKdf.self) { _ = try await model.passwordKeys("a password") }
     }
 
     @Test("a pin only goes up, and never past what this app issues")
     func pinsOnlyRise() {
         let high = Password.Kdf(alg: "argon2id", m: 1_048_576, t: 10, p: 4)
         #expect(Password.raisedPin(nil, high) == Password.issued)
-        #expect(Password.raisedPin(Password.issued, Self.weaker) == nil)
+        #expect(Password.raisedPin(Password.issued, Self.weaker) == Password.issued)
         #expect(Password.raisedPin(Self.weaker, Password.issued) == Password.issued)
-        // Higher in one part, lower in another: the pin stays.
-        #expect(Password.raisedPin(Password.issued, Password.Kdf(alg: "argon2id", m: 131072, t: 2, p: 1)) == nil)
+        // Higher in one part, lower in another: each part takes the higher.
+        let pinned = Password.Kdf(alg: "argon2id", m: 65536, t: 3, p: 1)
+        #expect(Password.raisedPin(pinned, Password.Kdf(alg: "argon2id", m: 131072, t: 2, p: 1)) == Password.issued)
         #expect(Password.below(Self.weaker, Password.issued))
         #expect(!Password.below(Password.issued, Password.issued))
         #expect(Password.stronger(Self.weaker, Password.Kdf(alg: "argon2id", m: 65536, t: 4, p: 1)) == Password.Kdf(alg: "argon2id", m: 65536, t: 4, p: 1))

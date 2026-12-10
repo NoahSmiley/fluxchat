@@ -67,13 +67,22 @@ public enum Password {
         return String(String.UnicodeScalarView(scalars)).lowercased()
     }
 
-    /// The pin a cost Athion took moves `pinned` to (src/stores/password.ts pinKdf): no higher than
-    /// what this app issues, so a server's made-up success can't pin a cost that locks the phone
-    /// out, and only ever up. Nil leaves the pin as it is.
-    public static func raisedPin(_ pinned: Kdf?, _ kdf: Kdf) -> Kdf? {
+    /// The pin a cost Athion took moves `pinned` to (src/stores/password.ts pinKdf): the cost no
+    /// higher than what this app issues, so a server's made-up success can't pin a cost that locks
+    /// the phone out, and each of its parts only ever up.
+    public static func raisedPin(_ pinned: Kdf?, _ kdf: Kdf) -> Kdf {
         let capped = Kdf(alg: kdf.alg, m: min(kdf.m, issued.m), t: min(kdf.t, issued.t), p: min(kdf.p, issued.p))
-        if let pinned, !(capped.m >= pinned.m && capped.t >= pinned.t && capped.p >= pinned.p) { return nil }
-        return capped
+        guard let pinned else { return capped }
+        return Kdf(alg: capped.alg, m: max(capped.m, pinned.m), t: max(capped.t, pinned.t), p: max(capped.p, pinned.p))
+    }
+
+    /// Where the pins that hold for a signed-in account are kept: its own (by user id), and each of
+    /// its logins' (its email and its username), as src/stores/password.ts pinKeys.
+    public static func pinOwners(userId: String, email: String?, username: String?) -> [PinOwner] {
+        [.user(userId)] + [email, username].compactMap { login in
+            guard let login, !loginKey(login).isEmpty else { return nil }
+            return .login(login)
+        }
     }
 
     /// The higher of two pins in each of its parts.

@@ -104,6 +104,7 @@ public final class DMKeysModel {
     @ObservationIgnored let memory: any PasswordMemory
     /// What Athion knows the account by: its email.
     @ObservationIgnored let login: String?
+    @ObservationIgnored let username: String
     @ObservationIgnored let userId: String
     /// The session ended (a 401 from the vault's status): the app signs out, keeping the keys.
     @ObservationIgnored public var onSessionEnded: (() -> Void)?
@@ -127,6 +128,7 @@ public final class DMKeysModel {
                 makeAccount: (_ changed: @escaping @Sendable () -> Void) -> DMKeyAccount) {
         userId = user.id
         login = user.email
+        username = user.username
         self.api = api
         self.memory = memory
         let relay = Relay()
@@ -256,8 +258,9 @@ public final class DMKeysModel {
     func passwordKeys(_ password: String) async throws -> (keys: Password.Keys, kdf: Password.Kdf) {
         guard let login else { throw DMKeyError.message("You're not signed in.") }
         let prelogin = try await api.passwordPrelogin(JS.trim(login))
-        // The account's pin, by its id: the email the server reports can't move it.
-        let pinned = Password.stronger(memory.pinnedKdf(.user(userId)), memory.pinnedKdf(.login(login)))
+        // Below the pin of the account (by its id: the email the server reports can't move it) or of
+        // any of its logins, refused before anything is derived.
+        let pinned = pinOwners.map(memory.pinnedKdf).reduce(nil, Password.stronger)
         guard let kdf = prelogin.kdf, kdf.acceptable, !Password.below(kdf, pinned) else { throw Password.WeakKdf() }
         let salt = prelogin.salt
         // Argon2id at 128 MiB: off the main actor.
@@ -265,11 +268,13 @@ public final class DMKeysModel {
         return (keys, kdf)
     }
 
+    /// The account's pin and its logins' (src/stores/password.ts pinKeys).
+    var pinOwners: [Password.PinOwner] { Password.pinOwners(userId: userId, email: login, username: username) }
+
     /// Athion took keys derived with `kdf`: a lower cost is refused from now on, for this account and
-    /// for its login.
+    /// each of its logins.
     func pin(_ kdf: Password.Kdf) {
-        memory.pinKdf(.user(userId), kdf)
-        if let login { memory.pinKdf(.login(login), kdf) }
+        for owner in pinOwners { memory.pinKdf(owner, kdf) }
     }
 
     /// V from the account's vault, or a new vault where it has none (src/stores/password.ts vaultKey).

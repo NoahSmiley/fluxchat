@@ -94,9 +94,10 @@ final class AuthModel {
             let salt = prelogin.salt
             let keys = try await Task.detached(priority: .userInitiated) { try Password.derive(password: password, salt: salt, kdf: kdf) }.value
             let result = try await api.passwordLogin(login: trimmed, authKey: keys.authKey)
-            memory.pinKdf(.login(login), kdf)
-            if let email = result.user.email { memory.pinKdf(.login(email), kdf) }
-            memory.pinKdf(.user(result.user.id), kdf)
+            // The account's pin, its email's and username's, and the login as typed (src/stores/auth.ts).
+            for owner in Password.pinOwners(userId: result.user.id, email: result.user.email, username: result.user.username) + [.login(login)] {
+                memory.pinKdf(owner, kdf)
+            }
             let user = (try? await api.signedIn(as: result.token).currentUser()) ?? result.user
             begin(SignedIn(user: user, token: result.token), signInKeys: (keys, result.vault))
             return true
