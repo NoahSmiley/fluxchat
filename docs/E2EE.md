@@ -539,10 +539,9 @@ code in `ios/scripts/dmtest.sh`. Where it differs:
   the app ("A new computer, or cleared data"): its keys are worked out on the phone, Athion gets only
   the authKey (through Flux), and the same keys unlock the DM keys at once. Athion's page in a
   sign-in sheet is still offered; signed in that way, the phone is locked until the password is
-  entered in Messages. The Argon2 cost it derives with is pinned in the Keychain by account id and by
-  login (the higher of the two holds), only ever raised and no higher than what the app issues, and
-  never forgotten when the vault's epoch moves on. It doesn't choose or change passwords, or take
-  setup codes: that is the desktop's and athion.me's.
+  entered in Messages. The Argon2 cost it derives with is pinned as "The cost pin" says, in the
+  app's own Keychain group: kept through signing out, cleared only with a new install. It doesn't
+  choose or change passwords, or take setup codes: that is the desktop's and athion.me's.
 - **What it shows.** As the desktop's DM view, without its local video players for links (a link in a
   DM has no preview on the phone) or forwards; its words say "this phone" for itself.
 
