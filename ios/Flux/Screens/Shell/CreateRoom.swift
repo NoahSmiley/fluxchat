@@ -31,10 +31,9 @@ extension CallController {
     var connectedRoom: String? { inCall ? roomId : nil }
 }
 
-/// "Create room" with its plus, at the foot of the rooms: in the Channels tab, in the chat's
-/// channel menu, and (as "Start a room") on Home while no room is live. It goes, fading, while the
-/// room rules say no (someone is alone in a room: you, or someone you could join), and comes back
-/// when a room may open, as the desktop's row does.
+/// "Create room" with its plus, at the foot of the rooms in the channel bar's menu. It goes while
+/// the room rules say no (someone is alone in a room: you, or someone you could join), and comes
+/// back when a room may open, as the desktop's row does.
 struct CreateRoomRow: View {
     enum Look {
         /// The Channels tab's list.
@@ -75,13 +74,14 @@ struct CreateRoomRow: View {
                         RoomOpening.open(chat: chat, session: session, nav: nav)
                     } label: { row }
                     .buttonStyle(.plain)
-                    .transition(.opacity)
                     .accessibilityLabel(look == .home ? "Start a room" : "Create room")
                     .accessibilityHint("Opens a room and joins its call")
                     .accessibilityIdentifier(identifier)
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: open)
+            // No fade: the row comes and goes with the rooms changing beside it, and an animation
+            // here had SwiftUI's display-link thread lay the menu out while the rooms' list was
+            // changing, calling ChannelList's ForEach off the main actor (a crash in Swift 6).
         }
 
         private var identifier: String {

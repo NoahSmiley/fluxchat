@@ -62,9 +62,12 @@ extension VoiceCallTests {
 
     // MARK: Helpers (VoiceCallTests' own are its file's)
 
-    /// The channel menu down from Home's channel bar (Create room closes it).
+    /// The channel menu down from Home's channel bar (Create room closes it), waited for, so what
+    /// it lacks is checked in it.
     private func openMenu(_ app: XCUIApplication) {
-        if !app.descendants(matching: .any)["channel-switcher"].exists { app.buttons["channel-menu"].tap() }
+        let menu = app.descendants(matching: .any)["channel-switcher"]
+        if !menu.exists { app.buttons["channel-menu"].tap() }
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "the channel menu drops")
     }
 
     private func see(_ element: XCUIElement, in app: XCUIApplication, _ what: String, timeout: TimeInterval) async throws {
