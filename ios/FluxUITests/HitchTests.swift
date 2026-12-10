@@ -65,6 +65,21 @@ final class HitchTests: XCTestCase {
         }
     }
 
+    /// The channel menu opened and closed, nothing picked.
+    func testMenuOpening() async throws {
+        let app = try await launch(["-FluxOpen", "general"])
+        let bar = app.buttons["channel-menu"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 20))
+        let menu = Self.screen.withOffset(CGVector(dx: bar.frame.midX, dy: bar.frame.midY))
+        try await Task.sleep(for: .seconds(1))
+        try await measure("menu-open", app) {
+            menu.tap()
+            Thread.sleep(forTimeInterval: 0.8)
+            menu.tap()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+    }
+
     // MARK: Measuring
 
     /// The screen's top left, through SpringBoard: a gesture at an app's coordinate first takes a
