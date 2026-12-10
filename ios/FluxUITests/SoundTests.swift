@@ -2,8 +2,8 @@ import FluxProtocol
 import XCTest
 
 /// The desktop's sounds, heard by what the app writes down instead of playing them (-FluxSilent:
-/// nothing ever sounds in a test): a mention in a channel you aren't looking at chimes, and
-/// locking a room plays the lock.
+/// nothing ever sounds in a test): a mention in a channel Home isn't showing chimes, and
+/// locking a room from the channel menu plays the lock.
 @MainActor
 final class SoundTests: XCTestCase {
     let server = URL(string: ProcessInfo.processInfo.environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5250")!
@@ -24,25 +24,29 @@ final class SoundTests: XCTestCase {
         let members = try await look.members(serverId: community.id)
         let owner = try XCTUnwrap(members.first { $0.role == "owner" })
         let me = try await APIClient(baseURL: server).signInLocally(username: owner.username)
-        let general = try await maya.channel(named: "general")
+        // A channel Home doesn't show: Home is general's chat.
+        let made = try await maya.ownerMakesChannel("sounds-\(tag)", server: server)
+        let side = try await maya.channel(named: made.name)
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxNoPush", "YES",
-                                "-FluxServerURL", server.absoluteString, "-FluxDevToken", me.token]
+                                "-FluxServerURL", server.absoluteString, "-FluxDevToken", me.token, "-FluxOpen", "general"]
         app.launch()
         let log = app.descendants(matching: .any)["sound-log"]
-        XCTAssertTrue(app.buttons["tab-channels"].waitForExistence(timeout: 20), "Home shows")
+        let bar = app.buttons["channel-menu"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 20), "Home shows")
+        try await until("Home shows general") { bar.label == "general" }
 
-        // On Home, general isn't open: a mention of you chimes.
-        try await maya.say("@\(owner.username) sound check \(tag)", in: general)
+        // A mention of you in a channel Home isn't showing chimes.
+        try await maya.say("@\(owner.username) sound check \(tag)", in: side)
         try await until("the mention chimes") { (log.label).split(separator: ",").contains("message") }
 
-        // Maya's room, locked from its long press in the Channels tab.
+        // Maya's room, locked from its long press in the channel bar's menu.
         let room = try await maya.makeRoom("Den \(tag)")
         let call = try await maya.join(room)
         defer { call.cancel(with: .goingAway, reason: nil) }
-        app.buttons["tab-channels"].tap()
-        let row = app.buttons["list-room-Den \(tag)"]
+        bar.tap()
+        let row = app.buttons["menu-room-Den \(tag)"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the room is listed while maya is in it")
         row.press(forDuration: 1.2)
         let lock = app.buttons["Lock room"]

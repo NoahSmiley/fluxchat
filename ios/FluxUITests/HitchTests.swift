@@ -1,10 +1,10 @@
 import FluxProtocol
 import XCTest
 
-/// How smoothly the main surfaces scroll and push. The simulator gives XCTest's hitch metrics
-/// (XCTOSSignpostMetric) only a duration, so the app counts late frames itself in debug builds
-/// (App/HitchProbe.swift, `-FluxHitchProbe YES`) and these read it around each gesture: late
-/// milliseconds per second of motion, and how many frames were late. A community big enough to
+/// How smoothly Home (the chat) scrolls, the channel menu scrolls, and Home swaps its channel. The
+/// simulator gives XCTest's hitch metrics (XCTOSSignpostMetric) only a duration, so the app counts
+/// late frames itself in debug builds (App/HitchProbe.swift, `-FluxHitchProbe YES`) and these read
+/// it around each gesture: late milliseconds per second of motion, and how many frames were late. A community big enough to
 /// scroll is made first: 40 channels written in, and 300 messages in one of them. Run on demand,
 /// not in the selftest:
 ///
@@ -20,45 +20,47 @@ final class HitchTests: XCTestCase {
         continueAfterFailure = true
     }
 
+    /// Home is the chat: the channel it shows, the one with 300 messages, flicked through.
     func testHomeScrolling() async throws {
-        let app = try await launch()
-        XCTAssertTrue(app.buttons["channel-busy"].waitForExistence(timeout: 20))
-        let flick = flicks(app)
-        try await measure("home-scroll", app) { flick.up(); flick.down() }
-    }
-
-    func testChannelsTabScrolling() async throws {
-        let app = try await launch(["-FluxTab", "channels"])
-        XCTAssertTrue(app.buttons["list-channel-busy"].waitForExistence(timeout: 20))
-        let flick = flicks(app)
-        try await measure("channels-scroll", app) { flick.up(); flick.down() }
-    }
-
-    func testChatScrolling() async throws {
         let app = try await launch(["-FluxOpen", "busy"])
         XCTAssertTrue(app.staticTexts["busy line 299"].waitForExistence(timeout: 20))
         let flick = flicks(app)
-        try await measure("chat-scroll", app) { flick.down(); flick.up() }
+        try await measure("home-scroll", app) { flick.down(); flick.up() }
     }
 
-    func testOpeningAChannel() async throws {
-        let app = try await launch(["-FluxTab", "channels"])
-        let row = app.buttons["list-channel-busy"]
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
+    /// The channel bar's menu, open over Home, flicked through its 42 channels.
+    func testChannelMenuScrolling() async throws {
+        let app = try await launch(["-FluxOpen", "general", "-FluxMenu", "YES"])
+        XCTAssertTrue(app.buttons["menu-channel-topic-0"].waitForExistence(timeout: 20))
+        let flick = flicks(app)
+        try await measure("menu-scroll", app) { flick.up(); flick.down() }
+    }
+
+    /// Home's channel swapped from the menu: the busy one, then general, and again.
+    func testSwitchingChannel() async throws {
+        let app = try await launch(["-FluxOpen", "general"])
+        let bar = app.buttons["channel-menu"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 20))
         // Where to tap, found once: no element of the app is looked up while it moves (a lookup is
         // an accessibility snapshot on its main thread, which would count against it).
         let origin = Self.screen
-        let open = origin.withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY))
-        row.tap()
-        let back = app.buttons["back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        let close = origin.withOffset(CGVector(dx: back.frame.midX, dy: back.frame.midY))
-        back.tap()
+        let menu = origin.withOffset(CGVector(dx: bar.frame.midX, dy: bar.frame.midY))
+        bar.tap()
+        let busyRow = app.buttons["menu-channel-busy"]
+        let generalRow = app.buttons["menu-channel-general"]
+        XCTAssertTrue(busyRow.waitForExistence(timeout: 5))
+        let busy = origin.withOffset(CGVector(dx: busyRow.frame.midX, dy: busyRow.frame.midY))
+        let general = origin.withOffset(CGVector(dx: generalRow.frame.midX, dy: generalRow.frame.midY))
+        generalRow.tap()
         try await Task.sleep(for: .seconds(1))
-        try await measure("open-channel", app) {
-            open.tap()
+        try await measure("switch-channel", app) {
+            menu.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            busy.tap()
             Thread.sleep(forTimeInterval: 1.2)
-            close.tap()
+            menu.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            general.tap()
             Thread.sleep(forTimeInterval: 1.2)
         }
     }
@@ -147,14 +149,15 @@ final class HitchTests: XCTestCase {
         let admin = APIClient(baseURL: server, token: ownerToken)
         let channels = try await admin.channels(serverId: community.id)
         if !channels.contains(where: { $0.name == "busy" }) {
-            for n in 0..<40 {
-                let channel = try await admin.createChannel(serverId: community.id, name: "topic-\(n)", type: .text, parentId: nil)
-                _ = try await admin.send("Something about topic \(n), with a few more words to wrap", to: channel.id, nonce: UUID().uuidString)
-            }
+            // The busy one first, so it sits near the top of the channel menu with general.
             let busy = try await admin.createChannel(serverId: community.id, name: "busy", type: .text, parentId: nil)
             for n in 0..<300 {
                 _ = try await admin.send(n % 7 == 0 ? "busy line \(n)\nwith a second line, and a third that runs on long enough to wrap twice on a phone"
                                          : "busy line \(n)", to: busy.id, nonce: UUID().uuidString)
+            }
+            for n in 0..<40 {
+                let channel = try await admin.createChannel(serverId: community.id, name: "topic-\(n)", type: .text, parentId: nil)
+                _ = try await admin.send("Something about topic \(n), with a few more words to wrap", to: channel.id, nonce: UUID().uuidString)
             }
         }
         made = reader.token
