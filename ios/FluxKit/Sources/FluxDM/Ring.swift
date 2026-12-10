@@ -96,10 +96,20 @@ public struct RingDevice: Codable, Equatable, Sendable {
 
 /// The key last accepted for someone (ring.ts ContactKey).
 extension ContactKey {
-    /// The kept key is the key its id names. An entry whose key isn't (another computer's, or one
-    /// kept here from before this check) would make one key count as another: it is taken, signed
-    /// or kept nowhere, and its account is told its backup was tampered with.
+    /// The entry names its own key (account.ts namesItsKey): its `keyId` is the id of its
+    /// `publicKey`. Every entry an app makes does. One that doesn't was tampered with (a stolen
+    /// computer writing a key of its own under the id of the key accepted for someone): it is never
+    /// taken, kept, signed, written or used, and the backup is said to be tampered with.
     var wellKeyed: Bool { same(Keys.wireKeyId(publicKey), keyId) }
+}
+
+extension Rings {
+    /// `contacts` without the entries that don't name their own key, and whether there were any
+    /// (account.ts withoutPlanted).
+    static func withoutPlanted(_ contacts: [String: ContactKey]) -> (contacts: [String: ContactKey], planted: Bool) {
+        let kept = contacts.filter { $0.value.wellKeyed }
+        return (kept, kept.count != contacts.count)
+    }
 }
 
 public struct ContactKey: Codable, Equatable, Sendable {

@@ -110,6 +110,8 @@ extension DMKeyAccount {
             devices.append(d)
         }
         if first { state.knownDevices = known }
+        // What this computer keeps for someone that doesn't name its own key (kept before it checked) goes first.
+        dropPlanted()
         let had = contacts()
         var contacts: [String: ContactKey] = [:]
         let listed = ServerListing(api: api)
@@ -117,19 +119,12 @@ extension DMKeyAccount {
         let before = state.ring?.contacts ?? [:]
         for id in unique(ring.contacts.keys.sorted(by: JS.less) + before.keys.sorted(by: JS.less)) {
             var mine = had[id]
-            // An entry whose key isn't the one its id names goes, wherever it is kept.
-            if let m = mine, !m.wellKeyed {
-                mine = nil
-                tampered = true
-                if let kept = state.contacts[id], !kept.wellKeyed { state.contacts[id] = nil }
-            }
-            var fromRing = ring.contacts[id]
-            if let o = fromRing, !o.wellKeyed {
-                fromRing = nil
-                tampered = true
-            }
             if let m = mine, let by = m.by, !by.isEmpty, !same(by, state.deviceId), removed.contains(where: { same($0, by) }) { mine = try signedContact(id, m) }
-            guard let offered = fromRing ?? mine else { continue }
+            // An entry that doesn't name its own key is never taken: what this computer keeps stays.
+            let entry = ring.contacts[id]
+            let planted = entry.map { !$0.wellKeyed } ?? false
+            if planted { tampered = true }
+            guard let offered = (planted ? nil : entry) ?? mine else { continue }
             let differs = mine == nil || !same(offered.keyId, mine!.keyId) || offered.setUp != mine!.setUp
             // The desktop tells an entry it already keeps by its object; here by its value, which takes
             // nothing a different one would (taking an equal entry changes nothing).
@@ -142,7 +137,7 @@ extension DMKeyAccount {
                 takeable = vouched(id, offered, removed)
             }
             var taken: ContactKey? = takeable ? offered : mine
-            if firstLook, takeable, fromRing != nil {
+            if firstLook, takeable, entry != nil, !planted {
                 state.contacts[id] = nil
                 state.contactKeys?[id] = nil
                 notices[id] = nil
@@ -202,6 +197,7 @@ extension DMKeyAccount {
         for (id, c) in ring.contacts {
             let entry: ContactKey?
             if !c.wellKeyed {
+                // Nobody's view of them: it goes, and the person is told.
                 tampered = true
                 entry = nil
             } else if !same(c.by, deviceId) {
@@ -335,10 +331,12 @@ extension DMKeyAccount {
             let dropped = servedKeys.map { keys in
                 next.ring.keys.contains { key in (try? Rings.storedKeyId(key)).map { !keys.contains($0) } ?? true }
             } ?? false
+            // And so is one with an entry for someone that doesn't name its own key.
+            let planted = served.map { Rings.withoutPlanted($0.contacts).planted } ?? false
             let sealedNow = present(latest.deviceKeys[state.deviceId])
             var compared = caught.trusted.ring
             compared.contacts = quiet
-            if skipIfSame, caught.state == .current, !caught.walk.tampered, !stale, !dropped, sealedNow, next.ring.json == compared.json {
+            if skipIfSame, caught.state == .current, !caught.walk.tampered, !stale, !dropped, !planted, sealedNow, next.ring.json == compared.json {
                 try await useRing(withPending(base), .ready)
                 return
             }
@@ -363,8 +361,16 @@ extension DMKeyAccount {
     }
 
     /// Signs and sends one version; false when another was written first (409).
-    func put(_ expected: Int, _ next: Written, _ options: WriteOptions) async throws -> Bool {
+    func put(_ expected: Int, _ nextIn: Written, _ options: WriteOptions) async throws -> Bool {
         try await claimedNow()
+        // No entry that doesn't name its own key is written, whatever built the ring (one merged in
+        // from a version it opened, say): a computer joining from the version would find it there.
+        var next = nextIn
+        let (sound, planted) = Rings.withoutPlanted(next.ring.contacts)
+        if planted {
+            next.ring.contacts = sound
+            raise(.tampered)
+        }
         let deviceId = state.deviceId
         let version = expected + 1
         let current = try findKey(next.ring, next.ring.current)

@@ -259,7 +259,7 @@ extension DMKeyAccount {
         let info = try await their(otherUserId, fresh: stale.remove(otherUserId) != nil)
         if changeWaits(otherUserId, info) { throw DMKeyError.sendHeld }
         if let serverCurrent, mineKey.id != serverCurrent, !serverBehind { throw DMKeyError.keyOutOfDate }
-        guard let target = sendTarget(otherUserId, info) else { throw DMKeyError.message("The other person has no DM key yet") }
+        guard let target = try sendTarget(otherUserId, info) else { throw DMKeyError.message("The other person has no DM key yet") }
         let conv = try await conversation(dmChannelId, otherUserId)
         let key = try conv.pairKey(mineKey.myKey, target.key)
         let setUp = info.setUp || (contacts()[otherUserId]?.setUp ?? false)
@@ -318,15 +318,13 @@ extension DMKeyAccount {
 
     /// The key of theirs to seal to: their current one, unless the server names an older key of a
     /// set-up person's than the one accepted here.
-    func sendTarget(_ userId: String, _ info: Theirs) -> TheirCurrent? {
+    func sendTarget(_ userId: String, _ info: Theirs) throws -> TheirCurrent? {
         guard let current = info.current else { return nil }
         if !wentBack(userId, info) { return current }
-        // The key kept for them is sealed to only if its text is the key its id names. (The desktop
-        // takes the two as they are kept; a server can't make them differ here, as both apps read a
-        // key's text alike, but a phone never seals to a key other than the one it names.)
-        guard let known = contacts()[userId], let jwk = Keys.parseWire(known.publicKey), same(try? Keys.keyId(jwk), known.keyId),
-              let publicKey = try? Keys.importPublic(jwk) else { return nil }
-        return TheirCurrent(id: known.keyId, wire: known.publicKey, publicKey: publicKey)
+        // Only an accepted entry that names its own key: one that doesn't is dropped, and nothing is
+        // sealed to them this time (the next send judges again, by what this computer keeps then).
+        guard let known = keptContact(userId), let jwk = Keys.parseWire(known.publicKey) else { throw DMKeyError.sendHeld }
+        return TheirCurrent(id: known.keyId, wire: known.publicKey, publicKey: try Keys.importPublic(jwk))
     }
 
     func wentBack(_ userId: String, _ info: Theirs?) -> Bool {
@@ -351,7 +349,7 @@ extension DMKeyAccount {
 
     /// A message of theirs that a key kept for them opened says they set up.
     func setUpSeen(_ userId: String, _ keyId: String) async throws {
-        guard let known = contacts()[userId], !known.setUp else { return }
+        guard let known = keptContact(userId), !known.setUp else { return }
         let info = try? await their(userId)
         guard let wire = info?.keys.first(where: { same($0.id, keyId) })?.wire ?? keptWire(known, keyId) else { return }
         let seen = unique((known.seen ?? []) + [known.keyId, keyId])
@@ -370,30 +368,25 @@ extension DMKeyAccount {
         changed()
     }
 
+    /// The key kept for `known` (the accepted one, or one that opened their messages) whose id is
+    /// `keyId`, as the server hands it out: by the key's own id, never by what the entry says it is.
     func keptWire(_ known: ContactKey, _ keyId: String) -> String? {
-        if same(known.keyId, keyId) {
-            guard known.wellKeyed else {
-                raise(.tampered)
-                return nil
-            }
-            return known.publicKey
-        }
-        return (known.opened ?? []).first { same(Keys.wireKeyId($0), keyId) }
+        ([known.publicKey] + (known.opened ?? [])).first { same(Keys.wireKeyId($0), keyId) }
     }
 
     /// Keeps the key of theirs that opened the conversation's last message with them.
     func keepOpened(_ dmChannelId: String, _ otherUserId: String) async throws {
         guard let id = try await conversation(dmChannelId, otherUserId).openedWith() else { return }
-        let known = contacts()[otherUserId]
+        guard let known = keptContact(otherUserId) else { return }
         let info: Theirs? = if let cached = theirsCache[otherUserId] { try? await cached.value } else { nil }
         let fetched = info?.keys.first(where: { same($0.id, id) })?.wire
-        let wire = fetched ?? known.flatMap { keptWire($0, id) }
+        let wire = fetched ?? keptWire(known, id)
         if let wire { try await keep(otherUserId, wire) }
     }
 
     /// Adds one of their keys to the ones kept for them (`opened`), if it isn't there yet.
     func keep(_ userId: String, _ wire: String) async throws {
-        guard let known = contacts()[userId], !(known.opened ?? []).contains(where: { same($0, wire) }) else { return }
+        guard let known = keptContact(userId), !(known.opened ?? []).contains(where: { same($0, wire) }) else { return }
         var next = known
         next.opened = Array(((known.opened ?? []) + [wire]).suffix(Ring.maxOpened))
         next.seenAt = try Rings.after(known)

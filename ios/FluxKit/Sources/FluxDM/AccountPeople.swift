@@ -10,6 +10,35 @@ extension DMKeyAccount {
         Rings.mergeContacts(Rings.mergeContacts(local?.ring?.contacts ?? [:], ring?.contacts ?? [:]), local?.contacts ?? [:])
     }
 
+    /// The key kept for `userId`, where it names its own key (account.ts keptContact). One that
+    /// doesn't, kept before this computer checked, is dropped (dropPlanted): nil.
+    func keptContact(_ userId: String) -> ContactKey? {
+        guard let known = contacts()[userId] else { return nil }
+        if known.wellKeyed { return known }
+        dropPlanted(only: userId)
+        raise(.tampered)
+        return nil
+    }
+
+    /// Drops every entry this computer keeps for someone (`only`, or anyone) that doesn't name its
+    /// own key, in its own record, the ring it trusts and the ring in use, and raises the tamper
+    /// alert if there was one (account.ts dropPlanted). Whether there was.
+    @discardableResult
+    func dropPlanted(only: String? = nil) -> Bool {
+        guard let local else { return false }
+        func isPlanted(_ id: String, _ c: ContactKey) -> Bool { (only == nil || same(id, only)) && !c.wellKeyed }
+        let any = [local.contacts, local.ring?.contacts ?? [:], ring?.contacts ?? [:]].contains { $0.contains { isPlanted($0.key, $0.value) } }
+        guard any else { return false }
+        let sound = { (contacts: [String: ContactKey]) in contacts.filter { !isPlanted($0.key, $0.value) } }
+        state.contacts = sound(local.contacts)
+        if state.ring != nil { state.ring!.contacts = sound(state.ring!.contacts) }
+        if ring != nil { ring!.contacts = sound(ring!.contacts) }
+        conversations.removeAll()
+        raise(.tampered)
+        try? save()
+        return true
+    }
+
     /// Checks a fetch of someone's keys against what is kept for them, in every mode.
     func observe(_ userId: String, _ info: Theirs) async throws {
         guard let local, let current = info.current, !same(userId, self.userId) else { return }
@@ -40,7 +69,13 @@ extension DMKeyAccount {
     /// Keeps a key for someone: on this phone until a version holds it, then synced.
     func remember(_ userId: String, _ contactIn: ContactKey, sync: Bool = true) async throws {
         guard local != nil else { return }
-        guard contactIn.wellKeyed else { return raise(.tampered) }
+        // An entry that doesn't name its own key is never kept, nor signed: what this computer
+        // keeps for them that doesn't goes too, and the person is told.
+        guard contactIn.wellKeyed else {
+            dropPlanted(only: userId)
+            raise(.tampered)
+            return
+        }
         var contact = contactIn
         let opened = Array(unique((contacts()[userId]?.opened ?? []) + (contact.opened ?? [])).suffix(Ring.maxOpened))
         if !opened.isEmpty { contact.opened = opened }
@@ -145,7 +180,8 @@ extension DMKeyAccount {
     /// derive for their earlier keys, sealed to their key accepted here. The number shared.
     public func reshare(_ dmChannelId: String, _ otherUserId: String, keyId: String? = nil) async throws -> Int {
         if otherUserId == userId { throw DMKeyError.message("There are no keys to share with yourself") }
-        let known = contacts()[otherUserId]
+        // The accepted entry, if it names its own key: one that doesn't is dropped, and nothing is shared.
+        let known = keptContact(otherUserId)
         if changeWaits(otherUserId, nil) { throw DMKeyError.sendHeld }
         if exposure(sendKey?.id) != nil { throw DMKeyError.removalLost }
         if !sealedHere { throw DMKeyError.notSealed(serverBehind: serverBehind) }

@@ -84,14 +84,17 @@ extension DMKeyAccount {
         #expect(kept.keyId == a.bobId && kept.publicKey == a.bobWire)
         #expect(await a.mac.account.alert == .tampered)
         #expect(await a.mac.account.ring?.contacts["bob"]?.publicKey != e)
+        // And it wrote over the thief's version, so the server holds the account's own ring again.
+        let macId = try #require(await a.mac.account.local).deviceId
+        #expect(a.server.user("alice").backups.last?.writer == macId)
 
         // A new computer of Alice's, joining with her password, takes none of it either.
         let fresh = Computer(a.server, "New laptop")
         try await fresh.signIn("alice")
         #expect(try await fresh.account.unlock(vaultKey: a.vault) == .ok)
         await fresh.idle()
-        #expect(await fresh.account.contacts()["bob"]?.publicKey != e)
-        #expect(await fresh.account.alert == .tampered)
+        let joined = await fresh.account.contacts()["bob"]
+        #expect(joined == nil || joined?.publicKey == a.bobWire)
 
         // What Alice sends Bob is sealed to his key: he reads it.
         let sent = try await a.mac.send(DM, "bob", "after the thief")
