@@ -154,16 +154,28 @@ final class Session {
         snapshotSave = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            self?.saveSnapshot()
+            self?.saveSnapshot(waiting: false)
         }
     }
 
     /// This account's own: deleted when it signs out (`forget`).
     private var snapshotFile: URL { URL.cachesDirectory.appending(path: "flux-\(me.id).json") }
 
-    func saveSnapshot() {
-        guard let snapshot = chat.snapshot(), let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? data.write(to: snapshotFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    /// `waiting`: written before this returns, as going to the background needs. Otherwise it is
+    /// encoded and written off the main thread: a channel's whole history took a few frames.
+    func saveSnapshot(waiting: Bool = true) {
+        guard let snapshot = chat.snapshot() else { return }
+        let file = snapshotFile
+        if waiting {
+            Self.write(snapshot, to: file)
+        } else {
+            Task.detached(priority: .utility) { Self.write(snapshot, to: file) }
+        }
+    }
+
+    private nonisolated static func write(_ snapshot: ChatSnapshot, to file: URL) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         // For the notification extension: where each channel is, and how many are here.
         SharedDirectory(places: Dictionary(snapshot.channels.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last }),
                         members: snapshot.members.count).save()

@@ -12,11 +12,22 @@ struct RowBuilder {
     let cache: ParseCache
     let emoji: [String: UIImage]
     let width: CGFloat
+    /// The context every row of this pass is read with, made once.
+    let pass: ParseCache.Pass
+
+    init(chat: ChatStore, session: Session, cache: ParseCache, emoji: [String: UIImage], width: CGFloat) {
+        self.chat = chat
+        self.session = session
+        self.cache = cache
+        self.emoji = emoji
+        self.width = width
+        pass = cache.pass(chat.markupContext, me: chat.name(of: chat.me.id))
+    }
 
     func model(_ message: Message, head: Bool, afterDivider: Bool, reactions: [ReactionGroup]) -> MessageRowModel {
-        let context = chat.markupContext
-        let me = chat.name(of: chat.me.id)
-        let parsed = cache.parsed(message, context, me: me)
+        let context = pass.context
+        let me = pass.me
+        let parsed = cache.parsed(message, in: pass)
         let time = Timestamp.parse(message.createdAt).map { Timeline.clock($0) } ?? ""
         let replyAuthor = parsed.reply.flatMap { reply in chat.members.values.first { $0.username == reply.author } }
         // The row's gutter: the text column on the left, the edge on the right.
@@ -216,13 +227,35 @@ struct NewThreadScreen: View {
 /// would parse every message each time.
 @MainActor
 final class ParseCache {
+    /// One for the app: a channel Home swaps back to finds its messages already worked out.
+    static let shared = ParseCache()
+
     private var entries: [String: (content: String, key: Int, parsed: ParsedMessage)] = [:]
 
-    func parsed(_ message: Message, _ context: Markup.Context, me: String) -> ParsedMessage {
+    /// What a pass over the messages reads them with, made once for the pass: making the context
+    /// (every member's name, the emoji, the nicknames) and hashing it for each message took most
+    /// of a channel's rebuild.
+    struct Pass {
+        let context: Markup.Context
+        let me: String
+        let key: Int
+    }
+
+    func pass(_ context: Markup.Context, me: String) -> Pass {
         var hasher = Hasher()
         hasher.combine(context)
         hasher.combine(me)
-        let key = hasher.finalize()
+        return Pass(context: context, me: me, key: hasher.finalize())
+    }
+
+    func parsed(_ message: Message, _ context: Markup.Context, me: String) -> ParsedMessage {
+        parsed(message, in: pass(context, me: me))
+    }
+
+    func parsed(_ message: Message, in pass: Pass) -> ParsedMessage {
+        let context = pass.context
+        let me = pass.me
+        let key = pass.key
         if let entry = entries[message.id], entry.content == message.content, entry.key == key { return entry.parsed }
         let (reply, body) = Replies.parse(message.content, memberNames: context.memberNames)
         // Attachment-only messages carry a single space: no empty line for it.

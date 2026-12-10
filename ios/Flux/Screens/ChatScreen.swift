@@ -10,11 +10,18 @@ import UIKit
 ///
 /// It opens on what this phone holds of the history at once and refreshes it under you; where the
 /// list was left, or the "New" divider when there is something unread above the fold.
-struct ChatScreen: View {
+struct ChatScreen: View, Equatable {
     let channelId: String
     /// In Home, under its channel bar and call bar: no header or call bar of its own. The channel
     /// bar's threads and pins open this chat's sheets (`Navigator.chatPanel`).
     var embedded = false
+
+    /// The same chat as before, whatever its parent redrew: Home's body runs again as its channel
+    /// menu opens and closes, and each time it ran this one's too, building every row of the
+    /// channel again. What it reads of the store and the navigator still redraws it.
+    nonisolated static func == (lhs: ChatScreen, rhs: ChatScreen) -> Bool {
+        lhs.channelId == rhs.channelId && lhs.embedded == rhs.embedded
+    }
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
     @Environment(Navigator.self) private var nav
@@ -33,7 +40,8 @@ struct ChatScreen: View {
     @State private var reacting: Message?
     @State private var forwarding: Message?
     @State private var reactors: Reactors?
-    @State private var cache = ParseCache()
+    // The app's one: swapping back to a channel finds its messages worked out.
+    private let cache = ParseCache.shared
     @State private var emojiImages: [String: UIImage] = [:]
     /// The list's width: pictures and cards fit the text column inside it.
     @State private var listWidth: CGFloat = 0
@@ -712,11 +720,22 @@ struct ChatScreen: View {
         }
     }
 
+    /// The community's emoji pictures, set once when all are in: each one set alone rebuilt the
+    /// whole list and redrew every row, as many times as there are emoji, on each channel swap.
+    /// Those already in memory come first, at once.
     private func loadEmojiImages() async {
-        for emoji in chat.customEmojis where emojiImages[emoji.name] == nil {
+        var images = emojiImages
+        var missing: [(name: String, url: URL)] = []
+        for emoji in chat.customEmojis where images[emoji.name] == nil {
             let url = session.api.baseURL.appending(path: "api/files/\(emoji.attachmentId)/\(emoji.filename)")
-            if let image = await ImageStore.shared.load(url) { emojiImages[emoji.name] = image }
+            if let image = ImageStore.shared.cached(url) { images[emoji.name] = image } else { missing.append((emoji.name, url)) }
         }
+        if images.count != emojiImages.count { emojiImages = images }
+        guard !missing.isEmpty else { return }
+        for (name, url) in missing {
+            if let image = await ImageStore.shared.load(url) { images[name] = image }
+        }
+        if images.count != emojiImages.count { emojiImages = images }
     }
 
     /// A thread's description and starter: from its channel's history when it is loaded, else asked.
@@ -744,18 +763,18 @@ struct ChatScreen: View {
     private func rows(_ history: ChannelHistory?, channelName: String, unreadId: String?) -> [ChatRow] {
         guard let history else { return [] }
         let builder = builder
+        let pass = builder.pass
         var rows: [ChatRow] = []
         rows.reserveCapacity(history.messages.count + 8)
         var afterDivider = false
-        let me = chat.name(of: chat.me.id)
         // Messages collecting replies in the channel offer Continue in a thread.
         let nudged = isThread ? [] : Nudges.nudged(
             history.messages,
-            replyOf: { cache.parsed($0, chat.markupContext, me: me).reply },
+            replyOf: { cache.parsed($0, in: pass).reply },
             userIdOf: { name in chat.members.values.first { $0.username == name }?.userId }
         )
         let items = Timeline.items(history.messages, forceHead: { message in
-            message.id == unreadId || cache.parsed(message, chat.markupContext, me: me).reply != nil
+            message.id == unreadId || cache.parsed(message, in: pass).reply != nil
         })
         for item in items {
             switch item.kind {

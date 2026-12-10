@@ -306,10 +306,17 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
         rows = Dictionary(unique.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = unique.map(\.id)
 
+        let changed = ids.filter { previous[$0] != nil && previous[$0] != rows[$0] }
+        // The same rows as before (the screen redrew for something else): nothing to apply. An
+        // apply, even of the same rows, had the list fit every visible row to its content again.
+        if ids == order, changed.isEmpty {
+            openOnce()
+            return
+        }
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
         snapshot.appendItems(ids)
-        snapshot.reconfigureItems(ids.filter { previous[$0] != nil && previous[$0] != rows[$0] })
+        snapshot.reconfigureItems(changed)
 
         // Upside down, the bottom of the list is offset zero.
         let atBottom = collectionView.contentOffset.y <= 2
