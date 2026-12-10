@@ -20,6 +20,10 @@ struct DMChatScreen: View {
     @State private var filled = 0
     @State private var mode = ComposerMode.writing
     @State private var acting: Message?
+    /// A masked link asking before it opens (MessageGuard.tsx), from a tap on it or the menu.
+    @State private var confirmingLink: URL?
+    /// The menu's Open link on a masked link: it asks once the menu has gone.
+    @State private var linkAfterMenu: URL?
     @State private var cache = ParseCache()
     @State private var emojiImages: [String: UIImage] = [:]
     @State private var listWidth: CGFloat = 0
@@ -79,11 +83,17 @@ struct DMChatScreen: View {
         .fullScreenCover(item: $viewing) { viewing in
             if case let .image(url, title) = viewing { ImageViewer(url: url, title: title) }
         }
-        .sheet(item: $acting) { message in
-            DMMessageActions(message: message, canReply: !DMText.unreadable.contains(message.content)) {
-                mode = .replying(message, ping: false)
-            }
+        .sheet(item: $acting, onDismiss: {
+            confirmingLink = linkAfterMenu
+            linkAfterMenu = nil
+        }) { message in
+            DMMessageActions(message: message, canReply: !DMText.unreadable.contains(message.content), link: shownLink(message),
+                             reply: { mode = .replying(message, ping: false) },
+                             openLink: { url, masked in
+                                 if masked { linkAfterMenu = url } else { UIApplication.shared.open(url) }
+                             })
         }
+        .confirmingLinks($confirmingLink)
         .task(id: dmChannelId) {
             draft = session.drafts["dm-\(dmChannelId)"] ?? ""
             filled += 1
@@ -165,6 +175,15 @@ struct DMChatScreen: View {
         return true
     }
 
+    /// The link the menu's Copy link and Open link are for: the first the message shows, and
+    /// whether its text hides the address (messageActions.tsx `linkMasked`).
+    private func shownLink(_ message: Message) -> (url: String, masked: Bool)? {
+        let parsed = cache.parsed(message, chat.markupContext, me: chat.name(of: chat.me.id))
+        let shown = MessageCapabilities.shownLinks(parsed.blocks)
+        guard let first = shown.links.first else { return nil }
+        return (first, shown.masked.contains(first))
+    }
+
     private var actions: MessageListActions {
         MessageListActions(
             reachedOldest: { [dms, dmChannelId] in Task { await dms.loadOlder(dmChannelId) } },
@@ -174,7 +193,8 @@ struct DMChatScreen: View {
                 case .image: self.viewing = viewing
                 case .video(let url): Presenter.play(url)
                 }
-            }
+            },
+            confirmLink: { confirmingLink = $0 }
         )
     }
 
@@ -343,22 +363,34 @@ private struct DMErrorStrip: View {
 private struct DMMessageActions: View {
     let message: Message
     let canReply: Bool
+    /// The first link the message shows, and whether its text hides the address.
+    let link: (url: String, masked: Bool)?
     let reply: () -> Void
+    let openLink: (URL, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    private var hasText: Bool { !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// A DM's menu is the desktop's with only what a DM has (messageActions.tsx): Reply, then
+    /// Copy text, Copy link and Open link.
     var body: some View {
+        let rows = (canReply ? 1 : 0) + (hasText ? 1 : 0) + (link == nil ? 0 : 2)
         VStack(alignment: .leading, spacing: 0) {
             if canReply {
                 action("Reply", .reply) { reply() }
             }
-            if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if hasText {
                 action("Copy text", .copy) { UIPasteboard.general.string = message.content }
+            }
+            if let link, let url = URL(string: link.url) {
+                action("Copy link", .link) { UIPasteboard.general.string = link.url }
+                action("Open link", .externalLink) { openLink(url, link.masked) }
             }
         }
         .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.bgSecondary)
-        .presentationDetents([.height(150)])
+        .presentationDetents([.height(CGFloat(rows) * 50 + 50)])
         .presentationDragIndicator(.visible)
     }
 

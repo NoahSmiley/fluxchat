@@ -578,7 +578,8 @@ struct DayDivider: View {
             if unread { line.frame(width: 8) } else { line }
         }
         .padding(.horizontal, Metrics.edge)
-        .padding(.top, 16)
+        // chat-messages.css: a day's divider has --space-6 above it, the New one --space-4.
+        .padding(.top, unread ? 16 : 24)
         .padding(.bottom, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(unread ? "New messages" : label)

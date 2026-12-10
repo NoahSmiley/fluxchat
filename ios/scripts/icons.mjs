@@ -26,6 +26,9 @@ const names = [
   "picture-in-picture-2", "star", "activity",
   // Direct messages and their keys (Screens/DMs), as the desktop's.
   "key-round", "shield-alert", "shield-check", "square-pen", "triangle-alert",
+  // The message menu's Save image, and the emoji picker's jump bar (Recently used, Favorites'
+  // remove, the categories), as the desktop's (messageActions.tsx, emojiPickerData.ts).
+  "image-down", "clock", "star-off", "leaf", "apple", "volleyball", "car", "lightbulb", "heart", "flag",
 ];
 
 mkdirSync(out, { recursive: true });
@@ -36,6 +39,8 @@ writeFileSync(join(out, "Contents.json"), JSON.stringify({ info: { author: "xcod
 const own = {
   gif: '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M9.5 9.5H7.5a2.5 2.5 0 0 0 0 5H9.5V12H8"/>' +
     '<path d="M12.5 9.5v5"/><path d="M18.5 9.5H15.5v5M15.5 12h2.25"/>',
+  // A favourite's star, lucide's star filled (GifTab.tsx draws it with fill="currentColor").
+  "star-filled": '<path fill="#000" d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
 };
 
 for (const name of [...names, ...Object.keys(own)]) {
