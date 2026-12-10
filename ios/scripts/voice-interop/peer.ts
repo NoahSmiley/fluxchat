@@ -66,7 +66,14 @@ function measure(block: Float32Array, rate: number) {
   return { rms, tones };
 }
 
-/** What one remote microphone sounds like here, after LiveKit decoded (and decrypted) it. */
+/** A tone is heard in a 100 ms block only if the block is loud enough (an RMS of 0.02, about 18 dB
+ * under the members' tones as decoded) and mostly that tone (a share of 0.6): decoder noise from
+ * frames that don't decrypt scores high shares at tiny levels, and a real leak is loud. */
+const HEARD_RMS = 0.02;
+const HEARD_SHARE = 0.6;
+
+/** What one remote microphone sounds like here, after LiveKit decoded (and decrypted) it: the last
+ * 100 ms, and, every 100 ms since it was subscribed, the blocks each tone was heard in. */
 class Meter {
   private readonly analyser: AnalyserNode;
   private readonly element: HTMLAudioElement;
@@ -74,8 +81,14 @@ class Meter {
   /** The track's inbound RTP counters, refreshed once a second. */
   rtp: { packets: number; bytes: number; lost: number } | null = null;
   private readonly stats: ReturnType<typeof setInterval>;
+  private readonly blocks: Record<string, number> = Object.fromEntries(TONES.map((f) => [String(f), 0]));
+  private readonly sampler: ReturnType<typeof setInterval>;
 
   constructor(track: MediaStreamTrack, source?: RemoteTrack) {
+    this.sampler = setInterval(() => {
+      const { rms, tones } = this.latest();
+      for (const f of TONES) if (rms >= HEARD_RMS && tones[String(f)] >= HEARD_SHARE) this.blocks[String(f)] += 1;
+    }, 100);
     this.stats = setInterval(() => {
       void source?.getRTCStatsReport?.().then((report) => {
         report?.forEach((s: { type: string; packetsReceived?: number; bytesReceived?: number; packetsLost?: number }) => {
@@ -95,13 +108,18 @@ class Meter {
     audio.createMediaStreamSource(stream).connect(this.analyser);
   }
 
-  reading() {
+  private latest() {
     this.analyser.getFloatTimeDomainData(this.buffer);
-    return { ...measure(this.buffer, audio.sampleRate), rtp: this.rtp };
+    return measure(this.buffer, audio.sampleRate);
+  }
+
+  reading() {
+    return { ...this.latest(), blocks: { ...this.blocks }, rtp: this.rtp };
   }
 
   stop() {
     clearInterval(this.stats);
+    clearInterval(this.sampler);
     this.element.srcObject = null;
     this.analyser.disconnect();
   }
@@ -210,10 +228,14 @@ class Peer {
   /** Its frames go out in clear while its track stays marked encrypted: bare (`clear`), with the
    * trailer LiveKit's server named for server-injected frames (`sif`), or with LiveKit's default
    * magic bytes (`magic`), at 990 Hz; `off` goes back to encrypting its own tone. */
-  sendClear(mode: string) {
+  async sendClear(mode: string) {
     if (!this.worker || !this.oscillator) throw new Error("not sending");
+    // No frame of its own tone ever goes out in clear: the tone changes only while frames are
+    // encrypted, with a moment for frames already made to go first.
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
     if (mode === "off") {
       this.worker.postMessage({ kind: "fluxClear", data: null });
+      await settle();
       this.oscillator.frequency.value = this.spec.tone ?? 440;
       this.sending = "encrypted";
       return;
@@ -226,6 +248,7 @@ class Peer {
     }
     if (mode === "magic") trailer = [...new TextEncoder().encode("LK-ROCKS")];
     this.oscillator.frequency.value = 990;
+    await settle();
     this.worker.postMessage({ kind: "fluxClear", data: { trailer, silence: mode === "silence" } });
     this.sending = mode;
     this.note(`sending in clear (${mode}, a trailer of ${trailer.length})`);
@@ -427,7 +450,7 @@ async function main() {
       if (peer && command.action === "leaveGroupKeepSending") await peer.leaveGroupKeepSending();
       if (peer && command.action === "steal" && command.userId) peer.steal(command.userId);
       if (peer && command.action === "relink") await peer.relink();
-      if (peer && command.action === "sendClear" && command.mode) peer.sendClear(command.mode);
+      if (peer && command.action === "sendClear" && command.mode) await peer.sendClear(command.mode);
       if (peer && command.action === "forge" && command.channelId) {
         const stolen = peers.get("finn")?.stolen;
         if (!stolen) throw new Error("finn kept no key");

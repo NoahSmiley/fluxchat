@@ -97,8 +97,11 @@ final class VoiceCallTests: XCTestCase {
         try await Task.sleep(for: .seconds(3))
         var state = try await harness.state()
         for (name, peer) in [("eve", state.peer("eve")!), ("mallory", state.peer("mallory")!)] {
+            XCTAssertGreaterThan(peer.packets(phone), 0, "the phone's frames reach \(name): \(peer.heard[phone] ?? [:])")
             XCTAssertFalse(peer.hasTone(phone, 660), "\(name) can't hear the phone: \(peer.heard[phone] ?? [:])")
             XCTAssertFalse(peer.hasTone(dana, 440), "\(name) can't hear dana: \(peer.heard[dana] ?? [:])")
+            XCTAssertEqual(peer.toneBlocks(phone, 660), 0, "\(name) never heard the phone: \(peer.heard[phone] ?? [:])")
+            XCTAssertEqual(peer.toneBlocks(dana, 440), 0, "\(name) never heard dana: \(peer.heard[dana] ?? [:])")
         }
         XCTAssertNil(state.phone!.heard[mallory], "the phone doesn't take mallory's microphone of its own accord")
         XCTAssertTrue(state.phone!.unheard.contains(mallory), "the phone knows mallory can't be heard")
@@ -279,6 +282,13 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(end.speakerBlocks(990), 0)
         XCTAssertEqual(end.speakerBlocks(880), afterFinn, "finn was never heard again")
         XCTAssertEqual(end.leaks, 0, "the encoder never had the microphone while its gate was shut: \(end.capture["leakTimes"] ?? [])")
+        // And the two in LiveKit's room without the call's keys never heard the phone or dana, at
+        // any moment of the call.
+        for name in ["eve", "mallory"] {
+            let peer = try XCTUnwrap(state.peer(name))
+            XCTAssertEqual(peer.toneBlocks(phone, 660), 0, "\(name) never heard the phone: \(peer.heard[phone] ?? [:])")
+            XCTAssertEqual(peer.toneBlocks(dana, 440), 0, "\(name) never heard dana: \(peer.heard[dana] ?? [:])")
+        }
         app.buttons["call-leave"].tap()
         for peer in ["dana", "eve", "mallory"] { try await harness.command(peer, "leave", nil) }
     }
@@ -628,10 +638,22 @@ struct Harness {
             return rms > 0.05 && share > 0.6
         }
 
-        /// Anything of the tone at all (a side that can't decode hears silence or noise).
+        /// The tone, now: loud enough and mostly that tone, the bar the page counts blocks by
+        /// (peer.ts, HEARD_RMS and HEARD_SHARE). A side that can't decode hears silence, or noise
+        /// that scores high shares only at tiny levels.
         func hasTone(_ identity: String, _ hertz: Int) -> Bool {
             let (rms, share) = reading(identity, hertz)
-            return rms > 0.01 && share > 0.4
+            return rms >= 0.02 && share >= 0.6
+        }
+
+        /// 100 ms blocks a page peer heard `identity`'s tone in, since it was subscribed.
+        func toneBlocks(_ identity: String, _ hertz: Int) -> Int {
+            ((heard[identity] ?? [:])["blocks"] as? [String: Int] ?? [:])[String(hertz)] ?? 0
+        }
+
+        /// RTP packets a page peer received from `identity`.
+        func packets(_ identity: String) -> Int {
+            ((heard[identity] ?? [:])["rtp"] as? [String: Any])?["packets"] as? Int ?? 0
         }
 
         /// A measurement holds `hertz` clearly. In a mix of two or three tones each one's share is
