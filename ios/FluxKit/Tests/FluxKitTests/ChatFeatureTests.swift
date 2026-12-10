@@ -149,19 +149,34 @@ import Testing
     @Test func searchFiltersBecomeTheServersQuery() {
         var filters = SearchFilters()
         #expect(filters.query("  ").isEmpty)
-        filters.from = .init(userId: "u-maya", username: "maya", name: "Maya")
+        filters.from = .init(userId: "u-maya", username: "maya")
         filters.place = .init(id: "general", name: "general")
         filters.has = "image"
-        filters.mentions = .init(userId: "u-tim", username: "tim", name: "tim")
+        filters.mentions = .init(userId: "u-tim", username: "tim")
         filters.setDate(.after, "2026-12-01")
         let items = filters.query(" keys ").queryItems
         #expect(items.map(\.name) == ["q", "sender_id", "channel_id", "has", "mentions_username", "after"])
         #expect(items.map(\.value) == ["keys", "u-maya", "general", "image", "tim", "2026-12-01"])
-        #expect(filters.summary == ["from Maya", "in general", "has image", "mentions tim", "after 2026-12-01"])
+        #expect(filters.summary == ["from maya", "in general", "has image", "mentions tim", "after 2026-12-01"])
         #expect(!filters.unused.contains(.from))
         filters.remove(.from)
         #expect(filters.unused.first == .from)
         #expect(filters.query("").queryItems.first?.name == "channel_id")
+    }
+
+    @Test func filterTagsNameAPersonByUsernameNotNickname() {
+        let maya = Member(userId: "u-maya", serverId: "s", role: "member", username: "maya", nickname: "Maya R")
+        let tim = Member(userId: "u-tim", serverId: "s", role: "member", username: "tim", nickname: "Timothy")
+        let filters = SearchFilters(from: .init(maya), mentions: .init(tim), place: .init(id: "general", name: "general"))
+        #expect(filters.from == .init(userId: "u-maya", username: "maya"))
+        // The desktop's tag order: from, in, has, mentions; each person by their username.
+        #expect(filters.tags.map(\.key) == [.from, .in, .mentions])
+        #expect(filters.tags.map(\.value) == ["maya", "general", "tim"])
+        #expect(filters.summary == ["from maya", "in general", "mentions tim"])
+        // The server is asked by id and by username, never by the nickname.
+        let items = filters.query("").queryItems
+        #expect(items.map(\.value) == ["u-maya", "general", "tim"])
+        #expect(!items.contains { $0.value == "Maya R" || $0.value == "Timothy" })
     }
 
     @Test func typedKeywordsOpenTheirSuggestions() {
@@ -277,6 +292,24 @@ import Testing
                                 creatorId: "me", createdAt: own.createdAt, lastMessageAt: own.createdAt)
         let threaded = MessageCapabilities.of(own, me: "me", isAdmin: true, inThread: false, sticker: false, following: true)
         #expect(threaded.pinned && threaded.hasThread && threaded.followingThread)
+    }
+
+    /// Copy link and Open link take the links as the text draws them, in order, by the address a
+    /// browser gives them: not one in a spoiler or in code; a `<url>` is a link all the same. A
+    /// masked link asks before it opens, unless the text spells its address out too.
+    @Test func openLinkAsksFirstOnlyForAnAddressTheTextHides() {
+        let blocks = Markdown.parse(
+            "see https://a.example, [the plan](https://plan.example/q) ||https://hidden.example|| "
+                + "`https://code.example` <https://quiet.example> [again](https://a.example) [twice](https://plan.example/q)"
+        )
+        let shown = MessageCapabilities.shownLinks(blocks)
+        #expect(shown.links == ["https://a.example/", "https://plan.example/q", "https://quiet.example/"])
+        #expect(shown.masked == ["https://plan.example/q"])
+
+        let caps = MessageCapabilities.of(message("m", at: 1), me: "me", isAdmin: false, inThread: false, sticker: false,
+                                          links: shown.links, maskedLinks: shown.masked.union(["https://elsewhere.example/"]))
+        #expect(caps.maskedLinks == ["https://plan.example/q"])
+        #expect(MessageCapabilities.shownLinks(Markdown.parse("> - [deep](https://deep.example/x)")).links == ["https://deep.example/x"])
     }
 
     // MARK: Through the store

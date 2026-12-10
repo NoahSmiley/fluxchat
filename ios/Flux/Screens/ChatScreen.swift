@@ -72,6 +72,10 @@ struct ChatScreen: View {
         case react(Message)
         case forward(Message)
         case removeEmbeds(Message)
+        /// A masked link's Open link: where it goes, asked about as a tap on it asks.
+        case confirmLink(URL)
+        /// Open image: the message's first photo, full screen.
+        case viewImage(Message)
     }
 
     struct Reactors: Identifiable {
@@ -431,11 +435,11 @@ struct ChatScreen: View {
 
     private func capabilities(_ message: Message) -> MessageCapabilities {
         let parsed = cache.parsed(message, chat.markupContext, me: chat.name(of: chat.me.id))
-        let links = parsed.blocks.isEmpty ? [] : Links.embedLinks(Replies.parse(message.content, memberNames: chat.memberNames).body)
-            .filter(parsed.visibleLinks.contains)
+        // The links as the row draws them: a forward shows its original's text in place of its own.
+        let shown = MessageCapabilities.shownLinks(message.forward == nil ? parsed.blocks : parsed.forwardBlocks)
         return MessageCapabilities.of(
             message, me: chat.me.id, isAdmin: chat.isAdmin, inThread: isThread, sticker: parsed.sticker != nil,
-            links: links, hasEmbeds: !(message.embeds ?? []).isEmpty,
+            links: shown.links, maskedLinks: shown.masked, hasEmbeds: !(message.embeds ?? []).isEmpty,
             following: message.thread.map { chat.isFollowing($0.id) } ?? false
         )
     }
@@ -465,6 +469,12 @@ struct ChatScreen: View {
         case .copyLink(let link):
             UIPasteboard.general.string = link
             say("Link copied")
+        case let .openLink(link, masked):
+            guard let url = URL(string: link) else { return }
+            // A masked link asks once the sheet has gone; one the text spells out opens, as a tap on it does.
+            if masked { afterSheet = .confirmLink(url) } else { UIApplication.shared.open(url) }
+        case .openImage:
+            afterSheet = .viewImage(message)
         case .saveImages:
             let urls = photos(of: message).map(\.url)
             Task {
@@ -488,6 +498,10 @@ struct ChatScreen: View {
         case .react(let message): reacting = message
         case .forward(let message): forwarding = message
         case .removeEmbeds(let message): removingEmbeds = message
+        case .confirmLink(let url): confirmingLink = url
+        case .viewImage(let message):
+            // The viewer a tap on the photo opens: from there a swipe goes through the channel's pictures.
+            if let first = photos(of: message).first { viewing = gallery(opening: first.url, title: first.attachment.filename) }
         }
     }
 

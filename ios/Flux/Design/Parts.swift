@@ -65,6 +65,9 @@ enum Icon: String {
     case exitFullScreen = "minimize-2"
     case pictureInPicture = "picture-in-picture-2"
     case star
+    /// A favorite's star: lucide's Star filled, as the desktop fills it (gifs.css).
+    case starFilled = "star-filled"
+    case starOff = "star-off"
     case details = "activity"
     // Direct messages and their keys.
     case keyRound = "key-round"
@@ -72,6 +75,15 @@ enum Icon: String {
     case shieldCheck = "shield-check"
     case newMessage = "square-pen"
     case triangleAlert = "triangle-alert"
+    // The emoji picker's jump bar, by section, as the desktop's (EmojiPicker.tsx, CATEGORY_ICONS).
+    case clock
+    case leaf
+    case apple
+    case volleyball
+    case car
+    case lightbulb
+    case heart
+    case flag
     // The rest of the chat: the message sheet, pins, polls, the expression picker, search.
     case arrowDown = "arrow-down"
     case calendar = "calendar-days"

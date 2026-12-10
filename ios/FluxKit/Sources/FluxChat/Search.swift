@@ -3,18 +3,21 @@ import FluxProtocol
 
 /// The search's filters, as the desktop's search field holds them as tags (SearchBar.tsx): from a
 /// person, mentioning one, in a channel, having a kind of attachment, and before, on or after a
-/// day. Each keeps the name it shows beside the id the server takes.
+/// day. Each keeps the name its tag shows beside the id the server takes.
 public struct SearchFilters: Equatable, Sendable {
+    /// A person a filter names. Its tag names them by username, as the desktop's does (`tagValue`),
+    /// whatever the server calls them: a nickname only finds them.
     public struct Person: Equatable, Sendable {
         public let userId: String
         public let username: String
-        /// As the server shows them: their nickname there, else their username.
-        public let name: String
 
-        public init(userId: String, username: String, name: String) {
+        public init(userId: String, username: String) {
             self.userId = userId
             self.username = username
-            self.name = name
+        }
+
+        public init(_ member: Member) {
+            self.init(userId: member.userId, username: member.username)
         }
     }
 
@@ -76,10 +79,11 @@ public struct SearchFilters: Equatable, Sendable {
 
     public var isEmpty: Bool { tags.isEmpty }
 
-    /// The filters set, in the desktop's tag order, each as it shows: "from: maya".
+    /// The filters set, in the desktop's tag order, each as it shows: "from: maya", a person by
+    /// their username.
     public var tags: [(key: Key, value: String)] {
         let values: [(Key, String?)] = [
-            (.from, from?.name), (.in, place?.name), (.has, has), (.mentions, mentions?.name),
+            (.from, from?.username), (.in, place?.name), (.has, has), (.mentions, mentions?.username),
             (.before, before), (.on, on), (.after, after),
         ]
         return values.compactMap { key, value in value.map { (key, $0) } }

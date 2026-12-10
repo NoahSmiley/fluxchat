@@ -9,6 +9,8 @@ public protocol ChatService: Sendable {
     func members(serverId: String) async throws -> [Member]
     func customEmojis(serverId: String) async throws -> [CustomEmoji]
     func emojiFavorites() async throws -> EmojiFavorites
+    func setStandardEmojiFavorite(_ emoji: String, favorite: Bool) async throws
+    func setCustomEmojiFavorite(_ id: String, favorite: Bool) async throws
     func messages(channelId: String, before cursor: String?) async throws -> MessagesPage
     func stickers(serverId: String) async throws -> [Sticker]
     func readStates() async throws -> [ReadState]
@@ -28,6 +30,8 @@ public protocol ChatService: Sendable {
 
 /// What a test's fake service needn't say: nothing to read, and saving works.
 extension ChatService {
+    public func setStandardEmojiFavorite(_ emoji: String, favorite: Bool) async throws {}
+    public func setCustomEmojiFavorite(_ id: String, favorite: Bool) async throws {}
     public func stickers(serverId: String) async throws -> [Sticker] { [] }
     public func readStates() async throws -> [ReadState] { [] }
     public func notificationSettings() async throws -> StoredNotificationSettings {
@@ -109,13 +113,20 @@ public final class ChatStore {
     }
     /// The same, in the order they were added, as the picker lists them.
     public private(set) var stickerList: [Sticker] = []
+    /// Whether the set has come: until it has, the picker's Stickers tab says it is loading, or
+    /// that it couldn't load, with a retry.
+    public private(set) var stickersState: LoadState = .loading
+    @ObservationIgnored private var loadingStickers = false
+    @ObservationIgnored private var stickersAgain = false
     /// Where this person has read to, by channel: the server's, kept current by the gateway.
     public private(set) var readStates: [String: ReadState] = [:]
     public internal(set) var notificationSettings = NotificationSettings.defaults
     /// The newest message acknowledged in each channel, so each is sent once.
     @ObservationIgnored private var acked: [String: String] = [:]
     /// The standard emoji this person favorited, most recent first.
-    public private(set) var favoriteEmoji: [String] = []
+    public internal(set) var favoriteEmoji: [String] = []
+    /// The community's emoji this person favorited, by id, most recent first.
+    public internal(set) var favoriteCustomEmoji: [String] = []
     public private(set) var state: LoadState = .loading
     public internal(set) var histories: [String: ChannelHistory] = [:]
     public private(set) var presence: [String: String] = [:]
@@ -252,7 +263,7 @@ public final class ChatStore {
         if let emojis = try? await service.customEmojis(serverId: community.id) { customEmojis = emojis }
         await loadReadState()
         await loadStickers()
-        if let favorites = try? await service.emojiFavorites() { favoriteEmoji = favorites.standard }
+        await loadEmojiFavorites()
     }
 
     // MARK: The gateway
@@ -764,10 +775,30 @@ public final class ChatStore {
         histories.first { $0.value.messages.contains { $0.id == id } }?.key
     }
 
-    private func loadStickers() async {
-        guard let community, let list = try? await service.stickers(serverId: community.id) else { return }
-        stickers = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        stickerList = list
+    /// Loads the community's stickers again: at sign-in, when the server says the set changed, and
+    /// as the picker's Stickers tab opens, as the desktop's does. A set already here stays when a
+    /// reload fails; only a first load that fails is said, and a retry shows it loading again.
+    public func loadStickers() async {
+        guard let community else { return }
+        // One at a time: a call while one is on its way loads again after it, for what changed meanwhile.
+        guard !loadingStickers else {
+            stickersAgain = true
+            return
+        }
+        loadingStickers = true
+        defer { loadingStickers = false }
+        repeat {
+            stickersAgain = false
+            if case .failed = stickersState { stickersState = .loading }
+            do {
+                let list = try await service.stickers(serverId: community.id)
+                stickers = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                stickerList = list
+                stickersState = .loaded
+            } catch {
+                if stickersState != .loaded { stickersState = .failed("Couldn't load stickers.") }
+            }
+        } while stickersAgain
     }
 
     /// Votes in a poll: the answer's index (a poll that takes several gets one at a time here).

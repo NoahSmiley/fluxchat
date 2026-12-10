@@ -42,15 +42,20 @@ struct SheetHeader: View {
 
 /// Forward message (forward/ForwardDialog.tsx): the community's text channels with a filter, one
 /// destination, a preview of what goes, and a note sent after it. Direct messages aren't on the
-/// phone yet, so it goes to channels.
+/// phone yet, so it goes to channels. The preview leads, where the sheet opens: the list isn't
+/// held to six rows here as the dialog's is, and the message would sit under all of it. Return in
+/// the filter takes the first match and moves on to the note; Return in the note forwards, as
+/// Enter does in each on the desktop.
 struct ForwardSheet: View {
     let message: Message
     @Environment(ChatStore.self) private var chat
+    @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var filter = ""
     @State private var chosen: String?
     @State private var note = ""
     @State private var problem: String?
+    @FocusState private var noting: Bool
 
     private struct Destination: Identifiable {
         let id: String
@@ -79,36 +84,19 @@ struct ForwardSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     preview
-                    FieldBox(text: $filter, prompt: "Search", id: "forward-filter", icon: .search)
-                    VStack(spacing: 0) {
-                        ForEach(destinations) { destination in
-                            Button { chosen = destination.id } label: {
-                                HStack(spacing: 12) {
-                                    IconView(icon: .hash, size: 18).foregroundStyle(Theme.textMuted)
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        // forward.css: the secondary text color, the text color once chosen.
-                                        Text(destination.name).type(.md)
-                                            .foregroundStyle(chosen == destination.id ? Theme.textPrimary : Theme.textSecondary)
-                                        if let category = destination.category {
-                                            Text(category).type(.xs).foregroundStyle(Theme.textMuted)
-                                        }
-                                    }
-                                    Spacer()
-                                    Circle()
-                                        .strokeBorder(chosen == destination.id ? Theme.accent : Theme.textMuted, lineWidth: 1.5)
-                                        .overlay { if chosen == destination.id { Circle().fill(Theme.accent).padding(5) } }
-                                        .frame(width: 20, height: 20)
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 48)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(RowButtonStyle(radius: Theme.radiusMedium))
-                            .accessibilityAddTraits(chosen == destination.id ? .isSelected : [])
-                            .accessibilityIdentifier("forward-to-\(destination.name)")
+                    FieldBox(text: $filter, prompt: "Search", id: "forward-filter", icon: .search, label: "Search channels and people")
+                        .submitLabel(.next)
+                        .onSubmit {
+                            guard let first = destinations.first else { return }
+                            chosen = first.id
+                            noting = true
                         }
-                    }
-                    FieldBox(text: $note, prompt: "Add a message", id: "forward-note")
+                    destinationList
+                    // The desktop's note takes up to 4,000 characters.
+                    FieldBox(text: $note, prompt: "Add a message", id: "forward-note", limit: 4000)
+                        .focused($noting)
+                        .submitLabel(.send)
+                        .onSubmit { forward() }
                     if let problem {
                         Text(problem).type(.sm).foregroundStyle(Theme.danger)
                     }
@@ -122,34 +110,129 @@ struct ForwardSheet: View {
         .presentationBackground(Theme.bgSecondary)
     }
 
-    /// What goes: who wrote it, where, and its text and files, as the forward will hold them.
+    /// Where it can go (`.fwd-destinations`): "Nothing matches." when the filter finds none,
+    /// else the channels under their section label. The rows reach 8 past the column on each
+    /// side, so their icons line up with the fields' edges, as the dialog's do.
+    private var destinationList: some View {
+        let shown = destinations
+        return VStack(alignment: .leading, spacing: 0) {
+            if shown.isEmpty {
+                Text("Nothing matches.")
+                    .type(.sm)
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 12)
+            } else {
+                // `.fwd-section`: the 11-point uppercase label, first in the list, so nothing above it.
+                Text("Channels")
+                    .type(.label)
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+                ForEach(shown) { destinationRow($0) }
+            }
+        }
+        .padding(.horizontal, -8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Forward to")
+    }
+
+    /// One choice (`.fwd-destination`): the channel's name in the secondary text color, its
+    /// category after it, and a ring; chosen, the row takes the accent tint, the name the text
+    /// color, and the ring fills with the accent. 44 tall for a finger (the dialog's are 36).
+    private func destinationRow(_ destination: Destination) -> some View {
+        let isChosen = chosen == destination.id
+        return Button { chosen = destination.id } label: {
+            HStack(spacing: 8) {
+                IconView(icon: .hash, size: 16).foregroundStyle(Theme.textMuted)
+                Text(destination.name)
+                    .type(.md)
+                    .foregroundStyle(isChosen ? Theme.textPrimary : Theme.textSecondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let category = destination.category {
+                    Text(category).type(.xs).foregroundStyle(Theme.textMuted).lineLimit(1)
+                }
+                Circle()
+                    .strokeBorder(isChosen ? Theme.accent : Theme.textMuted, lineWidth: 1.5)
+                    .overlay {
+                        // The dot grows in as the desktop's does; a scale of zero would be a singular transform.
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 8, height: 8)
+                            .scaleEffect(isChosen ? 1 : 0.01)
+                            .opacity(isChosen ? 1 : 0)
+                            .animation(.easeOut(duration: 0.09), value: isChosen)
+                    }
+                    .frame(width: 16, height: 16)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(isChosen ? Theme.accentSoft : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle(radius: Theme.radiusMedium))
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .accessibilityIdentifier("forward-to-\(destination.name)")
+    }
+
+    /// What goes, framed as it will show (`.fwd-preview`): who wrote it and when, its text to
+    /// three lines, its photos as thumbnails and its other files by name, as the forward will hold
+    /// them.
     private var preview: some View {
         let original = message.forward
         let authorId = original?.authorId ?? message.senderId
         let author = original?.told?.authorName ?? chat.displayName(of: authorId)
-        let place = original.map { forward in forward.told.map { $0.place ?? "a direct message" } ?? chat.placeName(forward.channelId).map { "#\($0)" } }
-            ?? chat.placeName(message.channelId).map { "#\($0)" }
-        let text = Replies.snippet(of: original?.content ?? message.content, max: 240)
-        let files = original?.attachments.count ?? message.attachments.count
+        // A told forward is only the forwarder's word for who wrote it: no face to show.
+        let face = original?.told == nil ? chat.image(of: authorId) : nil
+        let when = shortDateTime(original?.createdAt ?? message.createdAt)
+        let text = Replies.snippet(of: original?.content ?? message.content, max: 400)
+        let files = original?.attachments.map(\.attachment) ?? message.attachments
         return HStack(alignment: .top, spacing: 0) {
             RoundedRectangle(cornerRadius: 1).fill(Theme.textPrimary.opacity(0.2)).frame(width: 2)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Avatar(name: author, url: chat.image(of: authorId), size: 20)
-                    Text(author).type(.sm, .semibold).foregroundStyle(Theme.textPrimary)
-                    if let place { Text("in \(place)").type(.xs).foregroundStyle(Theme.textMuted) }
+                    Avatar(name: author, url: face, size: 20)
+                    Text(author).type(.sm, .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(when).type(.xs).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(1).layoutPriority(1)
                 }
                 if !text.isEmpty {
-                    Text(text).type(.sm).foregroundStyle(Theme.textSecondary).lineLimit(4)
+                    Text(text).type(.sm).foregroundStyle(Theme.textSecondary).lineLimit(3)
                 }
-                if files > 0 {
-                    Text("\(files) \(files == 1 ? "attachment" : "attachments")").type(.xs).foregroundStyle(Theme.textMuted)
+                if !files.isEmpty {
+                    previewFiles(files)
                 }
             }
+            .padding(.vertical, 2)
             .padding(.leading, 12)
         }
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The files as search results show them (MessageAttachments, compact): photos as 64-point
+    /// thumbnails in rows, then each other file's name and size.
+    @ViewBuilder
+    private func previewFiles(_ files: [Attachment]) -> some View {
+        let photos = files.filter(\.isImage)
+        if !photos.isEmpty {
+            FlowLayout(spacing: 4) {
+                ForEach(photos) { file in
+                    RemoteImage(url: session.api.fileURL(file), maxPixel: 192) { Theme.bgTertiary }
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
+                        .accessibilityLabel(file.filename)
+                }
+            }
+        }
+        ForEach(files.filter { !$0.isImage }) { file in
+            HStack(spacing: 6) {
+                IconView(icon: FileCard.icon(file), size: 16).foregroundStyle(Theme.textSecondary)
+                Text(file.filename).type(.sm, .medium).foregroundStyle(Theme.accent).lineLimit(1).truncationMode(.middle)
+                Text(FileCard.size(file.size)).type(.xs).monospacedDigit().foregroundStyle(Theme.textMuted).layoutPriority(1)
+            }
+        }
     }
 
     private func forward() {
@@ -163,15 +246,21 @@ struct ForwardSheet: View {
     }
 }
 
-/// A field on a sheet: the input color with a hairline, an icon before it when given.
+/// A field on a sheet: the input color with a hairline, an icon before it when given. The
+/// hairline takes the accent line while the field has the keyboard, as the desktop's Input does
+/// with the focus inside it.
 struct FieldBox: View {
     @Binding var text: String
     let prompt: String
     var id: String?
     var icon: Icon?
+    /// What VoiceOver calls the field where the prompt alone doesn't say (the desktop's
+    /// aria-label: "Search channels and people" for a field that shows "Search"); else the prompt.
+    var label: String?
     var invalid = false
     var limit: Int?
     var axis: Axis = .horizontal
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -181,17 +270,26 @@ struct FieldBox: View {
                 .foregroundStyle(Theme.textPrimary)
                 .tint(Theme.accent)
                 .lineLimit(1...4)
+                .focused($focused)
                 .onChange(of: text) { _, value in
                     if let limit, value.count > limit { text = String(value.prefix(limit)) }
                 }
+                .accessibilityLabel(label ?? prompt)
                 .accessibilityIdentifier(id ?? prompt)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(minHeight: 40)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
-        // An invalid field takes `--danger-line`, the danger color at 45% (Input.css).
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(invalid ? Theme.danger.opacity(0.45) : Theme.border))
+        // Input.css: `--accent-line` while focused; an invalid field keeps `--danger-line`, the
+        // danger color at 45%, focused or not, as its rule comes after the focus rule.
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(border))
+        .animation(.easeOut(duration: 0.09), value: focused)
+    }
+
+    private var border: Color {
+        if invalid { return Theme.danger.opacity(0.45) }
+        return focused ? Theme.accentLine : Theme.border
     }
 }
 

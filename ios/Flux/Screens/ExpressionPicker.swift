@@ -92,7 +92,8 @@ enum StickerRecents {
 }
 
 /// The picker's Stickers tab (StickerTab.tsx): the community's set as a grid, the ones sent lately
-/// first, with a search by name. Picking one sends it.
+/// first, with a search by name. Picking one sends it. The set loads again as the tab opens; until
+/// it is here the tab says it is loading, or that it couldn't load, with a retry.
 private struct StickerTab: View {
     let send: (Sticker) -> Void
     @Environment(ChatStore.self) private var chat
@@ -115,10 +116,19 @@ private struct StickerTab: View {
     var body: some View {
         VStack(spacing: 0) {
             PickerSearch(text: $search, prompt: "Search stickers", id: "sticker-search")
-            if chat.stickerList.isEmpty {
-                PickerNote(text: "No stickers yet.")
+            if case .failed(let problem) = chat.stickersState, chat.stickerList.isEmpty {
+                PickerRetry(text: problem) { Task { await chat.loadStickers() } }
+                Spacer(minLength: 0)
+            } else if chat.stickersState == .loading, chat.stickerList.isEmpty {
+                DelayedSpinner(label: "Loading stickers").frame(maxWidth: .infinity, minHeight: 120)
+                Spacer(minLength: 0)
+            } else if chat.stickerList.isEmpty {
+                // Where to add them, for those who can: the community's owner and its admins.
+                PickerNote(text: chat.isAdmin ? "No stickers yet. Add them in Settings, Stickers." : "No stickers yet.")
+                Spacer(minLength: 0)
             } else if shown.isEmpty {
                 PickerNote(text: "No stickers match")
+                Spacer(minLength: 0)
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 8) {
@@ -149,6 +159,7 @@ private struct StickerTab: View {
                 .foregroundStyle(Theme.textMuted)
                 .padding(.vertical, 8)
         }
+        .task { await chat.loadStickers() }
     }
 
     private func url(_ sticker: Sticker) -> URL {
@@ -206,11 +217,7 @@ private struct GifTab: View {
     private var content: some View {
         if feed.gifs.isEmpty {
             if feed.failed {
-                VStack(spacing: 12) {
-                    PickerNote(text: "Couldn't load GIFs.")
-                    Button("Retry") { Task { await load(feed.query, page: 1) } }
-                        .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
-                }
+                PickerRetry(text: "Couldn't load GIFs.") { Task { await load(feed.query, page: 1) } }
             } else if !feed.loaded {
                 DelayedSpinner(label: "Loading GIFs").frame(maxWidth: .infinity, minHeight: 120)
             } else {
@@ -226,7 +233,17 @@ private struct GifTab: View {
                     }
                     if feed.query.isEmpty { section("Trending") }
                     grid(feed.gifs)
-                    if feed.next != nil {
+                    if feed.failed {
+                        // A later page that failed: what came stays, with a retry of that page (gifs.css `.xp-more`).
+                        HStack(spacing: 8) {
+                            Text("Couldn't load GIFs.").type(.sm).foregroundStyle(Theme.textMuted)
+                            Button("Retry") { Task { await more() } }
+                                .buttonStyle(FluxButtonStyle(variant: .ghost, height: 32, fullWidth: false))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                        .padding(.bottom, 12)
+                    } else if feed.next != nil {
                         DelayedSpinner(label: "Loading more GIFs")
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .onAppear { Task { await more() } }
@@ -269,13 +286,15 @@ private struct GifTab: View {
         .accessibilityIdentifier("gif-\(gif.id)")
         .overlay(alignment: .topTrailing) {
             Button { Task { await toggle(gif) } } label: {
-                IconView(icon: .star, size: 14)
+                // A favorite's star is filled in the accent (gifs.css `.xp-gif-star[aria-pressed]`).
+                IconView(icon: favorite ? .starFilled : .star, size: 16)
                     .foregroundStyle(favorite ? Theme.accent : Theme.textSecondary)
                     .frame(width: 28, height: 28)
                     .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(Theme.bgTertiary))
                     .padding(4)
             }
             .accessibilityLabel(favorite ? "Remove \(label) from favorites" : "Add \(label) to favorites")
+            .accessibilityAddTraits(favorite ? .isSelected : [])
             .accessibilityIdentifier("gif-star-\(gif.id)")
         }
     }
@@ -296,8 +315,8 @@ private struct GifTab: View {
             guard feed.query == query else { return }
             feed.loading = false
             feed.loaded = true
+            // The page that failed stays next, for its retry.
             feed.failed = true
-            feed.next = nil
         }
     }
 
@@ -350,11 +369,31 @@ private struct PickerNote: View {
     let text: String
 
     var body: some View {
-        // The picker's one-line states (stickers.css `.xp-state`, `.ep-empty`): small and muted.
+        // A tab with nothing to show (`.ep-empty.xp-empty`): one small, muted line at the top,
+        // where the grid would start.
         Text(text)
             .type(.sm)
             .foregroundStyle(Theme.textMuted)
-            .frame(maxWidth: .infinity, minHeight: 120)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .padding(.horizontal, 16)
+    }
+}
+
+/// A tab that couldn't load: what went wrong and a Retry beside it, on the one line where the
+/// grid would be (stickers.css `.xp-state`).
+private struct PickerRetry: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(text).type(.sm).foregroundStyle(Theme.textMuted)
+            Button("Retry", action: retry)
+                .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
+        }
+        .frame(maxWidth: .infinity, minHeight: 120)
     }
 }
 

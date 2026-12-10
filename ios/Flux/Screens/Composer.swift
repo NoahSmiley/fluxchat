@@ -9,8 +9,8 @@ struct ComposerExpressions {
     let sendGif: (Gif, String) -> Void
 }
 
-/// One field, with attach on the left and the picker and Send inside it on the right; Send lights
-/// up with something to send. The line above says "Reconnecting…" while the socket is down (what
+/// One field, with attach on the left and the picker and Send inside it on the right; Send fills
+/// with the accent once there is something to send. The line above says "Reconnecting…" while the socket is down (what
 /// was typed then stays in the field), what the server refused, or who is typing. Replying and
 /// editing show a bar above the field, picked files a tray, and an @name being typed the people it
 /// could be. In a channel the "+" also creates a poll, as the desktop's does.
@@ -91,10 +91,8 @@ struct Composer: View {
                         if send() { text = "" }
                     } label: {
                         IconView(icon: .send, size: 20)
-                            .foregroundStyle(canSend ? Theme.accent : Theme.textMuted)
-                            .frame(width: 44, height: Metrics.composerLine)
-                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(SendButtonStyle(ready: canSend))
                     .disabled(!canSend)
                     .accessibilityLabel(mode.isEditing ? "Save" : "Send message")
                     .accessibilityIdentifier("send")
@@ -308,6 +306,31 @@ struct Composer: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// The desktop's Send (IconButton.css, small): a 6-point square of the accent with the icon in
+/// `--on-accent` once there is something to send, the pressed accent while held; until then the
+/// ghost button, its icon in the secondary text color, disabled at 40%. The square is 32 (the
+/// desktop's sm button as the phone draws it, as the reply bar's are); what takes the tap is the
+/// field's whole last line, 44 wide.
+private struct SendButtonStyle: ButtonStyle {
+    let ready: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(ready ? Theme.onAccent : Theme.textSecondary)
+            .frame(width: 32, height: 32)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(fill(pressed: configuration.isPressed)))
+            .opacity(ready ? 1 : 0.4)
+            .animation(.easeOut(duration: 0.09), value: ready)
+            .frame(width: 44, height: Metrics.composerLine)
+            .contentShape(Rectangle())
+    }
+
+    private func fill(pressed: Bool) -> Color {
+        guard ready else { return .clear }
+        return pressed ? Theme.accentPressed : Theme.accent
     }
 }
 

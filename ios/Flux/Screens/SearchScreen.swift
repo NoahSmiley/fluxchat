@@ -90,6 +90,8 @@ struct SearchScreen: View {
                     .submitLabel(.search)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    // The desktop field's aria-label (SearchBar.tsx); "Search" is only its placeholder.
+                    .accessibilityLabel("Search messages")
                     .accessibilityIdentifier("search-field")
                 if !query.isEmpty || !filters.isEmpty {
                     Button {
@@ -101,7 +103,8 @@ struct SearchScreen: View {
                             .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(results.isEmpty ? "Clear" : "Clear search")
+                    // "Clear search" once a search has come back, as the desktop's says once it has results.
+                    .accessibilityLabel(phase == .done || !results.isEmpty ? "Clear search" : "Clear")
                 }
             }
             .padding(.leading, 12)
@@ -121,19 +124,27 @@ struct SearchScreen: View {
             HStack(spacing: 6) {
                 ForEach(filters.tags, id: \.key) { tag in
                     Button { filters.remove(tag.key) } label: {
-                        // "from:" in the accent, the value in the text color (search-bar.css `.search-tag`).
+                        // search-bar.css `.search-tag`: "from:" in the accent and the value in the
+                        // text color on the accent tint, a 4-point corner and no outline, its remove
+                        // mark last. It is 24 tall (the desktop's 20, as the phone's field is 36 to
+                        // its 28); a tap anywhere in the row's 32 takes it off.
                         HStack(spacing: 4) {
-                            Text("\(tag.key.keyword):").type(.sm).foregroundStyle(Theme.accent)
-                            Text(tag.value).type(.sm, .medium).foregroundStyle(Theme.textPrimary)
-                            IconView(icon: .close, size: 12).foregroundStyle(Theme.textSecondary)
+                            Text("\(tag.key.keyword):").type(.xs).foregroundStyle(Theme.accent)
+                            Text(tag.value).type(.xs, .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            IconView(icon: .close, size: 12)
+                                .foregroundStyle(Theme.textSecondary)
+                                .frame(width: 16, height: 16)
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.leading, 6)
+                        .padding(.trailing, 2)
+                        .frame(minHeight: 24)
+                        .background(RoundedRectangle(cornerRadius: Theme.radiusXS).fill(Theme.accentSoft))
                         .frame(minHeight: 32)
-                        .background(Capsule().fill(Theme.accentSoft))
-                        .overlay(Capsule().strokeBorder(Theme.accentLine))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Remove \(tag.key.keyword) filter")
+                    .accessibilityValue(tag.value)
                     .accessibilityIdentifier("filter-tag-\(tag.key.keyword)")
                 }
                 ForEach(addable, id: \.self) { key in
@@ -226,7 +237,7 @@ struct SearchScreen: View {
     }
 
     private func apply(_ key: SearchFilters.Key, person member: Member) {
-        let person = SearchFilters.Person(userId: member.userId, username: member.username, name: member.displayName)
+        let person = SearchFilters.Person(member)
         if key == .from { filters.from = person } else { filters.mentions = person }
         query = SearchText.dropTrigger(query)
     }
@@ -468,7 +479,7 @@ private struct FilterPicker: View {
                 row(member.displayName, detail: member.nickname == nil ? nil : member.username) {
                     Avatar(name: member.displayName, url: member.image, size: 28)
                 } pick: {
-                    let person = SearchFilters.Person(userId: member.userId, username: member.username, name: member.displayName)
+                    let person = SearchFilters.Person(member)
                     if key == .from { filters.from = person } else { filters.mentions = person }
                 }
             }
@@ -521,10 +532,7 @@ struct ResultRow: View {
 
     var body: some View {
         let author = chat.displayName(of: message.senderId)
-        // "Dec 9, 2026, 1:07 AM", as the desktop dates a result.
-        let when = Timestamp.parse(message.createdAt).map {
-            "\($0.formatted(.dateTime.month(.abbreviated).day().year())), \($0.formatted(date: .omitted, time: .shortened))"
-        } ?? ""
+        let when = shortDateTime(message.createdAt)
         let reply = Replies.parse(message.content, memberNames: chat.memberNames).reply
         VStack(alignment: .leading, spacing: 2) {
             if let reply {
@@ -617,6 +625,14 @@ struct ResultRow: View {
         }
         return text
     }
+}
+
+/// "Dec 9, 2026, 1:07 AM", where nothing else gives the day (a search result, the message a
+/// forward sends): the desktop's `formatShortDateTime`. Empty for a time the server didn't write.
+func shortDateTime(_ createdAt: String) -> String {
+    Timestamp.parse(createdAt).map {
+        "\($0.formatted(.dateTime.month(.abbreviated).day().year())), \($0.formatted(date: .omitted, time: .shortened))"
+    } ?? ""
 }
 
 /// "Today at 3:41 PM", "Yesterday at 9:02 AM", or "10/26/2022": the desktop's `footerTime`.

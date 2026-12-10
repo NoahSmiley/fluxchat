@@ -23,8 +23,12 @@ public struct MessageCapabilities: Equatable, Sendable {
     public var canReply = true
     /// A poll still open, which its author or an admin may end.
     public var canEndPoll = false
-    /// The links a reader can see (not one a spoiler hides), for Copy link.
+    /// The links a reader can see (not one a spoiler hides), in the order they're drawn, for Copy
+    /// link and Open link.
     public var links: [String] = []
+    /// Those of them that show text instead of their address ([text](url)): Open link asks first,
+    /// as the desktop's does (messageActions.tsx `linkMasked`).
+    public var maskedLinks: Set<String> = []
 
     public init() {}
 
@@ -32,10 +36,11 @@ public struct MessageCapabilities: Equatable, Sendable {
     ///   - inThread: the message is in a thread (threads don't nest).
     ///   - sticker: the message is a sticker, with no text to edit or copy.
     ///   - links: the links its text shows.
+    ///   - maskedLinks: those of them it shows only as text.
     ///   - hasEmbeds: it shows link previews.
     public static func of(
         _ message: Message, me: String, isAdmin: Bool, inThread: Bool, sticker: Bool, links: [String] = [],
-        hasEmbeds: Bool = false, following: Bool = false, now: Date = Date()
+        maskedLinks: Set<String> = [], hasEmbeds: Bool = false, following: Bool = false, now: Date = Date()
     ) -> MessageCapabilities {
         var caps = MessageCapabilities()
         let own = message.senderId == me
@@ -55,7 +60,58 @@ public struct MessageCapabilities: Equatable, Sendable {
             caps.canEndPoll = (own || isAdmin) && !PollText.isOver(poll, now: now)
         }
         caps.links = links
+        caps.maskedLinks = maskedLinks.intersection(links)
         return caps
+    }
+
+    /// The links `blocks` draw that a reader can see without revealing a spoiler, in drawing order
+    /// and each once, by the address a browser gives them (the desktop's menu reads the link's
+    /// `href`): a link written out, and a masked link ([text](url)), by where it goes. `masked`
+    /// holds those the text shows nowhere but as words, which ask before they open; an address
+    /// the text also spells out is one the reader has seen.
+    public static func shownLinks(_ blocks: [Markdown.Block]) -> (links: [String], masked: Set<String>) {
+        var links: [String] = []
+        var spelled = Set<String>()
+        func add(_ address: String, masked: Bool) {
+            let href = MarkdownLinks.webAddress(address) ?? address
+            if !masked { spelled.insert(href) }
+            if !links.contains(href) { links.append(href) }
+        }
+        func walk(_ nodes: [Markdown.Inline]) {
+            for node in nodes {
+                switch node {
+                case .text(let text):
+                    // A `<url>` is drawn as a link too, without its brackets.
+                    for link in Links.find(text) { add(link.url, masked: false) }
+                case .code, .spoiler:
+                    // Code draws no links, and a hidden spoiler's aren't to be seen yet.
+                    break
+                case .strong(let c), .em(let c), .u(let c), .s(let c):
+                    walk(c)
+                case .link(let href, _, _, _):
+                    // Its words, whatever they hold, are drawn as this one link.
+                    add(href, masked: true)
+                }
+            }
+        }
+        func walk(_ list: Markdown.List) {
+            for item in list.items {
+                walk(item.children)
+                item.lists.forEach(walk)
+            }
+        }
+        func walk(_ blocks: [Markdown.Block]) {
+            for block in blocks {
+                switch block {
+                case .paragraph(let c), .heading(_, let c), .subtext(let c): walk(c)
+                case .list(let list): walk(list)
+                case .quote(let children): walk(children)
+                case .code: break
+                }
+            }
+        }
+        walk(blocks)
+        return (links, Set(links).subtracting(spelled))
     }
 
     /// The text Copy text copies, as the desktop's does: a forward's original, else the message's.

@@ -2,10 +2,10 @@ import FluxProtocol
 import XCTest
 
 /// The chat past sending and reading, end to end against the dev stack: the long-press sheet's
-/// pin, forward, copy and an admin's delete; pins listed and jumped to; a swipe into a thread and
-/// following it; polls created, voted in and ended; search narrowed by a filter, opening its
-/// result in place; the viewer going through a channel's pictures; stickers and GIFs; drafts kept
-/// over a relaunch, and the New divider.
+/// pin, forward, copy, open link and an admin's delete; pins listed and jumped to; a swipe into a
+/// thread and following it; polls created, voted in and ended; search narrowed by a filter,
+/// opening its result in place; the viewer going through a channel's pictures, and Open image;
+/// stickers and GIFs; drafts kept over a relaunch, and the New divider.
 @MainActor
 final class ChatFeatureTests: XCTestCase {
     let server = URL(string: ProcessInfo.processInfo.environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5250")!
@@ -20,8 +20,8 @@ final class ChatFeatureTests: XCTestCase {
     }
 
     /// Pin from the sheet (the owner may), the mark under the message and the header's list, a
-    /// jump from it; Forward with a note into another channel; Copy text; and the owner deleting
-    /// someone else's message.
+    /// jump from it; Forward with a note into another channel; Copy text; Open link on a masked
+    /// link, which asks first; and the owner deleting someone else's message.
     func testPinForwardCopyAndAdminDelete() async throws {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let maya = try await Peer.signIn("maya", server: server)
@@ -32,6 +32,7 @@ final class ChatFeatureTests: XCTestCase {
         try await maya.say("pin me \(tag)", in: general)
         try await maya.say("forward me \(tag)", in: general)
         try await maya.say("delete me \(tag)", in: general)
+        try await maya.say("plan \(tag) is [here](https://flux.invalid/plan)", in: general)
         let pinned = try await maya.message(containing: "pin me \(tag)", in: general)
         let forwarded = try await maya.message(containing: "forward me \(tag)", in: general)
         let doomed = try await maya.message(containing: "delete me \(tag)", in: general)
@@ -90,6 +91,18 @@ final class ChatFeatureTests: XCTestCase {
         try openActions(on: forwardMe, in: app)
         app.buttons["action-Copy text"].tap()
         try require(labeled(app, "Copied"), "copying says so", timeout: 5)
+
+        // Open link on a masked link asks first, with the whole address, as a tap on it does.
+        let plan = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "plan \(tag)")).firstMatch
+        try openActions(on: plan, in: app)
+        app.buttons["action-Open link"].tap()
+        let asking = app.alerts["Open link"]
+        try require(asking, "a masked link asks before it opens", timeout: 5)
+        let address = asking.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "https://flux.invalid/plan")).firstMatch
+        try require(address, "it shows where the link goes", timeout: 2)
+        let cancel = asking.buttons["Cancel"]
+        for _ in 0..<20 where !cancel.isHittable { try await Task.sleep(for: .milliseconds(100)) }
+        cancel.tap()
 
         // The owner deletes maya's message, asked first by her name.
         let deleteMe = app.staticTexts["delete me \(tag)"]
@@ -243,7 +256,8 @@ final class ChatFeatureTests: XCTestCase {
         keep(app, "28 jumped")
     }
 
-    /// The viewer goes through the channel's pictures with a swipe, and offers Save.
+    /// The viewer goes through the channel's pictures with a swipe, and offers Save; a message's
+    /// Open image opens it at that message's picture.
     func testTheViewerGoesThroughTheChannelsPictures() async throws {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
         let maya = try await Peer.signIn("maya", server: server)
@@ -264,8 +278,14 @@ final class ChatFeatureTests: XCTestCase {
         keep(app, "29 viewer")
         app.swipeLeft()
         try await waitUntil { position.label == "2 of 2" }
-        app.buttons["viewer-close"].tap()
-        try require(first, timeout: 5)
+        try await closeViewer(app)
+
+        // The second message's sheet opens the same viewer, at its own picture.
+        try openActions(on: app.staticTexts["two \(tag)"], in: app)
+        app.buttons["action-Open image"].tap()
+        try require(position, "Open image opens the viewer", timeout: 5)
+        XCTAssertEqual(position.label, "2 of 2")
+        try await closeViewer(app)
     }
 
     /// The composer's picker sends a sticker and a GIF at once, on their own.
@@ -373,6 +393,16 @@ final class ChatFeatureTests: XCTestCase {
     /// Whatever carries this label: a mark or a word made of an icon and a text.
     private func labeled(_ app: XCUIApplication, _ label: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// Close, again until the viewer has gone (a tap as a swipe between pictures settles can miss).
+    private func closeViewer(_ app: XCUIApplication) async throws {
+        let close = app.buttons["viewer-close"]
+        for _ in 0..<3 where close.exists {
+            close.tap()
+            for _ in 0..<20 where close.exists { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        XCTAssertFalse(close.exists, "the viewer closes")
     }
 
     /// A long press until the sheet shows (a press during a scroll's settling can miss).

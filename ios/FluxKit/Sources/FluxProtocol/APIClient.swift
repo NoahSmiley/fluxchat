@@ -156,6 +156,17 @@ public final class APIClient: Sendable {
         try await request("GET", "/api/me/emoji-favorites")
     }
 
+    /// Favorites a standard emoji by its character, or takes it back (the server reads both from the body).
+    public func setStandardEmojiFavorite(_ emoji: String, favorite: Bool) async throws {
+        struct Body: Encodable, Sendable { let emoji: String }
+        let _: NoContent = try await request(favorite ? "POST" : "DELETE", "/api/me/emoji-favorites/standard", body: Body(emoji: emoji))
+    }
+
+    /// Favorites one of the community's emoji by its id, or takes it back.
+    public func setCustomEmojiFavorite(_ id: String, favorite: Bool) async throws {
+        let _: NoContent = try await request(favorite ? "POST" : "DELETE", "/api/me/emoji-favorites/custom/\(id.pathSafe)")
+    }
+
     /// The newest page of a channel's history, or the page before `cursor`.
     public func messages(channelId: String, before cursor: String? = nil) async throws -> MessagesPage {
         let query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []

@@ -16,6 +16,10 @@ enum MessageAction: Equatable {
     case togglePin
     case copyText
     case copyLink(String)
+    /// A masked link asks first, as a tap on it does; one the text spells out opens.
+    case openLink(String, masked: Bool)
+    /// Its first photo, in the viewer that goes through the channel's pictures.
+    case openImage
     case saveImages
     case removeEmbeds
     case delete
@@ -24,15 +28,18 @@ enum MessageAction: Equatable {
 /// What a long press on a message offers, as the desktop's message menu does (messageActions.tsx):
 /// a reaction first, then Reply in thread (in a channel, where a reply goes in the message's
 /// thread) or Reply (in a thread, quoting it), Follow thread for one it started, Edit message,
-/// Forward and Pin; Copy text, Copy link and Save image; then Remove embeds and Delete message
-/// last, in red. Each part shows only when the desktop would offer it.
+/// Forward and Pin; Copy text, Copy link, Open link, Open image and Save image; then Remove embeds
+/// and Delete message last, in red. Each part shows only when the desktop would offer it.
+///
+/// The desktop's link and image entries are for what the pointer is on; a long press is on the
+/// whole message, so they are for its first link as the text draws it and its photos.
 struct MessageActionsSheet: View {
     let message: Message
     let caps: MessageCapabilities
     let quick: [String]
     /// The reactions already yours, which a tap takes back.
     let chosen: Set<String>
-    /// The message holds photos, which Save image keeps.
+    /// The message holds photos, which Open image shows and Save image keeps.
     let photos: Int
     let perform: (MessageAction) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -127,8 +134,12 @@ struct MessageActionsSheet: View {
         }
         var copy: [Entry] = []
         if caps.hasText { copy.append(Entry(icon: .copy, label: "Copy text", action: .copyText)) }
-        if let link = caps.links.first { copy.append(Entry(icon: .link, label: "Copy link", action: .copyLink(link))) }
+        if let link = caps.links.first {
+            copy.append(Entry(icon: .link, label: "Copy link", action: .copyLink(link)))
+            copy.append(Entry(icon: .externalLink, label: "Open link", action: .openLink(link, masked: caps.maskedLinks.contains(link))))
+        }
         if photos > 0 {
+            copy.append(Entry(icon: .photo, label: "Open image", action: .openImage))
             copy.append(Entry(icon: .imageDown, label: photos == 1 ? "Save image" : "Save \(photos) images", action: .saveImages))
         }
         var last: [Entry] = []

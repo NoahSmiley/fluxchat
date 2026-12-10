@@ -560,21 +560,22 @@ struct ChannelStart: View {
 }
 
 /// A hairline across the list with the day ("Today", "Monday, November 30"), or where the
-/// messages you haven't read begin: "New", in the primary text on a brighter line, as the
-/// desktop's `.msg-divider-unread` (ListMarkers.tsx).
+/// messages you haven't read begin: "New", in the primary text on a brighter line, at the line's
+/// right end like a tab on it, as the desktop's `.msg-divider-unread` (ListMarkers.tsx).
 struct DayDivider: View {
     let label: String
     var unread = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(unread ? Theme.textPrimary.opacity(0.32) : Theme.border).frame(height: 1)
+            line
             Text(label)
                 .type(.xs, unread ? .semibold : .medium)
                 .monospacedDigit()
                 .foregroundStyle(unread ? Theme.textPrimary : Theme.textMuted)
                 .fixedSize()
-            Rectangle().fill(unread ? Theme.textPrimary.opacity(0.32) : Theme.border).frame(height: 1)
+            // The day sits in the middle; "New" has only a stub of line after it.
+            if unread { line.frame(width: 8) } else { line }
         }
         .padding(.horizontal, Metrics.edge)
         .padding(.top, 16)
@@ -582,6 +583,11 @@ struct DayDivider: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(unread ? "New messages" : label)
         .accessibilityIdentifier(unread ? "unread-divider" : "day-divider")
+    }
+
+    /// The hairline: the border color, brighter (the primary text at 32%) for "New".
+    private var line: some View {
+        Rectangle().fill(unread ? Theme.textPrimary.opacity(0.32) : Theme.border).frame(height: 1)
     }
 }
 
@@ -657,6 +663,14 @@ struct MessageRowView: View {
                             edited: model.message.editedAt != nil,
                             emojiOnly: model.parsed.emojiOnly
                         )
+                        // A hold on the text is the message's, links and spoilers in it included
+                        // (their taps reach a little past them, and went first): the menu, with
+                        // its Open link and Copy link. A tap still opens a link.
+                        .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
+                            guard model.interactive else { return }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            actions.openActions(model.message)
+                        })
                     }
                     if model.message.forward == nil, let poll = model.message.poll {
                         PollView(poll: poll, me: model.me, canEnd: model.canEndPoll, voterNames: model.voterNames,

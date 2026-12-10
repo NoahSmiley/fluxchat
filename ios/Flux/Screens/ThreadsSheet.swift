@@ -187,19 +187,19 @@ struct ThreadsSheet: View {
         }
     }
 
-    /// A thread: its name, then who wrote in it last, how many messages and when the last came.
+    /// A thread: its name on one line, then who wrote in it last, how many messages and when the
+    /// last came, muted. Read or not, every row looks the same, as in the desktop's list (the card
+    /// under a message is what marks something new).
     private func row(_ thread: ChatThread) -> some View {
-        let state = chat.readState(thread.id)
-        let unread = state.unread || state.mentions > 0
-        return Button {
+        Button {
             dismiss()
             open(thread)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(thread.name)
-                    .type(.md, unread ? .semibold : .medium)
+                    .type(.md, .medium)
                     .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(1)
                 HStack(spacing: 6) {
                     HStack(spacing: -5) {
                         ForEach(Array(thread.recentSenderIds.prefix(3).enumerated()), id: \.offset) { index, id in
@@ -211,7 +211,7 @@ struct ThreadsSheet: View {
                     Text(meta(thread))
                         .type(.xs)
                         .monospacedDigit()
-                        .foregroundStyle(unread ? Theme.accent : Theme.textMuted)
+                        .foregroundStyle(Theme.textMuted)
                 }
             }
             .padding(.horizontal, 16)

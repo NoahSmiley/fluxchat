@@ -405,7 +405,8 @@ public struct CustomEmoji: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let attachmentId: String
     public let filename: String
-    /// Who added it, as the settings' list says.
+    /// Who added it, as the settings' list says; the picker groups the community's emoji by their id.
+    public var uploaderId: String?
     public var uploaderUsername: String?
     public var uploaderImage: String?
 }
