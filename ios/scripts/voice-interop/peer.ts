@@ -135,6 +135,7 @@ class Peer {
   private worker: Worker | null = null;
   private keys: FluxKeyProvider | null = null;
   private oscillator: OscillatorNode | null = null;
+  private gain: GainNode | null = null;
   private readonly meters = new Map<string, Meter>();
   private readonly identity: Uint8Array;
   private channelId = "";
@@ -229,14 +230,17 @@ class Peer {
    * trailer LiveKit's server named for server-injected frames (`sif`), or with LiveKit's default
    * magic bytes (`magic`), at 990 Hz; `off` goes back to encrypting its own tone. */
   async sendClear(mode: string) {
-    if (!this.worker || !this.oscillator) throw new Error("not sending");
-    // No frame of its own tone ever goes out in clear: the tone changes only while frames are
-    // encrypted, with a moment for frames already made to go first.
+    if (!this.worker || !this.oscillator || !this.gain) throw new Error("not sending");
+    // Neither tone ever goes out the other way (its own encrypted tone in clear, 990 Hz
+    // encrypted): the tone is silent across each switch, with a moment for frames already made.
     const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+    this.gain.gain.value = 0;
+    await settle();
     if (mode === "off") {
       this.worker.postMessage({ kind: "fluxClear", data: null });
       await settle();
       this.oscillator.frequency.value = this.spec.tone ?? 440;
+      this.gain.gain.value = 0.3;
       this.sending = "encrypted";
       return;
     }
@@ -248,8 +252,9 @@ class Peer {
     }
     if (mode === "magic") trailer = [...new TextEncoder().encode("LK-ROCKS")];
     this.oscillator.frequency.value = 990;
-    await settle();
     this.worker.postMessage({ kind: "fluxClear", data: { trailer, silence: mode === "silence" } });
+    await settle();
+    this.gain.gain.value = 0.3;
     this.sending = mode;
     this.note(`sending in clear (${mode}, a trailer of ${trailer.length})`);
   }
@@ -304,6 +309,7 @@ class Peer {
     oscillator.frequency.value = frequency;
     const gain = audio.createGain();
     gain.gain.value = 0.3;
+    this.gain = gain;
     const destination = audio.createMediaStreamDestination();
     oscillator.connect(gain).connect(destination);
     oscillator.start();
