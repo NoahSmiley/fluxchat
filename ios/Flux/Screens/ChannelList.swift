@@ -2,12 +2,6 @@ import FluxChat
 import FluxProtocol
 import SwiftUI
 
-/// Where a channel list is drawn: the chat header's menu, or the Channels tab.
-enum ChannelListStyle {
-    case menu
-    case screen
-}
-
 /// The field a channel list is found by name with.
 struct ChannelFind: View {
     @Binding var query: String
@@ -47,13 +41,13 @@ struct ChannelFind: View {
 /// Every channel, as the sidebar orders them: the ones outside a category, then each category's,
 /// each channel's active threads under it (the thread mark on the first edge, the name one step
 /// in), and the rooms with who is in them. What is new is marked at each row's right end: the
-/// mentions in blue, a dot for the rest. A name in the field filters it as it is typed.
+/// mentions in blue, a dot for the rest, the bell-off of a muted channel. A name in the field
+/// filters it as it is typed.
 ///
-/// In the chat's menu the open channel is checked, the rooms come first and every category is
-/// open; on the Channels tab a category folds with a tap on its name, as it was left, keeping out
-/// only what has nothing new.
+/// It is the channel menu's list (Home's channel bar, a thread's header): the open channel is
+/// checked, the rooms come first with Create room at their foot, and every category is open, its
+/// name held for what may be done with it.
 struct ChannelList: View {
-    let style: ChannelListStyle
     var current: String?
     let query: String
     let pick: (String) -> Void
@@ -61,10 +55,7 @@ struct ChannelList: View {
     var leaving: () -> Void = {}
     @Environment(ChatStore.self) private var chat
     @Environment(Navigator.self) private var nav
-    @State private var collapsed = Set(UserDefaults.standard.stringArray(forKey: ChannelList.collapsedKey) ?? [])
     @Environment(\.dynamicTypeSize) private var dynamicType
-
-    static let collapsedKey = "FluxCollapsedCategories"
 
     /// The second edge: a mark's width and the gap after it.
     private let markColumn: CGFloat = 22
@@ -74,33 +65,21 @@ struct ChannelList: View {
         let rooms = chat.rooms.filter { matches($0.name) }
         VStack(alignment: .leading, spacing: 0) {
             // Rooms, and Create room at their foot (not while finding a channel by name).
-            if style == .menu, !rooms.isEmpty || !searching {
+            if !rooms.isEmpty || !searching {
                 label("Rooms")
                 ForEach(rooms) { room in roomRow(room) }
-                if !searching { CreateRoomRow(look: .menu, leaving: leaving) }
+                if !searching { CreateRoomRow(leaving: leaving) }
             }
             ForEach(sections, id: \.id) { section in
                 if let category = section.category {
                     categoryLabel(category)
-                } else if style == .menu {
+                } else {
                     label("Channels")
                 }
-                if searching || section.category.map({ !collapsed.contains($0.id) }) ?? true {
-                    ForEach(section.channels) { item in
-                        channelRow(item.channel)
-                        ForEach(item.threads) { thread in threadRow(thread, in: item.channel) }
-                    }
-                } else {
-                    // Folded, it still shows what has something new in it, as Discord's does.
-                    ForEach(section.channels.filter { waiting($0.channel) }) { item in
-                        channelRow(item.channel)
-                    }
+                ForEach(section.channels) { item in
+                    channelRow(item.channel)
+                    ForEach(item.threads) { thread in threadRow(thread, in: item.channel) }
                 }
-            }
-            if style == .screen, !rooms.isEmpty || !searching {
-                label("Rooms")
-                ForEach(rooms) { room in roomRow(room) }
-                if !searching { CreateRoomRow(look: .list) }
             }
             if sections.isEmpty, rooms.isEmpty {
                 Text("No channel is called that.")
@@ -129,19 +108,13 @@ struct ChannelList: View {
     private var wanted: String { query.trimmingCharacters(in: .whitespaces) }
     private var searching: Bool { !wanted.isEmpty }
 
-    /// Something new in it, not muted.
-    private func waiting(_ channel: Channel) -> Bool {
-        let state = chat.readState(channel.id)
-        return !chat.isMuted(channel) && (state.unread || state.mentions > 0)
-    }
-
     private func matches(_ name: String) -> Bool {
         wanted.isEmpty || name.localizedCaseInsensitiveContains(wanted)
     }
 
-    /// The channels outside any category, then each category's, in the sidebar's order. While
-    /// searching, a channel shows when it or one of its threads is called that, with only those
-    /// threads, and a category only with something in it.
+    /// The channels outside any category, then each category's, in the sidebar's order (an empty
+    /// category too, as the sidebar has it). While searching, a channel shows when it or one of its
+    /// threads is called that, with only those threads, and a category only with something in it.
     private var sections: [Section] {
         let rows = chat.channelRows.map(\.channel)
         func items(in category: String?) -> [Item] {
@@ -156,24 +129,22 @@ struct ChannelList: View {
         for category in rows where category.type == .category {
             sections.append(Section(category: category, channels: items(in: category.id)))
         }
-        return sections.filter { !$0.channels.isEmpty || (!searching && style == .screen && $0.category != nil) }
+        return sections.filter { !$0.channels.isEmpty || (!searching && $0.category != nil) }
     }
 
     // MARK: Rows
 
-    private var channelHeight: CGFloat { style == .menu ? 40 : Metrics.channelRow - 2 }
-    private var threadHeight: CGFloat { style == .menu ? 36 : Metrics.threadRow - 2 }
+    private let channelHeight: CGFloat = 40
+    private let threadHeight: CGFloat = 36
 
-    /// A row's shape: in the menu, a tinted rounded row 6 in from the card; on the tab, 8 in, 2
-    /// under it to the next, as the sidebar's rows are.
+    /// A row's shape: a tinted rounded row 6 in from the card.
     private func row<Content: View>(on: Bool, height: CGFloat, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 0) { content() }
-            .padding(.horizontal, style == .menu ? 10 : 8)
+            .padding(.horizontal, 10)
             .frame(height: (height * max(1, Inter.scale(dynamicType))).rounded())
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(on ? Theme.modifierActive : .clear))
             .contentShape(Rectangle())
-            .padding(.horizontal, style == .menu ? 6 : 8)
-            .padding(.bottom, style == .menu ? 0 : 2)
+            .padding(.horizontal, 6)
     }
 
     private func channelRow(_ channel: Channel) -> some View {
@@ -197,7 +168,7 @@ struct ChannelList: View {
         .accessibilityLabel(channel.name)
         .accessibilityValue(value(on: on, mentions: muted ? 0 : state.mentions, unread: unread, muted: muted))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("\(style == .menu ? "menu" : "list")-channel-\(channel.name)")
+        .accessibilityIdentifier("menu-channel-\(channel.name)")
     }
 
     private func threadRow(_ thread: ChatThread, in channel: Channel) -> some View {
@@ -223,7 +194,7 @@ struct ChannelList: View {
         .accessibilityLabel("Thread: \(thread.name), in \(channel.name)")
         .accessibilityValue(value(on: on, mentions: muted ? 0 : state.mentions, unread: unread, muted: false))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("\(style == .menu ? "menu" : "list")-thread-\(thread.name)")
+        .accessibilityIdentifier("menu-thread-\(thread.name)")
     }
 
     private func roomRow(_ room: Channel) -> some View {
@@ -242,7 +213,7 @@ struct ChannelList: View {
                         .foregroundStyle(people.isEmpty ? Theme.textSecondary : Theme.textPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    FacePile(people: people, size: 22, surface: style == .menu ? Theme.bgTertiary : Theme.bgPrimary)
+                    FacePile(people: people, size: 22, surface: Theme.bgTertiary)
                 }
                 .contentShape(Rectangle())
             }
@@ -251,14 +222,13 @@ struct ChannelList: View {
             .accessibilityLabel(people.isEmpty ? "\(room.name), empty"
                                 : "\(room.name): \(people.map { chat.displayName(of: $0.userId) }.joined(separator: ", "))")
             .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("\(style == .menu ? "menu" : "list")-room-\(room.name)")
+            .accessibilityIdentifier("menu-room-\(room.name)")
             JoinButton(room: room.id)
         }
         .contextMenu { ChannelManageItems(channel: room) }
-        .padding(.horizontal, style == .menu ? 10 : 8)
-        .frame(height: style == .menu ? 44 : channelHeight)
-        .padding(.horizontal, style == .menu ? 6 : 8)
-        .padding(.bottom, style == .menu ? 0 : 2)
+        .padding(.horizontal, 10)
+        .frame(height: 44)
+        .padding(.horizontal, 6)
     }
 
     /// What is waiting at a row's right end: the check on the open one, the mentions, a dot for
@@ -271,7 +241,7 @@ struct ChannelList: View {
             Badge(count: mentions, tone: .mention)
         } else if unread {
             Circle().fill(Theme.textPrimary).frame(width: 8, height: 8)
-        } else if muted, style == .screen {
+        } else if muted {
             IconView(icon: .bellOff, size: 14).foregroundStyle(Theme.textMuted)
         }
     }
@@ -289,45 +259,16 @@ struct ChannelList: View {
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
-            .frame(maxWidth: .infinity, minHeight: style == .menu ? 28 : 30, alignment: .bottomLeading)
-            .padding(.top, style == .menu ? 0 : 14)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .bottomLeading)
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// A category's name: in the menu a label; on the tab, with its chevron after it, a tap folds
-    /// it or opens it again, and the phone remembers which are folded.
-    @ViewBuilder
+    /// A category's name, held for its menu (what it notifies about, muting it and managing it),
+    /// as the sidebar's name is right-clicked.
     private func categoryLabel(_ category: Channel) -> some View {
-        if style == .menu || searching {
-            label(category.name)
-        } else {
-            let folded = collapsed.contains(category.id)
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    if folded { collapsed.remove(category.id) } else { collapsed.insert(category.id) }
-                }
-                UserDefaults.standard.set(Array(collapsed), forKey: Self.collapsedKey)
-            } label: {
-                HStack(spacing: 4) {
-                    Text(category.name)
-                        .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
-                        .lineLimit(1)
-                    IconView(icon: folded ? .chevronRight : .chevronDown, size: 12)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(Theme.textMuted)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .bottomLeading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+        label(category.name)
+            .contentShape(Rectangle())
             .contextMenu { CategoryMenu(category: category) }
-            .padding(.top, 14)
-            .accessibilityLabel(category.name)
-            .accessibilityValue(folded ? "collapsed" : "expanded")
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("list-category-\(category.name)")
-        }
+            .accessibilityIdentifier("menu-category-\(category.name)")
     }
 }

@@ -324,7 +324,7 @@ final class VoiceCallTests: XCTestCase {
                                 "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
                                 "-FluxCallTone", "660", "-FluxRoom", setup.roomName]
         app.launch()
-        // The room's sheet and, once dana is in, Home's live row both offer it.
+        // The room's sheet offers it (the channel menu's row of the room does too).
         let join = app.buttons.matching(identifier: "join-\(room)").firstMatch
         try require(join, "the room's sheet offers Join", timeout: 20)
         // dana first: the phone's first call publishes its microphone, then waits for the welcome

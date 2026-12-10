@@ -35,30 +35,19 @@ extension CallController {
 /// the room rules say no (someone is alone in a room: you, or someone you could join), and comes
 /// back when a room may open, as the desktop's row does.
 struct CreateRoomRow: View {
-    enum Look {
-        /// The Channels tab's list.
-        case list
-        /// The chat header's channel menu.
-        case menu
-        /// Home, in place of Live now.
-        case home
-    }
-
-    let look: Look
     /// What the row does first (the menu closes).
     var leaving: () -> Void = {}
     @Environment(Session.self) private var session
 
     var body: some View {
         if VoiceSupport.available {
-            Rule(call: session.call, look: look, leaving: leaving)
+            Rule(call: session.call, leaving: leaving)
         }
     }
 
     /// Watches the call, whose room counts in the rules.
     private struct Rule: View {
         @ObservedObject var call: CallController
-        let look: Look
         let leaving: () -> Void
         @Environment(ChatStore.self) private var chat
         @Environment(Session.self) private var session
@@ -74,9 +63,9 @@ struct CreateRoomRow: View {
                         RoomOpening.open(chat: chat, session: session, nav: nav)
                     } label: { row }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(look == .home ? "Start a room" : "Create room")
+                    .accessibilityLabel("Create room")
                     .accessibilityHint("Opens a room and joins its call")
-                    .accessibilityIdentifier(identifier)
+                    .accessibilityIdentifier("menu-create-room")
                 }
             }
             // No fade: the row comes and goes with the rooms changing beside it, and an animation
@@ -84,41 +73,19 @@ struct CreateRoomRow: View {
             // changing, calling ChannelList's ForEach off the main actor (a crash in Swift 6).
         }
 
-        private var identifier: String {
-            switch look {
-            case .list: "create-room"
-            case .menu: "menu-create-room"
-            case .home: "home-start-room"
-            }
-        }
-
-        @ViewBuilder
+        /// As a channel's row in the menu: the plus where a room's mark is, then the words.
         private var row: some View {
-            switch look {
-            case .home:
-                HStack(spacing: 4) {
-                    IconView(icon: .plus, size: 14)
-                    Text("Start a room").type(size: 13.5, leading: 17, .medium)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(Theme.textMuted)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            case .list, .menu:
-                HStack(spacing: 0) {
-                    IconView(icon: .plus, size: 16)
-                        .frame(width: 22, alignment: .leading)
-                    Text("Create room").type(size: 14, leading: 18, .medium)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.horizontal, look == .menu ? 10 : 8)
-                .frame(height: ((look == .menu ? 40 : Metrics.channelRow - 2) * max(1, Inter.scale(dynamicType))).rounded())
-                .contentShape(Rectangle())
-                .padding(.horizontal, look == .menu ? 6 : 8)
-                .padding(.bottom, look == .menu ? 0 : 2)
+            HStack(spacing: 0) {
+                IconView(icon: .plus, size: 16)
+                    .frame(width: 22, alignment: .leading)
+                Text("Create room").type(size: 14, leading: 18, .medium)
+                Spacer(minLength: 0)
             }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: (40 * max(1, Inter.scale(dynamicType))).rounded())
+            .contentShape(Rectangle())
+            .padding(.horizontal, 6)
         }
     }
 }

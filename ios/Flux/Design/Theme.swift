@@ -83,11 +83,6 @@ enum Metrics {
     static let headerHeight: CGFloat = 56
     /// The composer, one line (Discord's 2026 composer: 54 to 58 tall, 16 in from the edges).
     static let composerLine: CGFloat = 52
-
-    // Lists of channels.
-    /// A channel's row (Discord: 36 apart).
-    static let channelRow: CGFloat = 36
-    static let threadRow: CGFloat = 32
 }
 
 extension Color {

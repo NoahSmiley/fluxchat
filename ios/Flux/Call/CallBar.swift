@@ -2,14 +2,14 @@ import FluxCall
 import SwiftUI
 
 /// The call you're in, as a card: the room, how long you've been in it and who is (the one
-/// talking ringed green), then Mute, Deafen and Leave. Above the tab bar on Home, under the
-/// header in a conversation. While a knock waits it says so, with Cancel. Nothing shows outside
-/// a call, except what stopped the last join until it's dismissed.
+/// talking ringed green), then Mute, Deafen and Leave. Under the channel bar on Home, under the
+/// header in a thread or a conversation. While a knock waits it says so, with Cancel. Nothing
+/// shows outside a call, except what stopped the last join until it's dismissed.
 struct CallBar: View {
     @ObservedObject var call: CallController
     @State private var details = false
-    /// Where it hangs: under a header (`.top`) or over the tab bar (`.bottom`), the gap on the
-    /// side that faces the page.
+    /// Where it hangs: under a bar or header (`.top`), or over something at the foot (`.bottom`),
+    /// the gap on the side that faces the page.
     var edge: VerticalEdge = .top
 
     var body: some View {

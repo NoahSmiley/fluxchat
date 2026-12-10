@@ -31,7 +31,7 @@ struct ChannelSwitcher: View {
     }
 
     private var list: some View {
-        ChannelList(style: .menu, current: current, query: query, pick: { id in
+        ChannelList(current: current, query: query, pick: { id in
             close()
             nav.switchTo(id)
         }, leaving: close)
