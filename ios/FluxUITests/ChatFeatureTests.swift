@@ -24,18 +24,22 @@ final class ChatFeatureTests: XCTestCase {
     /// link, which asks first; and the owner deleting someone else's message.
     func testPinForwardCopyAndAdminDelete() async throws {
         let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        // Whoever owns the server runs the app (maya, on a fresh one); someone new, who can't be
+        // the owner, writes the messages it pins, forwards and deletes.
         let maya = try await Peer.signIn("maya", server: server)
         defer { maya.gateway.stop() }
         let owner = try await Owner.of(maya, server: server)
-        let general = try await maya.channel(named: "general")
-        let side = try await maya.ownerMakesChannel("fwd\(tag)", server: server)
-        try await maya.say("pin me \(tag)", in: general)
-        try await maya.say("forward me \(tag)", in: general)
-        try await maya.say("delete me \(tag)", in: general)
-        try await maya.say("plan \(tag) is [here](https://flux.invalid/plan)", in: general)
-        let pinned = try await maya.message(containing: "pin me \(tag)", in: general)
-        let forwarded = try await maya.message(containing: "forward me \(tag)", in: general)
-        let doomed = try await maya.message(containing: "delete me \(tag)", in: general)
+        let poster = try await Peer.signIn("pin\(tag)", server: server)
+        defer { poster.gateway.stop() }
+        let general = try await poster.channel(named: "general")
+        let side = try await poster.ownerMakesChannel("fwd\(tag)", server: server)
+        try await poster.say("pin me \(tag)", in: general)
+        try await poster.say("forward me \(tag)", in: general)
+        try await poster.say("delete me \(tag)", in: general)
+        try await poster.say("plan \(tag) is [here](https://flux.invalid/plan)", in: general)
+        let pinned = try await poster.message(containing: "pin me \(tag)", in: general)
+        let forwarded = try await poster.message(containing: "forward me \(tag)", in: general)
+        let doomed = try await poster.message(containing: "delete me \(tag)", in: general)
 
         let app = launch(token: owner.token, open: "general")
         let pinMe = app.staticTexts["pin me \(tag)"]
@@ -46,12 +50,12 @@ final class ChatFeatureTests: XCTestCase {
         keep(app, "20 actions sheet")
         app.buttons["action-Pin message"].tap()
         try require(labeled(app, "Pinned by \(owner.name)"), "the pin mark shows", timeout: 10)
-        try await waitUntil { try await maya.api.pins(channelId: general.id).contains { $0.id == pinned.id } }
+        try await waitUntil { try await poster.api.pins(channelId: general.id).contains { $0.id == pinned.id } }
 
         // A long press on a reaction says who reacted.
-        try await maya.react("🔥", to: pinned)
+        try await poster.react("🔥", to: pinned)
         let chip = app.buttons["reaction-\(pinned.id)-🔥"]
-        try require(chip, "maya's reaction arrives", timeout: 10)
+        try require(chip, "the reaction arrives", timeout: 10)
         chip.settle()
         chip.press(forDuration: 0.6)
         // The sheet's tab for the emoji, with who chose it under it.
@@ -83,7 +87,7 @@ final class ChatFeatureTests: XCTestCase {
         keep(app, "22 forward")
         app.buttons["forward-send"].tap()
         try await waitUntil {
-            let items = try await maya.api.messages(channelId: side.id).items
+            let items = try await poster.api.messages(channelId: side.id).items
             return items.contains { $0.forward?.messageId == forwarded.id } && items.contains { $0.content == "look \(tag)" }
         }
 
@@ -104,15 +108,15 @@ final class ChatFeatureTests: XCTestCase {
         for _ in 0..<20 where !cancel.isHittable { try await Task.sleep(for: .milliseconds(100)) }
         cancel.tap()
 
-        // The owner deletes maya's message, asked first by her name.
+        // The owner deletes someone else's message, asked first by their name.
         let deleteMe = app.staticTexts["delete me \(tag)"]
         try openActions(on: deleteMe, in: app)
         app.buttons["action-Delete message"].tap()
-        let confirm = app.alerts["Delete maya's message"].buttons["Delete"]
+        let confirm = app.alerts["Delete pin\(tag)'s message"].buttons["Delete"]
         try require(confirm, "deleting asks first, naming whose it is", timeout: 5)
         for _ in 0..<20 where !confirm.isHittable { try await Task.sleep(for: .milliseconds(100)) }
         confirm.tap()
-        try await waitUntil { try await !maya.api.messages(channelId: general.id).items.contains { $0.id == doomed.id } }
+        try await waitUntil { try await !poster.api.messages(channelId: general.id).items.contains { $0.id == doomed.id } }
     }
 
     /// A swipe to the left replies: in a channel that is the message's thread, started by the
