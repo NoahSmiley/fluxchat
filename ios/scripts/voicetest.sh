@@ -159,10 +159,11 @@ xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock
 xcrun simctl privacy "$simulator" grant microphone me.athion.flux 2>/dev/null || true
 
 failures=0
-# One phase: a stack, then the UI test that is the phase's.
+# One phase: a stack, then the UI tests that are the phase's (names separated by spaces).
 run_phase() {
   phase=$1
-  test=$2
+  only=""
+  for test in $2; do only="$only -only-testing:FluxUITests/VoiceCallTests/$test"; done
   shift 2
   echo "== Voice calls with the desktop's encryption ($phase)"
   if ! start_stack "$phase" "$@"; then
@@ -173,7 +174,7 @@ run_phase() {
   TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:$flux_port TEST_RUNNER_FLUX_VOICE_HARNESS=http://127.0.0.1:$harness_port \
     xcodebuild -project "$ios/Flux.xcodeproj" -scheme Flux -destination "id=$simulator" \
     -derivedDataPath "$build/DerivedData" -resultBundlePath "$build/voice-$phase.xcresult" \
-    -only-testing:FluxUITests/VoiceCallTests/$test COMPILER_INDEX_STORE_ENABLE=NO test >"$build/voice-$phase.log" 2>&1
+    $only COMPILER_INDEX_STORE_ENABLE=NO test >"$build/voice-$phase.log" 2>&1
   passed=$(grep -c "^Test Case .* passed" "$build/voice-$phase.log")
   failed=$(grep -c "^Test Case .* failed" "$build/voice-$phase.log")
   echo "$passed passed, $failed failed"
@@ -185,11 +186,12 @@ run_phase() {
   stop_all
 }
 
-# The call with the server's own settings, then a call that outlives its tokens, LiveKit's restart
+# The call with the server's own settings and a room opened on the phone (Create room in the
+# channel menu, RoomOpeningTests.swift), then a call that outlives its tokens, LiveKit's restart
 # and the server's sweeps: tokens last 20 s, the sweep runs every 3 s from the start (test
 # deployments only, crates/server/src/config.rs).
 phases=" ${FLUX_VOICE_PHASES:-default fast} "
-case $phases in *" default "*) run_phase default testACallWithTheDesktopIsEncryptedBothWays ;; esac
+case $phases in *" default "*) run_phase default "testACallWithTheDesktopIsEncryptedBothWays testARoomOpenedOnThePhoneHasItsCall" ;; esac
 case $phases in *" fast "*) run_phase fast testALongCallOutlivesItsTokenAndTheSweep \
   FLUX_TEST_VOICE_TOKEN_TTL_SECS=20 FLUX_TEST_VOICE_SWEEP_SECS=3 FLUX_TEST_VOICE_SWEEP_GRACE_SECS=0 ;; esac
 echo "failures=$failures"

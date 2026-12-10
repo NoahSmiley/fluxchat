@@ -418,7 +418,7 @@ final class VoiceCallTests: XCTestCase {
         try await harness.lie(["withholdExecute": false, "churnMs": 0])
         app.buttons["call-leave"].tap()
         try await until("out of that call") { $0.phone?.phase == "idle" }
-        try require(join, "Join again", timeout: 10)
+        try openRoomSheet(app, setup.roomName, join)
         join.tap()
         joinedAt = Date()
         try await until("in again with dana, heard both ways") { s in
@@ -456,7 +456,7 @@ final class VoiceCallTests: XCTestCase {
         // The server hands the phone a LiveKit token under dana's identity: under it the phone
         // would encrypt with dana's key. It leaves without publishing.
         try await harness.lie(["tokenAs": dana])
-        try require(join, "Join again", timeout: 10)
+        try openRoomSheet(app, setup.roomName, join)
         join.tap()
         try await until("the phone leaves a call that has it as someone else") { s in
             s.phone?.phase == "idle" && s.phone?.problem == "The server put you in the call as someone else, so you left it."
@@ -501,6 +501,16 @@ final class VoiceCallTests: XCTestCase {
         }
         XCTFail("timed out: \(what)\n\(last?.summary ?? "no state")")
         throw Missing()
+    }
+
+    /// Join again, from the live room's chip on Home's channel bar: its sheet has Join.
+    private func openRoomSheet(_ app: XCUIApplication, _ roomName: String, _ join: XCUIElement) throws {
+        if !join.exists {
+            let chip = app.buttons["live-\(roomName)"]
+            try require(chip, "the channel bar shows the room live", timeout: 10)
+            chip.tap()
+        }
+        try require(join, "Join again", timeout: 10)
     }
 
     private func require(_ element: XCUIElement, _ what: String, timeout: TimeInterval) throws {
