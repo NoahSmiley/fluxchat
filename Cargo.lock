@@ -2148,6 +2148,7 @@ dependencies = [
  "flux-voice",
  "log",
  "minisign-verify",
+ "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "semver",

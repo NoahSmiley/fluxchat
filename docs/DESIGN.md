@@ -169,13 +169,19 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 
 ## Screens
 
-- **Splash** (desktop, at launch; docs/ARCHITECTURE.md, "Updates"): a 300 x 320 window, `--bg-primary`
-  with a hairline edge on macOS (Windows 11 draws its own), the mark at 56px, then one line in 14/20
-  medium: "Checking for updates…", "Updating Flux… 42%", "Installing the update…", "Starting Flux
-  0.9.0…", "Starting Flux…". Under it a 14px spinner, or while a download's size is known a 160 x 2px
-  line on `--border` filling in the accent. The versions sit at the foot in 12px muted ("Flux 0.8.4",
-  "0.8.4 to 0.9.0"). It takes the theme picked in Settings. Up to date it shows only while the check
-  and the app's page load, well under a second.
+- **Splash** (desktop, at launch; docs/ARCHITECTURE.md, "Updates"): a fixed 300 x 340 window, centred,
+  borderless and transparent, holding one card inset 24px: `--bg-primary`, `--radius-lg` corners and
+  `--shadow-popover` (its hairline and a soft shadow). No title bar, no divider, no resizing. One
+  centred column, nothing ever over anything else: the mark at 64px; 32px under it the status in
+  15/22 medium, "Checking for updates…", then "Updating" with the percent beside it in muted tabular
+  figures (room kept for "100%", so the line holds still), then "Installing…" and "Restarting…"; 16px
+  under that a 168 x 4px bar with rounded ends on the progress track's tint (`--bg-modifier-active`),
+  filling in the accent as a whole bar slid in from the left (240ms, eased out), and while it can't say
+  how far a third of it sweeping across, steadily, over and over (still in the middle under reduced
+  motion); 12px under the bar the versions in 12/16 muted tabular figures, "Version 0.8.4" while
+  checking and "0.8.3 → 0.8.4" while updating, cut with an ellipsis if ever too long. The card rises
+  14px from 0.98 as it appears, as a dialog does. It takes the theme picked in Settings. Up to date it
+  shows only while the check and the app's page load, well under a second.
 - **Restart to update** (desktop): once an update has downloaded while Flux runs, one titlebar control
   left of the zoom controls, "Restart to update" with a turning-arrow icon in the accent (12px type),
   sliding in 6px from the right; its tooltip names the version. It never shows during a call, and

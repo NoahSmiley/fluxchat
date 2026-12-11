@@ -19,6 +19,8 @@
 mod disk;
 mod flow;
 mod gate;
+#[cfg(debug_assertions)]
+mod preview;
 mod splash;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +57,19 @@ pub fn started() {
 
 fn since_start() -> u128 {
     STARTED.get().map_or(0, |t| t.elapsed().as_millis())
+}
+
+/// Debug builds: `FLUX_WINDOWS_AT=x,y` puts the splash and the main window at (x, y) on the
+/// desktop, takes no focus and shows no Dock icon, so a launch can be watched and captured from
+/// off every screen without anything appearing in front of the person at the Mac. Release builds:
+/// never.
+pub(crate) fn windows_at() -> Option<(f64, f64)> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let at = std::env::var("FLUX_WINDOWS_AT").ok()?;
+    let (x, y) = at.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 /// Whether the launch checks (and the shell installs): release builds, or a debug build run
@@ -159,7 +174,9 @@ impl Host for Shell {
             }
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.show();
-                let _ = main.set_focus();
+                if windows_at().is_none() {
+                    let _ = main.set_focus();
+                }
             }
             splash::close(&app);
             log::info!(
@@ -216,8 +233,11 @@ fn create_main(app: &tauri::App, page: Arc<MainPage>) -> tauri::Result<()> {
         .find(|w| w.label == "main")
         .cloned()
         .unwrap_or_default();
-    WebviewWindowBuilder::from_config(app.handle(), &config)?
-        .visible(false)
+    let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?.visible(false);
+    if let Some((x, y)) = windows_at() {
+        builder = builder.position(x, y).focused(false);
+    }
+    builder
         .on_page_load(move |_, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 page.loaded.store(true, Ordering::SeqCst);
@@ -231,6 +251,14 @@ fn create_main(app: &tauri::App, page: Arc<MainPage>) -> tauri::Result<()> {
 /// Takes the lock, makes the windows and starts the launch (the module's comment). Quits
 /// instead, before showing anything, when another launch is installing.
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    if windows_at().is_some() {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+    #[cfg(debug_assertions)]
+    if preview::run(app) {
+        return Ok(());
+    }
     let handle = app.handle().clone();
     let disk = Disk::new(handle.path().app_local_data_dir()?.join("updates"));
     let current = handle.package_info().version.to_string();
@@ -348,7 +376,8 @@ mod tests {
         let config = config();
         assert_eq!(config["plugins"]["updater"]["windows"]["installMode"], "passive");
         assert_eq!(config["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
-        let template = include_str!("../../windows/installer.nsi");
+        // A Windows checkout may have it with CRLF line ends.
+        let template = include_str!("../../windows/installer.nsi").replace("\r\n", "\n");
         assert!(template.contains("!if \"${INSTALLMODE}\" == \"currentUser\"\n  RequestExecutionLevel user"));
     }
 

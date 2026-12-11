@@ -251,8 +251,10 @@ it.
 Flux updates itself the way Discord does (`src-tauri/src/updater/`). The main window is
 `create: false` in `tauri.conf.json`: the shell makes it, hidden, once it knows how the launch goes.
 
-- **At launch** a small window of Flux's own, the splash (`splash.html`, `src/splash/`, 300 x 320),
-  says "Checking for updates…" while the shell asks the channel's `latest.json`, for at most 3
+- **At launch** a small window of Flux's own, the splash (`splash.html`, `src/splash/`, 300 x 340,
+  transparent: its page draws a rounded card with its shadow, which on macOS takes
+  `app.macOSPrivateApi` and Tauri's `macos-private-api` feature, and on Windows WebView2's
+  transparent background), says "Checking for updates…" while the shell asks the channel's `latest.json`, for at most 3
   seconds. Up to date, offline or slow, the main window shows as soon as its page has loaded and the
   splash closes. An update found is downloaded with its progress on the splash ("Updating Flux…
   42%"), installed, and Flux starts again on it, with nobody clicking anything. A download, signature
@@ -283,6 +285,11 @@ Flux updates itself the way Discord does (`src-tauri/src/updater/`). The main wi
   installer error can be seen. **macOS** replaces the app from the `.app.tar.gz` and starts it again.
 - **Debug builds** open at once and check only when asked, and never install (on macOS the plugin
   would replace the build's folder); `FLUX_LAUNCH_UPDATE=1` runs one as a release build does.
+  `FLUX_SPLASH_PREVIEW=<folder>` shows the splash alone going through its steps and, on macOS, saves
+  each as a PNG of the page as WebKit draws it; `FLUX_WINDOWS_AT=x,y` puts the windows there, takes no
+  focus and shows no Dock icon, and with a preview folder the splash is clear and lets clicks through,
+  so nothing appears to anyone at the Mac (`src-tauri/src/updater/preview.rs`). Release builds read
+  neither.
 - Apps up to 0.8.3 have the old way: a banner offering the update ("Flux 0.8.x is available"), and a
   restart. The release that ships this is the last one offered that way.
 

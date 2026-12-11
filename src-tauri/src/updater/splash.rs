@@ -1,7 +1,10 @@
-//! The splash: a small window in Flux's own look (splash.html, src/splash) that shows while a
-//! launch checks for an update, and while one downloads and installs. It gets no IPC: no
-//! capability names its window, and the shell hands it each step by calling the function its page
-//! defines (`window.__fluxSplash`), and the latest one again once the page has loaded.
+//! The splash: a small window of Flux's own (splash.html, src/splash) that shows while a launch
+//! checks for an update, and while one downloads and installs. The window is transparent and
+//! borderless, and its page draws one rounded card with its shadow inside it, so it looks the
+//! same on macOS (a transparent window needs `macOSPrivateApi`) and Windows (WebView2's
+//! transparent background). It gets no IPC: no capability names its window, and the shell hands it
+//! each step by calling the function its page defines (`window.__fluxSplash`), and the latest one
+//! again once the page has loaded.
 
 use std::sync::Mutex;
 
@@ -12,10 +15,9 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 use super::flow::Splash;
 
 pub const LABEL: &str = "splash";
+/// The window: the card (src/splash/splash.css) and the room its shadow takes around it.
 const WIDTH: f64 = 300.0;
-const HEIGHT: f64 = 320.0;
-/// `--bg-primary` (src/styles/base.css), so nothing lighter shows before the page paints.
-const BACKGROUND: Color = Color(9, 10, 11, 255);
+const HEIGHT: f64 = 340.0;
 
 /// The step the splash shows, for a page that loads after it was set.
 #[derive(Default)]
@@ -37,16 +39,23 @@ pub fn show(app: &AppHandle, step: Splash) {
         push(&window, &step);
         return;
     }
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("splash.html".into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("splash.html".into()))
         .title("Flux")
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
-        .center()
-        .focused(true)
-        .background_color(BACKGROUND)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        // The card draws its own; the system's would outline the whole transparent window.
+        .shadow(false);
+    // In the middle of the screen, taking the focus; or where a debug build was told to put it.
+    let builder = match super::windows_at() {
+        Some((x, y)) => builder.position(x, y).focused(false),
+        None => builder.center().focused(true),
+    };
+    let built = builder
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 let step = window.state::<Step>().0.lock().unwrap().clone();

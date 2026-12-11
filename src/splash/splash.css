@@ -1,71 +1,126 @@
-/* The launch's splash (src/splash/Splash.tsx): a 300 x 320 window of its own, nothing on it but
-   the mark, one line and what moves. Tokens only (src/styles/base.css). */
+/* The launch's splash (src/splash/Splash.tsx). Its 300 x 340 window is transparent: the page draws
+   one rounded card, inset 24px so its shadow has room, and nothing else. Tokens only
+   (src/styles/base.css). */
+html,
+body {
+  background: transparent;
+}
+
+#splash {
+  height: 100%;
+}
+
 .splash {
-  position: relative;
+  display: flex;
+  height: 100%;
+  padding: var(--space-6);
+  cursor: default;
+}
+
+/* The card rises in, as a dialog does: 14px, growing from 0.98 (docs/MOTION.md). */
+.splash-card {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-6);
-  height: 100%;
-  padding: 0 var(--space-6) var(--space-6);
+  min-width: 0;
+  padding: var(--space-8) var(--space-6);
   background: var(--bg-primary);
-  cursor: default;
-}
-
-/* macOS draws no edge around a window without a title bar; Windows 11 draws its own. */
-[data-platform="mac"] .splash {
-  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  --ui-y: var(--travel-lg);
+  --ui-scale: var(--sheet-scale);
+  animation: ui-in var(--dur-3) var(--ease-out) both;
 }
 
 .splash-mark {
   flex-shrink: 0;
+  margin-bottom: var(--space-8);
   color: var(--text-primary);
 }
 
+/* The status and, while a download's size is known, its percent a step quieter. */
 .splash-status {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.splash-line {
-  font-size: var(--font-md);
-  line-height: var(--leading-md);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
   white-space: nowrap;
 }
 
-/* The spinner, or the download's line: the same 16px either way, so nothing moves between them. */
-.splash-meter {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 16px;
+.splash-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+/* Room for "100%", so the line holds still as the number grows. */
+.splash-percent {
+  flex-shrink: 0;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
-.splash-track {
-  width: 160px;
-  height: 2px;
+/* The settings' progress line (settings-controls.css, .progress-track): 4px on the modifier
+   tint, rounded ends. The fill is a whole bar slid in from the left, so its end stays round at
+   every width and it moves on the compositor. */
+.splash-bar {
+  position: relative;
+  flex-shrink: 0;
+  width: 168px;
+  height: 4px;
+  margin-top: var(--space-4);
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--border);
+  background: var(--bg-modifier-active);
 }
 
-.splash-fill {
-  height: 100%;
-  background: var(--accent);
-  transform-origin: left center;
-  transition: transform var(--dur-2) var(--ease-out);
-}
-
-.splash-detail {
+.splash-bar-fill {
   position: absolute;
-  bottom: var(--space-5);
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transform: translateX(-100%);
+  transition: transform var(--dur-move) var(--ease-out);
+}
+
+/* While it can't say how far: a third of the bar slides across, over and over. At rest (reduced
+   motion: nothing travels) it holds still in the middle. */
+.splash-bar[data-indeterminate] .splash-bar-fill {
+  right: auto;
+  width: 36%;
+  transform: translateX(89%);
+  transition: none;
+  animation: splash-slide 1400ms linear infinite;
+}
+
+/* A steady sweep from the middle out to the right, back in from the left and on to the middle;
+   it wraps while it is past the end, so the loop never shows. */
+@keyframes splash-slide {
+  0% { transform: translateX(89%); }
+  50% { transform: translateX(280%); }
+  50.01% { transform: translateX(-100%); }
+  100% { transform: translateX(89%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-bar[data-indeterminate] .splash-bar-fill {
+    animation: none;
+  }
+}
+
+.splash-versions {
+  max-width: 100%;
+  margin-top: var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   font-variant-numeric: tabular-nums;
