@@ -7,9 +7,11 @@
 //! athion.me's key hash (`webKeyHash`): such a password sets only Flux's verifier and clears
 //! athion.me's.
 //!
-//! The Flux server must never send Athion a password: the fake records any request with a field
-//! named `password` (or `...Password`) anywhere in it, or with PASSWORD in its text, and the test
-//! that drives it fails when its `Athion` goes away (or at `assert_no_password`).
+//! The Flux server must never send Athion a password, but for the one `password` an account from
+//! before sends to `upgrade`: the fake records any other request with a field named `password` (or
+//! `...Password`) anywhere in it, or with PASSWORD in its text, and anything besides that one field
+//! on `upgrade`; the test that drives it fails when its `Athion` goes away (or at
+//! `assert_no_password`).
 
 use axum::{
     body::Bytes,
@@ -80,8 +82,10 @@ pub struct Account {
     pub email: String,
     pub username: String,
     pub display_name: String,
-    /// None for an account not upgraded yet (signs in with its old password on athion.me only).
+    /// None for an account not upgraded yet (from before: its `old_password` moves it over).
     pub auth_key: Option<String>,
+    /// The password an account from before has (Athion's bcrypt hash of it), until it moves over.
+    pub old_password: Option<String>,
     pub salt: String,
     pub kdf: Value,
     pub dm_vault: Option<String>,
@@ -105,6 +109,7 @@ impl Account {
             username: username.to_string(),
             display_name: format!("{username}-display"),
             auth_key: Some(auth_key(username)),
+            old_password: None,
             salt: salt(username.len() as u8),
             kdf: issued_kdf(),
             dm_vault: None,
@@ -113,6 +118,12 @@ impl Account {
             web_key_hash: Some(web_key_hash(username)),
             no_password: false,
         }
+    }
+
+    /// An account from before `username@test.com`: a bcrypt hash of `old_password` at Athion, no
+    /// keys, no vault.
+    pub fn from_before(username: &str, old_password: &str) -> Self {
+        Self { auth_key: None, web_key_hash: None, old_password: Some(old_password.to_string()), ..Self::new(username) }
     }
 }
 
@@ -198,7 +209,8 @@ impl Shared {
         let ok = |answer: Value| (StatusCode::OK, Json(answer));
         let invalid = || refuse(StatusCode::UNAUTHORIZED, "invalid");
         let key = |name: &str| body[name].as_str().map(str::to_string);
-        if matches!(route, "confirm" | "vault" | "vault-replace" | "password") && !is_43(&body["session"]) {
+        let signed_in_upgrade = route == "upgrade" && body.get("email").is_some();
+        if (matches!(route, "confirm" | "vault" | "vault-replace" | "password") || signed_in_upgrade) && !is_43(&body["session"]) {
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": "A key check names its Flux session" })));
         }
         // A sealed computer is named by its device (round 9), and only a sealed one; `proven` and
@@ -233,10 +245,45 @@ impl Shared {
                 // Not upgraded, or unknown: they look the same.
                 _ => refuse(StatusCode::CONFLICT, "upgrade"),
             },
+            // An account from before moves over with the password it has: both verifiers from
+            // the keys sent, the vault dropped, the epoch up by one. Anything else is a wrong
+            // password (an account that moved over already too).
+            "upgrade" => {
+                if !is_43(&body["webKeyHash"]) || !is_43(&body["authKey"]) {
+                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Not an upgrade" })));
+                }
+                let password = key("password");
+                let account = if signed_in_upgrade {
+                    self.by_email(&body["email"])
+                } else {
+                    self.by_login(body["login"].as_str().unwrap_or_default())
+                };
+                match account {
+                    Some(account) if account.auth_key.is_none() && account.old_password.is_some() && account.old_password == password => {
+                        account.old_password = None;
+                        account.auth_key = key("authKey");
+                        account.web_key_hash = key("webKeyHash");
+                        account.salt = key("salt").unwrap_or_default();
+                        account.kdf = body["kdf"].clone();
+                        account.dm_vault = None;
+                        account.epoch += 1;
+                        ok(json!({
+                            "member": {
+                                "id": account.id, "email": account.email,
+                                "displayName": account.display_name, "username": account.username,
+                            },
+                            "vault": vault_of(account),
+                        }))
+                    }
+                    _ => invalid(),
+                }
+            }
             "confirm" => match self.by_email(&body["email"]) {
                 Some(account) if account.auth_key.is_some() && account.auth_key == key("authKey") => {
                     ok(json!({ "vault": vault_of(account) }))
                 }
+                // From before, as Athion answers it: no key checks out until it moves over.
+                Some(account) if account.old_password.is_some() => refuse(StatusCode::CONFLICT, "upgrade"),
                 _ => invalid(),
             },
             "vault" => match self.by_email(&body["email"]) {
@@ -327,10 +374,18 @@ impl Athion {
                 post(move |Path(route): Path<String>, headers: HeaderMap, raw: Bytes| {
                     let answer = {
                         let mut shared = handler.lock().unwrap();
-                        let text = String::from_utf8_lossy(&raw).to_string();
                         let body: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+                        // The one password allowed: an account from before's, to `upgrade`. The
+                        // rest of that request is checked as any other is.
+                        let mut rest = body.clone();
+                        if route == "upgrade" {
+                            if let Some(fields) = rest.as_object_mut() {
+                                fields.remove("password");
+                            }
+                        }
+                        let text = if route == "upgrade" { rest.to_string() } else { String::from_utf8_lossy(&raw).to_string() };
                         let mut found = Vec::new();
-                        password_fields(&body, &route, &mut found);
+                        password_fields(&rest, &route, &mut found);
                         if text.contains(PASSWORD) {
                             found.push(format!("{route}: the password's text"));
                         }

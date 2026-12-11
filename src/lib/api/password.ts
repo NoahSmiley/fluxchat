@@ -1,7 +1,8 @@
 // The Athion password, through the Flux server (crates/server, /api/auth/password/*; docs/E2EE.md,
-// "The password"). The password itself never goes anywhere: the app derives its keys here
-// (src/lib/password/derive.ts) and sends only the authKey, the salt and cost a new one is made
-// with, and the DM vault sealed with the unlockKey, which Athion can't open.
+// "The password"). The app derives its keys here (src/lib/password/derive.ts) and sends only the
+// authKey, the salt and cost a new one is made with, and the DM vault sealed with the unlockKey,
+// which Athion can't open. The one exception: an account from before Athion's new scheme moves
+// over with the password itself, once (passwordUpgrade, passwordConfirmUpgrade).
 import type { SessionUser } from "@/types/shared.js";
 import type { Kdf } from "@/lib/password/derive.js";
 import { get, post, setStoredToken } from "./base.js";
@@ -27,14 +28,42 @@ export const passwordPrelogin = (login: string) => post<{ salt: string; kdf: unk
 
 /**
  * Signs in with the password's authKey: the session, and the account's vault. 401 a wrong login
- * or password, 409 `{reason: "upgrade"}` an account that hasn't signed in on athion.me since
- * passwords changed there.
+ * or password, 409 `{reason: "upgrade"}` an account from before Athion's new scheme, which moves
+ * over with passwordUpgrade.
  */
 export async function passwordLogin(body: { login: string; authKey: string }) {
   const result = await post<{ user: SessionUser; token: string; vault: DmVault }>("/auth/password/login", body);
   setStoredToken(result.token);
   return result;
 }
+
+/**
+ * What an account from before sends to move over, once: the password as typed (Athion checks it
+ * against the hash it kept from before, over TLS, and never keeps it), and the salt, cost, authKey
+ * and athion.me's key's hash derived from that same password.
+ */
+export interface UpgradeCredentials {
+  password: string;
+  salt: string;
+  kdf: Kdf;
+  authKey: string;
+  webKeyHash: string;
+}
+
+/**
+ * Signs in an account from before (passwordLogin answered 409 `upgrade`) and moves it over on the
+ * way, with the same password: the session and the vault, as passwordLogin answers. 401 a wrong
+ * login or password.
+ */
+export async function passwordUpgrade(body: UpgradeCredentials & { login: string }) {
+  const result = await post<{ user: SessionUser; token: string; vault: DmVault }>("/auth/password/upgrade", body);
+  setStoredToken(result.token);
+  return result;
+}
+
+/** passwordUpgrade for a computer already signed in to an account from before: its vault; 401 the wrong password. */
+export const passwordConfirmUpgrade = (body: UpgradeCredentials) =>
+  post<{ vault: DmVault }>("/auth/password/confirm-upgrade", body);
 
 /**
  * Confirms it's the signed-in person with their password's authKey: the account's vault, and with

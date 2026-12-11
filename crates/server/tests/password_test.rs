@@ -213,7 +213,7 @@ async fn a_wrong_password_or_an_account_to_upgrade_signs_nobody_in() {
     let mut carol = Account::new("carol");
     carol.auth_key = None;
     let (server, pool, athion) = setup_with(vec![alice(), carol], common::test_config()).await;
-    let upgrade = "Sign in once on athion.me to upgrade your account, then sign in here";
+    let upgrade = "This account moves to Athion's new sign-in with its password";
     for (login, auth_key, status, reason, message) in [
         ("alice", key("mallory"), StatusCode::UNAUTHORIZED, "invalid", "Wrong email, username or password"),
         ("carol", key("carol"), StatusCode::CONFLICT, "upgrade", upgrade),
@@ -1408,4 +1408,225 @@ async fn a_login_full_of_wrong_passwords_holds_off_only_the_addresses_that_gave_
     // The one that just gave a wrong one is held off now too.
     try_from("203.0.113.50", key("alice")).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(athion.asked("login"), 12);
+}
+
+// An account from before Athion stopped receiving passwords (a bcrypt hash there): `login` answers
+// 409 `upgrade`, and the app moves it over with the same password (`upgrade`, signed out, or
+// `confirm-upgrade`, from a session it already has). The password goes to Athion that once, on
+// that route only (the fake fails a test whose server sends it anywhere else).
+
+/// The password Carol had before Athion's new scheme, and still has.
+const CAROLS_PASSWORD: &str = "carol's own password, as she always typed it";
+
+/// What the app sends to move an account over: the password as typed, and the keys it derived
+/// from it with a fresh salt (`seed` stands in for that password's keys).
+fn moving_over(password: &str, seed: &str) -> Value {
+    json!({
+        "password": password,
+        "salt": athion::salt(42),
+        "kdf": athion::issued_kdf(),
+        "authKey": key(seed),
+        "webKeyHash": athion::web_key_hash(seed),
+    })
+}
+
+fn with_login(login: &str, mut body: Value) -> Value {
+    body["login"] = json!(login);
+    body
+}
+
+async fn is_proven(pool: &sqlx::SqlitePool, token: &str) -> bool {
+    sqlx::query_scalar(r#"SELECT password_proven != 0 FROM "session" WHERE token = ?"#)
+        .bind(token)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_account_from_before_signs_in_with_the_password_it_has_and_moves_over_on_the_way() {
+    let (server, pool, athion) = setup_with(vec![Account::from_before("carol", CAROLS_PASSWORD)], common::test_config()).await;
+    // A session from before (Athion's page, Flux 0.7), which the move over ends.
+    let (old_id, old_token) = common::create_test_user(&pool, "carol").await;
+
+    let (status, body) = post(&server, "login", None, sign_in("carol", &key("anything"))).await;
+    assert_eq!((status, body["reason"].clone()), (StatusCode::CONFLICT, json!("upgrade")));
+
+    let response = server
+        .post("/api/auth/password/upgrade")
+        .json(&with_login(" Carol@Test.com ", moving_over(CAROLS_PASSWORD, "carol-moved")))
+        .await;
+    response.assert_status_ok();
+    let cookie = response.header("set-cookie");
+    let body: Value = response.json();
+    let token = body["token"].as_str().unwrap().to_string();
+    assert!(cookie.to_str().unwrap().starts_with(&format!("better-auth.session_token={token};")));
+    assert_eq!(body["user"]["id"], json!(old_id), "the same Flux account");
+    assert_eq!(body["vault"], json!({ "dmVault": null, "epoch": 1 }));
+    // Athion got the login (normalized), the password once, and the keys; nothing else.
+    assert_eq!(
+        athion.requests().last().unwrap(),
+        &("upgrade".to_string(), with_login("carol@test.com", moving_over(CAROLS_PASSWORD, "carol-moved")))
+    );
+    let carol = athion.account("carol@test.com");
+    assert_eq!(
+        (carol.auth_key, carol.web_key_hash, carol.old_password),
+        (Some(key("carol-moved")), Some(athion::web_key_hash("carol-moved")), None)
+    );
+
+    // Signed in and proven, as a sign-in with the password is; the session from before has ended.
+    assert!(alive(&server, &token).await && is_proven(&pool, &token).await);
+    assert!(!alive(&server, &old_token).await, "the epoch Athion moved on ends the sessions from before");
+    assert_eq!(known_epoch(&pool, &old_id).await, 1);
+
+    // From now on the same password's keys sign in as anyone's do.
+    let (status, again) = post(&server, "login", None, sign_in("carol", &key("carol-moved"))).await;
+    assert_eq!((status, again["vault"]["epoch"].clone()), (StatusCode::OK, json!(1)));
+    // Moved over already: refused as a wrong password, and nothing changes.
+    let (status, body) = post(&server, "upgrade", None, with_login("carol", moving_over(CAROLS_PASSWORD, "carol-again"))).await;
+    assert_eq!((status, body["reason"].clone()), (StatusCode::UNAUTHORIZED, json!("invalid")));
+    assert_eq!(athion.account("carol@test.com").auth_key, Some(key("carol-moved")));
+}
+
+#[tokio::test]
+async fn a_wrong_password_moves_nothing_over_and_signs_nobody_in() {
+    let (server, pool, athion) = setup_with(vec![Account::from_before("carol", CAROLS_PASSWORD), alice()], common::test_config()).await;
+    for login in ["carol", "nobody", "alice"] {
+        let response = server
+            .post("/api/auth/password/upgrade")
+            .json(&with_login(login, moving_over("not her password", "guess")))
+            .await;
+        assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED, "{login}");
+        assert!(response.maybe_header("set-cookie").is_none());
+        let body: Value = response.json();
+        assert_eq!(
+            (body["reason"].as_str(), body["error"].as_str()),
+            (Some("invalid"), Some("Wrong email, username or password")),
+            "{login}"
+        );
+    }
+    // Alice's account moved over long ago: no password is a way in here for it.
+    let (status, _) = post(&server, "upgrade", None, with_login("alice", moving_over(CAROLS_PASSWORD, "alice"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(athion.account("carol@test.com").old_password.is_some(), "still from before");
+    let users: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "user""#).fetch_one(&pool).await.unwrap();
+    assert_eq!(users, 0);
+}
+
+#[tokio::test]
+async fn what_isnt_a_password_and_its_keys_never_reaches_athion() {
+    let (server, _, athion) = setup_with(vec![Account::from_before("carol", CAROLS_PASSWORD)], common::test_config()).await;
+    let right = with_login("carol", moving_over(CAROLS_PASSWORD, "carol-moved"));
+    let without = |field: &str| {
+        let mut body = right.clone();
+        body.as_object_mut().unwrap().remove(field);
+        body
+    };
+    let changed = |field: &str, value: Value| {
+        let mut body = right.clone();
+        body[field] = value;
+        body
+    };
+    for (i, body) in [
+        without("password"),
+        changed("password", json!("")),
+        changed("password", json!(42)),
+        changed("password", json!("x".repeat(1025))),
+        without("webKeyHash"),
+        changed("webKeyHash", json!("short")),
+        without("authKey"),
+        changed("salt", json!("too-short")),
+        changed("kdf", json!({ "alg": "argon2id", "m": 8192, "t": 3, "p": 1 })),
+        without("login"),
+        changed("login", json!("a".repeat(321))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Each from an address of its own: every try counts in its address's 10 before it is read.
+        let response = server
+            .post("/api/auth/password/upgrade")
+            .add_header("x-forwarded-for", format!("192.0.2.{i}"))
+            .json(&body)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(athion.asked("upgrade"), 0);
+    // Without the app secret: 503, and Athion isn't asked.
+    let no_secret = Config { athion_app_secret: None, ..common::test_config() };
+    let (server, _, athion) = setup_with(vec![Account::from_before("carol", CAROLS_PASSWORD)], no_secret).await;
+    assert_eq!(post(&server, "upgrade", None, right).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(athion.requests().is_empty());
+}
+
+/// Moving over is a sign-in: it counts in the address's tries with `login`, and a wrong password
+/// counts against the login as a wrong key does.
+#[tokio::test]
+async fn moving_over_counts_in_the_same_limits_as_signing_in() {
+    let (server, _, athion) = setup_with(vec![Account::from_before("carol", CAROLS_PASSWORD)], common::test_config()).await;
+    let from = |address: &'static str, route: &str, body: Value| {
+        server
+            .post(&format!("/api/auth/password/{route}"))
+            .add_header("x-forwarded-for", address)
+            .json(&body)
+    };
+    for _ in 0..5 {
+        from("198.51.100.7", "login", sign_in("carol", &key("anything"))).await.assert_status(StatusCode::CONFLICT);
+    }
+    for _ in 0..5 {
+        from("198.51.100.7", "upgrade", with_login("carol", moving_over("not it", "guess")))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    let held = from("198.51.100.7", "upgrade", with_login("carol", moving_over(CAROLS_PASSWORD, "carol-moved"))).await;
+    assert_eq!(
+        (held.status_code(), held.json::<Value>()["reason"].clone()),
+        (StatusCode::TOO_MANY_REQUESTS, json!("busy")),
+        "sign-ins and moving over share the address's 10"
+    );
+    // Five more wrong ones from elsewhere: ten for the login. An address that gave one waits, the
+    // right password too, before Athion is asked; a fresh address is asked, and moves it over.
+    for address in ["203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4", "203.0.113.5"] {
+        from(address, "upgrade", with_login("carol", moving_over("not it", "guess")))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    let asked = athion.asked("upgrade");
+    from("203.0.113.3", "upgrade", with_login("carol", moving_over(CAROLS_PASSWORD, "carol-moved")))
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(athion.asked("upgrade"), asked);
+    from("203.0.113.9", "upgrade", with_login("carol", moving_over(CAROLS_PASSWORD, "carol-moved")))
+        .await
+        .assert_status_ok();
+}
+
+/// A computer signed in to an account from before (a session from Flux 0.7, or Athion's page):
+/// entering the password there moves the account over, keeping that session.
+#[tokio::test]
+async fn a_session_from_before_moves_its_account_over_with_the_password_and_stays() {
+    let (server, pool, athion) = setup_with(vec![Account::from_before("carol", CAROLS_PASSWORD)], common::test_config()).await;
+    let (carol_id, token) = common::create_test_user(&pool, "carol").await;
+    let other = flux_server::auth::create_session(&pool, &carol_id).await.unwrap();
+
+    let (status, body) = post(&server, "confirm", Some(&token), json!({ "authKey": key("anything") })).await;
+    assert_eq!((status, body["reason"].clone()), (StatusCode::CONFLICT, json!("upgrade")));
+    let unsigned = post(&server, "confirm-upgrade", None, moving_over(CAROLS_PASSWORD, "carol-moved")).await.0;
+    assert_eq!(unsigned, StatusCode::UNAUTHORIZED, "signed in only");
+    let (status, body) = post(&server, "confirm-upgrade", Some(&token), moving_over("not it", "guess")).await;
+    assert_eq!((status, body["reason"].clone()), (StatusCode::UNAUTHORIZED, json!("invalid")));
+
+    let (status, body) = post(&server, "confirm-upgrade", Some(&token), moving_over(CAROLS_PASSWORD, "carol-moved")).await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "vault": { "dmVault": null, "epoch": 1 } })));
+    // Athion was asked for the session's own account, by its email, naming the session.
+    let (route, asked) = athion.requests().last().unwrap().clone();
+    assert_eq!(route, "upgrade");
+    assert_eq!((asked["email"].clone(), asked["session"].clone()), (json!("carol@test.com"), json!(athion::session_id(&token))));
+    assert!(asked.get("login").is_none());
+    // This session stays, proven; the account's other one ends with the epoch.
+    assert!(alive(&server, &token).await && is_proven(&pool, &token).await);
+    assert!(!alive(&server, &other).await);
+    let (status, body) = post(&server, "confirm", Some(&token), json!({ "authKey": key("carol-moved"), "binding": binding("setup", 1) })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["grant"].is_string(), "the keys the app derived confirm a key change from then on");
 }

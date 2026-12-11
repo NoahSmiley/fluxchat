@@ -1,10 +1,7 @@
 import { useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { useAuthStore } from "@/stores/auth.js";
-import { UPGRADE_TEXT } from "@/stores/password.js";
-import { athionSignInUrl } from "@/lib/athion.js";
 import { codeDigits, groupCode } from "@/lib/setup-code.js";
-import { openExternal } from "@/lib/tauri.js";
 import { Appear, Button, Input, SlideSwap, sideInOrder } from "@/components/ui/index.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 
@@ -42,8 +39,10 @@ function LocalSignIn() {
 
 /**
  * The Athion password, with an email or a username. The password stays on this computer: its
- * keys are worked out here (a moment's work, on purpose), and only what proves it goes to Athion.
- * The same keys then open the DM keys (src/stores/crypto.ts), so it isn't asked for twice.
+ * keys are worked out here (a moment's work, on purpose), and only what proves it goes to Athion
+ * (but once, for an account from before Athion's new scheme, which moves over as it signs in here,
+ * with nothing more to do: src/stores/auth.ts). The same keys then open the DM keys
+ * (src/stores/crypto.ts), so it isn't asked for twice.
  */
 function PasswordSignIn() {
   const signingIn = useAuthStore((s) => s.signingIn);
@@ -131,7 +130,6 @@ function CodeSignIn() {
 
 export function LoginPage() {
   const error = useAuthStore((s) => s.error);
-  const upgrade = useAuthStore((s) => s.upgrade);
   const busy = useAuthStore((s) => s.signingIn || s.redeeming);
   const [withCode, setWithCode] = useState(false);
 
@@ -142,16 +140,8 @@ export function LoginPage() {
         <h1 id="auth-title" className="auth-title type-3xl">Sign in to Flux</h1>
 
         {/* It drops in under the title, and slides back up once it's dealt with. */}
-        <Appear show={!!upgrade || !!error}>
-          {upgrade ? (
-            <div className="auth-alert ui-drop" role="alert">
-              <CircleAlert aria-hidden="true" />
-              <div className="auth-alert-body">
-                <span>{UPGRADE_TEXT}</span>
-                <Button size="sm" variant="secondary" onClick={() => void openExternal(athionSignInUrl())}>Open athion.me</Button>
-              </div>
-            </div>
-          ) : !!error && (
+        <Appear show={!!error}>
+          {!!error && (
             <p className="auth-alert ui-drop" role="alert">
               <CircleAlert aria-hidden="true" />
               <span>{error}</span>

@@ -16,6 +16,11 @@ export async function fakeKeys(password: string, salt: string): Promise<Password
   };
 }
 
+/** fakeKeys, with athion.me's key's hash besides, as deriveUpgradeKeys gives them. */
+export async function fakeUpgradeKeys(password: string, salt: string): Promise<PasswordKeys & { webKeyHash: string }> {
+  return { ...(await fakeKeys(password, salt)), webKeyHash: toBase64Url(await digest("web", password, salt)) };
+}
+
 /** A salt as Athion serves it: 16 bytes, base64url. */
 export const SALT = "AAECAwQFBgcICQoLDA0ODw";
 export const KDF = { alg: "argon2id", m: 131072, t: 3, p: 1 } as const;

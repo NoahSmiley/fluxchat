@@ -186,7 +186,7 @@ moved before), `tuned` (it slid already; now on the rules' distances and timings
 | Toggle a switch | the thumb slides | kept | kept |
 | Segmented controls | the indicator slides | kept | kept |
 | Sign-in screen opens | none | the panel rises 14px | new |
-| Sign-in error / upgrade notice | none; gone at once | drops in under the title, slides back up | new |
+| Sign-in error | none; gone at once | drops in under the title, slides back up | new |
 | Sign in with a code / with your password | none: swapped | the code form comes in from the right (forward), the password from the left | new |
 | Wrong code | the field's border turns | kept | kept |
 | Titlebar zoom controls (hover) | fade | slide in 6px from the right, back out as the pointer leaves | fade→slide |
@@ -418,7 +418,7 @@ did nothing before), **kept** (already moving the right way, or rightly instant)
 | Form errors | none | slide down into place, back up | new |
 | Search fields' clear buttons | none | pop | new |
 | Toggles, pickers, list editing | system | system | system |
-| Sign in: error or upgrade notice | none | slides down into place under the title | new |
+| Sign in: error | none | slides down into place under the title | new |
 
 #### Calls, streams, music, sounds
 

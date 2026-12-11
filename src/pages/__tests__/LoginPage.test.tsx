@@ -15,10 +15,11 @@ vi.mock("@/lib/api/index.js", async (original) => ({
   redeemSetupCode: vi.fn(),
   passwordPrelogin: vi.fn(),
   passwordLogin: vi.fn(),
+  passwordUpgrade: vi.fn(),
 }));
 vi.mock("@/lib/password/derive.js", async (original) => {
-  const { fakeKeys: fake } = await import("@/stores/__tests__/password-fakes.js");
-  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fake) };
+  const { fakeKeys: fake, fakeUpgradeKeys } = await import("@/stores/__tests__/password-fakes.js");
+  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fake), deriveUpgradeKeys: vi.fn(fakeUpgradeKeys) };
 });
 
 setupRender();
@@ -58,8 +59,9 @@ beforeEach(() => {
   vi.mocked(api.getSession).mockReset();
   vi.mocked(api.passwordPrelogin).mockReset().mockResolvedValue({ salt: SALT, kdf: KDF });
   vi.mocked(api.passwordLogin).mockReset();
+  vi.mocked(api.passwordUpgrade).mockReset();
   vi.mocked(openExternal).mockClear();
-  useAuthStore.setState({ user: null, loading: false, error: null, upgrade: false, signingIn: false, redeeming: false });
+  useAuthStore.setState({ user: null, loading: false, error: null, signingIn: false, redeeming: false });
 });
 
 describe("the sign-in page", () => {
@@ -92,13 +94,31 @@ describe("the sign-in page", () => {
     expect(useAuthStore.getState().user).toBeNull();
   });
 
-  it("an account that needs its upgrade is sent to Athion's own sign-in page, from the app's address for it", async () => {
-    vi.mocked(api.passwordLogin).mockRejectedValue(new ApiError(409, { error: "Upgrade", reason: "upgrade", loginUrl: "https://athion-login.example/" }));
+  it("an account from before Athion's new scheme signs in with the password it has: no notice, no other page, no extra screen", async () => {
+    vi.mocked(api.passwordLogin).mockRejectedValue(new ApiError(409, { error: "Moves over", reason: "upgrade" }));
+    vi.mocked(api.passwordUpgrade).mockResolvedValue({ user: riley, token: "session", vault: { dmVault: null, epoch: 1 } });
+    vi.mocked(api.getSession).mockResolvedValue(riley);
     render(<LoginPage />);
     await signIn("riley@example.com", PASSWORD);
-    await until(() => expect(alertText()).toContain("Your Athion account needs a one-time upgrade: sign in on athion.me once, then sign in here."));
-    await act(async () => button("Open athion.me")!.click());
-    expect(openExternal).toHaveBeenCalledWith("https://www.athion.me/login");
+    await until(() => expect(useAuthStore.getState().user).toEqual(riley));
+    expect(api.passwordUpgrade).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.passwordUpgrade).mock.calls[0][0]).toMatchObject({ login: "riley@example.com", password: PASSWORD });
+    expect(alertText()).toBe("");
+    expect(button("Open athion.me")).toBeUndefined();
+    expect(document.body.textContent).not.toContain("upgrade");
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it("an account from before with a wrong password is told so, as anyone is, and never sent to athion.me", async () => {
+    vi.mocked(api.passwordLogin).mockRejectedValue(new ApiError(409, { error: "Moves over", reason: "upgrade" }));
+    vi.mocked(api.passwordUpgrade).mockRejectedValue(new ApiError(401, { error: "Wrong email, username or password", reason: "invalid" }));
+    render(<LoginPage />);
+    await signIn("riley@example.com", "not it at all");
+    await until(() => expect(alertText()).toBe("Wrong email, username or password."));
+    expect(document.body.textContent).not.toContain("one-time upgrade");
+    expect(document.body.textContent).not.toContain("athion.me");
+    expect(button("Open athion.me")).toBeUndefined();
+    expect(useAuthStore.getState().user).toBeNull();
   });
 
   it("says it's checking while the password's keys are worked out", async () => {

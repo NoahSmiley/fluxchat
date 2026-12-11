@@ -58,11 +58,10 @@ src-tauri/resources/models` once beforehand.
 
 ### Signing in
 
-The sign-in button starts the Athion SSO flow (`ATHION_URL`, https://www.athion.me by default): the
-browser opens Athion, and the app finishes signing in once you approve there. The app opens Athion's page
-itself, never an address the server names: a build for another Athion sets `VITE_ATHION_URL` to the same
-address as the server's `ATHION_URL`. The first account to sign in becomes the owner of the community;
-everyone after joins it.
+The app signs in with the Athion password (an email or username, and the password, whose keys the app
+derives itself), or with a setup code from the owner; the server checks either with Athion (`ATHION_URL`,
+https://www.athion.me by default; docs/ARCHITECTURE.md, "Authentication"). The first account to sign in
+becomes the owner of the community; everyone after joins it.
 
 Without access to Athion, give `BETTER_AUTH_SECRET` a value starting with `test-` (or `e2e-`) and restart
 the server. Development builds (`npm run tauri dev`, `npm run dev`) then show a "Sign in locally" field on

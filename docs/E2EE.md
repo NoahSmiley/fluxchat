@@ -1120,7 +1120,9 @@ ends when a computer of the contact's account puts its version back.
 The account's Athion password is the only way a computer gets the DM keys: signing in with it on a
 new computer opens the account's messages there, and nothing else is needed or offered. There is no
 recovery key and no linking with codes (0.7 had both; see "Moving from a recovery key"). Neither
-Flux's server nor Athion's ever gets the password, or anything that opens the keys.
+Flux's server nor Athion's ever gets the password, or anything that opens the keys, with one
+exception: an account from before this scheme sends its password once, at the sign-in that moves it
+over, through Flux's server to Athion ("An account from before", below).
 
 **Derivation.** Every client (the Flux app, athion.me's own pages, the iPhone app) turns the
 password into three keys the same way: `master = Argon2id(NFKC(password), salt, m, t, p, 32 bytes)`,
@@ -1158,8 +1160,9 @@ it on to Athion; athion.me's pages send athion.me's key, and only to athion.me. 
 verifier for each (scrypt, N 2^15, r 8, p 1, a random salt, over the key's SHA-256) and checks Flux's
 routes against Flux's only and its own sign-in and settings against its own only: Flux's key, which
 Flux's server sees at every sign-in, signs in to nothing on athion.me (which holds the owner's admin
-and member resets). The Flux app never makes athion.me's key, and nothing Flux's server relays can
-set athion.me's verifier (review 8, R8-5): a password set through Flux (a change, a first password)
+and member resets). The Flux app never makes athion.me's key (but its hash, once, for an account from
+before moving over: below), and nothing else Flux's server relays can set athion.me's verifier
+(review 8, R8-5): a password set through Flux (a change, a first password)
 sets Flux's verifier and clears athion.me's. The next sign-in on athion.me with that password then
 proves it with Flux's key (derived in the page), and Athion emails the account a one-use link
 (30 minutes). Opening it asks for the password once more, and Athion sets athion.me's verifier only
@@ -1248,12 +1251,31 @@ keys, before they are dropped:
   seal the latest: an account still on a 0.7 recovery key seals the backup with V under a new backup
   key, once (a new vault where there is none); any other (the vault dropped by a password changed
   or reset, an old vault served again, a change cut short) rotates, never sealing with that V.
-An account whose password Athion still keeps as a bcrypt hash (from before this scheme) can't sign in
-in Flux until it signs in once on athion.me. That page asks for the old password and a new one (the
-rules below; not the old one again), derives the keys from the new one, and sends the old password
-one last time so Athion can check the bcrypt hash; Athion then keeps only the new keys' verifiers
-and forgets the bcrypt hash. The old password, which Athion saw in the clear for the account's whole
-life, opens nothing after.
+
+**An account from before.** An account whose password Athion still keeps as a bcrypt hash (from
+before this scheme) moves over the next time its member signs in, in Flux (0.8.5 and later) or on
+athion.me, with the password they have and nothing else to do: no new password, no other page, no
+extra screen. Signing in runs as for any account and Athion answers 409 `upgrade`. The app then
+derives keys from the same password with a new salt and the issued cost (one Argon2id run, which
+also gives athion.me's key, of which only its SHA-256 is kept and sent) and sends the password
+itself, as typed, with the salt, the cost, Flux's key and athion.me's key's hash
+(`POST /api/auth/password/upgrade`; from a session already signed in, `confirm-upgrade`). Flux's
+server relays them to Athion's `/api/auth/flux/upgrade` with its app secret. Athion checks the
+password against the bcrypt hash, sets both verifiers from the keys (so the same password signs in
+on athion.me too), drops the vault (there is none) and moves the epoch on, ending the account's
+sessions from before, and forgets the bcrypt hash. The sign-in then goes on as for any account, and
+the DM keys set up or unlock with the keys the app derived. A wrong password says so as for any
+account; the request counts in the sign-in's limits (from a session, the confirmation's).
+
+Said plainly: that one request carries the password in the clear inside TLS, from the app to Flux's
+server and from Flux's server to Athion, as every sign-in to Athion carried it before this scheme
+(the bcrypt hash can only be checked against the password itself). Neither server stores or logs
+it, and nothing sends it again once the account has moved over. Whoever ran Flux's server hostile at
+that moment would have the password, as a hostile athion.me page would have it at any sign-in there
+(the accepted risks below). Setting athion.me's verifier from Flux is the one exception to R8-5: the
+request proves the password itself, which is all athion.me's own sign-in asks for. Apps from before
+0.8.5 never send the password: they say to sign in on athion.me once, where the same happens
+(athion.me's sign-in shows even to a browser already signed in on such an account).
 
 **Choosing a password.** Where one is chosen (a member added with a setup code chooses theirs in
 Flux, before anything about DM keys; changing it in Settings or on athion.me) the app checks it,
@@ -1279,6 +1301,8 @@ can't choose the member's password.
 - A hacked athion.me could serve a sign-in page that copies the password. (The Flux app's own
   sign-in sends only the authKey; Flux's server, hacked, could not read the password from it, but
   could from a sign-in page it served, as any page can.)
+- An account from before this scheme sends its password once, through Flux's server, as it moves
+  over ("An account from before"): a Flux server hacked at that moment would have it.
 - A hacked Flux server serves the salt: it could serve one salt to everyone, so the keys it then
   receives can be guessed at together, and it sees Flux's key at every sign-in (which signs in to
   nothing on athion.me, and with which it could replace the account's vault: a denial of service,
@@ -1624,7 +1648,9 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
 | `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer, a new seal only for the writer, and none the latest had left out unless an approved key change (400); 30 versions taken a minute per person, approved key changes aside, and 20 refused a minute per session, then 429 for the rest of the minute unless the session holds a live approval. `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids 16 characters of base64url ("Ids"); signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
 | `POST /api/auth/password/prelogin {login}` | `{salt, kdf}` from Athion, for any login (Athion answers a made-up salt for one it doesn't know). |
-| `POST /api/auth/password/login {login, authKey}` | Signs in: `{user, token, vault: {dmVault, epoch}}`; 401 `invalid`, 409 `upgrade` (sign in once on athion.me). |
+| `POST /api/auth/password/login {login, authKey}` | Signs in: `{user, token, vault: {dmVault, epoch}}`; 401 `invalid`, 409 `upgrade` (an account from before: the app then sends `upgrade`). |
+| `POST /api/auth/password/upgrade {login, password, salt, kdf, authKey, webKeyHash}` | An account from before moving over as it signs in ("An account from before"): the password as typed, relayed once to Athion's `/api/auth/flux/upgrade` (never stored or logged), and keys the app derived from it with a new salt. Then signs in as `login` does. 401 `invalid`; 400; 429 `busy`, all counted as `login`'s. |
+| `POST /api/auth/password/confirm-upgrade {password, salt, kdf, authKey, webKeyHash}` | `upgrade` for a session already signed in to an account from before (its `confirm` answered 409 `upgrade`): `{vault}`, the session kept and proven, the account's other sessions ended; 401 `invalid`; counted as `confirm`. |
 | `POST /api/auth/password/confirm {authKey, binding?}` | `{vault, grant?}`: with `binding` (`setup`, `start-over`, `remove` naming the computer, or `rotate`, and the new key's id), a grant for exactly that change by this session, within the approval budgets; 401 `invalid`. Athion is told the session, and whether its computer is sealed in the latest version: wrong passwords from any other session share one budget per account. |
 | `POST /api/auth/password/vault {authKey, dmVault, epoch}` | Keeps the account's first vault at Athion; 409 `exists` (another computer kept one) or `epoch` (a reset by email since). |
 | `POST /api/auth/password/vault-replace {authKey, dmVault, current}` | Replaces the vault (`current`, as this computer read it) with a key change's new one; 409 `changed` if it isn't `current` any more. The epoch stays. |

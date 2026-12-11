@@ -59,10 +59,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/sso/initiate", post(auth::sso_initiate))
         .route("/sso/poll", post(auth::sso_poll))
         // The Athion password (routes::auth::password): the app derives keys from it and sends
-        // only the authKey Athion checks.
+        // only the authKey Athion checks; an account from before sends the password itself once
+        // to move over (upgrade, confirm-upgrade).
         .route("/password/prelogin", post(auth::password_prelogin))
         .route("/password/login", post(auth::password_login))
+        .route("/password/upgrade", post(auth::password_upgrade))
         .route("/password/confirm", post(auth::password_confirm))
+        .route("/password/confirm-upgrade", post(auth::password_confirm_upgrade))
         .route("/password/vault", post(auth::password_vault))
         .route("/password/vault-replace", post(auth::password_vault_replace))
         .route("/password/vault-status", get(auth::password_vault_status))

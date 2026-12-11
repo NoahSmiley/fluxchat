@@ -16,6 +16,14 @@
 //! in with it, chose the first one, or Athion took a key from it; sessions from Athion's page or a
 //! setup code start without.
 //!
+//! The one exception to "this server never sees the password": an account from before Athion
+//! stopped receiving passwords (a bcrypt hash at Athion, which answers 409 `upgrade`) moves over as
+//! its member signs in, with the same password (`upgrade`, `confirm_upgrade`). The app then sends
+//! the password itself once, with keys it derived from it, and this server relays it to Athion's
+//! `/api/auth/flux/upgrade` over TLS to be checked against the bcrypt hash, as every sign-in to
+//! Athion sent it before the upgrade. It is never stored or logged here, and goes nowhere else;
+//! once the account has moved over, nothing sends it again.
+//!
 //! The vault's epoch counts the times Athion dropped it (a password change, a reset by email).
 //! This server keeps the newest it learned for each account (`user.vault_epoch`, take_epoch):
 //! when it goes up, every session of the user ends but the one that just proved the new password.
@@ -68,6 +76,8 @@ const KDF_FLOOR: [u64; 3] = [65_536, 3, 1];
 const KDF_CEILING: [u64; 3] = [1_048_576, 10, 4];
 /// The longest login: an email is at most 320 characters.
 const MAX_LOGIN_CHARS: usize = 320;
+/// The longest password an account from before sends for its upgrade, as Athion takes them.
+const MAX_PASSWORD_CHARS: usize = 1024;
 
 /// A request's fields, any of the routes'. Each is taken as whatever JSON came, and checked by the
 /// route that reads it: one missing or of the wrong kind is refused (400) as a malformed one is.
@@ -85,6 +95,8 @@ pub struct Fields {
     epoch: Value,
     binding: Value,
     password_token: Value,
+    /// The password itself, only from an account from before, once (`upgrade`, upgrade_ask).
+    password: Value,
 }
 
 /// Whether `value` is `len` characters of base64url, unpadded.
@@ -122,6 +134,11 @@ fn normalize_login(login: &str) -> String {
 /// A login as Athion takes it (normalized): 1 to MAX_LOGIN_CHARS characters.
 fn is_login(value: &str) -> bool {
     !value.is_empty() && value.chars().count() <= MAX_LOGIN_CHARS
+}
+
+/// A password as typed (never trimmed): 1 to MAX_PASSWORD_CHARS characters.
+fn is_password(value: &str) -> bool {
+    !value.is_empty() && value.chars().count() <= MAX_PASSWORD_CHARS
 }
 
 /// What Athion knows a Flux session by: base64url (unpadded) of the SHA-256 of its token.
@@ -163,7 +180,8 @@ async fn prove(state: &AppState, token: &str) -> AppResult<()> {
 }
 
 /// A password set through Flux sets only Flux's verifier at Athion: a body that names athion.me's
-/// (`webKeyHash`) is refused, as Athion refuses it.
+/// (`webKeyHash`) is refused, as Athion refuses it. (An account from before moving over, `upgrade`,
+/// sends it: that request carries the password itself, which athion.me's own sign-in takes.)
 fn no_web_key(body: &Fields) -> AppResult<()> {
     if body.web_key_hash.is_null() {
         Ok(())
@@ -218,15 +236,17 @@ fn invalid_response(route: &str) -> AppError {
 fn refused_by_athion(route: &str, status: StatusCode, reason: &str) -> AppError {
     let refused = AppError::refused;
     match (status, reason) {
-        (StatusCode::UNAUTHORIZED, _) if route == "login" => {
+        (StatusCode::UNAUTHORIZED, _) if route == "login" || route == "upgrade" => {
             refused(status, "invalid", "Wrong email, username or password")
         }
         (StatusCode::UNAUTHORIZED, _) => refused(status, "invalid", "Wrong password"),
         (StatusCode::TOO_MANY_REQUESTS, _) => busy(),
+        // The app moves the account over with the same password (`upgrade`, `confirm_upgrade`);
+        // apps from before 0.8.5 show their own text for it.
         (StatusCode::CONFLICT, "upgrade") => refused(
             status,
             "upgrade",
-            "Sign in once on athion.me to upgrade your account, then sign in here",
+            "This account moves to Athion's new sign-in with its password",
         ),
         (StatusCode::CONFLICT, "has_password") => refused(
             status,
@@ -415,17 +435,77 @@ struct AthionMember {
     display_name: String,
 }
 
+/// A sign-in's limits (`login`, and `upgrade`, which counts in the same buckets): every try from
+/// the address, and the login's wrong passwords.
+struct SignInLimits {
+    by_address: String,
+    by_login: String,
+    by_login_here: String,
+}
+
+impl SignInLimits {
+    /// Counts a try at `login` (normalized) from `address`: 429 `busy` past SIGN_INS_PER_ADDRESS
+    /// (an IPv6 address by its /64; every try counts, before anything is checked), or from an
+    /// address that already gave a wrong password for the login while it has
+    /// WRONG_PASSWORDS_PER_LOGIN in SIGN_IN_WINDOW.
+    fn try_now(state: &AppState, address: &str, login: &str) -> AppResult<Self> {
+        let login_key = STANDARD.encode(Sha256::digest(login.as_bytes()));
+        let this = Self {
+            by_address: format!("password-login:address:{}", address_bucket(address)),
+            by_login: format!("password-login:login:{login_key}"),
+            by_login_here: format!("password-login:wrong-from:{login_key}:{}", address_bucket(address)),
+        };
+        let limits = &state.limits;
+        if limits.reached(&this.by_address, SIGN_INS_PER_ADDRESS, SIGN_IN_WINDOW) {
+            return Err(busy());
+        }
+        limits.count(&this.by_address, SIGN_IN_WINDOW);
+        if limits.reached(&this.by_login, WRONG_PASSWORDS_PER_LOGIN, SIGN_IN_WINDOW)
+            && limits.reached(&this.by_login_here, 1, SIGN_IN_WINDOW)
+        {
+            return Err(busy());
+        }
+        Ok(this)
+    }
+
+    /// Athion's answer to the try, with a wrong password counted against the login (and the login
+    /// from this address).
+    fn answered(&self, state: &AppState, answer: AppResult<Value>) -> AppResult<Value> {
+        if let Err(AppError::Refused(StatusCode::UNAUTHORIZED, "invalid", _)) = &answer {
+            state.limits.count(&self.by_login, SIGN_IN_WINDOW);
+            state.limits.count(&self.by_login_here, SIGN_IN_WINDOW);
+        }
+        answer
+    }
+}
+
+/// Signs in the member Athion's `route` answer names, `{member, vault}`, as Athion sign-in and
+/// setup codes do (provision): the vault's epoch is taken in first (a newer one ends every other
+/// session of the user), then the new session starts, proven (prove). `{user, token, vault}` with
+/// the session cookie.
+async fn sign_in_member(state: &AppState, route: &str, answer: &Value) -> AppResult<Response> {
+    let member = serde_json::from_value::<AthionMember>(answer["member"].clone())
+        .ok()
+        .filter(|m| !m.email.trim().is_empty())
+        .ok_or_else(|| invalid_response(route))?;
+    let vault = vault_in(route, answer)?;
+
+    let signing_in = provision::account(state, &member.email, &member.display_name).await?;
+    take_epoch(state, &signing_in.user.id, vault["epoch"].as_u64().unwrap_or_default(), None).await?;
+    let session = provision::start_session(state, signing_in).await?;
+    prove(state, &session.token).await?;
+    let cookie = auth::session_cookie(&session.token)?;
+    let reply = json!({ "user": session.user, "token": session.token, "vault": vault });
+    Ok(([(axum::http::header::SET_COOKIE, cookie)], Json(reply)).into_response())
+}
+
 /// POST /api/auth/password/login {login, authKey}
 ///
 /// Signs in with the Athion password: once Athion takes the authKey for the login (an email or a
-/// username, normalized), signs in the account it names as Athion sign-in and setup codes do
-/// (provision), and answers `{user, token, vault: {dmVault, epoch}}` with the session cookie. The
-/// vault's epoch is taken in first: a newer one ends every other session of the user, and the new
-/// one starts after, proven (prove). 401 `invalid` for a wrong login or password, 409 `upgrade` for
-/// an account that has to sign in on athion.me once first, 429 `busy` past SIGN_INS_PER_ADDRESS
-/// (an IPv6 address by its /64; every try counts, before anything is checked), or from an address
-/// that already gave a wrong password for the login while it has WRONG_PASSWORDS_PER_LOGIN in
-/// SIGN_IN_WINDOW, or past Athion's own limits.
+/// username, normalized), signs in the account it names (sign_in_member), answering `{user, token,
+/// vault: {dmVault, epoch}}` with the session cookie. 401 `invalid` for a wrong login or password,
+/// 409 `upgrade` for an account from before (the app then moves it over: `upgrade`), 429 `busy`
+/// past the sign-in limits (SignInLimits) or Athion's own.
 pub async fn login(
     State(state): State<Arc<AppState>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -434,44 +514,89 @@ pub async fn login(
 ) -> AppResult<Response> {
     let address = address_of(&state, &headers, peer);
     let login = body.login.as_str().map(normalize_login).unwrap_or_default();
-    let by_address = format!("password-login:address:{}", address_bucket(&address));
-    let login_key = STANDARD.encode(Sha256::digest(login.as_bytes()));
-    let by_login = format!("password-login:login:{login_key}");
-    let by_login_here = format!("password-login:wrong-from:{login_key}:{}", address_bucket(&address));
-    let limits = &state.limits;
-    if limits.reached(&by_address, SIGN_INS_PER_ADDRESS, SIGN_IN_WINDOW) {
-        return Err(busy());
-    }
-    limits.count(&by_address, SIGN_IN_WINDOW);
-    if limits.reached(&by_login, WRONG_PASSWORDS_PER_LOGIN, SIGN_IN_WINDOW) && limits.reached(&by_login_here, 1, SIGN_IN_WINDOW) {
-        return Err(busy());
-    }
-
+    let limits = SignInLimits::try_now(&state, &address, &login)?;
     if !is_login(&login) {
         return Err(invalid_request());
     }
     let auth_key = required(&body.auth_key, is_auth_key)?;
-    let answer = match ask_athion(&state, "login", json!({ "login": login, "authKey": auth_key }), &address).await {
-        Err(wrong @ AppError::Refused(StatusCode::UNAUTHORIZED, "invalid", _)) => {
-            limits.count(&by_login, SIGN_IN_WINDOW);
-            limits.count(&by_login_here, SIGN_IN_WINDOW);
-            return Err(wrong);
-        }
-        answered => answered?,
-    };
-    let member = serde_json::from_value::<AthionMember>(answer["member"].clone())
-        .ok()
-        .filter(|m| !m.email.trim().is_empty())
-        .ok_or_else(|| invalid_response("login"))?;
-    let vault = vault_in("login", &answer)?;
+    let asked = ask_athion(&state, "login", json!({ "login": login, "authKey": auth_key }), &address).await;
+    let answer = limits.answered(&state, asked)?;
+    sign_in_member(&state, "login", &answer).await
+}
 
-    let signing_in = provision::account(&state, &member.email, &member.display_name).await?;
-    take_epoch(&state, &signing_in.user.id, vault["epoch"].as_u64().unwrap_or_default(), None).await?;
-    let session = provision::start_session(&state, signing_in).await?;
-    prove(&state, &session.token).await?;
-    let cookie = auth::session_cookie(&session.token)?;
-    let reply = json!({ "user": session.user, "token": session.token, "vault": vault });
-    Ok(([(axum::http::header::SET_COOKIE, cookie)], Json(reply)).into_response())
+/// What an account from before sends to move over (`upgrade`, `confirm_upgrade`), checked and made
+/// anew: the password as typed, and the salt, Argon2id parameters, authKey (its fluxKey) and
+/// webKeyHash (the SHA-256 of its webKey) the app derived from that same password. 400 otherwise.
+fn upgrade_ask(body: &Fields) -> AppResult<Value> {
+    let password = required(&body.password, is_password)?;
+    let salt = required(&body.salt, is_salt)?;
+    let kdf = kdf_of(&body.kdf)?;
+    let auth_key = required(&body.auth_key, is_auth_key)?;
+    let web_key_hash = required(&body.web_key_hash, is_auth_key)?;
+    Ok(json!({ "password": password, "salt": salt, "kdf": kdf, "authKey": auth_key, "webKeyHash": web_key_hash }))
+}
+
+/// POST /api/auth/password/upgrade {login, password, salt, kdf, authKey, webKeyHash}
+///
+/// Signs in an account from before (`login` answered 409 `upgrade`) with the password it has, and
+/// moves it to the new sign-in on the way: Athion checks the password against its bcrypt hash and
+/// keeps verifiers of the keys the app derived from it (upgrade_ask), athion.me's too, so the same
+/// password signs in everywhere from then on. The password is relayed once, never stored or logged
+/// (this module's docs). Then signs the member in as `login` does (sign_in_member): `{user, token,
+/// vault}` and the cookie; the epoch Athion moved on ends the account's sessions from before. 401
+/// `invalid` for a wrong login or password (and for an account that has moved over already), 400,
+/// 429 `busy`, all as `login` (SignInLimits: the same buckets).
+pub async fn upgrade(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<Fields>,
+) -> AppResult<Response> {
+    let address = address_of(&state, &headers, peer);
+    let login = body.login.as_str().map(normalize_login).unwrap_or_default();
+    let limits = SignInLimits::try_now(&state, &address, &login)?;
+    if !is_login(&login) {
+        return Err(invalid_request());
+    }
+    let mut ask = upgrade_ask(&body)?;
+    ask["login"] = json!(login);
+    let asked = ask_athion(&state, "upgrade", ask, &address).await;
+    let answer = limits.answered(&state, asked)?;
+    sign_in_member(&state, "upgrade", &answer).await
+}
+
+/// POST /api/auth/password/confirm-upgrade {password, salt, kdf, authKey, webKeyHash}
+///
+/// `upgrade` for a computer already signed in to an account from before (a session from before
+/// the password moved to Athion's new scheme, whose `confirm` answered 409 `upgrade`): the
+/// session's own account (by its email, naming the session as `confirm` does) moves over with the
+/// password it has. `{vault: {dmVault, epoch}}`; the session is proven, and the epoch Athion moved
+/// on ends the account's other sessions. The app then goes on with the keys it derived. 401
+/// `invalid` for the wrong password, 400, 429 `busy`, all as `confirm` (may_confirm).
+pub async fn confirm_upgrade(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    user: AuthUser,
+    headers: HeaderMap,
+    Json(body): Json<Fields>,
+) -> AppResult<Json<Value>> {
+    let address = address_of(&state, &headers, peer);
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let mut ask = upgrade_ask(&body)?;
+    may_confirm(&state, &user.id, session).await?;
+    let email = email_of(&state, &user.id).await?;
+    ask["email"] = json!(email);
+    let ask = named_session(&state, &user.id, session, ask).await?;
+    let answer = ask_athion(&state, "upgrade", ask, &address).await?;
+    let named = answer["member"]["email"].as_str().map(normalize_login);
+    if named.as_deref() != Some(email.as_str()) {
+        return Err(invalid_response("upgrade"));
+    }
+    let vault = vault_in("upgrade", &answer)?;
+    prove(&state, session).await?;
+    take_epoch(&state, &user.id, vault["epoch"].as_u64().unwrap_or_default(), Some(session)).await?;
+    state.vault_statuses.forget(&user.id);
+    Ok(Json(json!({ "vault": vault })))
 }
 
 /// POST /api/auth/password/confirm {authKey, binding?}
@@ -840,5 +965,11 @@ mod tests {
     fn a_login_is_one_to_320_characters() {
         assert!(is_login("a") && is_login(&"é".repeat(320)));
         assert!(!is_login("") && !is_login(&"a".repeat(321)));
+    }
+
+    #[test]
+    fn a_password_is_one_to_1024_characters_as_typed() {
+        assert!(is_password(" ") && is_password(" spaces kept ") && is_password(&"é".repeat(1024)));
+        assert!(!is_password("") && !is_password(&"a".repeat(1025)));
     }
 }

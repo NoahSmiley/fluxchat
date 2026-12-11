@@ -54,7 +54,7 @@ password", below); the iPhone app also offers Athion's page:
 
 1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
    it (with a login URL, for 0.6 apps). The client opens Athion's page for the code in the system
-   browser, an address it builds itself (`VITE_ATHION_URL`, https://www.athion.me by default), and
+   browser, an address it builds itself (https://www.athion.me unless built for another Athion), and
    only for a code shaped as Athion makes them (64 hex digits): never an address the server names,
    which a compromised server could point at a page of its own. The server asks with its app secret
    (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
@@ -105,8 +105,8 @@ locally" field on the login screen rely on it.
 
 **The Athion password.** The app derives everything from it on the computer (Argon2id with the
 account's salt and parameters, then HKDF): Flux's `authKey` (athion.me has a key of its own, which
-the app never makes: a password set through Flux clears athion.me's verifier, which the website sets
-again through an email link), and the key that opens the account's DM vault, which Athion keeps for
+the app never makes but to move an account from before over, below: a password set through Flux
+clears athion.me's verifier, which the website sets again through an email link), and the key that opens the account's DM vault, which Athion keeps for
 the app and neither server can open (docs/E2EE.md). The server checks the shape of every field, then relays it to Athion's
 `/api/auth/flux/*` with its app secret (`ATHION_APP_SECRET`, Athion's `IDE_APP_SECRET_FLUX`; 503
 without it, 502 when Athion can't be reached or doesn't take it), in a body it builds from those
@@ -130,6 +130,14 @@ U+FEFF) and lowercased, as Athion does. Per-address limits count an IPv6 address
   the address's limit let them through). The login's 10 never refuse a sign-in by themselves: while
   they are full, an address that gave one of them is held off before Athion is asked, and any other
   address is asked as usual, so anonymous wrong guesses can't keep the right password out.
+- `POST /api/auth/password/upgrade {login, password, salt, kdf, authKey, webKeyHash}`: an account
+  from before Athion's scheme (`login` answered 409 `upgrade`) signs in with the password it has and
+  moves over on the way. The one route that carries the password itself: relayed once to Athion's
+  `/api/auth/flux/upgrade` to be checked against its bcrypt hash, never stored or logged, with keys
+  the app derived from it (athion.me's key's hash among them, so the same password signs in there
+  too). Then signs in as `login` does, in the same limits. `POST /api/auth/password/confirm-upgrade`
+  (signed in) does the same for a session from before, keeping it, counted as `confirm`
+  (docs/E2EE.md, "An account from before").
 - `POST /api/auth/password/confirm {authKey, binding?}` (signed in, as are the rest): the vault, and
   with `binding` (the key change about to be made) a grant for it, below.
 - `POST /api/auth/password/vault {authKey, dmVault, epoch}` keeps the account's first vault;

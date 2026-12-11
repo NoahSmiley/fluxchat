@@ -4,7 +4,7 @@ import * as api from "@/lib/api/index.js";
 import { getStoredToken, setStoredToken } from "@/lib/api/base.js";
 import { dbg } from "@/lib/debug.js";
 import { signInWithCode } from "@/lib/setup-code.js";
-import { needsUpgrade, passwordErrorText, passwordKeys, pinKdf, type PasswordKeys } from "./password.js";
+import { needsUpgrade, passwordErrorText, passwordKeys, pinKdf, upgradeSignIn, type PasswordKeys } from "./password.js";
 
 /** How long the session check at launch may take before sign-in says the server is out of reach. */
 const SESSION_CHECK_TIMEOUT_MS = 10_000;
@@ -17,14 +17,15 @@ interface AuthState {
   user: SessionUser | null;
   loading: boolean;
   error: string | null;
-  /** The account needs its one-time upgrade on athion.me before it can sign in here. */
-  upgrade: boolean;
   /** A password is being checked: deriving its keys takes a moment. */
   signingIn: boolean;
   /** A setup code is being checked. */
   redeeming: boolean;
   initialize: () => Promise<void>;
-  /** Signs in with an email or username and the Athion password (which isn't sent); whether it did. */
+  /**
+   * Signs in with an email or username and the Athion password (which isn't sent, but once for an
+   * account from before Athion's new scheme, which moves over on the way); whether it did.
+   */
   passwordSignIn: (login: string, password: string) => Promise<boolean>;
   /** Signs in with the code someone was given (src/lib/setup-code.ts); whether it did. */
   redeemCode: (code: string) => Promise<boolean>;
@@ -62,16 +63,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   loading: true,
   error: null,
-  upgrade: false,
   signingIn: false,
   redeeming: false,
 
   passwordSignIn: async (login, password) => {
     if (get().signingIn) return false;
-    set({ error: null, upgrade: false, signingIn: true });
+    set({ error: null, signingIn: true });
     try {
-      const keys = await passwordKeys(login, password);
-      const result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
+      let keys = await passwordKeys(login, password);
+      let result: Awaited<ReturnType<typeof api.passwordLogin>>;
+      try {
+        result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
+      } catch (err) {
+        if (!needsUpgrade(err)) throw err;
+        // An account from before Athion's new scheme: it moves over now, with this same password,
+        // and signs in with the keys it has from then on (docs/E2EE.md, "An account from before").
+        ({ result, keys } = await upgradeSignIn(login.trim(), password));
+      }
       pinKdf(result.user, keys.kdf, login);
       const { kdf: _kdf, ...derived } = keys;
       holdSignInKeys({ userId: result.user.id, keys: derived, vault: result.vault });
@@ -79,15 +87,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return true;
     } catch (err) {
       dbg("auth", "password sign-in failed", err);
-      set(needsUpgrade(err)
-        ? { signingIn: false, upgrade: true }
-        : { signingIn: false, error: passwordErrorText(err, "Wrong email, username or password.") });
+      set({ signingIn: false, error: passwordErrorText(err, "Wrong email, username or password.") });
       return false;
     }
   },
 
   redeemCode: async (code) => {
-    set({ error: null, upgrade: false, redeeming: true });
+    set({ error: null, redeeming: true });
     try {
       await signInWithCode(code);
       set({ user: await api.getSession(), redeeming: false });
@@ -99,7 +105,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  clearError: () => set({ error: null, upgrade: false }),
+  clearError: () => set({ error: null }),
 
   // A server that takes the connection but never answers would keep the loading screen up for
   // good: after SESSION_CHECK_TIMEOUT_MS the app lands on sign-in and says why. A late answer is
@@ -128,7 +134,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   localSignIn: async (username) => {
-    set({ error: null, upgrade: false });
+    set({ error: null });
     try {
       await api.localSignIn(username);
       set({ user: await api.getSession() });

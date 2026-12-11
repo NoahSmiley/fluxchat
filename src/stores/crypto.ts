@@ -14,7 +14,7 @@ import { openVault, sealVault } from "@/lib/password/vault.js";
 import { ApiError } from "@/lib/api/base.js";
 import { claimCode, forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
 import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
-import { passwordErrorText, passwordKeys, pinKdf, vaultKey, type PasswordKeys } from "./password.js";
+import { passwordErrorText, pinKdf, vaultKey, withPasswordKeys, type PasswordKeys } from "./password.js";
 
 /** A key change confirmed in the app with the password (docs/E2EE.md, "A fresh sign-in"). */
 type KeyChangeWhat = { kind: "remove"; deviceId: string; deviceName: string } | { kind: "start-over" };
@@ -553,10 +553,12 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       const user = signedIn();
       if (!a || !user) return "You're not signed in.";
       try {
-        const keys = await passwordKeys(user, password);
-        const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
-        pinKdf(user, keys.kdf);
-        await finish(a, keys, vault);
+        // An account from before Athion's new scheme moves over here first (withPasswordKeys).
+        await withPasswordKeys(user, password, async (keys) => {
+          const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
+          pinKdf(user, keys.kdf);
+          await finish(a, keys, vault);
+        });
         return null;
       } catch (e) {
         dbg("crypto", "Entering the password failed:", e);
@@ -642,12 +644,16 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       let fresh: PasswordKeys;
       let epoch: number;
       try {
-        const old = await passwordKeys(user, currentPassword);
         const salt = newSalt();
-        fresh = await derivePasswordKeys(next, salt, ISSUED_KDF);
+        let made: PasswordKeys | null = null;
         // Athion drops the vault (V goes with the old password: whoever had it opens nothing
         // written from now on) and moves its epoch on; the server signs out every other session.
-        ({ epoch } = await api.passwordChange({ oldAuthKey: old.authKey, salt, kdf: ISSUED_KDF, authKey: fresh.authKey }));
+        // An account from before moves over with the current password first (withPasswordKeys).
+        ({ epoch, fresh } = await withPasswordKeys(user, currentPassword, async (old) => {
+          made ??= await derivePasswordKeys(next, salt, ISSUED_KDF);
+          const changed = await api.passwordChange({ oldAuthKey: old.authKey, salt, kdf: ISSUED_KDF, authKey: made.authKey });
+          return { epoch: changed.epoch, fresh: made };
+        }));
         pinKdf(user, ISSUED_KDF);
       } catch (e) {
         dbg("crypto", "Changing the password failed:", e);
@@ -688,18 +694,20 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       const still = () => attempt === changeAttempt && get().change !== null;
       set({ change: { ...dialog, busy: true, error: null } });
       try {
-        const keys = await passwordKeys(user, password);
         const what = dialog.what;
-        // The change seals the keys with the new vault key, as entering the password does.
-        if (what.kind === "remove") {
-          const binding = { action: "remove" as const, deviceId: what.deviceId, keyId: await a.prepareKeyChange() };
-          entered(a, await changeKeys(a, keys, binding, (grant) => a.removeDevice(what.deviceId, grant)));
-        } else {
-          const binding = { action: "start-over" as const, keyId: await a.prepareKeyChange() };
-          entered(a, await changeKeys(a, keys, binding, (grant) => a.startOver(grant)));
-          set({ stuck: false });
-        }
-        pinKdf(user, keys.kdf);
+        // The change seals the keys with the new vault key, as entering the password does. An
+        // account from before moves over first, at the change's first check (withPasswordKeys).
+        await withPasswordKeys(user, password, async (keys) => {
+          if (what.kind === "remove") {
+            const binding = { action: "remove" as const, deviceId: what.deviceId, keyId: await a.prepareKeyChange() };
+            entered(a, await changeKeys(a, keys, binding, (grant) => a.removeDevice(what.deviceId, grant)));
+          } else {
+            const binding = { action: "start-over" as const, keyId: await a.prepareKeyChange() };
+            entered(a, await changeKeys(a, keys, binding, (grant) => a.startOver(grant)));
+            set({ stuck: false });
+          }
+          pinKdf(user, keys.kdf);
+        });
         if (still()) set({ change: null });
       } catch (e) {
         dbg("crypto", "Key change failed:", e);
@@ -739,7 +747,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
           if (still()) set({ restore: { step: "ask", password: true, error: "Enter your password to confirm it's you." } });
           return;
         }
-        if (change) await withGrant(await passwordKeys(user, password!), change, (grant) => a.restoreServer(grant));
+        if (change) await withPasswordKeys(user, password!, (keys) => withGrant(keys, change, (grant) => a.restoreServer(grant)));
         else await a.restoreServer();
         if (still()) set({ restore: null });
       } catch (e) {

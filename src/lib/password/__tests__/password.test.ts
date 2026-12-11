@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fromBase64Url, toBase64Url } from "@/lib/dm-keys/primitives.js";
-import { acceptableKdf, argon2Master, derivePasswordKeys, ISSUED_KDF, keysFromMaster, newSalt, WeakKdf, type Kdf } from "../derive.js";
+import { acceptableKdf, argon2Master, derivePasswordKeys, deriveUpgradeKeys, ISSUED_KDF, keysFromMaster, newSalt, WeakKdf, type Kdf } from "../derive.js";
 import { passwordProblem } from "../rules.js";
 import { newVaultKey, openVault, sealVault, VaultMismatch } from "../vault.js";
 import vectors from "./vectors.json";
@@ -18,6 +18,18 @@ describe("the password's keys", () => {
       // At or above the floor, the checked way gives the same.
       if (acceptableKdf(kdf)) expect((await derivePasswordKeys(v.password, v.salt, kdf)).authKey).toBe(v.fluxKey);
     }
+  });
+
+  it("for an account from before moving over: the same keys, and athion.me's key's hash as Athion's pages make it, never the key", async () => {
+    const v = vectors.find((x) => acceptableKdf(x.kdf) && x.kdf.m === 65536)!;
+    const moved = await deriveUpgradeKeys(v.password, v.salt, v.kdf);
+    expect({ authKey: moved.authKey, unlockKey: toBase64Url(moved.unlockKey), webKeyHash: moved.webKeyHash }).toEqual({
+      authKey: v.fluxKey,
+      unlockKey: v.unlockKey,
+      webKeyHash: v.webKeyHash,
+    });
+    expect(Object.keys(moved).sort()).toEqual(["authKey", "unlockKey", "webKeyHash"]);
+    await expect(deriveUpgradeKeys(v.password, v.salt, { ...ISSUED_KDF, m: 8192 })).rejects.toBeInstanceOf(WeakKdf);
   });
 
   it("refuses a cost below the floor or above the ceiling, and a salt that isn't 16 bytes", async () => {
