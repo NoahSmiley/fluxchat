@@ -95,52 +95,66 @@ labels. No emoji in UI copy, no exclamation marks.
 
 ## Motion
 
-- Easing: `--ease-out` `cubic-bezier(0.16, 1, 0.3, 1)` for things arriving; `--ease-in`
-  `cubic-bezier(0.4, 0, 1, 1)` for things leaving; `--ease-in-out` `cubic-bezier(0.65, 0, 0.35, 1)`
-  for things moving.
-- Durations: `--dur-1` 90ms (hover, press), `--dur-2` 150ms (menus, popovers, toggles),
-  `--dur-3` 220ms (modals, panels), `--dur-4` 320ms (layout changes). Exits run at about 70% of the
-  enter duration.
-- Menus and popovers: fade plus 4px travel from their anchor. Modals: scrim fade, sheet from 0.98
-  scale and 8px down. New messages: 6px rise and fade.
+Content never just fades: what appears slides in from where it comes from, and what goes slides
+out the way it leaves, opacity riding along for the first and last few pixels. Only scrims fade.
+`docs/MOTION.md` is the language, with every action in the app and what it does; the numbers are
+`src/lib/motion.ts` for script (which the iPhone app mirrors) and the tokens in `base.css` for CSS,
+kept equal by a test.
+
+- Easing: `--ease-out` `cubic-bezier(0.2, 0.8, 0.2, 1)` for things arriving and moving;
+  `--ease-in` `cubic-bezier(0.4, 0, 1, 1)` for things leaving; `--ease-in-out`
+  `cubic-bezier(0.65, 0, 0.35, 1)` for indicators that move between places.
+- Durations: `--dur-1` 90ms (hover, press), `--dur-2` 150ms (small things: menus, popovers,
+  tooltips, toggles, badges, icon swaps, counts), `--dur-3` 200ms (arriving: dialogs, toasts, rows,
+  messages, trays, tab content), `--dur-move` 240ms (a large move), `--dur-panel` 260ms (big panels
+  from their edge), `--dur-4` 320ms (layout changes). Leaving takes 70% (`--dur-*-exit`).
+- Travel: `--travel-sm` 6px (menus, popovers, tooltips, cards: away from their anchor, growing from
+  0.97 there, `--pop-scale`), `--travel-md` 12px (messages rise, sidebar rows drop in, composer
+  trays rise), `--travel-lg` 14px (dialogs rise, growing from 0.98, `--sheet-scale`), `--travel-tab`
+  32px (sibling tabs and pages: the new one from its side, the old one out the other way), and a
+  panel's own width (`--travel-panel`: the thread panel, toasts).
+- Stateful controls answer physically: a badge pops (0.6 to 1.05 to 1), a count rolls its digits up
+  or down, an icon that swaps (mute, deafen, lock) turns in a quarter turn.
+- Exits play: what leaves is kept until its exit ends (`Appear`, `usePresence`, `AnimatedList`), or
+  a copy of it plays it where it was (`useExitGhost`, `SlideSwap`, `src/lib/leaving.ts`). Only
+  changes move: what a view opens with lands as it is.
 - The sidebar's comings and goings (rooms, the people in them, "Create room", the voice panel)
   move on the compositor only, transform and opacity, through Glide (`src/lib/glide.ts`): the
-  layout changes at once and each moved piece slides from where it was, all on one 300ms
-  `cubic-bezier(0.4, 0, 0.2, 1)`, so they move as one at the display's rate however busy the app
-  is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
-  from behind it, covering "Create room"; leaving, both slide back down out of the edge and
-  uncover it. Opening your connected room slides the panel away the same way, and looking
-  elsewhere brings it back up. Nothing in that swap fades. The panel's comings and goings are a
-  handoff with the call's controls, so they move on the handoff's timing instead (`--dur-handoff`
-  240ms, `--ease-handoff` `cubic-bezier(0.2, 0, 0, 1)`, HANDOFF in glide.ts): the main view
-  changes at once, and a curve that eases in would leave the sidebar a beat behind it, so this one
-  moves from the first frame and settles. Opening your room, the call view's control tray rises
-  from the main view's foot as the panel sinks, both started in the same frame: the controls leave
-  one edge as they arrive at the other, and never show in both places. The toast stack follows the
-  view's bottom bar on the same timing, by transform. Elsewhere new pieces fade in rising
-  8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
-  surface stretches in three pieces and clips its rows at its edge. Never animate height there.
-- Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
-  300ms curve and fades: people on the rail as presence re-sorts them, reaction chips under a
-  message, toasts as they arrive and close, and stream thumbnails as you pin one. New pieces fade in
-  rising 8px; leaving ones fade out where they were (140ms), under the ones sliding over their
-  place, a video still playing. Only changes move: what loads (the rail's members and their first
-  presence, and a channel's reactions) lands as it is. Transform and opacity only; nothing there
-  animates layout.
+  layout changes at once and each moved piece slides from where it was, all on the arriving timing,
+  so they move as one at the display's rate however busy the app is. Joining, the voice panel
+  slides up from the sidebar's bottom edge and your room rides up from behind it, covering "Create
+  room"; leaving, both slide back down out of the edge and uncover it. Opening your connected room
+  slides the panel away the same way, and looking elsewhere brings it back up. The panel's comings
+  and goings are a handoff with the call's controls, so they move on the handoff's timing instead
+  (`--dur-handoff` 240ms, `--ease-handoff` `cubic-bezier(0.2, 0, 0, 1)`, HANDOFF in glide.ts): the
+  main view changes at once, and a curve that eases in would leave the sidebar a beat behind it, so
+  this one moves from the first frame and settles. Opening your room, the call view's control tray
+  rises from the main view's foot as the panel sinks, both started in the same frame: the controls
+  leave one edge as they arrive at the other, and never show in both places. The toast stack
+  follows the view's bottom bar on the same timing, by transform. Elsewhere a new piece drops into
+  place from 12px above (or rides in with the stack beneath it) and a leaving one slides back up
+  where it was, under the rows closing over its place; a room's faces pop. A room card's surface
+  stretches in three pieces and clips its rows at its edge. Never animate height there.
+- Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`): channels as
+  a category collapses and expands, conversations, the sidebar's threads, people on the rail and
+  the music queue drop in and slide back up out; reaction chips and upload chips pop; toasts slide
+  in from the right edge and back out there. Only changes move: what loads (the rail's members and
+  their first presence, and a channel's reactions) lands as it is. Transform and opacity only;
+  nothing there animates layout.
 - The call view slides; nothing in it just fades (`src/components/voice/callMotion.tsx`, the same
-  after-the-fact FLIP). Someone joining slides up 12px into their place from 0.6 of their size
-  while the others slide over; someone leaving slides down and shrinks out where they were while
-  the rest close the gap; faces resize smoothly when the headcount changes their size. A stream
-  starting slides down onto the stage from 24px above as the faces travel down into the strip,
-  and stopping, slides back up as they travel back. A tab slides in 32px from its side (a tab to
-  the right from the right) as the last one slides out the other way. Arriving 200ms on
-  cubic-bezier(0.2, 0.8, 0.2, 1), moving 240ms on the same curve, leaving 140ms on
-  cubic-bezier(0.4, 0, 1, 1); opacity only rides along with a slide. What a call opens with lands
-  as it is, and under reduced motion every change lands at once.
+  after-the-fact FLIP, on the same tokens). Someone joining slides up 12px into their place from
+  0.6 of their size while the others slide over; someone leaving slides down and shrinks out where
+  they were while the rest close the gap; faces resize smoothly when the headcount changes their
+  size. A stream starting slides down onto the stage from 24px above as the faces travel down into
+  the strip, and stopping, slides back up as they travel back. A tab slides in 32px from its side (a
+  tab to the right from the right) as the last one slides out the other way. Arriving 200ms,
+  moving 240ms, leaving 140ms. What a call opens with lands as it is, and under reduced motion
+  every change lands at once.
 - Speaking is a ring around the face, on the moment someone speaks and off the moment they stop,
   with no fade in or out and never a canned pulse; the voice engine's hold keeps it steady between
   words. The only continuous motion: typing dots, a loading spinner.
-- `prefers-reduced-motion`: no transforms; fades of 90ms or less.
+- `prefers-reduced-motion`: nothing travels or scales; what's tokenized becomes a one-frame
+  crossfade (16ms), and everything else lands at once.
 
 ## Components
 
