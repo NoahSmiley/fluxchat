@@ -8,7 +8,7 @@ vi.mock("@/components/ui/shortcut.js", async (original) => ({
   isMac: true,
 }));
 
-const voice = vi.hoisted(() => ({ holdKey: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
+const voice = vi.hoisted(() => ({ holdKey: vi.fn(), globalHold: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
 
 vi.mock("@/stores/voice/index.js", async () => {
   const { create } = await import("zustand");
@@ -47,21 +47,35 @@ beforeEach(() => {
 afterEach(() => stop());
 
 describe("push-to-talk in other apps on macOS", () => {
+  /** The times macOS was asked (not only looked at). */
+  const asks = () => calls("global_key_access").filter((args) => (args as { request: boolean }).request);
+
   it("asks for Input Monitoring only when push-to-talk is turned on", async () => {
     stop = listenForKeybinds();
     bind("toggle-mute", "KeyM");
     await flush();
-    expect(calls("global_key_access")).toEqual([]);
+    // A toggle alone only looks whether the hook may hear it: never an ask.
+    expect(asks()).toEqual([]);
 
     bind("push-to-talk", "KeyV");
     await flush();
-    expect(calls("global_key_access")).toEqual([{ request: true }]);
+    expect(asks()).toEqual([{ request: true }]);
     expect(useKeybindsStore.getState().inputMonitoring).toBe(false);
     // Bound again to the same key, or another keybind changing: no new ask.
     bind("push-to-talk", "KeyV");
     bind("toggle-deafen", "KeyD");
     await flush();
-    expect(calls("global_key_access")).toEqual([{ request: true }]);
+    expect(asks()).toEqual([{ request: true }]);
+  });
+
+  it("hears the toggles in other apps too once Flux is allowed, without asking for it", async () => {
+    access = true;
+    bind("toggle-mute", "KeyM");
+    stop = listenForKeybinds();
+    await flush();
+    await flush();
+    expect(asks()).toEqual([]);
+    expect(calls("start_global_key_listen").slice(-1)[0]).toMatchObject({ bindings: [{ keyCode: "KeyM", action: "toggle-mute" }] });
   });
 
   it("only looks when push-to-talk was already bound", async () => {
@@ -85,7 +99,7 @@ describe("push-to-talk in other apps on macOS", () => {
     await flush();
     expect(useKeybindsStore.getState().inputMonitoring).toBe(true);
     expect(calls("start_global_key_listen").length).toBe(starts + 1);
-    expect(calls("start_global_key_listen").slice(-1)[0]).toMatchObject({ keyCode: "KeyV", action: "push-to-talk" });
+    expect(calls("start_global_key_listen").slice(-1)[0]).toMatchObject({ bindings: [{ keyCode: "KeyV", action: "push-to-talk" }] });
 
     // Allowed already: coming back to the window asks nothing more.
     const looks = calls("global_key_access").length;

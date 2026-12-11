@@ -1,26 +1,26 @@
-//! Global push-to-talk on Windows.
+//! Global keybinds on Windows: push to talk, push to mute, toggle mute and toggle deafen.
 //!
-//! Webview key events only fire while Flux is focused, so the key or mouse button bound to
-//! push-to-talk/push-to-mute is watched with a low-level input hook too. Three rules keep it
-//! working on any PC:
+//! Webview key events only fire while Flux is focused, so the keys and mouse buttons bound to the
+//! keybinds are watched with a low-level input hook too, a set of them at once
+//! (global_bindings.rs). Three rules keep it working on any PC:
 //!
 //! * **The hook callback only records.** Windows calls it for every key and button anywhere, and
 //!   silently removes a low-level hook whose callback takes longer than `LowLevelHooksTimeout`
 //!   (a few hundred milliseconds): from then on no key reaches it, with no error anywhere. So the
-//!   callback compares the event with the binding, hands a match to the worker thread over a
+//!   callback compares the event with the bindings, hands each match to the worker thread over a
 //!   channel and returns; it never touches the voice engine, a lock the engine holds, or the
-//!   webview. The worker drives the engine (`crate::voice::hold`, which only flips its gate) and
-//!   reports to the page.
+//!   webview. The worker drives the engine for a hold (`crate::voice::hold`, which only flips its
+//!   gate) and reports to the page; a toggle it only reports, once a press, and the page toggles.
 //! * **Keys are matched by where they are.** The page records `KeyboardEvent.code`, the key's
 //!   position; the hook matches the scan code for it (scan_codes.rs), not a virtual-key code,
 //!   which follows the keyboard layout. A key sent by mouse or macro software as a virtual key
 //!   only (no scan code) is matched by the virtual key this layout gives that position.
-//! * **The physical state backs the hook up.** While a binding is watched, the worker reads the
-//!   key's state (`GetAsyncKeyState`) every 10 ms. A press the hook never reported (it was
+//! * **The physical state backs the hook up.** While bindings are watched, the worker reads each
+//!   input's state (`GetAsyncKeyState`) every 10 ms. A press the hook never reported (it was
 //!   removed, another program's hook took the key, an elevated window is in front) still opens
-//!   push to talk, and a release it missed still closes it; a hook that keeps missing presses is
-//!   installed again. A key the state never shows down (another program swallowed it before
-//!   Windows recorded it) is let go only by the hook's own key-up, as before.
+//!   push to talk or toggles, and a release it missed still closes it; a hook that keeps missing
+//!   presses is installed again. A key the state never shows down (another program swallowed it
+//!   before Windows recorded it) is let go only by the hook's own key-up, as before.
 //!
 //! Each change is reported to the client over the channel its page handed
 //! `start_global_key_listen` (hold_channel.rs), so its state follows. Not as an app event: any page
@@ -34,7 +34,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use flux_voice::HoldKey;
 use tauri::ipc::Channel;
 use tauri::AppHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -50,26 +49,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
     XBUTTON2,
 };
 
-use crate::hold_channel::{self, KeyStatus};
+use crate::global_bindings::{self, Action, BindingRequest, ToggleKey, Watched, MAX_BINDINGS};
+use crate::hold_channel::{self, KeyEvent, KeyStatus};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
-/// The binding the hook callback matches, packed so it reads one atomic: [`KEY`] with the scan
-/// code and [`EXTENDED`], or [`BUTTON`] with a [`MouseButton`]; 0 matches nothing.
-static BOUND: AtomicU32 = AtomicU32::new(0);
+/// The bindings the hook callback matches, one slot each, packed so a slot reads one atomic:
+/// [`KEY`] with the scan code and [`EXTENDED`], or [`BUTTON`] with a [`MouseButton`]; 0 matches
+/// nothing.
+static BOUND: [AtomicU32; MAX_BINDINGS] = [const { AtomicU32::new(0) }; MAX_BINDINGS];
 const KEY: u32 = 1 << 16;
 const BUTTON: u32 = 2 << 16;
 const EXTENDED: u32 = 1 << 12;
-/// The virtual key this layout gives the bound key's position, for events that carry no scan
+/// The virtual key this layout gives each bound key's position, for events that carry no scan
 /// code (sent by software as a virtual key only).
-static BOUND_VK: AtomicU32 = AtomicU32::new(0);
-/// Whether the hook last reported the bound input down, so auto-repeat sends one press.
-static HOOK_DOWN: AtomicBool = AtomicBool::new(false);
+static BOUND_VK: [AtomicU32; MAX_BINDINGS] = [const { AtomicU32::new(0) }; MAX_BINDINGS];
+/// Whether the hook last reported each slot's input down, so auto-repeat sends one press.
+static HOOK_DOWN: [AtomicBool; MAX_BINDINGS] = [const { AtomicBool::new(false) }; MAX_BINDINGS];
 /// The longest a callback that matched took, microseconds (`global_key_status`).
 static HOOK_MAX_US: AtomicU32 = AtomicU32::new(0);
 static HOOK: Mutex<Option<HookThread>> = Mutex::new(None);
 
-/// How often the worker reads the bound input's state while it watches one.
+/// How often the worker reads the bound inputs' state while it watches some.
 const POLL: Duration = Duration::from_millis(10);
 /// Readings in a row that make a press or release the hook didn't report: a moment for the
 /// hook's own report, which comes first when it works, and for the state Windows updates after
@@ -81,71 +82,84 @@ const REINSTALL_EVERY: Duration = Duration::from_secs(10);
 /// Presses and releases logged after each start: enough to see where the first ones went.
 const LOGGED_EVENTS: u32 = 8;
 
-/// Starts reporting presses of `key_code` (a `KeyboardEvent.code` such as `"Backquote"`, or
-/// `"Mouse<n>"` for `MouseEvent.button` n) to `on_key`, the calling page's channel, and to no
-/// other. Replaces any previous binding and channel; a hold of the previous binding is let go.
-/// With `action` (`"push-to-talk"` or `"push-to-mute"`) presses also drive the native voice
-/// engine.
+/// Starts watching `bindings` (each a `KeyboardEvent.code` such as `"Backquote"`, or `"Mouse<n>"`
+/// for `MouseEvent.button` n, and its keybind) and reporting them to `on_key`, the calling page's
+/// channel, and to no other. Replaces any previous bindings and channel; a hold of the previous
+/// ones is let go. A hold's presses also drive the native voice engine; a toggle's go to the
+/// page only. Fails when none of them can be heard, or the hook can't be installed (the worker
+/// then reads the inputs' state instead).
 #[tauri::command]
 pub fn start_global_key_listen(
     app: AppHandle,
-    key_code: String,
-    action: Option<String>,
-    on_key: Channel<hold_channel::HoldKey>,
+    bindings: Vec<BindingRequest>,
+    on_key: Channel<KeyEvent>,
 ) -> Result<(), String> {
     APP.get_or_init(|| app);
-    let binding = match Binding::parse(&key_code) {
-        Some(binding) => binding,
-        None => {
-            let e = format!("{key_code} can't be heard while another app is in front");
-            log::warn!("global keys: {e}");
-            hold_channel::set_status(KeyStatus {
-                key_code: Some(key_code),
-                error: Some(e.clone()),
-                ..KeyStatus::default()
-            });
-            return Err(e);
-        }
-    };
-    let action = match action.as_deref() {
-        Some("push-to-talk") => Some(HoldKey::Talk),
-        Some("push-to-mute") => Some(HoldKey::Mute),
-        _ => None,
-    };
+    let (watched, unheard) = global_bindings::watch_list(&bindings, Binding::parse);
+    for e in &unheard {
+        log::warn!("global keys: {e}");
+    }
+    let unheard = (!unheard.is_empty()).then(|| unheard.join("; "));
+    if watched.is_empty() {
+        stop_global_key_listen();
+        let e = unheard.unwrap_or_else(|| "no keybind to watch".into());
+        hold_channel::set_status(KeyStatus {
+            error: Some(e.clone()),
+            ..KeyStatus::default()
+        });
+        return Err(e);
+    }
     hold_channel::listen(on_key);
-    listen(binding, &key_code, action)
+    listen(watched, unheard)
 }
 
 #[tauri::command]
 pub fn stop_global_key_listen() {
     stop_hook();
-    send(Event::Bind(None));
+    send(Event::Bind(Vec::new()));
     hold_channel::stop();
 }
 
-/// Watches `binding` (named `code` in the log): the worker adopts it (letting go of any hold of
-/// the previous one) and the hook is installed for it.
-fn listen(binding: Binding, code: &str, action: Option<HoldKey>) -> Result<(), String> {
-    send(Event::Bind(Some(Watch {
-        binding,
-        code: code.to_string(),
-        action,
-    })));
+/// Watches `watched`: the previous hook stops, the worker adopts the bindings (letting go of any
+/// hold of the previous ones) and the hook is installed for them. `unheard` says why any asked
+/// for are left out.
+fn listen(watched: Vec<Watched<Binding>>, unheard: Option<String>) -> Result<(), String> {
+    let inputs: Vec<Binding> = watched.iter().map(|w| w.binding).collect();
+    let described: Vec<String> = watched.iter().map(Watched::describe).collect();
+    hold_channel::set_status(KeyStatus {
+        listening: true,
+        bindings: described.clone(),
+        error: unheard,
+        ..KeyStatus::default()
+    });
+    // The previous hook stops before the worker hears of the new bindings, so nothing it heard is
+    // taken for the new binding in its slot.
     let mut hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(previous) = hook.take() {
         previous.stop();
     }
-    match HookThread::start(binding) {
+    send(Event::Bind(watched));
+    match HookThread::start(&inputs) {
         Ok(thread) => {
             *hook = Some(thread);
-            log::info!("global keys: hook installed for {code} ({})", binding.describe());
+            let inputs: Vec<String> = inputs.iter().map(|b| b.describe()).collect();
+            log::info!(
+                "global keys: hook installed for {} ({})",
+                described.join(", "),
+                inputs.join(", ")
+            );
             hold_channel::update_status(|s| s.hook_installed = true);
             Ok(())
         }
         Err(e) => {
-            // The worker still reads the input's state, so push to talk works without the hook.
-            log::warn!("global keys: {e}; reading the key's state instead");
-            hold_channel::update_status(|s| s.error = Some(e.clone()));
+            // The worker still reads the inputs' state, so the keybinds work without the hook.
+            log::warn!("global keys: {e}; reading the keys' state instead");
+            hold_channel::update_status(|s| {
+                s.error = Some(match s.error.take() {
+                    Some(unheard) => format!("{e}; {unheard}"),
+                    None => e.clone(),
+                });
+            });
             Err(e)
         }
     }
@@ -278,23 +292,33 @@ impl MouseButton {
 
 // ---- The hook ----
 
-/// A thread owning one low-level hook. Low-level hooks are called on the installing thread, so
-/// it runs a message loop until [`HookThread::stop`] posts `WM_QUIT`.
+/// A thread owning the low-level hooks: the keyboard's when a key is bound, the mouse's when a
+/// button is. Low-level hooks are called on the installing thread, so it runs a message loop
+/// until [`HookThread::stop`] posts `WM_QUIT`.
 struct HookThread {
     thread_id: u32,
     handle: JoinHandle<()>,
 }
 
 impl HookThread {
-    fn start(binding: Binding) -> Result<Self, String> {
-        BOUND.store(binding.packed(), Ordering::Relaxed);
-        BOUND_VK.store(u32::from(binding.virtual_key()), Ordering::Relaxed);
-        HOOK_DOWN.store(false, Ordering::Relaxed);
+    /// Installs the hooks for `inputs`, each in the slot of its index.
+    fn start(inputs: &[Binding]) -> Result<Self, String> {
+        for (slot, bound) in BOUND.iter().enumerate() {
+            let input = inputs.get(slot);
+            bound.store(input.map_or(0, |b| b.packed()), Ordering::Relaxed);
+            BOUND_VK[slot].store(
+                input.map_or(0, |b| u32::from(b.virtual_key())),
+                Ordering::Relaxed,
+            );
+            HOOK_DOWN[slot].store(false, Ordering::Relaxed);
+        }
+        let keys = inputs.iter().any(|b| matches!(b, Binding::Key { .. }));
+        let mouse = inputs.iter().any(|b| matches!(b, Binding::Mouse(_)));
 
         let (ready_tx, ready_rx) = mpsc::channel();
         let handle = thread::Builder::new()
             .name("global-key-hook".into())
-            .spawn(move || run_hook(binding, &ready_tx))
+            .spawn(move || run_hook(keys, mouse, &ready_tx))
             .map_err(|e| format!("cannot start the input hook thread: {e}"))?;
 
         match ready_rx.recv() {
@@ -321,45 +345,92 @@ impl HookThread {
     }
 }
 
-fn run_hook(binding: Binding, ready: &mpsc::Sender<Result<u32, String>>) {
+fn run_hook(keys: bool, mouse: bool, ready: &mpsc::Sender<Result<u32, String>>) {
     let mut msg = MSG::default();
     // SAFETY: `msg` outlives every call that writes to it, the hook procedures match the
-    // signatures their hook types require, and the hook is removed on this same thread.
+    // signatures their hook types require, and the hooks are removed on this same thread.
     unsafe {
         // Create the message queue before publishing the thread id, so WM_QUIT cannot be lost.
         let _ = PeekMessageW(&mut msg, HWND::default(), WM_USER, WM_USER, PM_NOREMOVE);
 
         let module = GetModuleHandleW(None).unwrap_or_default();
-        let hook = match binding {
-            Binding::Key { .. } => SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), module, 0),
-            Binding::Mouse(_) => SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), module, 0),
-        };
-        let hook = match hook {
-            Ok(hook) => hook,
-            Err(e) => {
-                let _ = ready.send(Err(format!("cannot install the input hook: {e}")));
-                return;
+        let mut hooks: Vec<HHOOK> = Vec::with_capacity(2);
+        let wanted = [
+            (keys, WH_KEYBOARD_LL, keyboard_proc as HookProc),
+            (mouse, WH_MOUSE_LL, mouse_proc as HookProc),
+        ];
+        for (want, kind, proc) in wanted {
+            if !want {
+                continue;
             }
-        };
+            match SetWindowsHookExW(kind, Some(proc), module, 0) {
+                Ok(hook) => hooks.push(hook),
+                Err(e) => {
+                    for hook in hooks {
+                        let _ = UnhookWindowsHookEx(hook);
+                    }
+                    let _ = ready.send(Err(format!("cannot install the input hook: {e}")));
+                    return;
+                }
+            }
+        }
         let _ = ready.send(Ok(GetCurrentThreadId()));
 
         // GetMessageW returns 0 for WM_QUIT and -1 on failure; both end the loop.
         while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {}
-        let _ = UnhookWindowsHookEx(hook);
+        for hook in hooks {
+            let _ = UnhookWindowsHookEx(hook);
+        }
     }
 }
 
-/// Whether a keyboard event is the bound key: by scan code and E0 flag, or, for an event sent by
-/// software with no scan code, by the virtual key this layout gives that position.
-fn key_matches(bound: u32, scan: u32, extended: bool, vk: u32) -> bool {
+type HookProc = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
+
+/// Every slot's packed binding, or every slot's virtual key, now.
+fn load(slots: &[AtomicU32; MAX_BINDINGS]) -> [u32; MAX_BINDINGS] {
+    slots.each_ref().map(|slot| slot.load(Ordering::Relaxed))
+}
+
+/// The slots a keyboard event is for, one bit each: by scan code and E0 flag or, for an event
+/// sent by software with no scan code, by the virtual key this layout gives the bound position
+/// (`bound_vk`, by slot). Several slots may be bound to one key: each hears it.
+fn key_hits(
+    bound: &[u32; MAX_BINDINGS],
+    bound_vk: &[u32; MAX_BINDINGS],
+    scan: u32,
+    extended: bool,
+    vk: u32,
+) -> u32 {
+    let mut hits = 0;
+    for (slot, (&packed, &slot_vk)) in bound.iter().zip(bound_vk).enumerate() {
+        if key_matches(packed, slot_vk, scan, extended, vk) {
+            hits |= 1 << slot;
+        }
+    }
+    hits
+}
+
+/// Whether a keyboard event is the key packed in `bound`.
+fn key_matches(bound: u32, bound_vk: u32, scan: u32, extended: bool, vk: u32) -> bool {
     if bound & KEY == 0 {
         return false;
     }
     if scan == 0 {
-        return vk != 0 && vk == BOUND_VK.load(Ordering::Relaxed);
+        return vk != 0 && vk == bound_vk;
     }
     let want_extended = bound & EXTENDED != 0;
     scan == bound & 0xFFF && extended == want_extended
+}
+
+/// The slots a mouse button is bound in, one bit each.
+fn button_hits(bound: &[u32; MAX_BINDINGS], button: MouseButton) -> u32 {
+    let mut hits = 0;
+    for (slot, &packed) in bound.iter().enumerate() {
+        if packed == BUTTON | button as u32 {
+            hits |= 1 << slot;
+        }
+    }
+    hits
 }
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -374,8 +445,15 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         };
         let extended = event.flags.0 & LLKHF_EXTENDED.0 != 0;
         if let Some(down) = down {
-            if key_matches(BOUND.load(Ordering::Relaxed), event.scanCode, extended, event.vkCode) {
-                hooked(down, event.vkCode, event.scanCode, event.flags.0, started);
+            let hits = key_hits(
+                &load(&BOUND),
+                &load(&BOUND_VK),
+                event.scanCode,
+                extended,
+                event.vkCode,
+            );
+            if hits != 0 {
+                hooked(hits, down, event.vkCode, event.scanCode, event.flags.0, started);
             }
         }
     }
@@ -388,24 +466,29 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         // SAFETY: for non-negative codes, `lparam` points to an MSLLHOOKSTRUCT.
         let event = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         if let Some((button, down)) = MouseButton::from_message(wparam.0 as u32, event.mouseData) {
-            if BUTTON | button as u32 == BOUND.load(Ordering::Relaxed) {
-                hooked(down, u32::from(button.virtual_key().0), 0, event.flags, started);
+            let hits = button_hits(&load(&BOUND), button);
+            if hits != 0 {
+                let vk = u32::from(button.virtual_key().0);
+                hooked(hits, down, vk, 0, event.flags, started);
             }
         }
     }
     unsafe { CallNextHookEx(HHOOK::default(), code, wparam, lparam) }
 }
 
-/// The bound input went down or up, in the hook callback: hand it to the worker and return.
-/// Keyboard auto-repeat sends one press.
-fn hooked(down: bool, vk: u32, scan: u32, flags: u32, started: Instant) {
-    if HOOK_DOWN.swap(down, Ordering::Relaxed) != down {
-        send(Event::Hook {
-            down,
-            vk,
-            scan,
-            flags,
-        });
+/// The inputs of the slots in `hits` went down or up, in the hook callback: hand each to the
+/// worker and return. Keyboard auto-repeat sends one press.
+fn hooked(hits: u32, down: bool, vk: u32, scan: u32, flags: u32, started: Instant) {
+    for (slot, was_down) in HOOK_DOWN.iter().enumerate() {
+        if hits & (1 << slot) != 0 && was_down.swap(down, Ordering::Relaxed) != down {
+            send(Event::Hook {
+                slot,
+                down,
+                vk,
+                scan,
+                flags,
+            });
+        }
     }
     let us = u32::try_from(started.elapsed().as_micros()).unwrap_or(u32::MAX);
     HOOK_MAX_US.fetch_max(us, Ordering::Relaxed);
@@ -415,21 +498,16 @@ fn hooked(down: bool, vk: u32, scan: u32, flags: u32, started: Instant) {
 
 /// What the worker hears.
 enum Event {
-    /// The hook saw the bound input go down or up.
+    /// The hook saw the input in `slot` go down or up.
     Hook {
+        slot: usize,
         down: bool,
         vk: u32,
         scan: u32,
         flags: u32,
     },
-    /// A binding to watch, or none.
-    Bind(Option<Watch>),
-}
-
-struct Watch {
-    binding: Binding,
-    code: String,
-    action: Option<HoldKey>,
+    /// The bindings to watch, in their slots' order (none: stop).
+    Bind(Vec<Watched<Binding>>),
 }
 
 /// Hands an event to the worker, starting it the first time. Never blocks.
@@ -451,27 +529,53 @@ fn send(event: Event) {
     let _ = tx.send(event);
 }
 
-/// Who started the hold now in place.
+/// Who saw the press now in place first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Holder {
     Hook,
     Poll,
 }
 
-#[derive(Default)]
-struct Worker {
-    watch: Option<Watch>,
-    /// The current hold, and who started it.
+/// One binding the worker watches, and its input's press now.
+struct Watch {
+    binding: Binding,
+    code: String,
+    action: Action,
+    /// The input's current press, and who saw it first.
     held: Option<Holder>,
-    /// The hook reported this hold's press (one the poll started included).
+    /// The hook reported this press (one the poll started included).
     hook_saw_press: bool,
-    /// The input's state was read down during this hold: its reading can end it.
+    /// The input's state was read down during this press: its reading can end it.
     state_saw_down: bool,
     /// The virtual key the hook reported for the bound key, which is what Windows records the
     /// key's state under.
     learned_vk: Option<u16>,
     /// Readings in a row that disagree with `held`.
     disagree: u32,
+    /// A toggle's presses, told from repeats and chatter.
+    toggle: ToggleKey,
+}
+
+impl Watch {
+    fn new(watched: Watched<Binding>) -> Self {
+        Self {
+            binding: watched.binding,
+            code: watched.code,
+            action: watched.action,
+            held: None,
+            hook_saw_press: false,
+            state_saw_down: false,
+            learned_vk: None,
+            disagree: 0,
+            toggle: ToggleKey::default(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Worker {
+    /// The bindings watched, by slot.
+    watches: Vec<Watch>,
     /// Presses the hook missed since it was last installed, and when that was.
     misses: u32,
     installed_at: Option<Instant>,
@@ -482,26 +586,27 @@ impl Worker {
     fn run(&mut self, rx: &Receiver<Event>) {
         let mut next_poll = Instant::now();
         loop {
-            let event = if self.watch.is_some() {
+            let event = if self.watches.is_empty() {
+                match rx.recv() {
+                    Ok(event) => Some(event),
+                    Err(_) => return,
+                }
+            } else {
                 match rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
                     Ok(event) => Some(event),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
-            } else {
-                match rx.recv() {
-                    Ok(event) => Some(event),
-                    Err(_) => return,
-                }
             };
             match event {
                 Some(Event::Hook {
+                    slot,
                     down,
                     vk,
                     scan,
                     flags,
-                }) => self.hooked(down, vk, scan, flags),
-                Some(Event::Bind(watch)) => self.bind(watch),
+                }) => self.hooked(slot, down, vk, scan, flags),
+                Some(Event::Bind(watched)) => self.bind(watched),
                 None => {
                     self.poll();
                     next_poll = Instant::now() + POLL;
@@ -510,44 +615,45 @@ impl Worker {
         }
     }
 
-    fn bind(&mut self, watch: Option<Watch>) {
-        self.let_go("the binding changed");
-        match &watch {
-            Some(w) => {
-                log::info!(
-                    "global keys: watching {} ({}) for {}",
-                    w.code,
-                    w.binding.describe(),
-                    match w.action {
-                        Some(HoldKey::Talk) => "push to talk",
-                        Some(HoldKey::Mute) => "push to mute",
-                        None => "the page only",
-                    }
-                );
-                hold_channel::set_status(KeyStatus {
-                    listening: true,
-                    key_code: Some(w.code.clone()),
-                    action: w.action.map(|a| format!("{a:?}").to_lowercase()),
-                    ..KeyStatus::default()
-                });
-            }
-            None => {
-                log::info!("global keys: stopped watching");
-                hold_channel::update_status(|s| {
-                    s.listening = false;
-                    s.held = false;
-                });
-            }
+    fn bind(&mut self, watched: Vec<Watched<Binding>>) {
+        for slot in 0..self.watches.len() {
+            self.let_go(slot, "the bindings changed");
+        }
+        if watched.is_empty() {
+            log::info!("global keys: stopped watching");
+            hold_channel::update_status(|s| {
+                s.listening = false;
+                s.held = false;
+            });
+        }
+        for w in &watched {
+            log::info!(
+                "global keys: watching {} ({}) for {}",
+                w.code,
+                w.binding.describe(),
+                w.action.name()
+            );
         }
         *self = Self {
-            watch,
+            watches: watched.into_iter().map(Watch::new).collect(),
             installed_at: Some(Instant::now()),
             ..Self::default()
         };
     }
 
-    fn hooked(&mut self, down: bool, vk: u32, scan: u32, flags: u32) {
-        let detail = format!("vk {vk:#04x}, scan {scan:#04x}, flags {flags:#04x}");
+    fn hooked(&mut self, slot: usize, down: bool, vk: u32, scan: u32, flags: u32) {
+        let Some(watch) = self.watches.get_mut(slot) else {
+            return;
+        };
+        let detail = format!("{}: vk {vk:#04x}, scan {scan:#04x}, flags {flags:#04x}", watch.code);
+        if down {
+            if vk != 0 {
+                watch.learned_vk = u16::try_from(vk).ok();
+            }
+            watch.hook_saw_press = true;
+        }
+        let pressed = down && watch.held.is_none();
+        let released = !down && watch.held.is_some();
         hold_channel::update_status(|s| {
             if down {
                 s.hook_presses += 1;
@@ -563,72 +669,72 @@ impl Worker {
                 if down { "down" } else { "up" }
             );
         }
-        if down {
-            if vk != 0 {
-                self.learned_vk = u16::try_from(vk).ok();
-            }
-            self.hook_saw_press = true;
-            if self.held.is_none() {
-                self.hold(Holder::Hook);
-            }
-        } else if self.held.is_some() {
-            self.release("the hook saw the key-up");
+        if pressed {
+            self.press(slot, Holder::Hook);
+        } else if released {
+            self.release(slot, "the hook saw the key-up");
         }
     }
 
-    /// Reads the input's state and acts on what the hook didn't report.
+    /// Reads each input's state and acts on what the hook didn't report.
     fn poll(&mut self) {
-        let Some(watch) = &self.watch else {
+        for slot in 0..self.watches.len() {
+            self.poll_slot(slot);
+        }
+    }
+
+    fn poll_slot(&mut self, slot: usize) {
+        let watch = &mut self.watches[slot];
+        let Some(down) = watch.binding.is_down(watch.learned_vk) else {
             return;
         };
-        let Some(down) = watch.binding.is_down(self.learned_vk) else {
-            return;
-        };
-        if down && self.held.is_some() {
-            self.state_saw_down = true;
+        if down && watch.held.is_some() {
+            watch.state_saw_down = true;
         }
-        let disagrees = down != self.held.is_some();
-        self.disagree = if disagrees { self.disagree + 1 } else { 0 };
-        if self.disagree < POLL_CONFIRM {
+        let disagrees = down != watch.held.is_some();
+        watch.disagree = if disagrees { watch.disagree + 1 } else { 0 };
+        if watch.disagree < POLL_CONFIRM {
             return;
         }
-        self.disagree = 0;
+        watch.disagree = 0;
         if down {
             hold_channel::update_status(|s| s.polled_presses += 1);
-            self.log_once("pressed, but the hook didn't report it: holding from the key's state");
-            self.hold(Holder::Poll);
-            self.state_saw_down = true;
-        } else if self.state_saw_down {
+            self.log_once(
+                "pressed, but the hook didn't report it: acting on the key's state",
+            );
+            self.press(slot, Holder::Poll);
+            self.watches[slot].state_saw_down = true;
+        } else if watch.state_saw_down {
             hold_channel::update_status(|s| s.polled_releases += 1);
-            self.release("the key is up but the hook didn't report it");
+            self.release(slot, "the key is up but the hook didn't report it");
         }
     }
 
-    fn hold(&mut self, holder: Holder) {
-        self.held = Some(holder);
-        hold_channel::update_status(|s| s.held = true);
-        self.deliver(true);
+    fn press(&mut self, slot: usize, holder: Holder) {
+        self.watches[slot].held = Some(holder);
+        self.deliver(slot, true);
     }
 
-    fn release(&mut self, why: &str) {
-        let Some(holder) = self.held.take() else {
+    fn release(&mut self, slot: usize, why: &str) {
+        let watch = &mut self.watches[slot];
+        let Some(holder) = watch.held.take() else {
             return;
         };
-        if holder == Holder::Poll && !self.hook_saw_press {
+        let missed = holder == Holder::Poll && !watch.hook_saw_press;
+        watch.hook_saw_press = false;
+        watch.state_saw_down = false;
+        if missed {
             self.missed_by_hook();
         }
         if why != "the hook saw the key-up" {
             self.log_once(&format!("released: {why}"));
         }
-        self.hook_saw_press = false;
-        self.state_saw_down = false;
-        hold_channel::update_status(|s| s.held = false);
-        self.deliver(false);
+        self.deliver(slot, false);
     }
 
-    fn let_go(&mut self, why: &str) {
-        if self.held.is_some() {
-            self.release(why);
+    fn let_go(&mut self, slot: usize, why: &str) {
+        if self.watches[slot].held.is_some() {
+            self.release(slot, why);
         }
     }
 
@@ -639,12 +745,10 @@ impl Worker {
         let due = self
             .installed_at
             .is_none_or(|at| at.elapsed() >= REINSTALL_EVERY);
-        if self.misses < MISSES_BEFORE_REINSTALL || !due {
+        if self.misses < MISSES_BEFORE_REINSTALL || !due || self.watches.is_empty() {
             return;
         }
-        let Some(binding) = self.watch.as_ref().map(|w| w.binding) else {
-            return;
-        };
+        let inputs: Vec<Binding> = self.watches.iter().map(|w| w.binding).collect();
         self.misses = 0;
         self.installed_at = Some(Instant::now());
         let mut hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -654,7 +758,7 @@ impl Worker {
         if let Some(previous) = hook.take() {
             previous.stop();
         }
-        match HookThread::start(binding) {
+        match HookThread::start(&inputs) {
             Ok(thread) => {
                 *hook = Some(thread);
                 hold_channel::update_status(|s| s.reinstalls += 1);
@@ -671,19 +775,37 @@ impl Worker {
         }
     }
 
-    /// A hold started or ended: the engine first, then the page.
-    fn deliver(&self, down: bool) {
-        let action = self.watch.as_ref().and_then(|w| w.action);
-        if let (Some(key), Some(app)) = (action, APP.get()) {
-            crate::voice::hold(app, key, down);
+    /// The input in `slot` went down or up. A hold: the engine first, then the page. A toggle:
+    /// the page, once a press.
+    fn deliver(&mut self, slot: usize, down: bool) {
+        let watch = &mut self.watches[slot];
+        let action = watch.action;
+        match action.hold_key() {
+            Some(key) => {
+                if let Some(app) = APP.get() {
+                    crate::voice::hold(app, key, down);
+                }
+                let held = self
+                    .watches
+                    .iter()
+                    .any(|w| w.held.is_some() && !w.action.is_toggle());
+                hold_channel::update_status(|s| s.held = held);
+                hold_channel::report(action, down);
+            }
+            None if down => {
+                if watch.toggle.press(Instant::now()) {
+                    hold_channel::update_status(|s| s.toggles += 1);
+                    hold_channel::report(action, true);
+                }
+            }
+            None => watch.toggle.release(),
         }
-        hold_channel::report(down);
         #[cfg(test)]
         tests::delivered(down);
     }
 }
 
-/// What the hook and the worker did since the binding was last set, for "Copy logs".
+/// What the hook and the worker did since the bindings were last set, for "Copy logs".
 #[tauri::command]
 pub fn global_key_status() -> KeyStatus {
     let mut status = hold_channel::status();
@@ -776,26 +898,50 @@ mod tests {
         let backquote = Binding::parse("Backquote").unwrap().packed();
         // US English (VK_OEM_3), UK English (VK_OEM_8), German (VK_OEM_5): the same key.
         for vk in [0xC0, 0xDF, 0xDC] {
-            assert!(key_matches(backquote, 0x29, false, vk));
+            assert!(key_matches(backquote, 0, 0x29, false, vk));
         }
-        assert!(!key_matches(backquote, 0x2A, false, 0xC0), "another key with the old vk");
-        assert!(!key_matches(backquote, 0x29, true, 0xC0), "the extended twin");
+        assert!(!key_matches(backquote, 0, 0x2A, false, 0xC0), "another key with the old vk");
+        assert!(!key_matches(backquote, 0, 0x29, true, 0xC0), "the extended twin");
         // AltGr's fake Ctrl (scan 0x21D) isn't left Ctrl.
         let ctrl = Binding::parse("ControlLeft").unwrap().packed();
-        assert!(key_matches(ctrl, 0x1D, false, 0xA2));
-        assert!(!key_matches(ctrl, 0x21D, false, 0xA2));
+        assert!(key_matches(ctrl, 0, 0x1D, false, 0xA2));
+        assert!(!key_matches(ctrl, 0, 0x21D, false, 0xA2));
         let up = Binding::parse("ArrowUp").unwrap().packed();
-        assert!(key_matches(up, 0x48, true, 0x26));
-        assert!(!key_matches(up, 0x48, false, 0x68), "keypad 8");
+        assert!(key_matches(up, 0, 0x48, true, 0x26));
+        assert!(!key_matches(up, 0, 0x48, false, 0x68), "keypad 8");
         // A mouse binding matches no key.
         let x1 = Binding::parse("Mouse3").unwrap().packed();
-        assert!(!key_matches(x1, 0x29, false, 0xC0));
+        assert!(!key_matches(x1, 0, 0x29, false, 0xC0));
 
-        BOUND_VK.store(0xC0, Ordering::Relaxed);
-        assert!(key_matches(backquote, 0, false, 0xC0), "sent as a virtual key only");
-        assert!(!key_matches(backquote, 0, false, 0x41));
-        BOUND_VK.store(0, Ordering::Relaxed);
-        assert!(!key_matches(backquote, 0, false, 0), "nothing at all");
+        assert!(key_matches(backquote, 0xC0, 0, false, 0xC0), "sent as a virtual key only");
+        assert!(!key_matches(backquote, 0xC0, 0, false, 0x41));
+        assert!(!key_matches(backquote, 0, 0, false, 0), "nothing at all");
+    }
+
+    /// Several keybinds at once: each event is for the slots bound to its input and no other,
+    /// two keybinds on one key both hear it, and an empty slot hears nothing.
+    #[test]
+    fn several_bindings_each_hear_their_own_input() {
+        let packed = |code: &str| Binding::parse(code).unwrap().packed();
+        // Push to talk on `, toggle mute and toggle deafen both on M, push to mute on Mouse 4.
+        let bound = [
+            packed("Backquote"),
+            packed("KeyM"),
+            packed("KeyM"),
+            packed("Mouse3"),
+        ];
+        let vks = [0xC0, 0x4D, 0x4D, 0];
+        assert_eq!(key_hits(&bound, &vks, 0x29, false, 0xC0), 0b0001, "`");
+        assert_eq!(key_hits(&bound, &vks, 0x32, false, 0x4D), 0b0110, "M, twice");
+        assert_eq!(key_hits(&bound, &vks, 0, false, 0x4D), 0b0110, "M as a virtual key");
+        assert_eq!(key_hits(&bound, &vks, 0x1E, false, 0x41), 0, "A");
+        assert_eq!(button_hits(&bound, MouseButton::Back), 0b1000);
+        assert_eq!(button_hits(&bound, MouseButton::Forward), 0);
+
+        let empty = [0; MAX_BINDINGS];
+        assert_eq!(key_hits(&empty, &empty, 0x29, false, 0xC0), 0);
+        assert_eq!(key_hits(&empty, &empty, 0, false, 0), 0);
+        assert_eq!(button_hits(&empty, MouseButton::Left), 0);
     }
 
     #[test]
@@ -887,12 +1033,27 @@ mod tests {
         hold_channel::status().hook_presses
     }
 
+    /// Watches the bindings `(code, keybind)`, as the page asks.
+    fn watch(bindings: &[(&str, Action)]) {
+        let asked: Vec<BindingRequest> = bindings
+            .iter()
+            .map(|&(code, action)| BindingRequest {
+                key_code: code.into(),
+                action,
+            })
+            .collect();
+        let (watched, unheard) = global_bindings::watch_list(&asked, Binding::parse);
+        assert!(unheard.is_empty(), "{unheard:?}");
+        listen(watched, None).unwrap();
+    }
+
     /// The real hook on this Windows desktop, fed with SendInput: the bound key by scan code (as a
     /// keyboard sends it) and by virtual key only (as mouse and macro software can), with Shift
-    /// held (typing ~), never another key; a side button; and a press while the engine is stuck
-    /// for a second and a half, after which the hook still answers at once and the next press
-    /// still arrives. It types into whatever has the focus, so it runs only when asked
-    /// (FLUX_INPUT_INJECTION_TEST=1, as the Windows build job does).
+    /// held (typing ~), never another key; a side button; a press while the engine is stuck for
+    /// a second and a half, after which the hook still answers at once and the next press still
+    /// arrives; and a toggle's key beside a hold's, each heard as its own. It types into whatever
+    /// has the focus, so it runs only when asked (FLUX_INPUT_INJECTION_TEST=1, as the Windows
+    /// build job does).
     #[test]
     fn the_hook_hears_keys_and_buttons_sent_with_sendinput() {
         if std::env::var("FLUX_INPUT_INJECTION_TEST").as_deref() != Ok("1") {
@@ -904,8 +1065,9 @@ mod tests {
         const BACKQUOTE: u16 = 0x29;
         const SHIFT: u16 = 0x2A;
         const KEY_A: u16 = 0x1E;
+        const F13: u16 = 0x64;
 
-        listen(Binding::parse("Backquote").unwrap(), "Backquote", None).unwrap();
+        watch(&[("Backquote", Action::PushToTalk)]);
         let before = hook_presses();
         send_input(&[key(BACKQUOTE, 0, false, false), key(BACKQUOTE, 0, false, true)]);
         expect(&rx, &[true, false], "Backquote by scan code");
@@ -939,17 +1101,27 @@ mod tests {
         assert!(slowest < 20_000, "the callback took {slowest} us");
 
         // Left Shift on its own, the way someone binds a modifier.
-        listen(Binding::parse("ShiftLeft").unwrap(), "ShiftLeft", None).unwrap();
+        watch(&[("ShiftLeft", Action::PushToTalk)]);
         send_input(&[key(SHIFT, 0, false, false), key(SHIFT, 0, false, true)]);
         expect(&rx, &[true, false], "left Shift");
 
         // The back side button (Mouse 4).
-        listen(Binding::parse("Mouse3").unwrap(), "Mouse3", None).unwrap();
+        watch(&[("Mouse3", Action::PushToMute)]);
         send_input(&[x_button(XBUTTON1, false), x_button(XBUTTON1, true)]);
         expect(&rx, &[true, false], "the back side button");
 
+        // Push to talk and toggle mute at once, a key each: each press is heard once, by its own
+        // binding, and the toggle counts one toggle a press.
+        watch(&[("Backquote", Action::PushToTalk), ("F13", Action::ToggleMute)]);
+        let toggles = hold_channel::status().toggles;
+        send_input(&[key(F13, 0, false, false), key(F13, 0, false, true)]);
+        expect(&rx, &[true, false], "the toggle's key");
+        send_input(&[key(BACKQUOTE, 0, false, false), key(BACKQUOTE, 0, false, true)]);
+        expect(&rx, &[true, false], "the hold's key beside it");
+        assert_eq!(hold_channel::status().toggles, toggles + 1, "one toggle");
+
         stop_hook();
-        send(Event::Bind(None));
+        send(Event::Bind(Vec::new()));
         *DELIVERED.lock().unwrap() = None;
     }
 }

@@ -11,7 +11,7 @@ import { AnimatedList } from "@/components/AnimatedList.js";
 import { ROW_MOTION_MS } from "@/components/sidebar/JoinVoiceHelpers.js";
 import { qualityDetail, qualityLabel, useCallQuality, type CallQuality } from "./callQuality.js";
 import { SignalBars } from "./ConnectionReadout.js";
-import { MicButton } from "./MicButton.js";
+import { MicButton, useMicLook, type MicLook } from "./MicButton.js";
 
 const MEASURING: CallQuality = { grade: "unknown", reconnecting: false, rttMs: null, jitterMs: null };
 
@@ -49,9 +49,9 @@ function panelState(quality: CallQuality, encryption: E2EEState | null, moderate
  * the room you're in on the left, mute, deafen and disconnect on the right.
  */
 function LiveVoicePanel() {
-  const { connectedChannelId, isMuted, isDeafened, serverMuted, serverDeafened, encryption, leaveVoiceChannel, toggleDeafen } =
+  const { connectedChannelId, isDeafened, serverMuted, serverDeafened, encryption, leaveVoiceChannel, toggleDeafen } =
     useVoiceStore(useShallow((s) => ({
-      connectedChannelId: s.connectedChannelId, isMuted: s.isMuted, isDeafened: s.isDeafened, encryption: s.e2ee?.state ?? null,
+      connectedChannelId: s.connectedChannelId, isDeafened: s.isDeafened, encryption: s.e2ee?.state ?? null,
       serverMuted: s.serverMuted, serverDeafened: s.serverDeafened,
       leaveVoiceChannel: s.leaveVoiceChannel, toggleDeafen: s.toggleDeafen,
     })));
@@ -59,24 +59,26 @@ function LiveVoicePanel() {
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
   if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
   const quality = useCallQuality();
+  // The mic as the call shows it: your mute, push to mute held, push to talk waiting.
+  const micLook = useMicLook();
   // While the panel slides away after leaving, it keeps showing what it last showed: leaving
   // resets mute, deafen and encryption, and the panel shouldn't change as it goes.
   const last = useRef<{
     known?: { name: string; serverId: string };
     quality: CallQuality;
-    muted: boolean;
+    mic: MicLook;
     deafened: boolean;
     encryption: E2EEState | null;
-  }>({ quality: MEASURING, muted: isMuted, deafened: isDeafened, encryption });
+  }>({ quality: MEASURING, mic: micLook, deafened: isDeafened, encryption });
   if (connectedChannelId) {
     last.current.known = knownRooms.get(connectedChannelId);
     last.current.quality = quality;
-    last.current.muted = isMuted;
+    last.current.mic = micLook;
     last.current.deafened = isDeafened;
     last.current.encryption = encryption;
   }
   // The call's end-to-end encryption; a lock shows once it's in place.
-  const { known, quality: shownQuality, muted, deafened, encryption: shownEncryption } = last.current;
+  const { known, quality: shownQuality, mic, deafened, encryption: shownEncryption } = last.current;
   const detail = qualityDetail(shownQuality);
   const muteShortcut = useKeybindLabel("toggle-mute");
   const deafenShortcut = useKeybindLabel("toggle-deafen");
@@ -105,7 +107,7 @@ function LiveVoicePanel() {
         <button type="button" className="voice-panel-room" onClick={openRoom}>{known?.name ?? "Room"}</button>
       </div>
       <div className="voice-panel-controls">
-        <MicButton variant="ghost" muted={muted} shortcut={muteShortcut} />
+        <MicButton variant="ghost" look={mic} shortcut={muteShortcut} />
         <IconButton
           label={serverDeafened ? "Deafened by a moderator" : deafened ? "Undeafen" : "Deafen"}
           shortcut={serverDeafened ? undefined : deafenShortcut}

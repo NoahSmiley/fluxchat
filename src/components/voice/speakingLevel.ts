@@ -1,4 +1,4 @@
-import { useVoiceStore } from "@/stores/voice/index.js";
+import { selfMuted, useVoiceStore } from "@/stores/voice/index.js";
 import { wakeLevels } from "@/components/ui/avatarLevel.js";
 
 /** Ring strength for someone speaking: the native engine reports who is speaking, not how loud. */
@@ -32,9 +32,9 @@ export function speakingLevelOf(userId: string): () => number {
     level = () => {
       const voice = useVoiceStore.getState();
       // Our own ring lights only while the microphone is actually sent: never while push to talk
-      // waits for its key, or the server holds it back.
+      // waits for its key, push to mute is held, or the server holds it back.
       const muted = userId === voice.localIdentity
-        ? voice.isMuted || !voice.transmitting
+        ? selfMuted(voice)
         : !!voice.participants.find((p) => p.userId === userId)?.isMuted;
       if (muted) return 0;
       return voice.speakingUserIds.has(userId) ? SPEAKING_LEVEL : 0;

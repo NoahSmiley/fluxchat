@@ -32,6 +32,7 @@ use crate::backend::{
     StreamFault, StreamFormat,
 };
 use crate::capture::{self, CaptureCmd, CaptureShared, InputLink};
+use crate::cue::Cue;
 use crate::playout::{PlayoutShared, SourceKind};
 use crate::VoiceError;
 
@@ -296,6 +297,11 @@ impl AudioRuntime {
 
     pub fn set_deafened(&self, on: bool) {
         self.playout.params.set_deafened(on);
+    }
+
+    /// Plays a push-to-talk sound in the mix, and in the echo reference with the far end.
+    pub(crate) fn play_cue(&self, cue: Cue) {
+        self.playout.play_cue(cue.samples());
     }
 
     /// Unmuted: the microphone is sent. Muted: silence is sent.

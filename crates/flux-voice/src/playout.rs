@@ -171,6 +171,8 @@ pub struct PlayoutStats {
     pub lead_us: AtomicU32,
     /// Blocks in which the limiter reduced the gain.
     pub limited_blocks: AtomicU64,
+    /// Push-to-talk sounds played ([`PlayoutShared::play_cue`]).
+    pub cues: AtomicU64,
 }
 
 /// Lets a puller travel through the `Any + Send` garbage queue.
@@ -242,6 +244,14 @@ enum Cmd {
     Remove(u64),
     RenderSink(Option<RenderSink>),
     Puller(Option<Puller>),
+    Cue(Box<CueSound>),
+}
+
+/// A short sound played once over everything else (a push-to-talk cue), and how far it has
+/// played. Boxed on the control side, so it goes back as garbage without an allocation here.
+struct CueSound {
+    samples: Arc<[f32]>,
+    at: usize,
 }
 
 /// The dip statistics behind a source's adaptive target.
@@ -519,6 +529,15 @@ impl PlayoutShared {
         self.send(Cmd::RenderSink(sink));
     }
 
+    /// Plays `samples` (48 kHz mono) once, from the next render on, over everything else: a
+    /// push-to-talk cue. It goes to the echo reference with the far end, so the canceller takes it
+    /// out of the microphone; master volume and deafen apply to it as to the rest. A new one cuts
+    /// off one still playing.
+    pub fn play_cue(&self, samples: Arc<[f32]>) {
+        self.stats.cues.fetch_add(1, Ordering::Relaxed);
+        self.send(Cmd::Cue(Box::new(CueSound { samples, at: 0 })));
+    }
+
     /// Renders at least `frames` device frames into the attached ring now
     /// (tests; the playout thread does this on its own).
     #[cfg(test)]
@@ -570,6 +589,10 @@ impl PlayoutShared {
             }
             s.primed = false;
             s.stretch.reset();
+        }
+        // A cue is for the moment it was played: not for a device that comes later.
+        if let Some(cue) = st.cue.take() {
+            st.dispose(cue);
         }
         drop(st);
         self.collect_garbage();
@@ -716,6 +739,8 @@ struct Playout {
     garbage_tx: Producer<Garbage>,
     sink: Option<RenderSink>,
     puller: Option<Puller>,
+    /// The push-to-talk cue playing, if one is.
+    cue: Option<Box<CueSound>>,
     resampler: SincFixedOut<f32>,
     /// 48 kHz samples the current render pulls from each source: a new
     /// source starts once it holds its target plus this.
@@ -785,6 +810,7 @@ impl Playout {
             garbage_tx,
             sink: None,
             puller: None,
+            cue: None,
             resampler,
             render_pull: 0,
             mix: vec![0.0; max_in],
@@ -849,6 +875,30 @@ impl Playout {
                 if let Some(old) = std::mem::replace(&mut self.puller, puller) {
                     self.dispose(Box::new(SendPuller(old)));
                 }
+            }
+            Cmd::Cue(cue) => {
+                if let Some(old) = self.cue.replace(cue) {
+                    self.dispose(old);
+                }
+            }
+        }
+    }
+
+    /// Mixes the next `need` samples of the cue playing into what is heard and into the echo
+    /// reference, the far end's, so the canceller takes it out of the microphone.
+    fn mix_cue(&mut self, need: usize) {
+        let Some(cue) = self.cue.as_mut() else {
+            return;
+        };
+        let n = (cue.samples.len() - cue.at).min(need);
+        for (i, &v) in cue.samples[cue.at..cue.at + n].iter().enumerate() {
+            self.mix[i] += v;
+            self.far[i] += v;
+        }
+        cue.at += n;
+        if cue.at >= cue.samples.len() {
+            if let Some(done) = self.cue.take() {
+                self.dispose(done);
             }
         }
     }
@@ -933,6 +983,7 @@ impl Playout {
     fn produce_chunk(&mut self, params: &PlayoutParams, stats: &PlayoutStats) -> usize {
         let need = self.resampler.input_frames_next().min(self.mix.len());
         let fill_err = self.mix_sources(need, stats);
+        self.mix_cue(need);
 
         // Master volume (0 while deafened), ramped across the block.
         let target = params.master();
@@ -1320,6 +1371,42 @@ mod tests {
             .iter()
             .all(|&v| (v - 0.3).abs() < 1e-3));
         assert!(heard[32 * 480..].iter().all(|&v| v.abs() < 1e-6));
+    }
+
+    /// A push-to-talk cue plays once, over what else plays, and is in the
+    /// echo reference with the far end, so the canceller takes it back out
+    /// of the microphone.
+    #[test]
+    fn a_cue_plays_once_and_is_an_echo_reference() {
+        let (p, mut rx) = setup(RATE);
+        p.play_cue(vec![0.25f32; 960].into());
+        let mut heard = Vec::new();
+        let mut reference = Vec::new();
+        let mut out = vec![0.0; 480];
+        for _ in 0..8 {
+            play(&p, &mut rx, &mut out);
+            heard.extend_from_slice(&out);
+            reference.push(p.state.lock().far[0]);
+        }
+        // 20 ms of it (the resampler's filter softens its edges), then nothing.
+        let loud = heard.iter().filter(|&&v| (v - 0.25).abs() < 0.01).count();
+        assert!((880..=960).contains(&loud), "{loud} samples of the cue");
+        assert!(heard[heard.len() - 960..].iter().all(|v| v.abs() < 1e-3));
+        assert!(reference.contains(&0.25), "{reference:?}");
+        assert_eq!(*reference.last().unwrap(), 0.0);
+        assert_eq!(p.stats.cues.load(Ordering::Relaxed), 1);
+
+        // Deafened (master volume 0, once its ramp is through), it is silent
+        // like everything else.
+        p.params.set_deafened(true);
+        for _ in 0..2 {
+            play(&p, &mut rx, &mut out);
+        }
+        p.play_cue(vec![0.25f32; 960].into());
+        for _ in 0..8 {
+            play(&p, &mut rx, &mut out);
+            assert!(out.iter().all(|v| v.abs() < 1e-3));
+        }
     }
 
     #[test]

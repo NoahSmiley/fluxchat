@@ -306,6 +306,9 @@ export interface NativeSettings {
   micVolume: number;
   speakerVolume: number;
   inputMode: InputMode;
+  /** The push-to-talk sounds the engine plays in calls as a hold key opens and closes the microphone. */
+  pushToTalkOnSound: boolean;
+  pushToTalkOffSound: boolean;
 }
 
 export interface NativeJoinRequest {

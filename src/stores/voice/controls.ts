@@ -26,6 +26,16 @@ export function toggleMute(store: VoiceStore) {
   else playMuteSound();
 }
 
+/** Who holds a hold key, one bit each, as the engine counts its layers. */
+const WINDOW = 1;
+const HOOK = 2;
+
+function noteHeld(store: VoiceStore, key: HoldKey, holder: number, down: boolean) {
+  const { heldKeys } = store.getState();
+  const held = down ? heldKeys[key] | holder : heldKeys[key] & ~holder;
+  if (held !== heldKeys[key]) store.setState({ heldKeys: { ...heldKeys, [key]: held } });
+}
+
 /**
  * The bound push-to-talk or push-to-mute key went down or up in the app window. Only that key's
  * layer of the engine's gate moves (the global hook moves its own); the engine says what it then
@@ -36,6 +46,13 @@ export function holdKey(store: VoiceStore, key: HoldKey, down: boolean) {
   if (!session) return;
   dbg("keys", `${key === "talk" ? "Push to talk" : "Push to mute"} ${down ? "down" : "up"} in the window`);
   session.setHold(key, down);
+  noteHeld(store, key, WINDOW, down);
+}
+
+/** The global hook's report of a hold key: the shell has moved the engine's gate already. */
+export function globalHold(store: VoiceStore, key: HoldKey, down: boolean) {
+  if (!connectedSession(store)) return;
+  noteHeld(store, key, HOOK, down);
 }
 
 /**

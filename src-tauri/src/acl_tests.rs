@@ -386,13 +386,19 @@ fn an_emitted_key_event_never_reaches_push_to_talk() {
     assert_eq!(emitted.load(Ordering::SeqCst), 4, "every emit went out as an event");
     assert!(presses.lock().unwrap().is_empty(), "an event reached push-to-talk");
 
-    // The hook's own presses do, and only while a page listens.
-    crate::hold_channel::report(true);
-    crate::hold_channel::report(false);
+    // The hook's own presses do, and only while a page listens: holds and toggles alike.
+    use crate::global_bindings::Action;
+    crate::hold_channel::report(Action::PushToTalk, true);
+    crate::hold_channel::report(Action::PushToTalk, false);
+    crate::hold_channel::report(Action::ToggleMute, true);
     crate::hold_channel::stop();
-    crate::hold_channel::report(true);
+    crate::hold_channel::report(Action::ToggleDeafen, true);
     assert_eq!(
         *presses.lock().unwrap(),
-        [serde_json::json!({ "down": true }), serde_json::json!({ "down": false })]
+        [
+            serde_json::json!({ "action": "push-to-talk", "down": true }),
+            serde_json::json!({ "action": "push-to-talk", "down": false }),
+            serde_json::json!({ "action": "toggle-mute", "down": true }),
+        ]
     );
 }

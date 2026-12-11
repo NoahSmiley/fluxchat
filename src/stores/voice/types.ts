@@ -26,6 +26,12 @@ export interface AudioSettings {
    * a key is bound; turning it off keeps the key for next time.
    */
   pushToTalk: boolean;
+  /**
+   * The push-to-talk sounds, played by the engine in calls: "on" as a hold key opens the
+   * microphone (push to talk pressed, push to mute let go), "off" as one closes it.
+   */
+  pushToTalkOnSound: boolean;
+  pushToTalkOffSound: boolean;
 }
 
 /** The engine's input mode: push to talk once it's on and a key is bound, voice activity otherwise. */
@@ -46,6 +52,8 @@ export const DEFAULT_SETTINGS: AudioSettings = {
   micVolume: 1.0,
   speakerVolume: 1.0,
   pushToTalk: false,
+  pushToTalkOnSound: true,
+  pushToTalkOffSound: true,
 };
 
 export interface VoiceUser {
@@ -81,15 +89,25 @@ export interface VoiceState {
   connecting: boolean;
   connectionError: string | null;
 
-  /** The user's own mute (the mute button, the toggle-mute key). */
+  /**
+   * The user's own mute (the mute button, the toggle-mute key): a setting kept until changed. What
+   * shows of the mute everywhere is `selfMuted` (self-mute.ts), of which this is one reason.
+   */
   isMuted: boolean;
   isDeafened: boolean;
   /**
    * The microphone is being sent right now, as the engine says: unmuted, undeafened, not held back
-   * by the server and, under push to talk, the key held. Speaking indicators and the mic button
-   * follow it, never `isMuted` alone.
+   * by the server, push to mute not held and, under push to talk, the key held. Speaking
+   * indicators, the mic button and your mute mark follow it, never `isMuted` alone.
    */
   transmitting: boolean;
+  /**
+   * Who holds each hold key down now, as reported: bit 1 this window's own key events, bit 2 the
+   * global hook (the shell's reports), each a layer of the engine's gate as it counts them. Only
+   * shown (the mic button tells push to mute held from push to talk waiting); the engine moves
+   * the gate itself.
+   */
+  heldKeys: Record<HoldKey, number>;
   /** A moderator muted or deafened us in this server (enforced by the server, shown here). */
   serverMuted: boolean;
   serverDeafened: boolean;
@@ -145,6 +163,11 @@ export interface VoiceState {
    * own layer of the engine's gate moves; it never touches the mute.
    */
   holdKey: (key: HoldKey, down: boolean) => void;
+  /**
+   * The global hook reports a hold key down or up (the shell has moved the engine's gate itself):
+   * only `heldKeys` follows.
+   */
+  globalHold: (key: HoldKey, down: boolean) => void;
   /** Turns push to talk on or off, in a call or not; on with no key bound starts recording one. */
   setPushToTalk: (on: boolean) => void;
   setParticipantVolume: (participantId: string, volume: number) => void;

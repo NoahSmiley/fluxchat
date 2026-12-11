@@ -272,6 +272,21 @@ export function VoiceTab() {
         <LosslessRow />
       </SettingsSection>
 
+      <SettingsSection label="Push to talk sounds">
+        <ToggleRow
+          label="Push to talk on"
+          description="A soft tick as your mic opens: pressing push to talk, or letting go of push to mute"
+          checked={audioSettings.pushToTalkOnSound}
+          onChange={(v) => updateAudioSetting("pushToTalkOnSound", v)}
+        />
+        <ToggleRow
+          label="Push to talk off"
+          description="A soft tick as your mic closes: letting go of push to talk, or pressing push to mute"
+          checked={audioSettings.pushToTalkOffSound}
+          onChange={(v) => updateAudioSetting("pushToTalkOffSound", v)}
+        />
+      </SettingsSection>
+
       <IntroExitSounds />
     </>
   );

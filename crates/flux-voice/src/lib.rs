@@ -41,6 +41,7 @@ pub mod backend;
 mod capture;
 pub mod client;
 pub mod cpal_backend;
+mod cue;
 pub mod e2ee;
 pub mod events;
 mod playout;

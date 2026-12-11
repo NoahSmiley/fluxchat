@@ -34,6 +34,10 @@ pub struct VoiceSettings {
     pub speaker_volume: f32,
     /// Voice activity or push to talk.
     pub input_mode: InputMode,
+    /// The push-to-talk sounds (crate::cue): "on" as a hold key opens the microphone (push to
+    /// talk pressed, push to mute let go), "off" as one closes it.
+    pub push_to_talk_on_sound: bool,
+    pub push_to_talk_off_sound: bool,
 }
 
 impl Default for VoiceSettings {
@@ -49,6 +53,8 @@ impl Default for VoiceSettings {
             mic_volume: 1.0,
             speaker_volume: 1.0,
             input_mode: InputMode::VoiceActivity,
+            push_to_talk_on_sound: true,
+            push_to_talk_off_sound: true,
         }
     }
 }
@@ -69,6 +75,8 @@ pub struct SettingsPatch {
     pub mic_volume: Option<f32>,
     pub speaker_volume: Option<f32>,
     pub input_mode: Option<InputMode>,
+    pub push_to_talk_on_sound: Option<bool>,
+    pub push_to_talk_off_sound: Option<bool>,
 }
 
 fn device(id: String) -> Option<String> {
@@ -107,6 +115,12 @@ impl VoiceSettings {
         }
         if let Some(v) = p.input_mode {
             self.input_mode = v;
+        }
+        if let Some(v) = p.push_to_talk_on_sound {
+            self.push_to_talk_on_sound = v;
+        }
+        if let Some(v) = p.push_to_talk_off_sound {
+            self.push_to_talk_off_sound = v;
         }
     }
 
@@ -174,6 +188,19 @@ mod tests {
         assert!(s.gating());
         // An unknown mode is refused rather than guessed at.
         assert!(serde_json::from_str::<SettingsPatch>(r#"{"inputMode":"always"}"#).is_err());
+    }
+
+    /// The push-to-talk sounds are on until turned off, each on its own.
+    #[test]
+    fn push_to_talk_sounds_are_on_until_turned_off() {
+        let mut s = VoiceSettings::default();
+        assert!(s.push_to_talk_on_sound && s.push_to_talk_off_sound);
+        s.apply(serde_json::from_str(r#"{"pushToTalkOffSound":false}"#).unwrap());
+        assert!(s.push_to_talk_on_sound);
+        assert!(!s.push_to_talk_off_sound);
+        s.apply(serde_json::from_str(r#"{"pushToTalkOnSound":false,"pushToTalkOffSound":true}"#).unwrap());
+        assert!(!s.push_to_talk_on_sound);
+        assert!(s.push_to_talk_off_sound);
     }
 
     /// Settings saved when there was a choice of models still apply: a

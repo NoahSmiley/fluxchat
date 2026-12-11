@@ -22,6 +22,7 @@ import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom } from "./room-events.js";
 import { guardIdentity } from "./room-identity.js";
+import { selfMuted } from "./self-mute.js";
 import type { AudioSettings, HoldKey, InputMode, VoiceState, VoiceStore, VoiceUser } from "./types.js";
 
 type ChatStore = typeof import("@/stores/chat/store.js").useChatStore;
@@ -197,6 +198,7 @@ function disconnectedState(): Partial<VoiceState> {
     isMuted: false,
     isDeafened: false,
     transmitting: false,
+    heldKeys: { talk: 0, mute: 0 },
     serverMuted: false,
     serverDeafened: false,
     participants: [],
@@ -211,16 +213,18 @@ function disconnectedState(): Partial<VoiceState> {
 }
 
 /**
- * The engine's participants, with our own tile following the store's mute and deafen state, and
- * everyone's following a moderator's mute or deafen as the gateway says.
+ * The engine's participants, with our own tile showing what the others see of us (`selfMuted`:
+ * push to mute held and push to talk waiting included), and everyone's following a moderator's
+ * mute or deafen as the gateway says.
  */
 function applyNativeParticipants(store: VoiceStore, list: NativeParticipant[]) {
-  const { isMuted, isDeafened, serverMuted, serverDeafened, connectedChannelId, channelParticipants } = store.getState();
+  const state = store.getState();
+  const { isDeafened, serverMuted, serverDeafened, connectedChannelId, channelParticipants } = state;
   const occupants = connectedChannelId ? channelParticipants[connectedChannelId] ?? [] : [];
   const users = list.map((p): VoiceUser => {
     if (p.isLocal) {
       const moderated = serverMuted || serverDeafened;
-      return { userId: p.identity, username: p.name, isMuted: isMuted || moderated, isDeafened: isDeafened || serverDeafened, moderated };
+      return { userId: p.identity, username: p.name, isMuted: selfMuted(state), isDeafened: isDeafened || serverDeafened, moderated };
     }
     const flags = occupants.find((o) => o.userId === p.identity);
     const moderated = !!(flags?.serverMuted || flags?.serverDeafened);
@@ -399,6 +403,8 @@ function nativeSettings(s: AudioSettings): NativeSettings {
     micVolume: s.micVolume,
     speakerVolume: s.speakerVolume,
     inputMode: inputMode(s),
+    pushToTalkOnSound: s.pushToTalkOnSound,
+    pushToTalkOffSound: s.pushToTalkOffSound,
   };
 }
 
@@ -414,6 +420,8 @@ const NATIVE_SETTING: Partial<Record<keyof AudioSettings, (s: NativeSettings) =>
   micVolume: ({ micVolume }) => ({ micVolume }),
   speakerVolume: ({ speakerVolume }) => ({ speakerVolume }),
   pushToTalk: ({ inputMode }) => ({ inputMode }),
+  pushToTalkOnSound: ({ pushToTalkOnSound }) => ({ pushToTalkOnSound }),
+  pushToTalkOffSound: ({ pushToTalkOffSound }) => ({ pushToTalkOffSound }),
 };
 
 /**

@@ -28,6 +28,7 @@ use tokio::task::JoinHandle;
 
 use crate::audio::{build_noise_model, AudioConfig, AudioRuntime, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
+use crate::cue::Cue;
 use crate::e2ee::{self, E2eeGroup, EncryptionState, FrameState, KeyStore};
 use crate::events::{
     ConnectionState, EchoStats, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats,
@@ -126,7 +127,42 @@ struct MicGate {
     hush: u8,
 }
 
+/// The push-to-talk sound a hold key's change of the gate plays: in a call,
+/// "on" when it opened the microphone and "off" when it closed it, if that
+/// sound is on in settings. A repeat, the other source's report of the same
+/// press, or a press that moves nothing (push to talk while muted) plays
+/// none: the sound follows the gate, never the key alone.
+fn hold_cue(
+    before: &MicGate,
+    after: &MicGate,
+    in_call: bool,
+    settings: &VoiceSettings,
+) -> Option<Cue> {
+    if !in_call {
+        return None;
+    }
+    let cue = Cue::for_change(before.transmit(), after.transmit())?;
+    let on = match cue {
+        Cue::On => settings.push_to_talk_on_sound,
+        Cue::Off => settings.push_to_talk_off_sound,
+    };
+    on.then_some(cue)
+}
+
 impl MicGate {
+    /// `source` holds `key` down, or lets go of it.
+    fn hold(&mut self, key: HoldKey, source: HoldSource, down: bool) {
+        let held = match key {
+            HoldKey::Talk => &mut self.talk,
+            HoldKey::Mute => &mut self.hush,
+        };
+        if down {
+            *held |= source.bit();
+        } else {
+            *held &= !source.bit();
+        }
+    }
+
     /// transmit = not muted, not deafened (by the user or the server), push
     /// to mute not held and, under push to talk, the key held.
     fn transmit(&self) -> bool {
@@ -413,7 +449,9 @@ impl VoiceClient {
     }
 
     /// A hold key went down or up, as `source` saw it. Never waits on the
-    /// network: the global hook's worker calls it for every press.
+    /// network: the global hook's worker calls it for every press. When
+    /// that opens or closes the microphone in a call, the push-to-talk
+    /// sound for it plays (crate::cue), right away, in the engine's mix.
     pub fn set_hold(&self, key: HoldKey, source: HoldSource, down: bool) {
         let what = match (key, source) {
             (HoldKey::Talk, HoldSource::Shell) => "talk key (shell)",
@@ -421,17 +459,14 @@ impl VoiceClient {
             (HoldKey::Mute, HoldSource::Shell) => "mute key (shell)",
             (HoldKey::Mute, HoldSource::Window) => "mute key (window)",
         };
-        self.inner.update_gate(what, |g| {
-            let held = match key {
-                HoldKey::Talk => &mut g.talk,
-                HoldKey::Mute => &mut g.hush,
-            };
-            if down {
-                *held |= source.bit();
-            } else {
-                *held &= !source.bit();
-            }
-        });
+        let (before, after) = self
+            .inner
+            .update_gate(what, |g| g.hold(key, source, down));
+        let in_call = self.inner.call().is_some();
+        let cue = hold_cue(&before, &after, in_call, &self.inner.settings.lock());
+        if let (Some(cue), Some(audio)) = (cue, self.inner.audio()) {
+            audio.play_cue(cue);
+        }
     }
 
     /// Whether the microphone is sent now.
@@ -3119,6 +3154,112 @@ mod tests {
         assert!(sending(&c));
         c.set_hold(HoldKey::Talk, HoldSource::Window, false);
         assert!(!sending(&c));
+        rt.block_on(c.set_mic_test(false)).unwrap();
+    }
+
+    /// The push-to-talk sounds a run of hold-key reports plays in a call,
+    /// both sounds on: each report moves the gate as `set_hold` does.
+    fn cues(push_to_talk: bool, muted: bool, reports: &[(HoldKey, HoldSource, bool)]) -> Vec<Cue> {
+        let settings = VoiceSettings::default();
+        let mut gate = MicGate {
+            push_to_talk,
+            muted,
+            ..MicGate::default()
+        };
+        reports
+            .iter()
+            .filter_map(|&(key, source, down)| {
+                let before = gate;
+                gate.hold(key, source, down);
+                hold_cue(&before, &gate, true, &settings)
+            })
+            .collect()
+    }
+
+    /// Push to talk's press plays "on" and its release "off"; push to
+    /// mute's press "off" and its release "on". The window and the hook
+    /// each report a press, and a held key repeats: one sound each way.
+    #[test]
+    fn push_to_talk_sounds_once_a_press_and_once_a_release() {
+        use HoldKey::{Mute, Talk};
+        use HoldSource::{Shell, Window};
+        let talk = [
+            (Talk, Shell, true),
+            (Talk, Window, true),
+            (Talk, Shell, true),
+            (Talk, Window, true),
+            (Talk, Window, false),
+            (Talk, Shell, false),
+            (Talk, Shell, false),
+        ];
+        assert_eq!(cues(true, false, &talk), [Cue::On, Cue::Off]);
+        let hush = [
+            (Mute, Shell, true),
+            (Mute, Window, true),
+            (Mute, Shell, true),
+            (Mute, Shell, false),
+            (Mute, Window, false),
+        ];
+        assert_eq!(cues(false, false, &hush), [Cue::Off, Cue::On]);
+        // Push to mute under push to talk with the talk key up: nothing
+        // opens or closes, so nothing sounds.
+        assert!(cues(true, false, &[(Mute, Shell, true), (Mute, Shell, false)]).is_empty());
+        // With the talk key held, push to mute closes it and opens it again.
+        let both = [
+            (Talk, Shell, true),
+            (Mute, Window, true),
+            (Mute, Window, false),
+            (Talk, Shell, false),
+        ];
+        assert_eq!(cues(true, false, &both), [Cue::On, Cue::Off, Cue::On, Cue::Off]);
+        // Muted, no key moves what is sent: no sound.
+        assert!(cues(true, true, &talk).is_empty());
+        assert!(cues(false, true, &hush).is_empty());
+    }
+
+    /// Outside a call no sound plays, and each sound can be turned off on
+    /// its own.
+    #[test]
+    fn push_to_talk_sounds_only_in_a_call_and_as_set() {
+        let closed = MicGate {
+            push_to_talk: true,
+            ..MicGate::default()
+        };
+        let mut open = closed;
+        open.hold(HoldKey::Talk, HoldSource::Shell, true);
+        let both = VoiceSettings::default();
+        assert_eq!(hold_cue(&closed, &open, true, &both), Some(Cue::On));
+        assert_eq!(hold_cue(&open, &closed, true, &both), Some(Cue::Off));
+        assert_eq!(hold_cue(&closed, &open, false, &both), None, "outside a call");
+        assert_eq!(hold_cue(&open, &closed, false, &both), None);
+        let no_on = VoiceSettings {
+            push_to_talk_on_sound: false,
+            ..VoiceSettings::default()
+        };
+        assert_eq!(hold_cue(&closed, &open, true, &no_on), None);
+        assert_eq!(hold_cue(&open, &closed, true, &no_on), Some(Cue::Off));
+        let no_off = VoiceSettings {
+            push_to_talk_off_sound: false,
+            ..VoiceSettings::default()
+        };
+        assert_eq!(hold_cue(&closed, &open, true, &no_off), Some(Cue::On));
+        assert_eq!(hold_cue(&open, &closed, true, &no_off), None);
+    }
+
+    /// The mic test runs the audio a call does, but it is no call: the keys
+    /// move the gate and play nothing.
+    #[test]
+    fn no_push_to_talk_sound_outside_a_call() {
+        let (c, rt) = push_to_talk_client(quiet());
+        for _ in 0..3 {
+            c.set_hold(HoldKey::Talk, HoldSource::Shell, true);
+            assert!(sending(&c));
+            c.set_hold(HoldKey::Talk, HoldSource::Shell, false);
+            c.set_hold(HoldKey::Mute, HoldSource::Window, true);
+            c.set_hold(HoldKey::Mute, HoldSource::Window, false);
+        }
+        let audio = c.inner.audio().expect("the mic test's audio");
+        assert_eq!(audio.playout.stats.cues.load(Ordering::Relaxed), 0);
         rt.block_on(c.set_mic_test(false)).unwrap();
     }
 

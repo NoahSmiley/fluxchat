@@ -9,6 +9,8 @@ mod app_user_model_id;
 #[cfg(test)]
 mod commands;
 mod dm_keys;
+#[cfg(any(windows, target_os = "macos", test))]
+mod global_bindings;
 #[cfg(windows)]
 mod global_keys;
 #[cfg(target_os = "macos")]

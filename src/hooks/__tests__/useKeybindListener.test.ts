@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { KeybindAction } from "@/stores/keybinds.js";
 
-const voice = vi.hoisted(() => ({ holdKey: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
+const voice = vi.hoisted(() => ({ holdKey: vi.fn(), globalHold: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
 
 vi.mock("@/stores/voice/index.js", async () => {
   const { create } = await import("zustand");
@@ -227,7 +227,7 @@ describe("recording a keybind", () => {
   });
 });
 
-describe("the global hold-key hook (Windows)", () => {
+describe("the global keybind hook (Windows)", () => {
   type KeyChannel = { onmessage: (message: unknown) => void };
   /** The channel the page handed the shell with the hook's latest start. */
   const lastChannel = () => {
@@ -235,6 +235,12 @@ describe("the global hold-key hook (Windows)", () => {
     return (starts[starts.length - 1]?.[1] as { onKey?: KeyChannel } | undefined)?.onKey;
   };
   const starts = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "start_global_key_listen");
+  /** The bindings the hook was last started for. */
+  const watched = () => (starts().slice(-1)[0]?.[1] as { bindings?: unknown } | undefined)?.bindings;
+  /** Flux in front, or another app. */
+  const focused = (front: boolean) => vi.spyOn(document, "hasFocus").mockReturnValue(front);
+  /** The shell reports a toggle's press. */
+  const hookToggles = (action: "toggle-mute" | "toggle-deafen") => lastChannel()!.onmessage({ action, down: true });
 
   beforeEach(() => {
     stop();
@@ -243,25 +249,122 @@ describe("the global hold-key hook (Windows)", () => {
     stop = listenForKeybinds();
   });
 
-  it("starts for push to talk only while it is on, and for the key in force", async () => {
-    bind("push-to-talk", "Backquote");
-    await vi.waitFor(() => expect(starts().slice(-1)[0]?.[1]).toMatchObject({ keyCode: "Backquote", action: "push-to-talk" }));
-    bind("push-to-mute", "Mouse4");
-    setPushToTalk(false);
-    await vi.waitFor(() => expect(starts().slice(-1)[0]?.[1]).toMatchObject({ keyCode: "Mouse4", action: "push-to-mute" }));
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  // The shell has applied each press it reports: the page only logs it, so one press never
+  it("starts for push to talk only while it is on, and for the key in force", async () => {
+    bind("push-to-talk", "Backquote");
+    await vi.waitFor(() => expect(watched()).toEqual([{ keyCode: "Backquote", action: "push-to-talk" }]));
+    bind("push-to-mute", "Mouse4");
+    setPushToTalk(false);
+    await vi.waitFor(() => expect(watched()).toEqual([{ keyCode: "Mouse4", action: "push-to-mute" }]));
+  });
+
+  // Like Discord: every keybind is heard with Flux in the background, not just the hold.
+  it("watches all four keybinds at once, the holds first", async () => {
+    bind("toggle-mute", "KeyM");
+    bind("toggle-deafen", "Mouse3");
+    bind("push-to-mute", "KeyB");
+    bind("push-to-talk", "Backquote");
+    await vi.waitFor(() => expect(watched()).toEqual([
+      { keyCode: "Backquote", action: "push-to-talk" },
+      { keyCode: "KeyB", action: "push-to-mute" },
+      { keyCode: "KeyM", action: "toggle-mute" },
+      { keyCode: "Mouse3", action: "toggle-deafen" },
+    ]));
+  });
+
+  // As in the window: a key bound to a hold and a toggle holds.
+  it("leaves a toggle on a hold's key to the hold", async () => {
+    bind("push-to-talk", "KeyV");
+    bind("toggle-mute", "KeyV");
+    bind("toggle-deafen", "KeyD");
+    await vi.waitFor(() => expect(watched()).toEqual([
+      { keyCode: "KeyV", action: "push-to-talk" },
+      { keyCode: "KeyD", action: "toggle-deafen" },
+    ]));
+  });
+
+  it("watches the new keys as soon as they change in Settings, and stops with none left", async () => {
+    bind("toggle-mute", "KeyM");
+    await vi.waitFor(() => expect(watched()).toEqual([{ keyCode: "KeyM", action: "toggle-mute" }]));
+    useKeybindsStore.getState().startRecording("toggle-mute");
+    key("keydown", "KeyN");
+    await vi.waitFor(() => expect(watched()).toEqual([{ keyCode: "KeyN", action: "toggle-mute" }]));
+    const started = starts().length;
+    // A keybind changing to what it was already restarts nothing.
+    bind("toggle-mute", "KeyN");
+    useKeybindsStore.getState().clearKeybind("toggle-mute");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("stop_global_key_listen"));
+    expect(starts()).toHaveLength(started);
+    expect(voice.toggleMute).not.toHaveBeenCalled();
+  });
+
+  // The shell has applied each press it reports: the page only shows it, so one press never
   // reaches the engine twice.
-  it("never passes the hook's reports on to the engine", async () => {
+  it("never passes the hook's hold reports on to the engine", async () => {
     bind("push-to-talk", "Backquote");
     await vi.waitFor(() => expect(lastChannel()).toBeDefined());
-    lastChannel()!.onmessage({ down: true });
-    lastChannel()!.onmessage({ down: false });
+    lastChannel()!.onmessage({ action: "push-to-talk", down: true });
+    lastChannel()!.onmessage({ action: "push-to-talk", down: false });
     expect(voice.holdKey).not.toHaveBeenCalled();
+    expect(voice.globalHold.mock.calls.slice(-2)).toEqual([["talk", true], ["talk", false]]);
     // No app event is listened to either: one any page or frame allowed to emit events sends
     // can't reach push to talk.
     expect(listen).not.toHaveBeenCalled();
+  });
+
+  it("toggles mute and deafen once a press while Flux is in the background", async () => {
+    bind("toggle-mute", "KeyM");
+    bind("toggle-deafen", "KeyD");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    focused(false);
+    hookToggles("toggle-mute");
+    expect(voice.toggleMute).toHaveBeenCalledTimes(1);
+    hookToggles("toggle-mute");
+    expect(voice.toggleMute).toHaveBeenCalledTimes(2);
+    hookToggles("toggle-deafen");
+    expect(voice.toggleDeafen).toHaveBeenCalledTimes(1);
+    // A release toggles nothing; outside voice nothing toggles.
+    lastChannel()!.onmessage({ action: "toggle-mute", down: false });
+    useVoiceStore.setState({ connectedChannelId: null });
+    hookToggles("toggle-mute");
+    expect(voice.toggleMute).toHaveBeenCalledTimes(2);
+  });
+
+  // Flux in front hears the key twice, by its window and by the hook: the window toggles (and a
+  // text field types the key instead), the hook's report of the same press is no second toggle.
+  it("toggles once while Flux is in front, the window's press and the hook's report alike", async () => {
+    bind("toggle-mute", "KeyM");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    focused(true);
+    key("keydown", "KeyM");
+    hookToggles("toggle-mute");
+    key("keyup", "KeyM");
+    expect(voice.toggleMute).toHaveBeenCalledTimes(1);
+    inComposer("keydown", "KeyM");
+    hookToggles("toggle-mute");
+    expect(voice.toggleMute).toHaveBeenCalledTimes(1);
+  });
+
+  // The click or key that brings Flux to the front: the hook hears it with another app in front,
+  // the window a moment later with Flux in front. One toggle.
+  it("toggles once for the press that brings Flux to the front", async () => {
+    let now = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    bind("toggle-mute", "Mouse3");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    focused(false);
+    hookToggles("toggle-mute");
+    focused(true);
+    now += 40;
+    mouse("mousedown", 3);
+    expect(voice.toggleMute).toHaveBeenCalledTimes(1);
+    // The next press, a moment later, is a press of its own.
+    now += 400;
+    mouse("mousedown", 3);
+    expect(voice.toggleMute).toHaveBeenCalledTimes(2);
   });
 
   // The key did nothing anywhere on a friend's Windows PC: the hook was running, so the window

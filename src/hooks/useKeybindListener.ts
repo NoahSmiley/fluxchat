@@ -8,6 +8,7 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import type { HoldKey } from "@/stores/voice/types.js";
 
 type HoldAction = "push-to-talk" | "push-to-mute";
+type ToggleAction = Exclude<KeybindAction, HoldAction>;
 
 const isHoldAction = (action: KeybindAction): action is HoldAction =>
   action === "push-to-talk" || action === "push-to-mute";
@@ -82,40 +83,97 @@ function activeHolds(keybinds = useKeybindsStore.getState().keybinds) {
     isHoldAction(kb.action) && !!kb.key && (kb.action !== "push-to-talk" || pushToTalk));
 }
 
-/** The one the global hook watches: push to talk first. */
+/** A keybind the global hook watches: its key or button, and the keybind. */
+interface GlobalBinding {
+  keyCode: string;
+  action: KeybindAction;
+}
+
+/**
+ * The keybinds the global hook watches: the holds in force, then the toggles. As in the window, a
+ * key bound to both holds is push to talk's, and a toggle on a hold's key is left to the hold.
+ */
+function globalBindings(keybinds = useKeybindsStore.getState().keybinds): GlobalBinding[] {
+  const bindings: GlobalBinding[] = [];
+  const holdKeys = new Set<string>();
+  for (const kb of activeHolds(keybinds)) {
+    if (holdKeys.has(kb.key)) continue;
+    holdKeys.add(kb.key);
+    bindings.push({ keyCode: kb.key, action: kb.action });
+  }
+  for (const kb of keybinds) {
+    if (isHoldAction(kb.action) || !kb.key || holdKeys.has(kb.key)) continue;
+    bindings.push({ keyCode: kb.key, action: kb.action });
+  }
+  return bindings;
+}
+
+/**
+ * The first hold keybind in force, push to talk first: binding or moving it is the one time Flux
+ * asks macOS for Input Monitoring.
+ */
 const hookedHold = (keybinds?: KeybindEntry[]) => activeHolds(keybinds)[0];
 
-// A native hook (Windows) or event tap (macOS) hears the hold key while Flux is in the background
-// and moves the engine's gate itself, in the shell, with no round trip through this page. It runs
-// only while in voice with a hold key in force. The window's own key events keep working beside it
-// (they move a layer of the gate of their own), so a hook that never hears the key on someone's
+// A native hook (Windows) or event tap (macOS) hears the keybinds while Flux is in the background,
+// all four at once, as Discord does. A hold it applies itself, moving the engine's gate in the
+// shell with no round trip through this page; a toggle it reports, and this page toggles. It runs
+// only while in voice with a keybind set. The window's own key events keep working beside it
+// (holds move a layer of the gate of their own), so a hook that never hears the key on someone's
 // computer leaves the key working while Flux is in front.
-let globalHookActive = false;
+/** A start was asked of the shell since the last stop, so a stop goes to it too. */
+let globalHookStarted = false;
 /**
  * The channel the hook reports presses on: this page's own, handed to the shell when the hook
  * starts. Not an app event: any page or frame allowed to emit events could fake one (see
- * src-tauri/src/hold_channel.rs). The shell has already applied each press it reports, so the
- * page only logs them. Messages on an earlier channel are ignored.
+ * src-tauri/src/hold_channel.rs). Messages on an earlier channel are ignored.
  */
-let globalKeys: Channel<{ down: boolean }> | null = null;
+let globalKeys: Channel<GlobalKey> | null = null;
 
-async function startGlobalHook(keyCode: string, action: HoldAction) {
-  const channel = new Channel<{ down: boolean }>();
+/** What the shell reports: a hold's input down or up, or a toggle's press (`down` true). */
+interface GlobalKey {
+  action: KeybindAction;
+  down: boolean;
+}
+
+const TOGGLES: ReadonlySet<string> = new Set<ToggleAction>(["toggle-mute", "toggle-deafen"]);
+
+/** A report from the hook, as the shell sends it. */
+function onGlobalKey(message: GlobalKey) {
+  if (typeof message?.down !== "boolean") return;
+  const { action, down } = message;
+  if (isHoldAction(action)) {
+    // The shell has moved the engine's gate already: the page only shows the hold.
+    dbg("keys", `The global hook heard ${action} ${down ? "down" : "up"}`);
+    useVoiceStore.getState().globalHold(holdKeyOf(action), down);
+  } else if (TOGGLES.has(action) && down) {
+    hookToggle(action);
+  }
+}
+
+/** Every hold the hook reported is over: it stopped, or watches other keys now and lets go of its holds. */
+function clearGlobalHolds() {
+  const { globalHold } = useVoiceStore.getState();
+  globalHold("talk", false);
+  globalHold("mute", false);
+}
+
+async function startGlobalHook(bindings: GlobalBinding[]) {
+  const channel = new Channel<GlobalKey>();
   channel.onmessage = (message) => {
-    if (globalKeys === channel && typeof message?.down === "boolean") {
-      dbg("keys", `The global hook heard ${keyCode} ${message.down ? "down" : "up"}`);
-    }
+    if (globalKeys === channel) onGlobalKey(message);
   };
   globalKeys = channel;
+  globalHookStarted = true;
+  clearGlobalHolds();
+  const named = bindings.map((b) => `${b.keyCode} (${b.action})`).join(", ");
   try {
-    await invoke("start_global_key_listen", { keyCode, action, onKey: channel });
-    globalHookActive = true;
-    dbg("keys", `Global hook started for ${keyCode} (${action})`);
+    await invoke("start_global_key_listen", { bindings, onKey: channel });
+    dbg("keys", `Global hook started for ${named}`);
   } catch (e) {
-    // The shell still reads the key's state where it can (Windows); this window's own events
-    // serve while Flux is in front.
-    globalHookActive = false;
-    dbg("keys", `Global hook for ${keyCode} didn't start`, e);
+    // The shell still reads the keys' state where it can (Windows); this window's own events
+    // serve while Flux is in front. The next sync tries again.
+    if (globalKeys === channel) watching = "";
+    dbg("keys", `Global hook for ${named} didn't start`, e);
     // On macOS that is Input Monitoring missing, which Settings then says.
     void checkGlobalKeyAccess(false);
   }
@@ -123,20 +181,63 @@ async function startGlobalHook(keyCode: string, action: HoldAction) {
 
 async function stopGlobalHook() {
   globalKeys = null;
-  if (!globalHookActive) return;
-  globalHookActive = false;
+  if (!globalHookStarted) return;
+  globalHookStarted = false;
+  clearGlobalHolds();
   dbg("keys", "Global hook stopped");
   await invoke("stop_global_key_listen").catch(() => {});
 }
 
 const inVoice = () => !!useVoiceStore.getState().connectedChannelId;
 
+/** The bindings the hook was last started for, so an unchanged set doesn't restart it. */
+let watching = "";
+
 function syncGlobalHook() {
-  const kb = hookedHold();
+  const bindings = globalBindings();
   // On macOS without Input Monitoring the hook can't start: the window's own key events serve.
   const allowed = useKeybindsStore.getState().inputMonitoring !== false;
-  if (inVoice() && kb && allowed) void startGlobalHook(kb.key, kb.action);
-  else void stopGlobalHook();
+  if (inVoice() && bindings.length > 0 && allowed) {
+    const set = JSON.stringify(bindings);
+    if (set === watching && globalKeys) return;
+    watching = set;
+    void startGlobalHook(bindings);
+  } else {
+    watching = "";
+    void stopGlobalHook();
+  }
+}
+
+// ---- Toggles ----
+
+/**
+ * One press heard twice, by the hook and by the window (the click or key that brings Flux to the
+ * front, heard by the hook just before the window has the focus): within this long, one toggle.
+ */
+const SAME_PRESS_MS = 300;
+const lastToggle = new Map<ToggleAction, { by: "hook" | "window"; at: number }>();
+
+/**
+ * Runs a toggle keybind as its button does (its sound, the engine, what the others see), unless
+ * this is the other report of a press just toggled.
+ */
+function runToggle(action: ToggleAction, by: "hook" | "window") {
+  const now = performance.now();
+  const last = lastToggle.get(action);
+  if (last && last.by !== by && now - last.at < SAME_PRESS_MS) return;
+  lastToggle.set(action, { by, at: now });
+  if (action === "toggle-mute") useVoiceStore.getState().toggleMute();
+  else useVoiceStore.getState().toggleDeafen();
+}
+
+/**
+ * A toggle's press the hook heard. While Flux is in front its own key events toggle (a text field
+ * types the key instead), so the hook's report of the same press is no second toggle.
+ */
+function hookToggle(action: ToggleAction) {
+  if (!inVoice() || document.hasFocus()) return;
+  dbg("keys", `The global hook heard ${action}`);
+  runToggle(action, "hook");
 }
 
 /** Starts handling keybinds on the window; returns the cleanup. */
@@ -156,9 +257,10 @@ export function listenForKeybinds(): () => void {
     useVoiceStore.getState().holdKey(holdKeyOf(action), down);
   }
 
-  // macOS: whether the hook may hear the key in other apps, first. Only a look: Flux asks when
+  lastToggle.clear();
+  // macOS: whether the hook may hear the keys in other apps, first. Only a look: Flux asks when
   // push-to-talk is turned on, not as it starts.
-  if (hookedHold()) void checkGlobalKeyAccess(false).then(syncGlobalHook);
+  if (globalBindings().length > 0) void checkGlobalKeyAccess(false).then(syncGlobalHook);
   else syncGlobalHook();
 
   let prevChannel = useVoiceStore.getState().connectedChannelId;
@@ -191,7 +293,7 @@ export function listenForKeybinds(): () => void {
 
   // Back from System Settings, Input Monitoring may be on: then the hook starts (macOS).
   function onFocus() {
-    if (useKeybindsStore.getState().inputMonitoring !== false || !hookedHold()) return;
+    if (useKeybindsStore.getState().inputMonitoring !== false || globalBindings().length === 0) return;
     void checkGlobalKeyAccess(false).then((granted) => {
       if (granted) syncGlobalHook();
     });
@@ -241,14 +343,16 @@ export function listenForKeybinds(): () => void {
   /** The hold keybind in force for `code`, if any. */
   const holdFor = (code: string) => activeHolds().find((kb) => kb.key === code);
 
-  /** Runs the toggle keybinds bound to `code`; returns whether any matched. */
+  /**
+   * Runs the toggle keybinds bound to `code`, unless the hook just ran it for this press; returns
+   * whether any matched.
+   */
   function toggle(code: string) {
     let matched = false;
     for (const kb of useKeybindsStore.getState().keybinds) {
       if (kb.key !== code || isHoldAction(kb.action)) continue;
       matched = true;
-      if (kb.action === "toggle-mute") useVoiceStore.getState().toggleMute();
-      else useVoiceStore.getState().toggleDeafen();
+      runToggle(kb.action, "window");
     }
     return matched;
   }

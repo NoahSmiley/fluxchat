@@ -12,7 +12,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("livekit-client", async () => (await import("./voice-fakes.js")).fakeLiveKitModule());
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: mocks.invoke,
+  // A channel a page hands a command; a test delivers a message by calling its `onmessage`.
+  Channel: class {
+    onmessage: (message: unknown) => void = () => {};
+  },
+}));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (_name: string, handler: (event: { payload: unknown }) => void) => {
     mocks.listeners.push(handler);
@@ -65,6 +71,8 @@ import { resetAudioOutput } from "@/lib/audioOutput.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore } from "@/stores/voice/native.js";
 import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
+import { playMuteSound, playUnmuteSound } from "@/lib/sounds.js";
+import { listenForKeybinds } from "@/hooks/useKeybindListener.js";
 
 class FakeWorker {
   static created: FakeWorker[] = [];
@@ -226,6 +234,7 @@ describe("native voice in the desktop app", () => {
     await join();
     // Someone sharing their screen is in the screen room too; that must not add a tile.
     FakeRoom.created[0].addRemote("bob");
+    emit({ type: "mic", transmitting: true, serverMuted: false, serverDeafened: false });
     emit(participants({ muted: true }));
 
     expect(useVoiceStore.getState().participants).toEqual([
@@ -317,6 +326,22 @@ describe("native voice in the desktop app", () => {
       { settings: { inputDevice: "coreaudio:usb-mic" } },
       { settings: { micVolume: 1.5 } },
     ])));
+  });
+
+  // The engine plays them (in its own mix, on the press): the switches silence them there.
+  it("has the push-to-talk sounds on until turned off, each on its own, saved", async () => {
+    await join();
+    expect(calls("voice_configure").slice(-1)[0]).toMatchObject({ settings: { pushToTalkOnSound: true, pushToTalkOffSound: true } });
+
+    useVoiceStore.getState().updateAudioSetting("pushToTalkOnSound", false);
+    expect(calls("voice_configure").slice(-1)[0]).toEqual({ settings: { pushToTalkOnSound: false } });
+    useVoiceStore.getState().updateAudioSetting("pushToTalkOffSound", false);
+    expect(calls("voice_configure").slice(-1)[0]).toEqual({ settings: { pushToTalkOffSound: false } });
+    expect(JSON.parse(localStorage.getItem("flux-audio-settings") ?? "{}")).toMatchObject({ pushToTalkOnSound: false, pushToTalkOffSound: false });
+
+    useVoiceStore.getState().updateAudioSetting("pushToTalkOnSound", true);
+    expect(calls("voice_configure").slice(-1)[0]).toEqual({ settings: { pushToTalkOnSound: true } });
+    useVoiceStore.getState().updateAudioSetting("pushToTalkOffSound", true);
   });
 
   it("turns noise suppression off and on, saved", async () => {
@@ -710,5 +735,136 @@ describe("server mute and deafen", () => {
     // Lifted: our own mute is as we left it.
     emit({ type: "mic", transmitting: true, serverMuted: false, serverDeafened: false });
     expect(useVoiceStore.getState()).toMatchObject({ serverMuted: false, serverDeafened: false, isMuted: false, transmitting: true });
+  });
+});
+
+/**
+ * The engine mutes our microphone track whenever it isn't sending, and that is what everyone
+ * else's client shows of us: our own tile shows exactly the same, never our mute setting alone.
+ */
+describe("your own mute, as the others see it", () => {
+  const mic = (transmitting: boolean) => emit({ type: "mic", transmitting, serverMuted: false, serverDeafened: false });
+  const me = () => useVoiceStore.getState().participants.find((p) => p.userId === "me");
+  const bindKey = (action: "push-to-talk" | "push-to-mute", key: string) => useKeybindsStore.getState().setKeybind(action, key, key);
+
+  afterEach(() => {
+    useKeybindsStore.getState().clearKeybind("push-to-mute");
+  });
+
+  it("shows you muted while push to mute is held, and not a moment after, your mute untouched", async () => {
+    bindKey("push-to-mute", "Mouse3");
+    await join();
+    mic(true);
+    emit(participants());
+    expect(me()?.isMuted).toBe(false);
+
+    // Held in the window: the engine closes the gate and says so.
+    useVoiceStore.getState().holdKey("mute", true);
+    mic(false);
+    expect(me()).toMatchObject({ isMuted: true, isDeafened: false, moderated: false });
+    expect(useVoiceStore.getState()).toMatchObject({ isMuted: false, heldKeys: { talk: 0, mute: 1 } });
+
+    useVoiceStore.getState().holdKey("mute", false);
+    mic(true);
+    expect(me()?.isMuted).toBe(false);
+    expect(useVoiceStore.getState()).toMatchObject({ isMuted: false, heldKeys: { talk: 0, mute: 0 } });
+
+    // Held with Flux in the background: the global hook's reports, the engine's word the same.
+    useVoiceStore.getState().globalHold("mute", true);
+    mic(false);
+    expect(me()?.isMuted).toBe(true);
+    expect(useVoiceStore.getState().heldKeys.mute).toBe(2);
+    useVoiceStore.getState().globalHold("mute", false);
+    mic(true);
+    expect(me()?.isMuted).toBe(false);
+    expect(calls("voice_set_muted")).toEqual([]);
+  });
+
+  // Under push to talk the others see us muted until the key is held: so do we.
+  it("shows you muted while push to talk waits for its key, and live while it's held", async () => {
+    bindKey("push-to-talk", "Backquote");
+    useVoiceStore.getState().setPushToTalk(true);
+    await join();
+    mic(false);
+    emit(participants());
+    expect(me()?.isMuted).toBe(true);
+    expect(useVoiceStore.getState().isMuted).toBe(false);
+
+    useVoiceStore.getState().holdKey("talk", true);
+    mic(true);
+    expect(me()?.isMuted).toBe(false);
+    useVoiceStore.getState().holdKey("talk", false);
+    mic(false);
+    expect(me()?.isMuted).toBe(true);
+  });
+
+  it("forgets every hold on leaving", async () => {
+    await join();
+    useVoiceStore.getState().holdKey("mute", true);
+    useVoiceStore.getState().globalHold("talk", true);
+    leaveAndReset();
+    expect(useVoiceStore.getState().heldKeys).toEqual({ talk: 0, mute: 0 });
+    // Outside a call nothing is noted.
+    useVoiceStore.getState().globalHold("mute", true);
+    expect(useVoiceStore.getState().heldKeys).toEqual({ talk: 0, mute: 0 });
+  });
+});
+
+/**
+ * Toggle mute and toggle deafen from the global hook (Flux in the background): the same toggle the
+ * buttons run, once a press, its sound, the engine and what everyone sees included.
+ */
+describe("toggle keys heard by the global hook", () => {
+  let stopListening: () => void = () => {};
+  type KeyChannel = { onmessage: (message: unknown) => void };
+  const hookChannel = () => (calls("start_global_key_listen").slice(-1)[0] as { onKey: KeyChannel } | undefined)?.onKey;
+  const press = (action: string) => hookChannel()!.onmessage({ action, down: true });
+  const focused = (front: boolean) => vi.spyOn(document, "hasFocus").mockReturnValue(front);
+  const keydown = (code: string) => window.dispatchEvent(new KeyboardEvent("keydown", { code, cancelable: true }));
+
+  beforeEach(async () => {
+    useKeybindsStore.getState().setKeybind("toggle-mute", "KeyM", "M");
+    useKeybindsStore.getState().setKeybind("toggle-deafen", "KeyD", "D");
+    await join();
+    emit({ type: "mic", transmitting: true, serverMuted: false, serverDeafened: false });
+    emit(participants());
+    stopListening = listenForKeybinds();
+    await vi.waitFor(() => expect(hookChannel()).toBeDefined());
+  });
+
+  afterEach(() => {
+    stopListening();
+    vi.restoreAllMocks();
+    useKeybindsStore.getState().clearKeybind("toggle-mute");
+    useKeybindsStore.getState().clearKeybind("toggle-deafen");
+  });
+
+  it("mutes and unmutes once a press, as the button does", async () => {
+    focused(false);
+    press("toggle-mute");
+    await vi.waitFor(() => expect(calls("voice_set_muted")).toEqual([{ muted: true }]));
+    expect(useVoiceStore.getState().isMuted).toBe(true);
+    expect(useVoiceStore.getState().participants[0]).toMatchObject({ userId: "me", isMuted: true });
+    expect(playMuteSound).toHaveBeenCalledTimes(1);
+
+    press("toggle-mute");
+    await vi.waitFor(() => expect(calls("voice_set_muted")).toEqual([{ muted: true }, { muted: false }]));
+    expect(useVoiceStore.getState().isMuted).toBe(false);
+    expect(useVoiceStore.getState().participants[0]).toMatchObject({ userId: "me", isMuted: false });
+    expect(playUnmuteSound).toHaveBeenCalledTimes(1);
+
+    press("toggle-deafen");
+    await vi.waitFor(() => expect(calls("voice_set_deafened")).toEqual([{ deafened: true }]));
+    expect(useVoiceStore.getState()).toMatchObject({ isDeafened: true, isMuted: true });
+  });
+
+  it("toggles once with Flux in front, the window's press and the hook's report of it alike", async () => {
+    focused(true);
+    keydown("KeyM");
+    press("toggle-mute");
+    await flush();
+    expect(calls("voice_set_muted")).toEqual([{ muted: true }]);
+    expect(useVoiceStore.getState().isMuted).toBe(true);
+    expect(playMuteSound).toHaveBeenCalledTimes(1);
   });
 });

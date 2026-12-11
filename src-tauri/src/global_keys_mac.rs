@@ -1,12 +1,14 @@
-//! Global push-to-talk on macOS, as `global_keys.rs` does it on Windows.
+//! Global keybinds on macOS (push to talk, push to mute, toggle mute and toggle deafen), as
+//! `global_keys.rs` does them on Windows.
 //!
-//! Webview key events only fire while Flux is focused, so the key or mouse button bound to
-//! push-to-talk or push-to-mute is watched with a Quartz event tap instead. The tap only listens
-//! (`kCGEventTapOptionListenOnly`): it is handed a copy of each event and can neither swallow nor
-//! hold it up on its way to the app it is for. Each press and release mutes or unmutes the native
-//! voice engine directly (no round trip through the webview, so the first syllable is not
-//! clipped), then is reported to the client over the channel its page handed
-//! `start_global_key_listen` (hold_channel.rs), so its state follows.
+//! Webview key events only fire while Flux is focused, so the keys and mouse buttons bound to the
+//! keybinds are watched with a Quartz event tap instead, a set of them at once
+//! (global_bindings.rs). The tap only listens (`kCGEventTapOptionListenOnly`): it is handed a copy
+//! of each event and can neither swallow nor hold it up on its way to the app it is for. Each
+//! press and release of a hold mutes or unmutes the native voice engine directly (no round trip
+//! through the webview, so the first syllable is not clipped), then is reported to the client over
+//! the channel its page handed `start_global_key_listen` (hold_channel.rs), so its state follows.
+//! A toggle's press is only reported, once a press, and the page toggles.
 //!
 //! macOS gives a listening tap keyboard events only with Input Monitoring, or Accessibility,
 //! which covers it ([`global_key_access`]). Without it the tap is not made at all (making one
@@ -15,15 +17,17 @@
 //!
 //! A release can still go unseen: another app's secure input (a password field) hides keys from
 //! every tap, macOS turns a tap off when it falls behind, and a Mac can sleep with the key down.
-//! So while the input is held the tap checks four times a second whether it still is, and also
-//! when another app comes to the front, when the Mac wakes and when the tap is turned back on; a
-//! hold is let go when the Mac goes to sleep and when another user's session takes the screen.
+//! So while a hold's input is held the tap checks four times a second whether it still is, and
+//! also when another app comes to the front, when the Mac wakes and when the tap is turned back
+//! on; a hold is let go when the Mac goes to sleep and when another user's session takes the
+//! screen. A toggle's press after an unseen release is told from a repeat by the event itself.
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut, NonNull};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex, Once, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use block2::RcBlock;
 use objc2_app_kit::{
@@ -34,68 +38,64 @@ use objc2_foundation::{NSNotification, NSNotificationName};
 use tauri::ipc::Channel;
 use tauri::AppHandle;
 
+use crate::global_bindings::{self, Action, BindingRequest, ToggleKey, Watched, MAX_BINDINGS};
+use crate::hold_channel::{self, KeyEvent, KeyStatus};
+
 static APP: OnceLock<AppHandle> = OnceLock::new();
-/// Whether the bound input is held.
-static HELD: Hold = Hold::new();
-/// The binding is push-to-talk (held = unmuted) rather than push-to-mute.
-static PUSH_TO_TALK: AtomicBool = AtomicBool::new(true);
-/// Whether presses drive the native engine (the client named the action).
-static NATIVE_HOLD: AtomicBool = AtomicBool::new(false);
-/// The input watched now, for the checks made outside the tap's thread.
-static BOUND: Mutex<Option<Binding>> = Mutex::new(None);
+/// Whether each slot's input is held, for the holds among the bindings.
+static HELD: [Hold; MAX_BINDINGS] = [const { Hold::new() }; MAX_BINDINGS];
+/// The bindings watched now, by slot, for the checks made outside the tap's thread.
+static WATCHED: Mutex<Vec<Watched<Binding>>> = Mutex::new(Vec::new());
 static TAP: Mutex<Option<TapThread>> = Mutex::new(None);
 
 /// What `start_global_key_listen` answers without Input Monitoring.
 const NO_ACCESS: &str = "Flux needs Input Monitoring to hear keys while another app is in front";
 
-/// Starts reporting presses of `key_code` (a `KeyboardEvent.code` such as `"KeyV"`, or
-/// `"Mouse<n>"` for `MouseEvent.button` n) to `on_key`, the calling page's channel, and to no
-/// other. Replaces any previous binding and channel. With `action` (`"push-to-talk"` or
-/// `"push-to-mute"`) presses also drive the native voice engine. Fails without Input Monitoring,
-/// without asking for it.
+/// Starts watching `bindings` (each a `KeyboardEvent.code` such as `"KeyV"`, or `"Mouse<n>"` for
+/// `MouseEvent.button` n, and its keybind) and reporting them to `on_key`, the calling page's
+/// channel, and to no other. Replaces any previous bindings and channel; a hold of the previous
+/// ones is let go. A hold's presses also drive the native voice engine; a toggle's go to the page
+/// only. Fails when none of them can be heard, and without Input Monitoring, without asking for
+/// it.
 #[tauri::command]
 pub fn start_global_key_listen(
     app: AppHandle,
-    key_code: String,
-    action: Option<String>,
-    on_key: Channel<crate::hold_channel::HoldKey>,
+    bindings: Vec<BindingRequest>,
+    on_key: Channel<KeyEvent>,
 ) -> Result<(), String> {
-    let binding =
-        Binding::parse(&key_code).ok_or_else(|| format!("unsupported key code: {key_code}"))?;
+    let (watched, unheard) = global_bindings::watch_list(&bindings, Binding::parse);
+    for e in &unheard {
+        log::warn!("global keys: {e}");
+    }
+    let unheard = (!unheard.is_empty()).then(|| unheard.join("; "));
+    if watched.is_empty() {
+        stop_global_key_listen();
+        return Err(unheard.unwrap_or_else(|| "no keybind to watch".into()));
+    }
     if !has_access() {
         return Err(NO_ACCESS.into());
     }
     APP.get_or_init(|| app);
-    crate::hold_channel::listen(on_key);
-    // A hold of the previous binding ends with it, for the action it drove.
-    let_go();
-    crate::hold_channel::set_status(crate::hold_channel::KeyStatus {
-        listening: true,
-        key_code: Some(key_code.clone()),
-        action: action.clone(),
-        hook_installed: true,
-        ..Default::default()
-    });
-    log::info!("global keys: watching {key_code} for {}", action.as_deref().unwrap_or("the page only"));
-    match action.as_deref() {
-        Some("push-to-talk") => {
-            PUSH_TO_TALK.store(true, Ordering::Relaxed);
-            NATIVE_HOLD.store(true, Ordering::Relaxed);
-        }
-        Some("push-to-mute") => {
-            PUSH_TO_TALK.store(false, Ordering::Relaxed);
-            NATIVE_HOLD.store(true, Ordering::Relaxed);
-        }
-        _ => NATIVE_HOLD.store(false, Ordering::Relaxed),
-    }
+    hold_channel::listen(on_key);
+    let described: Vec<String> = watched.iter().map(Watched::describe).collect();
+    log::info!("global keys: watching {}", described.join(", "));
     watch_workspace();
 
     let mut tap = TAP.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(previous) = tap.take() {
         previous.stop();
     }
-    *BOUND.lock().unwrap_or_else(PoisonError::into_inner) = Some(binding);
-    *tap = Some(TapThread::start(binding)?);
+    // A hold of the previous bindings ends with them, for the keybind it drove.
+    let_go();
+    hold_channel::set_status(KeyStatus {
+        listening: true,
+        bindings: described,
+        hook_installed: true,
+        error: unheard,
+        ..Default::default()
+    });
+    *WATCHED.lock().unwrap_or_else(PoisonError::into_inner) = watched.clone();
+    *tap = Some(TapThread::start(watched)?);
     Ok(())
 }
 
@@ -104,10 +104,10 @@ pub fn stop_global_key_listen() {
     if let Some(tap) = TAP.lock().unwrap_or_else(PoisonError::into_inner).take() {
         tap.stop();
     }
-    BOUND.lock().unwrap_or_else(PoisonError::into_inner).take();
     let_go();
-    crate::hold_channel::update_status(|s| s.listening = false);
-    crate::hold_channel::stop();
+    WATCHED.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    hold_channel::update_status(|s| s.listening = false);
+    hold_channel::stop();
 }
 
 /// Whether Flux may hear keys and buttons while another app is in front: Input Monitoring, or
@@ -255,6 +255,27 @@ impl Binding {
     }
 }
 
+/// The events the tap asks for: every watched binding's, and no others.
+fn mask(watched: &[Watched<Binding>]) -> u64 {
+    watched.iter().fold(0, |mask, w| mask | w.binding.mask())
+}
+
+/// What an event does to the watched bindings: each slot it presses (`true`) or lets go of
+/// (`false`). Several slots may share an input (two keybinds on one key): each hears it.
+fn edges(
+    watched: &[Watched<Binding>],
+    event: u32,
+    keycode: i64,
+    button: i64,
+    flags: u64,
+) -> impl Iterator<Item = (usize, bool)> + '_ {
+    watched.iter().enumerate().filter_map(move |(slot, w)| {
+        w.binding
+            .edge(event, keycode, button, flags)
+            .map(|down| (slot, down))
+    })
+}
+
 /// The Quartz button for `"Mouse"` + `MouseEvent.button` (0 left, 1 middle, 2 right, 3 back,
 /// 4 forward).
 fn mouse_button(code: &str) -> Option<u32> {
@@ -352,8 +373,8 @@ fn key_code(code: &str) -> Option<u16> {
 
 // ---- Holding ----
 
-/// Whether the bound input is held: a repeat, or a second report of one press or release,
-/// changes nothing.
+/// Whether a hold's input is held: a repeat, or a second report of one press or release, changes
+/// nothing.
 struct Hold(AtomicBool);
 
 impl Hold {
@@ -383,48 +404,77 @@ impl Hold {
 }
 
 /// A hold started or ended: the engine first, then the page.
-fn report_hold(down: bool) {
-    if NATIVE_HOLD.load(Ordering::Relaxed) {
-        if let Some(app) = APP.get() {
-            let key = if PUSH_TO_TALK.load(Ordering::Relaxed) {
-                flux_voice::HoldKey::Talk
-            } else {
-                flux_voice::HoldKey::Mute
-            };
-            crate::voice::hold(app, key, down);
-        }
+fn report_hold(action: Action, down: bool) {
+    if let (Some(key), Some(app)) = (action.hold_key(), APP.get()) {
+        crate::voice::hold(app, key, down);
     }
-    crate::hold_channel::update_status(|s| {
-        s.held = down;
+    let held = HELD.iter().any(Hold::is_held);
+    hold_channel::update_status(|s| {
+        s.held = held;
         if down {
             s.hook_presses += 1;
         } else {
             s.hook_releases += 1;
         }
     });
-    crate::hold_channel::report(down);
+    hold_channel::report(action, down);
 }
 
-/// What the tap did since its binding was last set, for "Copy logs".
+/// A toggle's input went down (`repeat`: the key's auto-repeat) or up: true when that toggles,
+/// once a press. A press that is no repeat while the input counts as down follows a release that
+/// went unseen (secure input hid it): it is a press of its own.
+fn toggled(toggle: &mut ToggleKey, down: bool, repeat: bool) -> bool {
+    if !down || !repeat {
+        toggle.release();
+    }
+    down && toggle.press(Instant::now())
+}
+
+/// A toggle's press: the page toggles.
+fn report_toggle(action: Action) {
+    hold_channel::update_status(|s| {
+        s.hook_presses += 1;
+        s.toggles += 1;
+    });
+    hold_channel::report(action, true);
+}
+
+/// What the tap did since its bindings were last set, for "Copy logs".
 #[tauri::command]
-pub fn global_key_status() -> crate::hold_channel::KeyStatus {
-    crate::hold_channel::status()
+pub fn global_key_status() -> KeyStatus {
+    hold_channel::status()
 }
 
-/// Lets go of the hold (the Mac goes to sleep, or another session takes the screen).
+/// The keybind of each slot watched now.
+fn watched_actions() -> Vec<(Action, Binding)> {
+    WATCHED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|w| (w.action, w.binding))
+        .collect()
+}
+
+/// Lets go of every hold (the bindings change, the Mac goes to sleep, or another session takes
+/// the screen).
 fn let_go() {
-    if HELD.release() {
-        report_hold(false);
+    let watched = watched_actions();
+    for (slot, held) in HELD.iter().enumerate() {
+        if held.release() {
+            if let Some(&(action, _)) = watched.get(slot) {
+                report_hold(action, false);
+            }
+        }
     }
 }
 
-/// Lets go of the hold if its input is up, its release unseen (another app came to the front,
+/// Lets go of each hold whose input is up, its release unseen (another app came to the front,
 /// the Mac woke).
 fn let_go_unless_down() {
-    let bound = *BOUND.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(binding) = bound {
-        if HELD.is_held() && HELD.sync(binding.is_down()) {
-            report_hold(false);
+    for (slot, (action, binding)) in watched_actions().into_iter().enumerate() {
+        let held = &HELD[slot];
+        if held.is_held() && held.sync(binding.is_down()) {
+            report_hold(action, false);
         }
     }
 }
@@ -464,12 +514,28 @@ const CHECK_SECONDS: f64 = 0.25;
 
 /// What the tap's thread keeps: shared with its callbacks, which run on that thread only.
 struct Tap {
-    binding: Binding,
+    watched: Vec<Watched<Binding>>,
+    /// The toggles' presses, by slot.
+    toggles: [ToggleKey; MAX_BINDINGS],
     port: CFMachPortRef,
     timer: CFRunLoopTimerRef,
     run_loop: CFRunLoopRef,
     /// Taken by the first check, which runs once the loop does: from then on a stop reaches it.
     ready: Option<mpsc::Sender<Result<usize, String>>>,
+}
+
+impl Tap {
+    /// Lets go of each hold whose input is up now (the tap may have missed its release); true
+    /// while any is still held.
+    fn check_holds(&self) -> bool {
+        for (slot, w) in self.watched.iter().enumerate() {
+            let held = &HELD[slot];
+            if held.is_held() && held.sync(w.binding.is_down()) {
+                report_hold(w.action, false);
+            }
+        }
+        HELD.iter().any(Hold::is_held)
+    }
 }
 
 /// A thread running one tap on its own run loop until [`TapThread::stop`].
@@ -479,13 +545,15 @@ struct TapThread {
 }
 
 impl TapThread {
-    fn start(binding: Binding) -> Result<Self, String> {
+    fn start(watched: Vec<Watched<Binding>>) -> Result<Self, String> {
         // A new tap starts with nothing held.
-        HELD.release();
+        for held in &HELD {
+            held.release();
+        }
         let (ready_tx, ready_rx) = mpsc::channel();
         let handle = thread::Builder::new()
             .name("global-key-tap".into())
-            .spawn(move || run_tap(binding, ready_tx))
+            .spawn(move || run_tap(watched, ready_tx))
             .map_err(|e| format!("cannot start the key tap thread: {e}"))?;
         match ready_rx.recv() {
             Ok(Ok(run_loop)) => Ok(Self { run_loop, handle }),
@@ -508,9 +576,11 @@ impl TapThread {
     }
 }
 
-fn run_tap(binding: Binding, ready: mpsc::Sender<Result<usize, String>>) {
+fn run_tap(watched: Vec<Watched<Binding>>, ready: mpsc::Sender<Result<usize, String>>) {
+    let events = mask(&watched);
     let tap = Box::into_raw(Box::new(Tap {
-        binding,
+        watched,
+        toggles: Default::default(),
         port: null_mut(),
         timer: null_mut(),
         run_loop: null_mut(),
@@ -524,7 +594,7 @@ fn run_tap(binding: Binding, ready: mpsc::Sender<Result<usize, String>>) {
             SESSION_EVENT_TAP,
             HEAD_INSERT_EVENT_TAP,
             LISTEN_ONLY,
-            binding.mask(),
+            events,
             on_event,
             tap.cast(),
         );
@@ -591,28 +661,43 @@ extern "C" fn on_event(
             // macOS turned the tap off; a release may have gone by meanwhile.
             // SAFETY: the tap's own port.
             unsafe { CGEventTapEnable(tap.port, true) };
-            if HELD.is_held() && HELD.sync(tap.binding.is_down()) {
-                report_hold(false);
-            }
+            tap.check_holds();
         }
         _ => {
             // SAFETY: a valid event for the length of the callback.
-            let (keycode, button, flags) = unsafe {
+            let (keycode, button, flags, repeat) = unsafe {
                 (
                     CGEventGetIntegerValueField(event, KEYBOARD_EVENT_KEYCODE),
                     CGEventGetIntegerValueField(event, MOUSE_EVENT_BUTTON_NUMBER),
                     CGEventGetFlags(event),
+                    event_type == KEY_DOWN
+                        && CGEventGetIntegerValueField(event, KEYBOARD_EVENT_AUTOREPEAT) != 0,
                 )
             };
-            match tap.binding.edge(event_type, keycode, button, flags) {
-                Some(true) => {
-                    if HELD.press() {
-                        report_hold(true);
-                        check_while_held(tap.timer);
+            let Tap {
+                watched,
+                toggles,
+                timer,
+                ..
+            } = tap;
+            let mut started = false;
+            for (slot, down) in edges(watched, event_type, keycode, button, flags) {
+                let action = watched[slot].action;
+                if action.is_toggle() {
+                    if toggled(&mut toggles[slot], down, repeat) {
+                        report_toggle(action);
                     }
+                } else if down {
+                    if HELD[slot].press() {
+                        report_hold(action, true);
+                        started = true;
+                    }
+                } else if HELD[slot].release() {
+                    report_hold(action, false);
                 }
-                Some(false) => let_go(),
-                None => {}
+            }
+            if started {
+                check_while_held(*timer);
             }
         }
     }
@@ -625,10 +710,7 @@ extern "C" fn on_check(timer: CFRunLoopTimerRef, info: *mut c_void) {
     if let Some(ready) = tap.ready.take() {
         let _ = ready.send(Ok(tap.run_loop as usize));
     }
-    if HELD.is_held() && HELD.sync(tap.binding.is_down()) {
-        report_hold(false);
-    }
-    if !HELD.is_held() {
+    if !tap.check_holds() {
         // Nothing to check until the next press.
         // SAFETY: this timer, on its own thread.
         unsafe { CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + 1.0e9) };
@@ -668,8 +750,9 @@ const HEAD_INSERT_EVENT_TAP: u32 = 0;
 const LISTEN_ONLY: u32 = 1;
 /// `kCGEventSourceStateHIDSystemState`: the hardware's own state.
 const HID_SYSTEM_STATE: i32 = 1;
-/// `kCGMouseEventButtonNumber`, `kCGKeyboardEventKeycode`.
+/// `kCGMouseEventButtonNumber`, `kCGKeyboardEventAutorepeat`, `kCGKeyboardEventKeycode`.
 const MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
+const KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 const KEYBOARD_EVENT_KEYCODE: u32 = 9;
 
 #[repr(C)]
@@ -913,5 +996,73 @@ mod tests {
         assert!(hold.is_held());
         assert!(hold.sync(false), "up: the release went unseen");
         assert!(!hold.is_held());
+    }
+
+    fn watched(bindings: &[(&str, Action)]) -> Vec<Watched<Binding>> {
+        let asked: Vec<BindingRequest> = bindings
+            .iter()
+            .map(|&(code, action)| BindingRequest {
+                key_code: code.into(),
+                action,
+            })
+            .collect();
+        let (watched, unheard) = global_bindings::watch_list(&asked, Binding::parse);
+        assert!(unheard.is_empty(), "{unheard:?}");
+        watched
+    }
+
+    /// Several keybinds at once: the tap asks for every one's events, each event is for the
+    /// slots bound to its input and no other, and two keybinds on one key both hear it.
+    #[test]
+    fn several_bindings_each_hear_their_own_input() {
+        let set = watched(&[
+            ("KeyV", Action::PushToTalk),
+            ("Mouse3", Action::PushToMute),
+            ("KeyM", Action::ToggleMute),
+            ("KeyM", Action::ToggleDeafen),
+        ]);
+        assert_eq!(set.len(), MAX_BINDINGS);
+        let bits = |events: &[u32]| events.iter().fold(0u64, |m, e| m | 1 << e);
+        assert_eq!(
+            mask(&set),
+            bits(&[KEY_DOWN, KEY_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_UP])
+        );
+        // A modifier among them adds its flag changes.
+        let with_shift = watched(&[("ShiftLeft", Action::PushToTalk), ("KeyM", Action::ToggleMute)]);
+        assert_eq!(mask(&with_shift), bits(&[FLAGS_CHANGED, KEY_DOWN, KEY_UP]));
+        let shift: Vec<(usize, bool)> =
+            edges(&with_shift, FLAGS_CHANGED, 0x38, 0, SHIFT | 0x02).collect();
+        assert_eq!(shift, [(0, true)]);
+        let hit = |event: u32, keycode: i64, button: i64| -> Vec<(usize, bool)> {
+            edges(&set, event, keycode, button, 0).collect()
+        };
+        assert_eq!(hit(KEY_DOWN, 0x09, 0), [(0, true)], "V");
+        assert_eq!(hit(KEY_UP, 0x09, 0), [(0, false)]);
+        assert_eq!(hit(OTHER_MOUSE_DOWN, 0, 3), [(1, true)], "back button");
+        assert_eq!(hit(KEY_DOWN, 0x2E, 0), [(2, true), (3, true)], "M, twice");
+        assert_eq!(hit(KEY_UP, 0x2E, 0), [(2, false), (3, false)]);
+        assert!(hit(KEY_DOWN, 0x00, 0).is_empty(), "A");
+        assert!(hit(OTHER_MOUSE_DOWN, 0, 4).is_empty(), "forward button");
+        assert!(edges(&[], KEY_DOWN, 0x09, 0, 0).next().is_none());
+        assert_eq!(mask(&[]), 0);
+    }
+
+    /// A toggle's key held down sends key-downs marked as repeats: one toggle. A key-down that is
+    /// no repeat while the key counts as down means its release went unseen: a toggle of its own.
+    #[test]
+    fn a_toggle_key_toggles_once_a_press() {
+        let mut key = ToggleKey::default();
+        assert!(toggled(&mut key, true, false));
+        for _ in 0..20 {
+            assert!(!toggled(&mut key, true, true), "held, repeating");
+        }
+        assert!(!toggled(&mut key, false, false), "let go");
+        std::thread::sleep(global_bindings::TOGGLE_GAP);
+        assert!(toggled(&mut key, true, false), "pressed again");
+        std::thread::sleep(global_bindings::TOGGLE_GAP);
+        // Its release went unseen (secure input): the next real press still toggles.
+        assert!(toggled(&mut key, true, false), "after an unseen release");
+        // A second press at once is the key chattering, not a second toggle.
+        assert!(!toggled(&mut key, true, false), "chatter");
     }
 }
