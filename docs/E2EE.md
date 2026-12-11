@@ -351,6 +351,22 @@ normal join.
   ("Hidden holders").
 - A notice when someone's device key is one this client hasn't seen for them before (a new
   device or a reinstall).
+- A key holder whose audio this client can't decrypt is called out ("Check encryption"; on the
+  phone, "audio can't be decrypted right now"), once their frames have failed for 2 s with their
+  microphone live (published, subscribed, not muted). A microphone published in clear is called
+  out at once. When someone mutes, deafens, lets go of push to talk or is muted by a moderator,
+  LiveKit's SFU stops forwarding their microphone and sends a second of Opus silence of its own
+  on it, in clear with its trailer. That fails to decrypt like any frame of the server's ("No
+  frame skips decryption"), often before the mute itself arrives, and nothing of theirs follows
+  until they speak again. So a failure counts only while their microphone is live, and only once it
+  lasts; while they're muted nothing is said of their frames. In the native engine this is
+  `FrameState` (`crates/flux-voice/src/e2ee.rs`, `UNREADABLE_AFTER`); the phone's `VoiceRoom`
+  does the same. `cargo test -p flux-voice -- --ignored going_quiet_never_reads_as_frames_that_dont_decrypt`
+  mutes, quickly mutes, deafens, releases push to talk and moderator-mutes a member of a real
+  call; `frames_that_dont_decrypt_while_sent_are_said_to` checks that a member whose frames
+  really don't decrypt is called out whenever they send, before and after a mute, until the right
+  key comes. The phone's voice test (`ios/scripts/voicetest.sh`) checks both against the desktop's
+  side.
 
 ## Hidden holders
 

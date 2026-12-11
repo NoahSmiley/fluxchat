@@ -222,8 +222,15 @@ final class VoiceRoom: NSObject {
     private var decryptorStates: [ObjectIdentifier: E2EEState] = [:]
     /// What happened to remote microphones lately, newest last (the test probe).
     private(set) var trackLog: [String] = []
-    /// When each participant's frames started failing to decrypt.
+    /// When each participant's frames started failing to decrypt (who is re-armed).
     private var failingSince: [String: Date] = [:]
+    /// Since when each participant's frames have failed with their microphone live (not muted):
+    /// what counts as their audio not decrypting. When someone mutes (deafens, lets go of push to
+    /// talk, or a moderator mutes them), LiveKit's SFU sends a second of Opus silence of its own on
+    /// their track, in clear, which never decrypts here (no frame skips decryption), and nothing
+    /// of theirs after it until they speak again: the desktop's engine counts the same way
+    /// (crates/flux-voice, `e2ee::UNREADABLE_AFTER`).
+    private var failingLiveSince: [String: Date] = [:]
     /// Our publications whose encryptor has reported a state, by the publication itself.
     private var encryptorReported: [ObjectIdentifier: LocalTrackPublication] = [:]
     private var subscribing: Set<String> = []
@@ -398,7 +405,10 @@ final class VoiceRoom: NSObject {
             if allowed { next[entry.identity, default: Remote()].playing = true }
         }
         let now = Date()
-        for (identity, since) in failingSince where now.timeIntervalSince(since) > 2 && group.contains(identity) {
+        let failingLive = Set(tracks.values.filter { !$0.publication.isMuted && failingSince[$0.identity] != nil }.map { $0.identity })
+        failingLiveSince = failingLiveSince.filter { failingLive.contains($0.key) }
+        for identity in failingLive where failingLiveSince[identity] == nil { failingLiveSince[identity] = now }
+        for (identity, since) in failingLiveSince where now.timeIntervalSince(since) > 2 && group.contains(identity) {
             next[identity, default: Remote()].unreadable = true
         }
         if next != remote { remote = next }
@@ -515,7 +525,7 @@ final class VoiceRoom: NSObject {
                 keys.rearm(next)
             }
             rearmedAt = rearmedAt.filter { failingSince[$0.key] != nil }
-            if failingSince.values.contains(where: { now.timeIntervalSince($0) > 2 }) { refresh() }
+            if failingLiveSince.values.contains(where: { now.timeIntervalSince($0) > 2 }) { refresh() }
         }
     }
 

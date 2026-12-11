@@ -202,9 +202,27 @@ final class VoiceCallTests: XCTestCase {
             let seen = try await harness.state()
             XCTAssertEqual(seen.phone?.trackBlocks(dana, 990), 0, "nothing of dana's clear frames decoded (\(mode))")
             XCTAssertEqual(seen.phone?.speakerBlocks(990), 0, "nor reached the speaker (\(mode))")
+            // dana sends all along and none of it decrypts: the phone says so.
+            try await until("the phone says dana's audio can't be decrypted (\(mode))") { $0.phone?.unreadable.contains(dana) == true }
             try await harness.command("dana", "sendClear", nil, extra: ["mode": "off"])
             try await until("dana encrypting again, heard again") { $0.phone?.speaker(440) == true }
+            try await until("and no longer said not to decrypt (\(mode))") { $0.phone?.unreadable.contains(dana) == false }
         }
+
+        // dana mutes: LiveKit's SFU sends a second of Opus silence of its own on her track, which
+        // never decrypts here (no frame skips decryption), and nothing of hers after it. Her mute
+        // is not her audio failing to decrypt, however long it lasts.
+        try await harness.command("dana", "mute", nil)
+        try await until("dana's mute: the server's silence fails at the phone's decryptor") { s in
+            s.phone?.tracks.contains { $0["identity"] as? String == dana && Harness.Side.failed($0) } == true
+        }
+        try await Task.sleep(for: .seconds(4))
+        let muted = try await harness.state().phone?.unreadable ?? []
+        XCTAssertFalse(muted.contains(dana), "dana muted is not dana's audio failing to decrypt: \(muted)")
+        try await harness.command("dana", "unmute", nil)
+        try await until("dana unmuted, heard again") { $0.phone?.speaker(440) == true }
+        let back = try await harness.state().phone?.unreadable ?? []
+        XCTAssertFalse(back.contains(dana), "nor once she's back: \(back)")
 
         // Mute and unmute from the bar.
         app.buttons["call-mute"].tap()
@@ -579,6 +597,8 @@ struct Harness {
         /// The phone's security warnings, and blocks of its tone at the encoder with the gate shut.
         let hidden: [String]
         let formerlyHidden: [String]
+        /// Key holders whose audio the phone says it can't decrypt.
+        let unreadable: [String]
         let leaks: Int?
         /// A page peer's: the length of the trailer LiveKit named for server-injected frames.
         let sifTrailer: Int
@@ -614,6 +634,7 @@ struct Harness {
             let security = json["security"] as? [String: Any] ?? [:]
             hidden = security["hidden"] as? [String] ?? []
             formerlyHidden = security["formerlyHidden"] as? [String] ?? []
+            unreadable = json["unreadable"] as? [String] ?? []
             leaks = capture["leaks"] as? Int
             sifTrailer = json["sifTrailer"] as? Int ?? 0
         }

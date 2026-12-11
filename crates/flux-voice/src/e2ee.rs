@@ -28,6 +28,7 @@
 //! from before they left.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
@@ -80,6 +81,114 @@ impl From<LkEncryptionState> for EncryptionState {
             LkEncryptionState::KeyRatcheted => Self::KeyRatcheted,
             LkEncryptionState::InternalError => Self::InternalError,
         }
+    }
+}
+
+impl EncryptionState {
+    /// The frame cryptor couldn't decrypt (or encrypt) a frame.
+    fn is_cryptor_failure(self) -> bool {
+        matches!(
+            self,
+            Self::EncryptionFailed
+                | Self::DecryptionFailed
+                | Self::MissingKey
+                | Self::InternalError
+        )
+    }
+}
+
+/// How long someone's frames must go on failing to decrypt, with their
+/// microphone live, before the call says it can't decrypt them.
+///
+/// When someone mutes (deafens, lets go of push to talk, or a moderator
+/// mutes them), LiveKit's SFU stops forwarding their microphone and sends a
+/// second of Opus silence of its own on their track, in clear, ending in its
+/// "server-injected" trailer. No frame skips decryption ("No frame skips
+/// decryption", docs/E2EE.md), so each of those fails here, often before the
+/// mute itself arrives, and nothing of theirs comes after it to say otherwise
+/// until they speak again. A failure while their microphone is muted (or gone)
+/// says nothing about their frames, and one that starts as they go quiet
+/// doesn't last; a key that really doesn't decrypt what they send does.
+pub(crate) const UNREADABLE_AFTER: Duration = Duration::from_secs(2);
+
+/// One participant's frame encryption: what LiveKit's cryptor last reported,
+/// and what the UI is shown of it. The UI is shown our own, and anything but
+/// a failure, as reported (`Unencrypted` too: a microphone published in clear
+/// is never theirs to mute away). Someone else's failure is shown only once
+/// it has lasted [`UNREADABLE_AFTER`] with their microphone live, and only
+/// while it stays live: muted, they are shown as `New` (nothing to say).
+#[derive(Debug)]
+pub(crate) struct FrameState {
+    reported: EncryptionState,
+    local: bool,
+    /// Since when their frames have failed with their microphone live.
+    failing_since: Option<Instant>,
+    /// What the UI was last told, if anything.
+    shown: Option<EncryptionState>,
+}
+
+impl FrameState {
+    pub fn new(reported: EncryptionState, local: bool) -> Self {
+        Self {
+            reported,
+            local,
+            failing_since: None,
+            shown: None,
+        }
+    }
+
+    /// What the cryptor (or the publication) last said.
+    pub fn reported(&self) -> EncryptionState {
+        self.reported
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.local
+    }
+
+    /// The cryptor said `state`; [`Self::judge`] decides what the UI sees.
+    pub fn report(&mut self, state: EncryptionState) {
+        self.reported = state;
+    }
+
+    /// What the UI should be told now, with their microphone `live`
+    /// (published, subscribed and not muted) or not, if that changed.
+    pub fn judge(&mut self, live: bool, now: Instant) -> Option<EncryptionState> {
+        let show = if self.local || !self.reported.is_cryptor_failure() {
+            self.failing_since = None;
+            self.reported
+        } else if live {
+            let since = *self.failing_since.get_or_insert(now);
+            if now.duration_since(since) < UNREADABLE_AFTER {
+                return None;
+            }
+            self.reported
+        } else {
+            // Nothing of theirs comes: nothing is said of it, and a failure
+            // said before is taken back until they send again.
+            self.failing_since = None;
+            self.gone()?
+        };
+        if self.shown == Some(show) {
+            return None;
+        }
+        self.shown = Some(show);
+        Some(show)
+    }
+
+    /// A failure not shown yet: to be judged again as time passes, and as
+    /// their microphone comes and goes.
+    pub fn pending(&self) -> bool {
+        !self.local && self.reported.is_cryptor_failure() && self.shown != Some(self.reported)
+    }
+
+    /// Their microphone is muted or gone (or they are): what the UI should be
+    /// told instead of a problem it was shown, since nothing of theirs comes
+    /// to decrypt.
+    pub fn gone(&self) -> Option<EncryptionState> {
+        self.shown
+            .filter(|s| s.is_cryptor_failure() || *s == EncryptionState::Unencrypted)
+            .map(|_| EncryptionState::New)
     }
 }
 
@@ -691,5 +800,112 @@ mod tests {
                 .unwrap(),
             "\"decryptionFailed\""
         );
+    }
+}
+
+/// What the UI is shown of someone's frame encryption ([`FrameState`]).
+#[cfg(test)]
+mod frame_state_tests {
+    use super::*;
+    use EncryptionState::{DecryptionFailed, MissingKey, New, Ok, Unencrypted};
+
+    /// bob, heard: his frames decrypt with his microphone live.
+    fn heard_at(t0: Instant) -> FrameState {
+        let mut bob = FrameState::new(Ok, false);
+        assert_eq!(bob.judge(true, t0), Some(Ok));
+        bob
+    }
+
+    fn ms(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn going_quiet_is_never_a_failure() {
+        let t0 = Instant::now();
+        let mut bob = heard_at(t0);
+        // He mutes: the server's silence fails to decrypt before his mute arrives, and goes on
+        // failing (nothing of his follows) for as long as he is muted.
+        bob.report(DecryptionFailed);
+        assert_eq!(bob.judge(true, ms(t0, 1000)), None);
+        assert_eq!(bob.judge(false, ms(t0, 1010)), None);
+        assert!(bob.pending(), "judged again while it lasts");
+        for at in [3_000, 10_000, 60_000] {
+            assert_eq!(bob.judge(false, ms(t0, at)), None, "still muted at {at} ms");
+        }
+        // He unmutes: his first frame decrypts.
+        assert_eq!(bob.judge(true, ms(t0, 60_000)), None);
+        bob.report(Ok);
+        assert_eq!(bob.judge(true, ms(t0, 60_015)), None, "Ok all along");
+        assert!(!bob.pending());
+        // A mute that arrives late, under the limit, all the same.
+        bob.report(MissingKey);
+        assert_eq!(bob.judge(true, ms(t0, 70_000)), None);
+        assert_eq!(bob.judge(true, ms(t0, 71_900)), None);
+        assert_eq!(bob.judge(false, ms(t0, 71_950)), None);
+        assert_eq!(bob.judge(false, ms(t0, 90_000)), None);
+    }
+
+    #[test]
+    fn frames_that_go_on_failing_while_sent_are_shown() {
+        let t0 = Instant::now();
+        let mut bob = heard_at(t0);
+        bob.report(DecryptionFailed);
+        assert_eq!(bob.judge(true, ms(t0, 1000)), None);
+        assert!(bob.pending());
+        assert_eq!(bob.judge(true, ms(t0, 2999)), None);
+        assert_eq!(bob.judge(true, ms(t0, 3000)), Some(DecryptionFailed));
+        assert!(!bob.pending());
+        assert_eq!(bob.judge(true, ms(t0, 3250)), None, "said once");
+        // Muted, nothing of his comes: it is taken back, and said again once what he sends
+        // after the unmute has failed as long.
+        assert_eq!(bob.judge(false, ms(t0, 4000)), Some(New));
+        assert_eq!(bob.judge(false, ms(t0, 9000)), None);
+        assert_eq!(bob.judge(true, ms(t0, 10_000)), None);
+        assert_eq!(bob.judge(true, ms(t0, 12_000)), Some(DecryptionFailed));
+        // Another failure is said at once while his frames go on failing.
+        bob.report(MissingKey);
+        assert_eq!(bob.judge(true, ms(t0, 12_100)), Some(MissingKey));
+        // A frame that decrypts clears it at once.
+        bob.report(Ok);
+        assert_eq!(bob.judge(true, ms(t0, 12_200)), Some(Ok));
+    }
+
+    #[test]
+    fn a_failure_from_before_a_mute_counts_from_the_unmute() {
+        let t0 = Instant::now();
+        let mut bob = heard_at(t0);
+        bob.report(DecryptionFailed);
+        assert_eq!(bob.judge(true, ms(t0, 1000)), None);
+        assert_eq!(bob.judge(false, ms(t0, 1005)), None);
+        // He unmutes and what he sends still doesn't decrypt: said once it has lasted while live.
+        assert_eq!(bob.judge(true, ms(t0, 30_000)), None);
+        assert!(bob.pending());
+        assert_eq!(bob.judge(true, ms(t0, 31_000)), None);
+        assert_eq!(bob.judge(true, ms(t0, 32_000)), Some(DecryptionFailed));
+    }
+
+    #[test]
+    fn ours_and_a_microphone_in_clear_are_said_at_once() {
+        let t0 = Instant::now();
+        let mut me = FrameState::new(Ok, true);
+        assert_eq!(me.judge(false, t0), Some(Ok));
+        me.report(EncryptionState::EncryptionFailed);
+        assert_eq!(me.judge(false, t0), Some(EncryptionState::EncryptionFailed));
+        let mut eve = FrameState::new(Unencrypted, false);
+        assert_eq!(eve.judge(false, t0), Some(Unencrypted));
+        assert_eq!(eve.gone(), Some(New), "her track gone, so is the problem");
+    }
+
+    #[test]
+    fn a_problem_shown_is_taken_back_when_its_track_goes() {
+        let t0 = Instant::now();
+        let mut bob = heard_at(t0);
+        assert_eq!(bob.gone(), None, "nothing to take back");
+        bob.report(MissingKey);
+        bob.judge(true, ms(t0, 1000));
+        assert_eq!(bob.gone(), None, "not shown yet");
+        assert_eq!(bob.judge(true, ms(t0, 3000)), Some(MissingKey));
+        assert_eq!(bob.gone(), Some(New));
     }
 }

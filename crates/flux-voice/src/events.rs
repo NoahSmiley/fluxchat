@@ -141,7 +141,11 @@ pub enum VoiceEvent {
     /// ourselves, what our sender does (`missingKey`: nothing goes out until
     /// a key is at the send index); for the others, what decrypting their
     /// microphone does (`missingKey`: no key at the index their frames carry;
-    /// `decryptionFailed`: our key for that index does not match theirs).
+    /// `decryptionFailed`: our key for that index does not match theirs),
+    /// a failure only once their frames have kept failing with their
+    /// microphone live (`e2ee::UNREADABLE_AFTER`; going quiet is never one),
+    /// and `new` again when their microphone is muted or goes after a
+    /// problem was shown.
     #[serde(rename_all = "camelCase")]
     Encryption {
         identity: String,

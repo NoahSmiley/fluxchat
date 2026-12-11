@@ -107,7 +107,10 @@ export interface NativeStats {
  * send index yet), `unencrypted` that the server would not take an encrypted microphone, so none
  * is sent. For the others it is their microphone: `missingKey` means no key for the index their
  * frames carry, `decryptionFailed` that our key for it does not match theirs, `unencrypted` that
- * they published without encryption, so they are not played. `ok` once frames go through.
+ * they published without encryption, so they are not played. `ok` once frames go through. A
+ * failure of theirs comes only once their frames have kept failing for 2 s with their microphone
+ * live: when they mute, the server's own silence fails to decrypt, and that is not reported. `new`
+ * again when their microphone is muted or goes after a problem was reported.
  */
 export type NativeEncryptionState =
   | "new"

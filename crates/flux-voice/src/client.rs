@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 
 use crate::audio::{build_noise_model, AudioConfig, AudioRuntime, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
-use crate::e2ee::{self, E2eeGroup, EncryptionState, KeyStore};
+use crate::e2ee::{self, E2eeGroup, EncryptionState, FrameState, KeyStore};
 use crate::events::{
     ConnectionState, EchoStats, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats,
 };
@@ -219,8 +219,8 @@ struct Call {
     events_task: Mutex<Option<JoinHandle<()>>>,
     closing: AtomicBool,
     state: Mutex<ConnectionState>,
-    /// Frame encryption as last reported, by identity (ours included).
-    encryption: Mutex<HashMap<String, EncryptionState>>,
+    /// Frame encryption as last reported and as shown, by identity (ours included).
+    encryption: Mutex<HashMap<String, FrameState>>,
 }
 
 struct Inner {
@@ -640,6 +640,20 @@ fn is_deafened(metadata: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether someone else's microphone is live here: subscribed and not muted,
+/// so what comes on it is theirs to decrypt. Muted (or unpublished) it
+/// carries nothing of theirs: only the server's own silence as they go quiet
+/// (e2ee::UNREADABLE_AFTER).
+fn mic_live(room: &Room, identity: &str) -> bool {
+    room.remote_participants()
+        .get(&ParticipantIdentity(identity.to_string()))
+        .is_some_and(|p| {
+            p.track_publications().values().any(|t| {
+                t.source() == TrackSource::Microphone && t.is_subscribed() && !t.is_muted()
+            })
+        })
+}
+
 /// Whether a remote track will be decrypted: marked encrypted, with a frame
 /// cryptor attached. Anything else is not played.
 fn remote_audio_encrypted(
@@ -828,27 +842,78 @@ impl Inner {
         secure
     }
 
-    /// Records a participant's frame encryption state and tells the UI when
-    /// it changed.
+    /// Records a participant's frame encryption state as reported, and tells
+    /// the UI what to show of it if that changed ([`FrameState`]).
     fn set_encryption(&self, call: &Call, identity: &str, is_local: bool, state: EncryptionState) {
         {
             let mut states = call.encryption.lock();
-            if states.get(identity) == Some(&state) {
-                return;
+            match states.get_mut(identity) {
+                Some(s) if s.reported() == state => return,
+                Some(s) => s.report(state),
+                None => {
+                    states.insert(identity.to_string(), FrameState::new(state, is_local));
+                }
             }
-            states.insert(identity.to_string(), state);
         }
-        match state {
-            EncryptionState::Ok | EncryptionState::New => {
-                log::info!("frame encryption for {identity}: {state:?}")
-            }
-            _ => log::warn!("frame encryption for {identity}: {state:?}"),
+        log::info!("frame encryption for {identity}: {state:?}");
+        self.judge_encryption(call, identity);
+    }
+
+    /// Tells the UI what to show of `identity`'s frame encryption, if that
+    /// changed: someone else's failure only once it has lasted with their
+    /// microphone live ([`e2ee::UNREADABLE_AFTER`]).
+    fn judge_encryption(&self, call: &Call, identity: &str) {
+        let live = mic_live(&call.room, identity);
+        let shown = call
+            .encryption
+            .lock()
+            .get_mut(identity)
+            .and_then(|s| Some((s.judge(live, Instant::now())?, s.is_local())));
+        let Some((state, is_local)) = shown else {
+            return;
+        };
+        if !matches!(state, EncryptionState::Ok | EncryptionState::New) {
+            log::warn!("frame encryption for {identity} shown: {state:?}");
         }
         self.emit(VoiceEvent::Encryption {
             identity: identity.to_string(),
             is_local,
             state,
         });
+    }
+
+    /// Judges again every failure the UI hasn't been shown, as it lasts (and
+    /// should a mute or an unmute have come and gone unseen).
+    fn judge_pending(&self, call: &Call) {
+        let pending: Vec<String> = call
+            .encryption
+            .lock()
+            .iter()
+            .filter(|(_, s)| s.pending())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for identity in pending {
+            self.judge_encryption(call, &identity);
+        }
+    }
+
+    /// `identity`'s microphone, or `identity`, is gone from the room: what
+    /// its frame cryptor said is forgotten, and a problem the UI was shown
+    /// with it taken back.
+    fn forget_encryption(&self, call: &Call, identity: &str) {
+        let gone = call
+            .encryption
+            .lock()
+            .remove(identity)
+            .and_then(|s| s.gone());
+        if let Some(state) = gone {
+            log::info!("frame encryption for {identity}: gone");
+            self.emit(VoiceEvent::Encryption {
+                identity: identity.to_string(),
+                is_local: false,
+                state,
+            });
+        }
     }
 
     /// libwebrtc stops trying a participant's keys after repeated decryption
@@ -860,7 +925,9 @@ impl Inner {
             .encryption
             .lock()
             .iter()
-            .filter(|(id, s)| **s == EncryptionState::DecryptionFailed && **id != call.identity)
+            .filter(|(id, s)| {
+                s.reported() == EncryptionState::DecryptionFailed && **id != call.identity
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for identity in failed {
@@ -1808,6 +1875,7 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
                     );
                     inner.set_encryption(&call, &identity.0, false, EncryptionState::Unencrypted);
                 }
+                inner.judge_encryption(&call, &identity.0);
                 inner.emit_participants(&call);
             }
             RoomEvent::TrackUnsubscribed {
@@ -1816,11 +1884,31 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
                 ..
             } => {
                 inner.remove_remote(&call, &publication.sid());
-                call.encryption.lock().remove(&participant.identity().0);
+                // Unless it is an old track going after its replacement came (a reconnect).
+                let replaced = participant.track_publications().values().any(|t| {
+                    t.sid() != publication.sid()
+                        && t.source() == TrackSource::Microphone
+                        && t.is_subscribed()
+                });
+                if !replaced {
+                    inner.forget_encryption(&call, &participant.identity().0);
+                }
                 inner.emit_participants(&call);
             }
             RoomEvent::ParticipantDisconnected(participant) => {
-                call.encryption.lock().remove(&participant.identity().0);
+                inner.forget_encryption(&call, &participant.identity().0);
+                inner.emit_participants(&call);
+            }
+            // Whether what comes on their microphone is theirs to decrypt.
+            RoomEvent::TrackMuted {
+                participant: livekit::prelude::Participant::Remote(participant),
+                ..
+            }
+            | RoomEvent::TrackUnmuted {
+                participant: livekit::prelude::Participant::Remote(participant),
+                ..
+            } => {
+                inner.judge_encryption(&call, &participant.identity().0);
                 inner.emit_participants(&call);
             }
             RoomEvent::E2eeStateChanged { participant, state } => {
@@ -1909,9 +1997,10 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
 }
 
 /// Speaking indicators (20 Hz) and stats (10 Hz during the mic test, 2 Hz
-/// in calls). While neither a call nor the mic test runs there is nothing to
-/// watch: after a last tick (which reports that nobody speaks any more) it
-/// sleeps until the audio runtime starts again.
+/// in calls); in calls, frames that fail to decrypt re-armed (1 Hz) and
+/// judged as they go on failing (4 Hz). While neither a call nor the mic test
+/// runs there is nothing to watch: after a last tick (which reports that
+/// nobody speaks any more) it sleeps until the audio runtime starts again.
 async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
     let mut interval = tokio::time::interval(Duration::from_millis(50));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1951,6 +2040,9 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
         if let Some(call) = &call {
             if n.is_multiple_of(20) {
                 inner.rearm_failed(call);
+            }
+            if n.is_multiple_of(5) {
+                inner.judge_pending(call);
             }
         }
         let every = if inner.mic_test.load(Ordering::Relaxed) {
@@ -2452,6 +2544,183 @@ mod tests {
         assert!(!states(at[1], at[4]).contains(&EncryptionState::Ok), "a forged frame passed as bob's");
         drop(heard);
         drop(samples);
+        rt.block_on(me.leave());
+        drop(lk);
+    }
+
+    /// me and bob in a call, with keys as the call's group gives them: bob sends with his key
+    /// (`bob_key` bytes) and me decrypts him with `bob_key_at_me`.
+    fn pair(
+        lk: &LiveKit,
+        rt: &tokio::runtime::Runtime,
+        sink: EventSink,
+        bob_key: u8,
+        bob_key_at_me: u8,
+    ) -> (VoiceClient, VoiceClient) {
+        let me = client_with(false, NsOptions::default(), sink);
+        let bob = client_with(false, NsOptions::default(), quiet());
+        for (c, bobs) in [(&me, bob_key_at_me), (&bob, bob_key)] {
+            rt.block_on(c.set_e2ee_key("me".into(), 0, vec![0x11; e2ee::KEY_LEN])).unwrap();
+            rt.block_on(c.set_e2ee_key("bob".into(), 0, vec![bobs; e2ee::KEY_LEN])).unwrap();
+            c.set_e2ee_group(group(0, &["me", "bob"]));
+            c.set_send_key_index(0).unwrap();
+        }
+        rt.block_on(me.join(lk.join("me", "me"))).expect("joined");
+        rt.block_on(bob.join(lk.join("bob", "bob"))).expect("bob joined");
+        (me, bob)
+    }
+
+    /// What `c`'s frame cryptor last said of `who`'s frames.
+    fn reported(c: &VoiceClient, who: &str) -> Option<EncryptionState> {
+        c.inner.call()?.encryption.lock().get(who).map(|s| s.reported())
+    }
+
+    /// What the call would make of a state it is told: "can't be decrypted"
+    /// (UNREADABLE_STATES, src/stores/voice/session.ts), which the call's
+    /// header shows as "Check encryption".
+    fn warns(state: EncryptionState) -> bool {
+        use EncryptionState::*;
+        matches!(state, DecryptionFailed | MissingKey | Unencrypted | InternalError)
+    }
+
+    /// The states the call was told of `who`'s frames, in order.
+    fn told(heard: &Mutex<Heard>, who: &str) -> Vec<EncryptionState> {
+        heard.lock().states.iter().filter(|(_, w, _)| w == who).map(|(_, _, s)| *s).collect()
+    }
+
+    /// A moderator mutes `identity` as flux-server does (voice_moderation.rs): LiveKit's
+    /// RoomService takes their permission to publish.
+    fn moderator_mutes(lk: &LiveKit, identity: &str) {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        use hmac::Mac;
+        use std::io::{Read, Write};
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let claims = serde_json::json!({
+            "iss": LK_KEY, "sub": "moderator", "nbf": now - 5, "exp": now + 600,
+            "video": { "room": "lounge", "roomAdmin": true },
+        });
+        let body = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(LK_SECRET.as_bytes()).unwrap();
+        mac.update(body.as_bytes());
+        let token = format!("{body}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()));
+        let request = serde_json::json!({
+            "room": "lounge", "identity": identity,
+            // TrackSource MICROPHONE, as flux-server allows.
+            "permission": { "canPublish": false, "canSubscribe": true, "canPublishData": true, "canPublishSources": [2] },
+        })
+        .to_string();
+        let host = lk.url.trim_start_matches("ws://");
+        let mut s = std::net::TcpStream::connect(host).unwrap();
+        write!(
+            s,
+            "POST /twirp/livekit.RoomService/UpdateParticipant HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{request}",
+            request.len()
+        )
+        .unwrap();
+        let mut response = String::new();
+        let _ = s.read_to_string(&mut response);
+        assert!(response.starts_with("HTTP/1.1 200"), "UpdateParticipant: {response}");
+    }
+
+    /// Muting, deafening, push to talk let go of and a moderator's mute stop
+    /// someone's microphone, and LiveKit's SFU sends a second of Opus silence
+    /// of its own on it as it stops, which never decrypts here (no frame skips
+    /// decryption). None of it may reach the call as frames that don't decrypt.
+    #[test]
+    #[ignore = "runs a LiveKit server: needs livekit-server on PATH (cargo test -p flux-voice -- --ignored)"]
+    fn going_quiet_never_reads_as_frames_that_dont_decrypt() {
+        let lk = LiveKit::start();
+        let rt = runtime();
+        let (sink, heard) = hearing();
+        let (me, bob) = pair(&lk, &rt, sink, 0x22, 0x22);
+        let decrypts = || reported(&me, "bob") == Some(EncryptionState::Ok);
+        let fails = || reported(&me, "bob").is_some_and(|s| s != EncryptionState::Ok);
+        wait_until("bob's frames decrypt", decrypts);
+
+        // Quiet a while (longer than a failure takes to be said), then back, for each way of
+        // going quiet. The server's silence must have failed to decrypt each time, or there was
+        // nothing to test.
+        let round = |what: &str, go_quiet: &dyn Fn(), quiet_for: Duration, back: &dyn Fn()| {
+            go_quiet();
+            wait_until(&format!("the server's silence fails to decrypt ({what})"), fails);
+            std::thread::sleep(quiet_for);
+            back();
+            wait_until(&format!("bob decrypts again ({what})"), decrypts);
+            assert!(!told(&heard, "bob").into_iter().any(warns), "{what}: {:?}", told(&heard, "bob"));
+        };
+        let long = e2ee::UNREADABLE_AFTER + Duration::from_secs(1);
+        round("mute", &|| bob.set_muted(true), long, &|| bob.set_muted(false));
+        round("a quick mute", &|| bob.set_muted(true), Duration::from_millis(300), &|| bob.set_muted(false));
+        round("deafen", &|| bob.set_deafened(true), long, &|| bob.set_deafened(false));
+        let push_to_talk = |on: bool| {
+            let mode = if on { InputMode::PushToTalk } else { InputMode::VoiceActivity };
+            rt.block_on(bob.configure(input_mode(mode))).unwrap();
+        };
+        let hold = |down: bool| bob.set_hold(HoldKey::Talk, HoldSource::Window, down);
+        round("push to talk", &|| push_to_talk(true), long, &|| hold(true));
+        round("the talk key let go", &|| hold(false), long, &|| hold(true));
+        round("the talk key pressed again at once", &|| hold(false), Duration::from_millis(300), &|| hold(true));
+        hold(false);
+        push_to_talk(false);
+        wait_until("bob's frames decrypt", decrypts);
+
+        // A moderator's mute takes bob's microphone away altogether.
+        moderator_mutes(&lk, "bob");
+        wait_until("bob's microphone goes", || !mic_live(&me.inner.call().unwrap().room, "bob"));
+        std::thread::sleep(long);
+        let said = told(&heard, "bob");
+        assert!(!said.iter().copied().any(warns), "a moderator's mute: {said:?}");
+        assert!(said.contains(&EncryptionState::Ok), "bob was heard: {said:?}");
+
+        rt.block_on(bob.leave());
+        rt.block_on(me.leave());
+        drop(lk);
+    }
+
+    /// A key holder whose frames really don't decrypt here (this client has
+    /// the wrong key for them) is said to be whenever they send, before a
+    /// mute and after it, until the right key comes.
+    #[test]
+    #[ignore = "runs a LiveKit server: needs livekit-server on PATH (cargo test -p flux-voice -- --ignored)"]
+    fn frames_that_dont_decrypt_while_sent_are_said_to() {
+        let lk = LiveKit::start();
+        let rt = runtime();
+        let (sink, heard) = hearing();
+        let (me, bob) = pair(&lk, &rt, sink, 0x22, 0x33);
+        let last = || told(&heard, "bob").last().copied();
+        wait_until("bob's frames fail to decrypt", || reported(&me, "bob").is_some_and(|s| s != EncryptionState::Ok));
+        let failing = Instant::now();
+        wait_until("the call is told", || last().is_some_and(warns));
+        assert!(
+            failing.elapsed() >= e2ee::UNREADABLE_AFTER - Duration::from_millis(300),
+            "said only once it lasted: after {:?}",
+            failing.elapsed()
+        );
+        assert!(told(&heard, "bob").into_iter().all(warns), "{:?}", told(&heard, "bob"));
+
+        // Muted, nothing of his comes, so nothing is said of it; unmuted, what he sends still
+        // doesn't decrypt, and that is said again once it has lasted.
+        bob.set_muted(true);
+        wait_until("bob's mute takes it back", || last() == Some(EncryptionState::New));
+        std::thread::sleep(Duration::from_secs(1));
+        bob.set_muted(false);
+        let unmuted = Instant::now();
+        wait_until("said again", || last().is_some_and(warns));
+        assert!(unmuted.elapsed() >= e2ee::UNREADABLE_AFTER - Duration::from_millis(300));
+
+        // The right key: bob decrypts, and the call hears so.
+        rt.block_on(me.set_e2ee_key("bob".into(), 0, vec![0x22; e2ee::KEY_LEN])).unwrap();
+        wait_until("bob decrypts, and the call is told", || last() == Some(EncryptionState::Ok));
+
+        rt.block_on(bob.leave());
         rt.block_on(me.leave());
         drop(lk);
     }
