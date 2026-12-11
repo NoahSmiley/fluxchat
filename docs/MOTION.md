@@ -410,8 +410,8 @@ did nothing before), **kept** (already moving the right way, or rightly instant)
 
 | Action | Before | After | Change |
 |---|---|---|---|
-| Join: call bar arrives | slides in from its edge on the handoff (240 ms), opacity riding along | same | kept (slide) |
-| Leave: call bar goes | slides out to its edge on the handoff | same | kept (slide) |
+| Join: call bar arrives | slides down on the handoff (240 ms), across the channel bar and faces above it | slides down from under the channel bar (or header) edge, over the conversation | kept (slide), now under the bars |
+| Leave: call bar goes | slides up across the bars above it, hidden by the conversation moving into its place | retracts up under the channel bar (or header) edge, over the conversation | kept (slide), now under the bars |
 | Knocking card, a join's problem, new device keys | as the call bar | as the call bar | kept (slide) |
 | Mute, unmute; deafen, undeafen | none | the icon turns a quarter into its other self, the word rolls, the red tint animates | new |
 | Someone joins or leaves the call (faces on the bar, +N) | none | faces slide and scale in their slots; +N pops and rolls | new |
