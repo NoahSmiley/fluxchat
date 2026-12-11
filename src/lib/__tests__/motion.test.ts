@@ -76,7 +76,7 @@ describe("the motion tokens", () => {
 function stylesheets(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return relative(SRC, path) === "components/voice" ? [] : stylesheets(path);
+    if (statSync(path).isDirectory()) return relative(SRC, path).replace(/\\/g, "/") === "components/voice" ? [] : stylesheets(path);
     return path.endsWith(".css") ? [path] : [];
   });
 }
@@ -86,7 +86,7 @@ describe("nothing in the desktop app just fades (docs/MOTION.md, rule 1)", () =>
     const fades: string[] = [];
     for (const path of stylesheets(SRC)) {
       const css = readFileSync(path, "utf8");
-      for (const match of css.matchAll(/([^{}]+)\{[^}]*animation:\s*ui-fade-(?:in|out)\b/g)) fades.push(`${relative(SRC, path)}: ${match[1].trim()}`);
+      for (const match of css.matchAll(/([^{}]+)\{[^}]*animation:\s*ui-fade-(?:in|out)\b/g)) fades.push(`${relative(SRC, path).replace(/\\/g, "/")}: ${match[1].trim()}`);
     }
     expect(fades).toEqual([
       'components/ui/Dialog.css: .ui-dialog-scrim',
