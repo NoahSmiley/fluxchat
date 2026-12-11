@@ -9,7 +9,7 @@ import { newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/st
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { namesById, nicknamesByUsername } from "@/lib/names.js";
-import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
+import { Appear, Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
 import EmojiPicker from "@/components/EmojiPicker.js";
 import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
@@ -20,6 +20,7 @@ import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
 import { renderMessageCached, snippetOf, type RenderedMessage } from "./renderMessage.js";
 import { highlightHtml, searchTerms } from "./searchHighlight.js";
 import { useMessageWindow } from "./useMessageWindow.js";
+import { textChannelOrder, useSlideOnSearch, useSlideOnSwitch } from "./useSwitchMotion.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
 import { formatClock, formatShortDateTime } from "./time.js";
@@ -106,6 +107,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
 
   const searching = searchResults !== null;
+  // Opening another channel slides its messages in from its side of the list; results open forward.
+  const paneRef = useRef<HTMLDivElement>(null);
+  useSlideOnSwitch(paneRef, thread ? null : activeChannelId, () => textChannelOrder(channels));
+  useSlideOnSearch(paneRef, searching);
   const list = searchResults ?? messages;
   const channelName = thread?.name ?? channels.find((c) => c.id === activeChannelId)?.name ?? "";
   // Search results say where each came from: its channel, or its thread.
@@ -492,7 +497,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const deleteAttachments = deleting?.message.attachments?.length ?? 0;
 
   return (
-    <div className="msg-pane">
+    <div ref={paneRef} className="msg-pane">
       <div
         ref={scrollRef}
         className="msg-scroll"
@@ -619,20 +624,20 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         </div>
       </div>
 
-      {dragging && (
+      <Appear show={dragging}>
         <div className="msg-drop" aria-hidden="true">
           <Paperclip />
           <span>Drop to attach to {channelName}</span>
         </div>
-      )}
+      </Appear>
 
-      {!searching && !atBottom && (anchor.far || newCount > 0) && (
+      <Appear show={!searching && !atBottom && (anchor.far || newCount > 0)}>
         <JumpToPresent
           newCount={newCount}
           since={liveUnread ? formatClock(liveUnread.createdAt) : null}
           onJump={() => anchor.scrollToBottom(!anchor.far)}
         />
-      )}
+      </Appear>
       <ChatNotice />
       <ForwardDialog />
 

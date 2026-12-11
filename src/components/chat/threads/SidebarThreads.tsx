@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/chat/index.js";
 import { activeThreadsOf, openThreadId, useThreadStore } from "@/stores/chat/threads.js";
-import { Badge } from "@/components/ui/index.js";
+import { Appear, Badge } from "@/components/ui/index.js";
 import { ThreadIcon } from "./ThreadIcon.js";
 import "./threads.css";
 
@@ -30,7 +30,7 @@ export function SidebarThreads({ channelId, channelName, depth, muted }: {
         const unread = unreadChannels.has(thread.id) && !active;
         const mentions = mentionCounts[thread.id] ?? 0;
         return (
-          <div key={thread.id} className="thread-row" data-active={active || undefined} data-unread={(unread && !muted) || undefined} data-muted={muted || undefined}>
+          <div key={thread.id} className="thread-row" data-glide="" data-active={active || undefined} data-unread={(unread && !muted) || undefined} data-muted={muted || undefined}>
             <button
               type="button"
               className="thread-row-main"
@@ -41,7 +41,7 @@ export function SidebarThreads({ channelId, channelName, depth, muted }: {
               <ThreadIcon className="thread-row-icon" aria-hidden="true" />
               <span className="thread-row-name truncate">{thread.name}</span>
             </button>
-            {mentions > 0 && <Badge count={mentions} tone="mention" className="channel-row-badge" />}
+            <Appear show={mentions > 0}><Badge count={mentions} tone="mention" className="channel-row-badge ui-pop" /></Appear>
           </div>
         );
       })}

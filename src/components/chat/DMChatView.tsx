@@ -7,7 +7,7 @@ import { isNotes, useDMStore } from "@/stores/dm/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
-import { Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } from "@/components/ui/index.js";
+import { Appear, Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } from "@/components/ui/index.js";
 import { ConversationHeader, SearchResultsBar } from "./ChatHeader.js";
 import { Composer } from "./Composer.js";
 import { MessageRow } from "./MessageRow.js";
@@ -20,6 +20,7 @@ import { buildListItems } from "./messageGroups.js";
 import { renderMessageCached } from "./renderMessage.js";
 import { useMessageWindow } from "./useMessageWindow.js";
 import { useChatUi } from "./chatUiStore.js";
+import { useSlideOnSearch, useSlideOnSwitch } from "./useSwitchMotion.js";
 import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
 import { DMVerify } from "@/components/dm-keys/DMVerify.js";
 import { linkAt } from "./formatting/confirmLink.js";
@@ -125,11 +126,20 @@ export function DMChatView() {
   const { startReply, focusComposer } = useChatUi.getState();
 
   const dm = dmChannels.find((d) => d.id === activeDMChannelId);
+  // When this conversation opened: what arrives after rises in. Another one opened slides in from
+  // its side of the list (notes first, then by name, as DMSidebar lists them).
+  const shownAt = useMemo(() => (activeDMChannelId ? Date.now() : 0), [activeDMChannelId]);
+  const paneRef = useRef<HTMLDivElement>(null);
+  useSlideOnSwitch(paneRef, activeDMChannelId, () => {
+    const notes = dmChannels.find((d) => isNotes(d, self?.id));
+    return [notes?.id ?? "", ...dmChannels.filter((d) => d !== notes).sort((a, b) => a.otherUser.username.localeCompare(b.otherUser.username)).map((d) => d.id)];
+  });
   const other = dm?.otherUser;
   // Your notes to yourself (docs/E2EE.md, "Notes to yourself"): no presence, no code to compare.
   const notes = isNotes(dm, self?.id);
   const otherStatus = (other && (userStatuses[other.id] ?? (onlineUsers.has(other.id) ? "online" : "offline"))) || "offline";
   const searching = dmSearchResults !== null;
+  useSlideOnSearch(paneRef, searching);
   const list = dmSearchResults ?? dmMessages;
 
   const textOf = useCallback((msg: DMMessage) => decrypted[msg.id] ?? undecryptedText(msg.ciphertext), [decrypted]);
@@ -225,11 +235,11 @@ export function DMChatView() {
         topic={notes ? "Notes to yourself" : STATUS_LABELS[otherStatus]}
         actions={<><DMVerify dm={dm} /><DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} /></>}
       />
-      {searching && (
+      <Appear show={searching}>{searching && (
         <SearchResultsBar count={dmSearchResults.length} description={[`"${dmSearchQuery}"`]} onClear={clearDMSearch} />
-      )}
+      )}</Appear>
 
-      <div className="msg-pane">
+      <div ref={paneRef} className="msg-pane">
         <div
           ref={scrollRef}
           className="msg-scroll"
@@ -288,6 +298,8 @@ export function DMChatView() {
                   own={own}
                   active={menu?.id === msg.id}
                   focusTarget={msg.id === lastMessageId}
+                  // Arrived while you were here: it rises in, once (not again when it scrolls back in).
+                  fresh={!searching && new Date(msg.createdAt).getTime() > shownAt && !anchor.isRemount(msg.id)}
                   toolbar={(menu?.id ?? hoverId) === msg.id ? (
                     <MessageToolbar
                       caps={caps(msg)}

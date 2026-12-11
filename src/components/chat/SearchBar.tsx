@@ -2,7 +2,7 @@ import { useState, useRef, useMemo, useEffect, useId, type KeyboardEvent } from 
 import { useShallow } from "zustand/react/shallow";
 import { Search, X } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
-import { IconButton, Popover } from "@/components/ui/index.js";
+import { Appear, IconButton, Popover } from "@/components/ui/index.js";
 import {
   SearchFilterDropdown,
   isDateMode,
@@ -183,10 +183,11 @@ export function SearchBar() {
     >
       <Search className="search-bar-icon" aria-hidden="true" />
       {/* An applied filter inside the field: "from: noah", with a remove button. */}
+      {/* Each pops into the field as it's applied, and shrinks away as it's removed. */}
       {TAG_ORDER.map((key) => {
         const value = tagValue(key, filters);
-        return value && (
-          <span key={key} className="search-tag">
+        return <Appear key={key} show={!!value}>{!!value && (
+          <span className="search-tag ui-pop">
             <span className="search-tag-key">{key}:</span>
             <span className="search-tag-value">{value}</span>
             <button
@@ -202,7 +203,7 @@ export function SearchBar() {
               <X />
             </button>
           </span>
-        );
+        )}</Appear>;
       })}
       <input
         ref={inputRef}
@@ -224,9 +225,9 @@ export function SearchBar() {
         }}
         onKeyDown={handleKeyDown}
       />
-      {(searchResults !== null || input || hasFilter) && (
-        <IconButton label={searchResults !== null ? "Clear search" : "Clear"} icon={<X />} size="sm" className="search-bar-clear" tabIndex={-1} onClick={clear} />
-      )}
+      <Appear show={searchResults !== null || !!input || hasFilter}>
+        <IconButton label={searchResults !== null ? "Clear search" : "Clear"} icon={<X />} size="sm" className="search-bar-clear ui-pop" tabIndex={-1} onClick={clear} />
+      </Appear>
 
       {isOpen && field && (
         <Popover

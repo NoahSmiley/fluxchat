@@ -9,7 +9,8 @@ import { getFileUrl } from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { stickerLabel } from "@/lib/stickers.js";
 import { namesById } from "@/lib/names.js";
-import { IconButton } from "@/components/ui/index.js";
+import { Appear, IconButton } from "@/components/ui/index.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import { Composer, type Mentionable } from "./Composer.js";
 import { fileIcon, formatFileSize, photoSrcSet } from "./MessageAttachments.js";
 import { coverWidth } from "./embeds/layout.js";
@@ -35,7 +36,6 @@ function TypingIndicator({ channelId }: { channelId: string | null }) {
       .filter((id) => id !== selfId)
       .map((id) => known.get(id) ?? id.slice(0, 8));
   }));
-  if (names.length === 0) return null;
   const text = names.length === 1
     ? <><strong>{names[0]}</strong> is typing</>
     : names.length === 2
@@ -43,11 +43,16 @@ function TypingIndicator({ channelId }: { channelId: string | null }) {
       : names.length === 3
         ? <><strong>{names[0]}</strong>, <strong>{names[1]}</strong> and <strong>{names[2]}</strong> are typing</>
         : <>Several people are typing</>;
+  // It rises into its line as someone starts, and sinks back when they stop (chat-editing.css).
   return (
-    <span className="typing-indicator">
-      <span className="typing-dots" aria-hidden="true"><span /><span /><span /></span>
-      <span className="typing-text">{text}</span>
-    </span>
+    <Appear show={names.length > 0}>
+      {names.length > 0 && (
+        <span className="typing-indicator">
+          <span className="typing-dots" aria-hidden="true"><span /><span /><span /></span>
+          <span className="typing-text">{text}</span>
+        </span>
+      )}
+    </Appear>
   );
 }
 
@@ -60,58 +65,75 @@ function ChipThumb({ att }: { att: Attachment }) {
   return <img className="upload-chip-thumb" src={url} srcSet={srcSet} sizes={srcSet ? `${coverWidth(att, CHIP)}px` : undefined} alt="" draggable={false} />;
 }
 
-/** Files attached to the next message, and the ones still uploading (progress 0-100 by file name). */
+/** Chips pop in and shrink away as files are added and taken off, the rest sliding over (glideFlow). */
+const glideChips = (tray: HTMLElement | null) => (tray ? glideFlow(tray, { motion: "pop" }) : undefined);
+
+/**
+ * A chip's key: by file name (and how many before it share it), so a file's chip stays the same
+ * one as it goes from uploading to uploaded rather than popping in again.
+ */
+function chipKey(name: string, before: Attachment[]) {
+  return `${name}:${before.filter((a) => a.filename === name).length}`;
+}
+
+/**
+ * Files attached to the next message, and the ones still uploading (progress 0-100 by file name).
+ * The tray rises into the composer with the first and sinks out with the last (Appear).
+ */
 function UploadChips({ attachments, progress, onRemove }: {
   attachments: Attachment[];
   progress: Record<string, number>;
   onRemove: (id: string) => void;
 }) {
   const uploading = Object.entries(progress).filter(([name]) => !attachments.some((a) => a.filename === name));
-  if (attachments.length === 0 && uploading.length === 0) return null;
+  const any = attachments.length > 0 || uploading.length > 0;
+  // One list, so a chip keeps its key (and its element) from uploading to uploaded.
+  const chips = [
+    ...attachments.map((att, i) => {
+      const Icon = fileIcon(att.contentType, att.filename);
+      return (
+        <div key={chipKey(att.filename, attachments.slice(0, i))} className="upload-chip" data-glide="">
+          {att.contentType.startsWith("image/")
+            ? <ChipThumb att={att} />
+            : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}
+          <span className="upload-chip-text">
+            <span className="upload-chip-name">{att.filename}</span>
+            <span className="upload-chip-meta">{formatFileSize(att.size)}</span>
+          </span>
+          <IconButton label={`Remove ${att.filename}`} icon={<X />} size="sm" onClick={() => onRemove(att.id)} />
+        </div>
+      );
+    }),
+    ...uploading.map(([name, pct]) => {
+      const Icon = fileIcon("", name);
+      return (
+        <div key={chipKey(name, attachments)} className="upload-chip" data-uploading="" data-glide="">
+          <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>
+          <span className="upload-chip-text">
+            <span className="upload-chip-name">{name}</span>
+            <span className="upload-chip-meta tabular-nums">Uploading {Math.round(pct)}%</span>
+          </span>
+          <span
+            className="upload-chip-progress"
+            role="progressbar"
+            aria-label={`Uploading ${name}`}
+            aria-valuenow={Math.round(pct)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <span style={{ width: `${pct}%` }} />
+          </span>
+        </div>
+      );
+    }),
+  ];
 
   return (
-    <div className="composer-uploads">
-      {attachments.map((att) => {
-        const Icon = fileIcon(att.contentType, att.filename);
-        return (
-          <div key={att.id} className="upload-chip">
-            {att.contentType.startsWith("image/")
-              ? <ChipThumb att={att} />
-              : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}
-            <span className="upload-chip-text">
-              <span className="upload-chip-name">{att.filename}</span>
-              <span className="upload-chip-meta">{formatFileSize(att.size)}</span>
-            </span>
-            <IconButton label={`Remove ${att.filename}`} icon={<X />} size="sm" onClick={() => onRemove(att.id)} />
-          </div>
-        );
-      })}
-      {uploading.map(([name, pct]) => {
-        const Icon = fileIcon("", name);
-        return (
-          <div key={name} className="upload-chip" data-uploading="">
-            <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>
-            <span className="upload-chip-text">
-              <span className="upload-chip-name">{name}</span>
-              <span className="upload-chip-meta tabular-nums">Uploading {Math.round(pct)}%</span>
-            </span>
-            <span
-              className="upload-chip-progress"
-              role="progressbar"
-              aria-label={`Uploading ${name}`}
-              aria-valuenow={Math.round(pct)}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <span style={{ width: `${pct}%` }} />
-            </span>
-          </div>
-        );
-      })}
-    </div>
+    <Appear show={any}>
+      {any && <div className="composer-uploads ui-rise" ref={glideChips}>{chips}</div>}
+    </Appear>
   );
 }
-
 /**
  * The composer for a text channel, or with `thread` for the thread open beside it: uploads,
  * mentions, typing. It follows no one's presence: the mention list reads each person's as it shows

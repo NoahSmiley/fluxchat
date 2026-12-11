@@ -11,6 +11,8 @@
   height: 100%;
   min-height: 0;
   isolation: isolate;
+  /* The thread panel slides in and out at its right edge. */
+  overflow: hidden;
 }
 .chat-split > .chat-view {
   flex: 1;
@@ -20,6 +22,10 @@
   flex: none;
   width: var(--thread-panel-width);
   border-left: 1px solid var(--border);
+  /* It slides in from the right edge, all of its width, opaque; closing, a copy of it slides back
+     out there over the channel (ThreadPanel.tsx). The split clips it at the edge. */
+  --ui-x: var(--travel-panel);
+  animation: ui-slide-in var(--dur-panel) var(--ease-out);
 }
 .chat-split[data-thread="over"] > .thread-panel {
   position: absolute;
@@ -323,6 +329,12 @@
   width: 320px;
   max-height: min(440px, calc(100vh - var(--space-12) - var(--space-4)));
 }
+/* Active and archived switch as steps, sliding over each other inside this clip (SlideSwap). */
+.threads-swap-clip {
+  position: relative;
+  overflow: hidden;
+}
+
 .threads-list {
   display: flex;
   flex-direction: column;

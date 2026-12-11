@@ -1,7 +1,7 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/chat/index.js";
-import { Button } from "@/components/ui/index.js";
+import { Appear, Button, RollingCount } from "@/components/ui/index.js";
 import { PinsButton } from "./pins/PinsButton.js";
 import { ThreadsButton } from "./threads/ThreadsButton.js";
 
@@ -29,13 +29,19 @@ export function ConversationHeader({ icon, title, topic, actions }: {
  * "12 results" (or "No results"), with a way back to the channel. The channel's search keeps what
  * was searched for in its field; `description` says it here where a field doesn't.
  */
-export function SearchResultsBar({ count, description = [], onClear }: { count: number; description?: string[]; onClear: () => void }) {
+/** It drops from under the header as results open and slides back up as you go back (ui-drop). */
+export function SearchResultsBar({ count, description = [], onClear, ref, ...rest }: HTMLAttributes<HTMLDivElement> & {
+  count: number;
+  description?: string[];
+  onClear: () => void;
+  ref?: Ref<HTMLDivElement>;
+}) {
   return (
-    <div className="search-results-banner" role="status">
+    <div {...rest} ref={ref} className="search-results-banner ui-drop" role="status">
       <span className="search-results-text">
         {count === 0
           ? "No results"
-          : <><span className="search-results-count tabular-nums">{count}</span> {count === 1 ? "result" : "results"}</>}
+          : <><RollingCount className="search-results-count tabular-nums" value={count} /> {count === 1 ? "result" : "results"}</>}
         {description.length > 0 && <span className="search-results-query"> for {description.join(", ")}</span>}
       </span>
       <Button size="sm" variant="ghost" onClick={onClear}>Back to channel</Button>
@@ -62,7 +68,9 @@ export function ChatHeader() {
           </>
         )}
       />
-      {resultCount !== null && <SearchResultsBar count={resultCount} onClear={useChatStore.getState().clearSearch} />}
+      <Appear show={resultCount !== null}>
+        {resultCount !== null && <SearchResultsBar count={resultCount} onClear={useChatStore.getState().clearSearch} />}
+      </Appear>
     </>
   );
 }

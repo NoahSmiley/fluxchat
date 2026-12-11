@@ -6,6 +6,15 @@
   width: 352px;
   height: 420px;
   max-height: calc(100vh - var(--space-4));
+  /* Tabs switching slide in and out here, clipped to the picker (SlideSwap). */
+  position: relative;
+  overflow: hidden;
+}
+.ep-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .ep-search {

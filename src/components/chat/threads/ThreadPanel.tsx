@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, Bell, BellOff, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import type { Message } from "@/types/shared.js";
@@ -6,6 +6,8 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { defaultThreadName, newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { leaveCopy } from "@/lib/leaving.js";
+import { DURATION, EASE_EXIT, exitMs } from "@/lib/motion.js";
 import { displayName, nicknamesByUsername } from "@/lib/names.js";
 import { Badge, Button, Dialog, DropdownMenu, IconButton, Input, type MenuEntry } from "@/components/ui/index.js";
 import { MessageList } from "../MessageList.js";
@@ -52,12 +54,23 @@ export function ThreadSplit({ children }: { children: ReactNode }) {
   );
 }
 
-/** The side panel: a thread, or one being started from a message. */
+/**
+ * The side panel: a thread, or one being started from a message. It slides in from the right edge
+ * (beside the channel, or over it where they don't fit), and back out there as it closes: a copy
+ * of it does, over the channel, which takes its full width again at once (threads.css).
+ */
 function ThreadPanel({ over }: { over: boolean }) {
   const panel = useThreadStore((s) => s.panel);
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el) leaveCopy(el, [{ transform: "translateX(0)" }, { transform: "translateX(100%)" }], { duration: exitMs(DURATION.panel), easing: EASE_EXIT, fill: "forwards" }, { lift: true });
+    };
+  }, []);
   if (!panel) return null;
   return (
-    <section className="chat-view thread-panel" aria-label="Thread">
+    <section ref={ref} className="chat-view thread-panel" aria-label="Thread">
       {"from" in panel ? <NewThread from={panel.from} name={panel.name} over={over} /> : <OpenThread threadId={panel.threadId} over={over} />}
     </section>
   );

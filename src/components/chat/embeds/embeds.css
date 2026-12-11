@@ -246,10 +246,12 @@ a.embed-title:hover {
   height: 100%;
   object-fit: cover;
   opacity: 1;
-  transition: opacity var(--dur-2) var(--ease-out);
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
 }
+/* A picture that loads grows into its frame from 0.98 as it shows, rather than only fading in. */
 .embed-media[data-state="loading"] img {
   opacity: 0;
+  transform: scale(var(--sheet-scale));
 }
 button.embed-media {
   cursor: zoom-in;

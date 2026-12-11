@@ -1,6 +1,7 @@
 import type { ActivityInfo, Channel, MemberWithUser, Message, WSServerEventOf } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
+import { markGone } from "@/lib/leaving.js";
 import { isUserMentioned } from "@/lib/mention.js";
 import { namesById } from "@/lib/names.js";
 import { playMessageSound, showDesktopNotification, shouldNotifyChannel } from "@/lib/notifications.js";
@@ -292,7 +293,10 @@ gateway.on((event) => {
     case "message_edit": return updateMessage(event.messageId, (m) => ({ ...m, content: event.content, editedAt: event.editedAt, embeds: undefined }));
     case "message_embeds":
       return updateMessage(event.messageId, (m) => ({ ...m, embeds: event.embeds, suppressEmbeds: event.suppressEmbeds || m.suppressEmbeds || undefined }));
-    case "message_delete": return updateLists(event.messageId, (messages) => messages.filter((m) => m.id !== event.messageId));
+    // Marked first, so its row slides out as it goes (src/lib/leaving.ts).
+    case "message_delete":
+      markGone(event.messageId);
+      return updateLists(event.messageId, (messages) => messages.filter((m) => m.id !== event.messageId));
     case "reaction_add": return react(event.messageId, event.emoji, event.userId, true);
     case "reaction_remove": return react(event.messageId, event.emoji, event.userId, false);
 

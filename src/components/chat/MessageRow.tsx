@@ -1,7 +1,9 @@
-import { memo, useCallback, useMemo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useLayoutEffect, useMemo, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import type { Attachment, CustomEmoji, Embed, ForwardedMessage, Poll, Thread } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
-import { Avatar, Tooltip } from "@/components/ui/index.js";
+import { Appear, Avatar, Tooltip } from "@/components/ui/index.js";
+
+type ToolbarProps = { ref?: Ref<HTMLElement>; "data-state"?: string; "data-arrived"?: string; inert?: boolean };
 import { MessageAttachments } from "./MessageAttachments.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
@@ -16,6 +18,7 @@ import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 import { PinMark } from "./pins/PinMark.js";
 import { ForwardFrame } from "./forward/ForwardFrame.js";
 import { profileTrigger } from "@/components/profile/cardStore.js";
+import { slideOutInPlace } from "@/lib/leaving.js";
 
 /** For messages without reactions: one array, so rows memoized on it stay put. */
 export const NO_REACTIONS: ReactionGroup[] = [];
@@ -126,11 +129,24 @@ export const MessageRow = memo(function MessageRow({
   }, [id, body.html]);
   // The chips' motion watches only rows with chips (Reactions.tsx).
   const glide = useReactionGlide(!!reactions?.length);
+  // Deleted, it slides out where it was before the list closes over it (src/lib/leaving.ts).
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const glideRef = glide.ref;
+  const setRow = useCallback((el: HTMLDivElement | null) => {
+    rowRef.current = el;
+    return glideRef?.(el);
+  }, [glideRef]);
+  useLayoutEffect(() => {
+    const el = rowRef.current;
+    return () => {
+      if (el) slideOutInPlace(el, id);
+    };
+  }, [id]);
   // The author's avatar and name open their card beside the avatar, as Discord's do.
   const card = profileTrigger(authorId, dm ? "account" : "server", { side: "right", align: "start" });
   return (
     <div
-      ref={glide.ref}
+      ref={setRow}
       className="msg"
       role="listitem"
       tabIndex={focusTarget ? 0 : -1}
@@ -244,7 +260,8 @@ export const MessageRow = memo(function MessageRow({
       )}
       {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} starterContent={msg.content ?? ""} onOpen={onOpenThread} />}
       {nudge && !msg.thread && onContinueInThread && !searchResult && <ThreadNudge onStart={() => onContinueInThread(id)} />}
-      {toolbar}
+      {/* It slides out as the pointer moves on, as the next row's slides in (Appear). */}
+      <Appear show={isValidElement(toolbar)}>{isValidElement<ToolbarProps>(toolbar) && toolbar}</Appear>
     </div>
   );
 });

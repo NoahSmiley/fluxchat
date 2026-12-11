@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import type { Thread } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { activeThreadsOf, useThreadStore } from "@/stores/chat/threads.js";
-import { Button, IconButton, Input, Popover, Spinner } from "@/components/ui/index.js";
+import { Button, IconButton, Input, Popover, SlideSwap, Spinner, sideInOrder } from "@/components/ui/index.js";
 import { formatLastActivity, messageCountLabel, ThreadPeople } from "./ThreadLine.js";
 import { ThreadIcon } from "./ThreadIcon.js";
 import "./threads.css";
@@ -43,9 +43,16 @@ function ThreadsList({ channelId, onOpen }: { channelId: string; onOpen: () => v
     onOpen();
     void useThreadStore.getState().openThread(thread.id);
   };
-  return view === "active"
-    ? <ActiveThreads channelId={channelId} onOpen={open} onArchived={() => setView("archived")} />
-    : <ArchivedThreads channelId={channelId} onOpen={open} onBack={() => setView("active")} />;
+  // Archived is a step on (it comes in from the right), and back is back (from the left).
+  return (
+    <div className="threads-swap-clip">
+      <SlideSwap swapKey={view} from={sideInOrder(["active", "archived"], "x")}>
+        {view === "active"
+          ? <ActiveThreads channelId={channelId} onOpen={open} onArchived={() => setView("archived")} />
+          : <ArchivedThreads channelId={channelId} onOpen={open} onBack={() => setView("active")} />}
+      </SlideSwap>
+    </div>
+  );
 }
 
 function ActiveThreads({ channelId, onOpen, onArchived }: { channelId: string; onOpen: (thread: Thread) => void; onArchived: () => void }) {

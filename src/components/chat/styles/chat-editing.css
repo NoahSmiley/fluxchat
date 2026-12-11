@@ -215,12 +215,24 @@
   transition: width var(--dur-2) var(--ease-out);
 }
 
-/* ── Typing ── */
+/* ── Typing: it rises into its line as someone starts and sinks back as they stop ── */
 .typing-indicator {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  --ui-y: var(--travel-sm);
+}
+.typing-indicator[data-arrived],
+.composer-reconnecting[data-arrived] {
+  animation: ui-in var(--dur-2) var(--ease-out);
+}
+.typing-indicator[data-state="closed"],
+.composer-reconnecting[data-state="closed"] {
+  animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
+}
+.composer-reconnecting {
+  --ui-y: var(--travel-sm);
 }
 .typing-text {
   overflow: hidden;
@@ -340,11 +352,14 @@ img.suggest-emoji {
 }
 
 /* ── Editing in place ── */
+/* Editing: the field drops into the message's place from just above, where its text was. */
 .msg-editor {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-0-5) 0 var(--space-1);
+  --ui-y: calc(var(--travel-sm) * -1);
+  animation: ui-in var(--dur-2) var(--ease-out);
 }
 .msg-editor-field {
   padding: var(--space-2) var(--space-3);

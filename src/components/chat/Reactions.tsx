@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useState, type MouseEvent } from "react";
 import { SmilePlus } from "lucide-react";
 import type { CustomEmoji } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
-import { Tooltip } from "@/components/ui/index.js";
+import { RollingCount, Tooltip } from "@/components/ui/index.js";
 import { getEmojiLabel, renderEmoji } from "@/lib/emoji.js";
 import { glideFlow } from "@/lib/glideFlow.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -24,14 +24,14 @@ const REACTIONS_SETTLE_MS = 1500;
 
 /**
  * A message's chips come and go the way the sidebar's rooms do (src/lib/glideFlow.ts): a new one
- * fades in rising, one taken away fades where it was, and the rest slide over. The message row
- * carries this, since the first chip arrives with the row of chips, and the last leaves with it.
+ * pops in (0.6 to 1.05 to 1), one taken away shrinks where it was, and the rest slide over. The row
+ * of chips carries this, since the first chip arrives with the row, and the last leaves with it.
  * A message that mounts with its chips, or gets them as it loads, shows them as they are.
  *
  * Only rows with chips are watched: most messages have none, and a watched row pays for every
  * change in it and every size it takes. A row gets the watch when its first chip comes, the chips
- * a commit later, so even the first rises in; once watched, it stays so until it unmounts, so the
- * last chip fades out as well.
+ * a commit later, so even the first pops in; once watched, it stays so until it unmounts, so the
+ * last chip shrinks away as well.
  *
  * Returns the row's ref (null while unwatched) and whether to show its chips yet.
  */
@@ -44,7 +44,7 @@ export function useReactionGlide(hasReactions: boolean): { ref: ((row: HTMLEleme
   }, [hasReactions, stage]);
   // What arrives within REACTIONS_SETTLE_MS of the row mounting lands as it is, as before.
   const ref = useCallback((row: HTMLElement | null) => (
-    row ? glideFlow(row, { settle: Math.max(0, mountedAt + REACTIONS_SETTLE_MS - performance.now()) }) : undefined
+    row ? glideFlow(row, { settle: Math.max(0, mountedAt + REACTIONS_SETTLE_MS - performance.now()), motion: "pop" }) : undefined
   ), [mountedAt]);
   return { ref: stage > 0 ? ref : undefined, showChips: stage === 2 };
 }
@@ -84,7 +84,7 @@ export function Reactions({ reactions, customEmojis, selfId, nameOf, onToggle, o
               onClick={() => onToggle(group.emoji, reacted)}
             >
               <span className="reaction-chip-emoji" dangerouslySetInnerHTML={{ __html: renderEmoji(group.emoji, customEmojis, API_BASE) }} />
-              <span className="reaction-chip-count">{group.userIds.length}</span>
+              <RollingCount className="reaction-chip-count" value={group.userIds.length} />
             </button>
           </Tooltip>
         );

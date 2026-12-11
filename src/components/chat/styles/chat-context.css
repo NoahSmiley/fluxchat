@@ -168,7 +168,17 @@ img.custom-emoji {
   border-radius: var(--radius-md);
   background: var(--bg-tertiary);
   box-shadow: var(--shadow-popover);
-  animation: ui-fade-in var(--dur-1) var(--ease-out);
+  /* It slides up 6px off the message, growing from 0.97 at its foot, and back down as the pointer
+     moves on (MessageRow keeps it for that). */
+  --ui-y: var(--travel-sm);
+  --ui-scale: var(--pop-scale);
+  transform-origin: 100% 100%;
+}
+.msg-toolbar[data-arrived] {
+  animation: ui-in var(--dur-2) var(--ease-out);
+}
+.msg-toolbar[data-state="closed"] {
+  animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
 }
 /* On a raised surface, buttons hover with the raised hover tone. */
 .msg-toolbar .ui-icon-btn {
@@ -176,7 +186,7 @@ img.custom-emoji {
 }
 
 /* ── Reactions ──
-   Chips come and go through Glide's flow mode (Reactions.tsx); one taken away fades here, under
+   Chips come and go through Glide's flow mode (Reactions.tsx); one taken away shrinks here, under
    the ones sliding over its place. */
 .msg-reactions {
   position: relative;

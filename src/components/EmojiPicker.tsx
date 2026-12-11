@@ -4,7 +4,10 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
 import { prefetchEmojiFavorites, useEmojiFavorites } from "@/lib/emojiCache.js";
-import { Avatar, ContextMenu, Input, Popover, Tooltip } from "./ui/index.js";
+import { Avatar, ContextMenu, Input, Popover, SlideSwap, Tooltip, sideInOrder } from "./ui/index.js";
+
+/** The picker's tabs, left to right (PickerTabs). */
+const PICKER_TABS = ["emoji", "stickers", "gifs"];
 import { EmojiGlyph, EmojiSection, cellId } from "./EmojiGrid.js";
 import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS, type PickerCell } from "./emojiPickerData.js";
 import { PickerTabs, type PickerExtras, type PickerTab } from "./picker/PickerTabs.js";
@@ -212,6 +215,8 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor, extr
       >
         <div className="ep" data-tabs={extras ? "" : undefined}>
           {extras && <PickerTabs value={tab} onChange={setTab} gifs={!!extras.onGif} />}
+          {/* Another tab slides in from its side (one to the right comes in from the right). */}
+          <SlideSwap swapKey={tab} from={sideInOrder(PICKER_TABS, "x")} className="ep-tab">
           {extras && tab === "stickers" ? <StickerTab onPick={extras.onSticker} />
             : extras?.onGif && tab === "gifs" ? <GifTab onPick={extras.onGif} /> : (<>
           {/* Focus stays here while the arrow keys move through the grid (aria-activedescendant names the highlighted emoji). */}
@@ -285,6 +290,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor, extr
             )}
           </footer>
           </>)}
+          </SlideSwap>
         </div>
 
         {menu && (

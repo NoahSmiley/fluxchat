@@ -9,7 +9,7 @@ import { displayName } from "@/lib/names.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { forwardDmToChannel, forwardMessage, forwardToDm } from "@/stores/chat/forward.js";
 import { isNotes, useDMStore } from "@/stores/dm/index.js";
-import { Avatar, Button, Dialog, Input } from "@/components/ui/index.js";
+import { Avatar, Button, Dialog, Input, SlideSwap, sideInOrder } from "@/components/ui/index.js";
 import { MessageAttachments } from "../MessageAttachments.js";
 import { snippetOf } from "../renderMessage.js";
 import { formatShortDateTime } from "../time.js";
@@ -216,6 +216,8 @@ export function ForwardDialog() {
       )}
     >
       <div className="fwd-body">
+        {/* The warning is a step on (it comes in from the right); Back slides back. */}
+        <SlideSwap swapKey={confirming && destination ? "confirm" : "choose"} from={sideInOrder(["choose", "confirm"], "x")} className="fwd-step">
         {confirming && destination ? (
           <p className="fwd-confirm">
             This message is end-to-end encrypted. If you forward it to {destination.name}, the server and everyone in{" "}
@@ -241,6 +243,7 @@ export function ForwardDialog() {
             <Destinations destinations={matching} chosen={chosen} textless={textless} onChoose={setChosen} />
           </>
         )}
+        </SlideSwap>
         {original && <Preview original={original} />}
         {filesStay && <p className="fwd-note">Direct messages carry only text, so its files aren't forwarded.</p>}
         {!confirming && (

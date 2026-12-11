@@ -5,7 +5,7 @@ import type { Gif, PresenceStatus } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
-import { Avatar, ContextMenu, DropdownMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
+import { Appear, Avatar, ContextMenu, DropdownMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
@@ -393,7 +393,8 @@ export function Composer({
   return (
     <div className="composer">
       <div className="composer-status" aria-live="polite">
-        {reconnecting ? <span className="composer-reconnecting">Reconnecting…</span> : status}
+        <Appear show={reconnecting}><span className="composer-reconnecting">Reconnecting…</span></Appear>
+        {!reconnecting && status}
       </div>
       <div
         ref={shellRef}
@@ -407,8 +408,9 @@ export function Composer({
           }
         }}
       >
-        {replying && (
-          <div className="composer-bar composer-reply">
+        {/* It rises into the composer and sinks back out (ui-rise), showing who it was for as it goes. */}
+        <Appear show={!!replying}>{replying && (
+          <div className="composer-bar composer-reply ui-rise">
             <span className="composer-bar-text">
               Replying to <strong>{replying.authorName ?? replying.author}</strong>
               <span className="composer-reply-snippet">{snippetOf(replying.content, 80)}</span>
@@ -422,7 +424,7 @@ export function Composer({
             />
             <IconButton label="Cancel reply" shortcut="Escape" icon={<X />} size="sm" onClick={cancelReply} />
           </div>
-        )}
+        )}</Appear>
         {top}
         <div className="composer-row">
           {onAttach && (

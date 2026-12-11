@@ -70,6 +70,9 @@
   background: var(--bg-tertiary);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  /* It rises above the composer as it shows (a tray from the bottom). */
+  --ui-y: var(--travel-md);
+  animation: ui-in var(--dur-3) var(--ease-out);
 }
 .dm-keys-notice > svg {
   width: var(--icon-dense);
@@ -88,7 +91,10 @@
   background: var(--bg-primary);
 }
 
+/* In the composer's place: the card rises from the bottom where the composer was. */
 .dm-keys-unlock-card {
+  --ui-y: var(--travel-md);
+  animation: ui-in var(--dur-3) var(--ease-out);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: var(--space-3);

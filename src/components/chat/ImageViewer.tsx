@@ -23,7 +23,7 @@ export function openImage(image: ViewedImage) {
 /**
  * The image viewer: an image at up to the window's size over the scrim, with a bar under it: a
  * link to the original on the left, Close on the right. Esc, a click outside or on the image, or
- * Close dismiss it; it comes and goes with the dialogs' fade and scale. Mounted once per chat view.
+ * Close dismiss it; it rises and sinks with the dialogs, its scrim fading. Mounted once per chat view.
  */
 export function ImageViewer() {
   const image = useViewer((s) => s.image);

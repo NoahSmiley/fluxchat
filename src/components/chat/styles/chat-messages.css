@@ -112,9 +112,10 @@
   padding: var(--space-4) 0;
   color: var(--text-muted);
 }
-/* A channel's first page: nothing for 300ms (most arrive sooner), then the spinner fades in. */
+/* A channel's first page: nothing for 300ms (most arrive sooner), then the spinner rises in. */
 .msg-loading[data-first] {
-  animation: ui-fade-in var(--dur-2) var(--ease-out) 300ms both;
+  --ui-y: var(--travel-md);
+  animation: ui-in var(--dur-3) var(--ease-out) 300ms both;
 }
 
 /* The first page failed: one line in the loading row's place, with a way to try again. */
@@ -298,10 +299,10 @@
   transition: background-color var(--dur-4) var(--ease-out);
 }
 
-/* Arrived while you were here: a 6px rise and fade. */
+/* Arrived while you were here: it rises 12px from the composer, opacity riding along. */
 .msg[data-fresh] {
   --ui-y: var(--travel-md);
-  animation: ui-in var(--dur-2) var(--ease-out);
+  animation: ui-in var(--dur-3) var(--ease-out);
 }
 
 .msg[data-editing] {
@@ -379,7 +380,7 @@
   opacity: 1;
 }
 
-/* ── Jump to present ── */
+/* ── Jump to present: it rises from the composer and sinks back (ui-rise, MessageList keeps it) ── */
 .msg-jump {
   position: absolute;
   left: var(--msg-pad-x);
@@ -396,8 +397,6 @@
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: var(--text-secondary);
-  --ui-y: var(--travel-sm);
-  animation: ui-in var(--dur-2) var(--ease-out);
 }
 .msg-jump .ui-btn {
   margin-left: auto;
@@ -420,7 +419,15 @@
   font-weight: var(--weight-medium);
   color: var(--text-primary);
   pointer-events: none;
-  animation: ui-fade-in var(--dur-1) var(--ease-out);
+  /* A sheet over the list: it rises 14px growing from 0.98, and sinks back when the files leave. */
+  --ui-y: var(--travel-lg);
+  --ui-scale: var(--sheet-scale);
+}
+.msg-drop[data-arrived] {
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
+.msg-drop[data-state="closed"] {
+  animation: ui-out var(--dur-3-exit) var(--ease-in) forwards;
 }
 .msg-drop svg {
   width: 24px;

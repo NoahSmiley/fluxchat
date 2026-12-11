@@ -90,6 +90,11 @@ export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf, t
   // Until results come the answers stay rows to pick, closed at the end: the card keeps its
   // height until its message changes, which is when the list measures rows again.
   const choosing = !poll.results;
+  // Results that come in as you vote (or as the poll ends) grow their bars from nothing; results
+  // the message opens with just show.
+  const [wasChoosing, setWasChoosing] = useState(choosing);
+  if (choosing && !wasChoosing) setWasChoosing(true);
+  const resultsArrived = !choosing && wasChoosing;
 
   function vote() {
     if (selected.length === 0 || pending) return;
@@ -130,7 +135,7 @@ export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf, t
           })}
         </div>
       ) : (
-        <div className="poll-answers" role="list" aria-label={poll.question}>
+        <div className="poll-answers" role="list" aria-label={poll.question} data-arrived={resultsArrived || undefined}>
           {answers.map((answer, i) => {
             const tally = poll.results?.[i];
             const percent = tally ? share(tally.count, poll.voterCount) : 0;

@@ -1,6 +1,6 @@
-import { memo, type ReactNode } from "react";
+import { memo, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { ArrowDown } from "lucide-react";
-import { Button } from "@/components/ui/index.js";
+import { Button, RollingCount } from "@/components/ui/index.js";
 
 /**
  * A hairline across the list with the day ("Today", "Yesterday", "Monday, November 30"), or
@@ -29,12 +29,17 @@ export function ChannelStart({ icon, title, description }: { icon: ReactNode; ti
  * Shown while you read back through history: how many new messages have come in, and a way back
  * to the newest.
  */
-export function JumpToPresent({ newCount, since, onJump }: { newCount: number; since: string | null; onJump: () => void }) {
+export function JumpToPresent({ newCount, since, onJump, ref, ...rest }: HTMLAttributes<HTMLDivElement> & {
+  newCount: number;
+  since: string | null;
+  onJump: () => void;
+  ref?: Ref<HTMLDivElement>;
+}) {
   return (
-    <div className="msg-jump" role="status">
+    <div {...rest} ref={ref} className="msg-jump ui-rise" role="status">
       <span className="msg-jump-text">
         {newCount > 0
-          ? <><span className="tabular-nums">{newCount}</span> new {newCount === 1 ? "message" : "messages"}{since && <> since {since}</>}</>
+          ? <><RollingCount className="tabular-nums" value={newCount} /> new {newCount === 1 ? "message" : "messages"}{since && <> since {since}</>}</>
           : "You're viewing older messages"}
       </span>
       <Button size="sm" variant="ghost" iconEnd={<ArrowDown />} onClick={onJump}>Jump to present</Button>

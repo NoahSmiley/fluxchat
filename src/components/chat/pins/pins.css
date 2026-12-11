@@ -123,8 +123,6 @@
   display: flex;
   justify-content: center;
   pointer-events: none;
-  --ui-y: var(--travel-sm);
-  animation: ui-in var(--dur-2) var(--ease-out);
 }
 /* Above "Jump to present" (36px tall) when that shows. */
 .msg-jump ~ .chat-notice {

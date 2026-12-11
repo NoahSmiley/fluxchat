@@ -140,6 +140,13 @@ label.poll-answer[data-closed] {
 .poll-answer[data-mine] .poll-bar {
   background: var(--accent-soft);
 }
+/* Results that came in as you voted: each bar grows from its left edge to its share. */
+.poll-answers[data-arrived] .poll-bar {
+  animation: poll-bar-grow var(--dur-3) var(--ease-out);
+}
+@keyframes poll-bar-grow {
+  from { transform: scaleX(0); }
+}
 
 .poll-mine {
   flex-shrink: 0;
