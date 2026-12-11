@@ -317,7 +317,7 @@ pub fn run(
     shared: Arc<CaptureShared>,
     commands: Receiver<CaptureCmd>,
 ) -> VoiceEngine {
-    // 10 ms frames; DPDFNet-2 takes about 2.4 ms of each on an M4 Pro,
+    // 10 ms frames; DPDFNet-2 takes about 1.4 ms of each on an M4 Pro,
     // turning it on (two models running while it warms up, 2 s) a little
     // more, and slower computers more.
     let got = crate::rt::promote_current_thread(crate::rt::RtParams {

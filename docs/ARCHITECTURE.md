@@ -346,8 +346,13 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   the detector's own delay; receivers absorb the 80 ms by skipping comfort noise.
 - **Noise suppression.** DPDFNet-2 is the one noise model, and settings turn it on (the default) or
   off. On the full capture chain it scores DNSMOS OVRL 2.63 on the DNS5 headset set and keeps speech
-  intact under keyboard noise (typing 2.17, the raw microphone's 1.80). It costs about 2.4 ms per
-  10 ms frame on an M4 Pro (one thread) and adds 50 ms of delay. On macOS tract runs its NEON matrix
+  intact under keyboard noise (typing 2.17, the raw microphone's 1.80). It costs about 1.4 ms per
+  10 ms frame on an M4 Pro and 1.5 ms on a Ryzen 9 9950X3D (one thread, the capture thread) and adds
+  50 ms of delay. Its intra-frame GRUs (a bidirectional 64-unit GRU across the bands of every frame,
+  352 steps per frame) run natively (`ns/gru.rs`) rather than as tract Scans, whose per-step
+  machinery was nearly half the model's time (2.4 and 2.9 ms before); the native steps compute what
+  tract's kernels do in the same order, and each Scan is swapped only after both gave the same bits
+  on the computer it runs on, so the output is bit-identical. On macOS tract runs its NEON matrix
   kernels rather than Apple AMX (`third_party/tract-linalg`): for these small, one-frame-at-a-time
   matrices AMX was a third slower, with identical output. Its weights (Apache-2.0, 10.5 MB) ship as a
   bundled resource; `src-tauri/build.rs` puts them in `src-tauri/resources/models` at build time

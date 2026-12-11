@@ -10,6 +10,8 @@
 //! exactly). The model itself emits each frame four hops late (the upstream
 //! offline path trims `2 * win_len` samples for that), so the end-to-end
 //! latency is 480 + 4 x 480 samples.
+//!
+//! The intra-frame GRUs run natively ([`super::gru`]), with the same output.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -18,6 +20,7 @@ use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use tract_onnx::prelude::*;
 
+use super::gru::NativeGru;
 use super::{onnx_metadata, NoiseSuppressor, NsError, NsModel, SendCell, DPDFNET_LATENCY};
 use crate::frame::{Frame, FRAME_SIZE};
 
@@ -37,6 +40,9 @@ type State = TypedSimpleState<TypedModel, Plan>;
 
 pub struct DpdfNet {
     state: SendCell<State>,
+    /// Some of tract's Scans are left (their GRUs could not run natively
+    /// here): they keep state between runs, which must not carry over.
+    reset_states: bool,
     init_state: Tensor,
     rnn_state: Tensor,
     fft: Arc<dyn RealToComplex<f32>>,
@@ -92,6 +98,12 @@ fn vorbis_window(n: usize) -> Vec<f32> {
 
 impl DpdfNet {
     pub fn load(path: &Path) -> Result<Self, NsError> {
+        Self::load_with(path, true)
+    }
+
+    /// Loads the model, with its GRUs run natively where they give the same
+    /// bits as tract's Scans (`native`) or all of them as Scans.
+    pub(crate) fn load_with(path: &Path, native: bool) -> Result<Self, NsError> {
         let meta = onnx_metadata(path).map_err(load_err)?;
         if meta.get("sample_rate").map(String::as_str) != Some("48000")
             || meta.get("n_fft").map(String::as_str) != Some("960")
@@ -115,7 +127,7 @@ impl DpdfNet {
         init[erb_size..erb_size + spec_size].copy_from_slice(&spec_init);
         let init_state = Tensor::from_shape(&[state_size], &init).map_err(load_err)?;
 
-        let plan = tract_onnx::onnx()
+        let mut model = tract_onnx::onnx()
             .model_for_path(path)
             .map_err(load_err)?
             .with_input_fact(0, f32::fact([1, 1, BINS, 2]).into())
@@ -123,9 +135,20 @@ impl DpdfNet {
             .with_input_fact(1, f32::fact([state_size]).into())
             .map_err(load_err)?
             .into_optimized()
-            .map_err(load_err)?
-            .into_runnable()
             .map_err(load_err)?;
+        let (scans, native) = if native {
+            NativeGru::replace_scans(&mut model)
+        } else {
+            (0, 0)
+        };
+        if scans > 0 {
+            log::info!("DPDFNet: {native} of its {scans} GRU layers run natively");
+        }
+        let reset_states = model
+            .nodes()
+            .iter()
+            .any(|n| n.op_is::<tract_onnx::tract_core::ops::scan::LirScan>());
+        let plan = model.into_runnable().map_err(load_err)?;
         let state = SimpleState::new(plan).map_err(load_err)?;
 
         let mut planner = RealFftPlanner::<f32>::new();
@@ -133,6 +156,7 @@ impl DpdfNet {
         let ifft = planner.plan_fft_inverse(WIN);
         Ok(Self {
             state: SendCell(state),
+            reset_states,
             rnn_state: init_state.clone(),
             init_state,
             fft_scratch: fft.make_scratch_vec(),
@@ -152,11 +176,13 @@ impl DpdfNet {
         let spec = Tensor::from_shape(&[1, 1, BINS, 2], &self.spec_in)?;
         let state = std::mem::replace(&mut self.rnn_state, tensor0(0f32));
         // The graph carries its recurrent state explicitly (state_in ->
-        // state_out). tract's recurrent ops also keep internal state between
-        // runs of one SimpleState, which would be applied on top of it and
-        // corrupt the output (verified against onnxruntime), so start every
-        // step from clean op states.
-        self.state.0.reset_op_states()?;
+        // state_out). tract's Scans also keep internal state between runs of
+        // one SimpleState, which would be applied on top of it and corrupt
+        // the output (verified against onnxruntime), so with any of them left
+        // every step starts from clean op states. The native GRUs keep none.
+        if self.reset_states {
+            self.state.0.reset_op_states()?;
+        }
         let mut out = self
             .state
             .0
@@ -227,5 +253,66 @@ impl NoiseSuppressor for DpdfNet {
         frame.copy_from_slice(&self.ola[..FRAME_SIZE]);
         self.ola.copy_within(FRAME_SIZE.., 0);
         self.ola[FRAME_SIZE..].iter_mut().for_each(|v| *v = 0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ns::{NsOptions, DPDFNET2_WEIGHTS};
+
+    /// Noise with bursts of a harmonic tone, -30 dBFS or so: 5 s of frames.
+    fn material() -> Vec<Frame> {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        (0..500)
+            .map(|f| {
+                let mut frame = [0f32; FRAME_SIZE];
+                for (i, s) in frame.iter_mut().enumerate() {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    let noise = ((seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.02;
+                    let t = (f * FRAME_SIZE + i) as f32 / 48_000.0;
+                    let on = if (f / 40) % 2 == 0 { 1.0 } else { 0.0 };
+                    let tone: f32 = (1..6)
+                        .map(|h| (std::f32::consts::TAU * 180.0 * h as f32 * t).sin() / h as f32)
+                        .sum();
+                    *s = noise + on * 0.05 * tone;
+                }
+                frame
+            })
+            .collect()
+    }
+
+    /// The GRU layers run natively give the very bits tract's Scans give, on
+    /// the whole model: on this computer, and so on each CI runner.
+    #[test]
+    fn native_grus_give_the_same_output_bit_for_bit() {
+        let Some(dir) = NsOptions::default().models_dir() else {
+            eprintln!("skipped: DPDFNet-2's weights are not here ($FLUX_AUDIO_MODELS_DIR)");
+            return;
+        };
+        let path = dir.join(DPDFNET2_WEIGHTS);
+        if !path.is_file() {
+            eprintln!("skipped: no {}", path.display());
+            return;
+        }
+        let mut scans = DpdfNet::load_with(&path, false).unwrap();
+        let mut native = DpdfNet::load_with(&path, true).unwrap();
+        assert!(scans.reset_states);
+        // Every one of them runs natively where tract's products are fused.
+        assert_eq!(native.reset_states, !super::super::gru::supported());
+        let mut heard = 0f32;
+        for (i, input) in material().into_iter().enumerate() {
+            let (mut a, mut b) = (input, input);
+            scans.process_frame(&mut a);
+            native.process_frame(&mut b);
+            assert!(
+                a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()),
+                "frame {i} differs"
+            );
+            heard = heard.max(a.iter().fold(0f32, |m, v| m.max(v.abs())));
+        }
+        assert!(heard > 1e-3, "the model let nothing through");
     }
 }

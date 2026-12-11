@@ -14,6 +14,7 @@ use std::str::FromStr;
 use crate::frame::Frame;
 
 mod dpdfnet;
+mod gru;
 mod switcher;
 
 pub use switcher::{CrossfadeConfig, SuppressorSlot};
