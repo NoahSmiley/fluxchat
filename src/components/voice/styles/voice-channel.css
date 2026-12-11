@@ -14,7 +14,18 @@
   background: var(--bg-primary);
 }
 
+/* Positioned and clipped: a tab leaving slides out of it over the one arriving (callMotion.tsx). */
 .call-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The open tab. */
+.call-panel {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -614,6 +625,22 @@ button.call-face-stream:focus-visible {
 /* A strip has no gap under its names; the dimmed face says it on its own. */
 .call-stage-strip .call-face-note {
   display: none;
+}
+
+/* What moves on the stage (callMotion.tsx): positioned, so a face or stream that left can slide
+   out where it was. While faces travel, their scrolling boxes let them show past their edges. */
+.call-stage-motion {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.call-stage[data-moving],
+.call-stage-strip[data-moving] {
+  overflow: visible;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 /* Theatre mode from the voice tab: the stream alone fills the call view, as on the streams tab. */

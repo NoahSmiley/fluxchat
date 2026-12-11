@@ -15,6 +15,7 @@ import { VoiceControlsBar } from "./VoiceControlsBar.js";
 import { GoLiveDialog } from "./GoLiveDialog.js";
 import { VoiceJoinPrompt } from "./VoiceJoinPrompt.js";
 import { VoiceStage, type CallParticipant } from "./VoiceStage.js";
+import { TabMotion } from "./callMotion.js";
 
 /** Everyone in the channel: LiveKit participants plus users the gateway announced who are still connecting. */
 function useChannelUsers(): CallParticipant[] {
@@ -122,20 +123,23 @@ export function VoiceChannelView() {
         </div>
       )}
 
-      <div className="call-body">
-        {activeTab === "voice" && (
-          <>
-            <VoiceStage participants={users} members={members} screenSharerIds={screenSharerIds} onWatch={watch} stream={pinnedSharer} />
-            <div className="call-strips">
-              <LobbyMusicBar />
-              <NowPlayingBar onOpen={() => setActiveTab("music")} />
-            </div>
-          </>
-        )}
-        {activeTab === "streams" && <StreamsTab pinned={pinnedSharer} others={otherSharers} audienceSize={users.length} />}
-        {activeTab === "music" && <MusicPanel />}
-        {activeTab === "sounds" && activeServerId && <SoundboardPanel serverId={activeServerId} channelId={channelId} />}
-      </div>
+      {/* A tab slides in from its side as the last one slides out the other way (callMotion.tsx). */}
+      <TabMotion tab={activeTab}>
+        <div key={activeTab} className="call-panel">
+          {activeTab === "voice" && (
+            <>
+              <VoiceStage participants={users} members={members} screenSharerIds={screenSharerIds} onWatch={watch} stream={pinnedSharer} />
+              <div className="call-strips">
+                <LobbyMusicBar />
+                <NowPlayingBar onOpen={() => setActiveTab("music")} />
+              </div>
+            </>
+          )}
+          {activeTab === "streams" && <StreamsTab pinned={pinnedSharer} others={otherSharers} audienceSize={users.length} />}
+          {activeTab === "music" && <MusicPanel />}
+          {activeTab === "sounds" && activeServerId && <SoundboardPanel serverId={activeServerId} channelId={channelId} />}
+        </div>
+      </TabMotion>
 
       <VoiceControlsBar />
       <GoLiveDialog />

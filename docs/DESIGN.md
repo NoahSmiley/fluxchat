@@ -121,13 +121,22 @@ labels. No emoji in UI copy, no exclamation marks.
   8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
   surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
-  300ms curve and fades: the faces on a call's stage as people join and leave (they slide and scale
-  to their new size, keeping their shape), people on the rail as presence re-sorts them, reaction chips under a
+  300ms curve and fades: people on the rail as presence re-sorts them, reaction chips under a
   message, toasts as they arrive and close, and stream thumbnails as you pin one. New pieces fade in
   rising 8px; leaving ones fade out where they were (140ms), under the ones sliding over their
-  place, a video still playing. Only changes move: what loads (the faces of a call you open, the
-  rail's members and their first presence, and a channel's reactions) lands as it is. Transform and
-  opacity only; nothing there animates layout.
+  place, a video still playing. Only changes move: what loads (the rail's members and their first
+  presence, and a channel's reactions) lands as it is. Transform and opacity only; nothing there
+  animates layout.
+- The call view slides; nothing in it just fades (`src/components/voice/callMotion.tsx`, the same
+  after-the-fact FLIP). Someone joining slides up 12px into their place from 0.6 of their size
+  while the others slide over; someone leaving slides down and shrinks out where they were while
+  the rest close the gap; faces resize smoothly when the headcount changes their size. A stream
+  starting slides down onto the stage from 24px above as the faces travel down into the strip,
+  and stopping, slides back up as they travel back. A tab slides in 32px from its side (a tab to
+  the right from the right) as the last one slides out the other way. Arriving 200ms on
+  cubic-bezier(0.2, 0.8, 0.2, 1), moving 240ms on the same curve, leaving 140ms on
+  cubic-bezier(0.4, 0, 1, 1); opacity only rides along with a slide. What a call opens with lands
+  as it is, and under reduced motion every change lands at once.
 - Speaking is a ring around the face, on the moment someone speaks and off the moment they stop,
   with no fade in or out and never a canned pulse; the voice engine's hold keeps it steady between
   words. The only continuous motion: typing dots, a loading spinner.

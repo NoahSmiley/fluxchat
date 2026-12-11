@@ -1,10 +1,10 @@
-import { useEffect, useRef, type CSSProperties, type RefObject } from "react";
+import { useRef, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore, type ScreenShareInfo } from "@/stores/voice/index.js";
 import { useScrollMore } from "@/hooks/useScrollMore.js";
-import { glideFlow } from "@/lib/glideFlow.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
+import { StageMotion } from "./callMotion.js";
 import { StageFace } from "./StageFace.js";
 import { StreamTile } from "./StreamTile.js";
 import { STAGE_COLUMN, STAGE_GAP, STRIP_FACE, STRIP_GAP, useStageFit, useStripColumn } from "./stageLayout.js";
@@ -39,7 +39,7 @@ function Faces({ participants, members, screenSharerIds, onWatch, watchingId, si
   return participants.map((user) => {
     const isLocal = user.userId === localIdentity;
     return (
-      <li key={user.userId} className="call-stage-cell" data-glide="scale">
+      <li key={user.userId} className="call-stage-cell" data-motion="face" data-motion-key={user.userId}>
         <StageFace
           userId={user.userId}
           username={user.username}
@@ -62,18 +62,6 @@ function Faces({ participants, members, screenSharerIds, onWatch, watchingId, si
 }
 
 /**
- * Faces move as the call grid's tiles did, the way the sidebar's rooms do (src/lib/glideFlow.ts):
- * a new face fades in rising, a leaving one fades where it was, and the rest slide and resize to
- * their new places, counted within the stage since the list of faces re-centers.
- */
-const useGlide = (ref: RefObject<HTMLElement | null>) => {
-  useEffect(() => {
-    const el = ref.current;
-    return el ? glideFlow(el, { frame: "root" }) : undefined;
-  }, [ref]);
-};
-
-/**
  * The stage: everyone's face on the page ground, no cards, sized to the headcount (stageLayout.ts)
  * and centered in the space, so 1 to 12 people fit the smallest window. Past that it scrolls and
  * fades at its foot.
@@ -83,7 +71,6 @@ function StageFaces(props: FacesProps) {
   const { size, perRow } = useStageFit(ref, props.participants.length);
   const column = Math.max(size, STAGE_COLUMN);
   useScrollMore(ref);
-  useGlide(ref);
   return (
     <div ref={ref} className="call-stage">
       <ul
@@ -105,7 +92,6 @@ function StageStrip(props: FacesProps) {
   const ref = useRef<HTMLDivElement>(null);
   const column = useStripColumn(ref, props.participants.length);
   useScrollMore(ref, "x");
-  useGlide(ref);
   return (
     <div ref={ref} className="call-stage-strip">
       <ul className="call-stage-faces" aria-label="People in the call" style={{ "--column": `${column}px`, gap: STRIP_GAP } as CSSProperties}>
@@ -118,16 +104,21 @@ function StageStrip(props: FacesProps) {
 /**
  * The voice tab's people. Alone on the tab they are the stage; while someone streams the stream
  * takes the stage, as large as it can be, and the faces become a strip under it, so everyone stays
- * in sight. Each face is a StageFace.
+ * in sight. Each face is a StageFace. Everything here moves as it changes (callMotion.tsx): people
+ * slide in and out at their places, and the faces travel between the stage and the strip.
  */
 export function VoiceStage({ stream, ...props }: VoiceStageProps) {
-  if (!stream) return <StageFaces {...props} />;
+  const layout = `${props.participants.map((p) => p.userId).join(",")}|${stream?.participantId ?? ""}`;
   return (
-    <div className="call-stage-with-stream">
-      <div className="call-stage-stream">
-        <StreamTile key={stream.identity} participantId={stream.participantId} identity={stream.identity} username={stream.username} isPinned />
-      </div>
-      <StageStrip {...props} watchingId={stream.participantId} />
-    </div>
+    <StageMotion layout={layout}>
+      {stream ? (
+        <div className="call-stage-with-stream">
+          <div className="call-stage-stream" data-motion="stream" data-motion-key="stream">
+            <StreamTile key={stream.identity} participantId={stream.participantId} identity={stream.identity} username={stream.username} isPinned />
+          </div>
+          <StageStrip {...props} watchingId={stream.participantId} />
+        </div>
+      ) : <StageFaces {...props} />}
+    </StageMotion>
   );
 }
