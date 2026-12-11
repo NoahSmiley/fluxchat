@@ -220,12 +220,12 @@ final class RoomMediaUITests: XCTestCase {
             return current?["startedAt"] is NSNull && (current?["toggled"] as? [String: Any])?["paused"] as? Bool == true
         }
         try await until("the phone's player pauses") { $0.player?["paused"] as? Bool == true }
-        try require(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'paused by you'")).firstMatch, "the credits say who paused", timeout: 5)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'paused by'")).firstMatch.exists, "the credits don't name who paused")
         _ = try await harness.rest("dana", "POST", "/api/music/rooms/\(room)/control", ["action": "play"])
         try await until("dana's resume plays on the phone, in step", timeout: 15) { s in
             s.player?["paused"] as? Bool == false && abs(s.drift ?? 999) < 60 && s.musicTone(330) > 0.6
         }
-        try require(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'resumed by dana'")).firstMatch, "and says dana resumed it", timeout: 5)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'resumed by'")).firstMatch.exists, "nor who resumed")
         keep("room 5 music")
 
         // Skip, then take the last one out.

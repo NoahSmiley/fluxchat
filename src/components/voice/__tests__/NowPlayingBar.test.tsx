@@ -55,28 +55,28 @@ describe("the call's music strip", () => {
     expect(container.querySelector('button[aria-label^="Now playing: So What by Miles Davis"]')).not.toBeNull();
   });
 
-  it("shows a paused track with Play, a pause mark on the cover, and who paused it", () => {
+  it("shows a paused track with Play and a pause mark on the cover, crediting who played it, not who paused it", () => {
     playing({ startedAt: null, pausedAt: 42_000, toggled: { paused: true, by: tim } });
     render(<NowPlayingBar onOpen={() => {}} />);
     expect(strip()!.dataset.state).toBe("paused");
     expect(button("Play")).not.toBeNull();
     expect(button("Pause")).toBeNull();
     expect(container.querySelector(".call-strip-mark svg")).not.toBeNull();
-    expect(credits()).toEqual(["Played by maya", "Paused by tim"]);
+    expect(credits()).toEqual(["Played by maya"]);
     expect(container.querySelector('button[aria-label^="Paused: So What"]')).not.toBeNull();
   });
 
-  it("follows the room as someone else resumes, and says when it was you", () => {
+  it("follows the room as someone else resumes, without crediting the resume", () => {
     playing({ startedAt: null, pausedAt: 42_000, toggled: { paused: true, by: tim } });
     render(<NowPlayingBar onOpen={() => {}} />);
     playing({ toggled: { paused: false, by: { userId: "u-noah", username: "noah" } } });
     expect(strip()!.dataset.state).toBe("playing");
     expect(button("Pause")).not.toBeNull();
-    expect(credits()).toEqual(["Played by maya", "Resumed by you"]);
+    expect(credits()).toEqual(["Played by maya"]);
     // The whole story is in the credits' title.
     playing({ startedBy: tim, toggled: { paused: true, by: maya } });
-    expect(credits()).toEqual(["Added by maya", "Paused by maya"]);
-    expect(container.querySelector(".call-strip-credits")!.getAttribute("title")).toBe("Added by maya · started by tim · paused by maya");
+    expect(credits()).toEqual(["Added by maya", "Started by tim"]);
+    expect(container.querySelector(".call-strip-credits")!.getAttribute("title")).toBe("Added by maya · started by tim");
   });
 
   it("holds Play while the server gets the track ready", () => {

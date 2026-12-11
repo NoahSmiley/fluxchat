@@ -20,22 +20,20 @@ describe("musicCredits", () => {
     expect(musicCredits(playing({ startedBy: maya }))).toEqual(["played by maya"]);
   });
 
-  it("names whoever else started it, then who last paused or resumed it", () => {
+  it("names whoever else started it, and never who paused or resumed it", () => {
     const current = playing({ startedBy: tim, toggled: { paused: true, by: sam } });
-    expect(musicCredits(current)).toEqual(["added by maya", "started by tim", "paused by sam"]);
-    expect(sentence(musicCredits(current))).toBe("Added by maya · started by tim · paused by sam");
-    expect(musicCredits({ ...current, toggled: { paused: false, by: maya } })).toEqual(["added by maya", "started by tim", "resumed by maya"]);
+    expect(musicCredits(current)).toEqual(["added by maya", "started by tim"]);
+    expect(sentence(musicCredits(current))).toBe("Added by maya · started by tim");
+    expect(musicCredits({ ...current, toggled: { paused: false, by: maya } })).toEqual(["added by maya", "started by tim"]);
   });
 
-  it("keeps who queued it and the latest act when compact", () => {
-    const current = playing({ startedBy: tim, toggled: { paused: false, by: sam } });
-    expect(musicCredits(current, null, true)).toEqual(["added by maya", "resumed by sam"]);
-    expect(musicCredits(playing({ startedBy: tim }), null, true)).toEqual(["added by maya", "started by tim"]);
+  it("keeps who queued it and who started it when compact", () => {
+    expect(musicCredits(playing({ startedBy: tim, toggled: { paused: false, by: sam } }), null, true)).toEqual(["added by maya", "started by tim"]);
   });
 
   it("calls you you", () => {
-    expect(musicCredits(playing({ startedBy: maya, toggled: { paused: true, by: tim } }), "u-maya")).toEqual(["played by you", "paused by tim"]);
-    expect(musicCredits(playing({ toggled: { paused: true, by: tim } }), "u-tim")).toEqual(["added by maya", "paused by you"]);
+    expect(musicCredits(playing({ startedBy: maya, toggled: { paused: true, by: tim } }), "u-maya")).toEqual(["played by you"]);
+    expect(musicCredits(playing({ startedBy: { userId: "u-tim", username: "tim" } }), "u-tim")).toEqual(["added by maya", "started by you"]);
   });
 
   it("names nobody for a pause Flux made", () => {

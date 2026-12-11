@@ -162,9 +162,9 @@ import Testing
         #expect(MusicText.credits(MusicCurrent(entry: entry, startedAt: 1, pausedAt: nil, startedBy: maya), me: nil) == ["played by maya"])
         #expect(MusicText.credits(MusicCurrent(entry: entry, startedAt: 1, pausedAt: nil, startedBy: maya), me: "maya-id") == ["played by you"])
         let busy = MusicCurrent(entry: entry, startedAt: nil, pausedAt: 5, startedBy: tim, toggled: .init(paused: true, by: ana))
-        #expect(MusicText.credits(busy, me: "tim-id") == ["added by maya", "started by you", "paused by ana"])
-        #expect(MusicText.credits(busy, me: nil, compact: true) == ["added by maya", "paused by ana"])
-        #expect(MusicText.sentence(MusicText.credits(busy, me: nil, compact: true)) == "Added by maya · paused by ana")
+        #expect(MusicText.credits(busy, me: "tim-id") == ["added by maya", "started by you"])
+        #expect(MusicText.credits(busy, me: nil, compact: true) == ["added by maya", "started by tim"])
+        #expect(MusicText.sentence(MusicText.credits(busy, me: nil, compact: true)) == "Added by maya · started by tim")
         // Flux's own pause names nobody.
         #expect(MusicText.credits(MusicCurrent(entry: entry, startedAt: nil, pausedAt: 5, toggled: .init(paused: true, by: nil)), me: nil) == ["added by maya"])
     }

@@ -2,23 +2,22 @@ import type { AudioQuality, MusicBy, MusicCurrent } from "@/types/shared.js";
 import type { PlaybackStatus } from "@/stores/music/index.js";
 
 /**
- * Who is behind the track playing, in order: who queued it ("added by maya", or "played by maya"
- * when the one who added it also started it), who started it if someone else did (a skip), then
- * its last pause or resume ("paused by tim"). `me` reads as "you". Compact keeps the first and the
- * last, for the call's strip. A pause Flux made (nobody left to hear it) names nobody.
+ * Who is behind the track playing: who queued it ("added by maya", or "played by maya" when the one
+ * who added it also started it), then who started it if someone else did (a skip). Pauses and
+ * resumes aren't credited; the player's own state shows them. `me` reads as "you". Compact keeps
+ * the first and the last, for the call's strip.
  */
 export function musicCredits(current: MusicCurrent, me?: string | null, compact = false): string[] {
-  const { entry, startedBy, toggled } = current;
+  const { entry, startedBy } = current;
   const name = (who: MusicBy) => (who.userId === me ? "you" : who.username);
   const adder = { userId: entry.addedBy, username: entry.addedByName };
   const parts = startedBy?.userId === entry.addedBy
     ? [`played by ${name(adder)}`]
     : [`added by ${name(adder)}`, ...(startedBy ? [`started by ${name(startedBy)}`] : [])];
-  if (toggled?.by) parts.push(`${toggled.paused ? "paused" : "resumed"} by ${name(toggled.by)}`);
   return compact && parts.length > 2 ? [parts[0], parts[parts.length - 1]] : parts;
 }
 
-/** "Added by maya · paused by tim": parts as one line. */
+/** "Added by maya · started by tim": parts as one line. */
 export function sentence(parts: string[]): string {
   const line = parts.join(" · ");
   return line.charAt(0).toUpperCase() + line.slice(1);

@@ -3,10 +3,10 @@ import Foundation
 
 /// What the room's music says about itself, in the desktop's words (src/components/music/format.ts).
 public enum MusicText {
-    /// Who is behind the track playing, in order: who queued it ("added by maya", or "played by
-    /// maya" when the one who added it also started it), who started it if someone else did (a
-    /// skip), then its last pause or resume ("paused by tim"). `me` reads as "you". Compact keeps
-    /// the first and the last, for the call's strip. A pause Flux made names nobody.
+    /// Who is behind the track playing: who queued it ("added by maya", or "played by maya" when
+    /// the one who added it also started it), then who started it if someone else did (a skip).
+    /// Pauses and resumes aren't credited; the player's own state shows them. `me` reads as
+    /// "you". Compact keeps the first and the last, for the call's strip.
     public static func credits(_ current: MusicCurrent, me: String?, compact: Bool = false,
                                name: (MusicBy) -> String = { $0.username }) -> [String] {
         let entry = current.entry
@@ -19,14 +19,12 @@ public enum MusicText {
             parts = ["added by \(called(adder))"]
             if let started = current.startedBy { parts.append("started by \(called(started))") }
         }
-        if let toggled = current.toggled, let by = toggled.by {
-            parts.append("\(toggled.paused ? "paused" : "resumed") by \(called(by))")
-        }
+        // Pauses and resumes aren't credited; the player's own state shows them (as the desktop).
         if compact, parts.count > 2 { return [parts[0], parts[parts.count - 1]] }
         return parts
     }
 
-    /// "Added by maya · paused by tim": parts as one line, the first letter capital.
+    /// "Added by maya · started by tim": parts as one line, the first letter capital.
     public static func sentence(_ parts: [String]) -> String {
         let line = parts.joined(separator: " · ")
         return line.prefix(1).uppercased() + line.dropFirst()

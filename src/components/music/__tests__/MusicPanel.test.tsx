@@ -100,7 +100,7 @@ describe("MusicPanel", () => {
     expect(container.querySelector<HTMLElement>(".music-now-playing")!.dataset.state).toBe("paused");
     expect(button("Play")).toBeDefined();
     expect(button("Pause")).toBeUndefined();
-    expect(container.querySelector(".music-track-credits")!.textContent).toBe("Added by you · started by tim · paused by sam");
+    expect(container.querySelector(".music-track-credits")!.textContent).toBe("Added by you · started by tim");
   });
 
   it("says what plays, why Opus when lossless was chosen, and switches lossless", async () => {
