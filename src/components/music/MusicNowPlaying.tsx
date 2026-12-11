@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useMusicStore } from "@/stores/music/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { Appear, Button, IconButton, Slider, Spinner, Toggle } from "@/components/ui/index.js";
+import { Appear, Button, IconButton, Slider, SlideSwap, Spinner, Toggle, type Side } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
 import { artAt, fileQuality, formatTime, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
@@ -63,37 +63,54 @@ function useIsAdmin(): boolean {
   });
 }
 
+/** The next track comes in from the right (forward) as the last one leaves to the left. */
+const FORWARD = (): Side => "right";
+
+/**
+ * Fetches the cover of what plays next while this one plays: the server gets covers from the
+ * library a moment after they're asked for, and this way a skip shows the next one with its
+ * picture already in it.
+ */
+function usePreloadedCover(art: string | undefined) {
+  useEffect(() => {
+    const url = artAt(art, 300);
+    if (url) new Image().src = url;
+  }, [art]);
+}
+
 export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
   const position = useRoomPosition(current);
   const [scrub, setScrub] = useState<number | null>(null);
-  const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, requests } = useMusicStore(useShallow((s) => ({
+  const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, requests, upNext } = useMusicStore(useShallow((s) => ({
     volume: s.volume, setVolume: s.setVolume, lossless: s.lossless, setLossless: s.setLossless, seek: s.seek,
     play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice, requests: s.room?.requests ?? false,
+    upNext: s.room?.queue[0]?.art,
   })));
+  usePreloadedCover(upNext);
   const admin = useIsAdmin();
   const me = useAuthStore((s) => s.user?.id);
   const { entry, loading } = current;
   const paused = current.startedAt === null;
   const muted = volume === 0;
   const shown = scrub ?? position;
-  // The next track slides in from the right as it starts (forward), cover and words together; the
-  // track the tab opens on just shows.
-  const [track, setTrack] = useState({ id: entry.id, changed: false });
-  if (track.id !== entry.id) setTrack({ id: entry.id, changed: true });
-  const next = track.changed || undefined;
 
   return (
     <div className="music-now-playing" data-state={loading ? "loading" : paused ? "paused" : "playing"}>
-      {entry.art
-        ? <img key={entry.id} src={artAt(entry.art, 300)} alt="" className="music-art" data-source={entry.source} data-next={next} />
-        : <span key={entry.id} className="music-art music-art-empty" aria-hidden="true" data-next={next} />}
-
-      <div key={entry.id} className="music-track-info" data-next={next}>
-        <span className="music-track-name">{entry.title}</span>
-        <span className="music-track-artist">{entry.album ? `${entry.artist} · ${entry.album}` : entry.artist}</span>
-        <span className="music-track-credits">{sentence(musicCredits(current, me))}</span>
-        <QualityLine current={current} />
-      </div>
+      {/* One cover in one place. The next track's cover and words slide in from the right as a copy
+          of the last ones slides out to the left over the same spot, lifted out of the flow
+          (SlideSwap); the track the tab opens on just shows. Each track gets a cover of its own,
+          so the one arriving never shows the last one's picture while its own loads. */}
+      <SlideSwap swapKey={entry.id} from={FORWARD} className="music-track">
+        {entry.art
+          ? <img key={entry.id} src={artAt(entry.art, 300)} alt="" className="music-art" data-source={entry.source} />
+          : <span className="music-art music-art-empty" aria-hidden="true" />}
+        <div className="music-track-info">
+          <span className="music-track-name">{entry.title}</span>
+          <span className="music-track-artist">{entry.album ? `${entry.artist} · ${entry.album}` : entry.artist}</span>
+          <span className="music-track-credits">{sentence(musicCredits(current, me))}</span>
+          <QualityLine current={current} />
+        </div>
+      </SlideSwap>
 
       <Appear show={!!notice}>{notice && <p className="music-notice ui-drop" role="status">{notice.text}</p>}</Appear>
 

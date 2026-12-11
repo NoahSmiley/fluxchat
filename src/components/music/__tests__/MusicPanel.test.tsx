@@ -203,3 +203,83 @@ describe("MusicPanel", () => {
     expect(container.querySelector('[aria-label="In the library"]')).toBeNull();
   });
 });
+
+describe("MusicPanel: a track change", () => {
+  const third: MusicEntry = { ...flac, id: "e3", title: "One More Time", art: undefined };
+  const playing = (entry: MusicEntry) => room({ current: { entry, startedAt: Date.now(), pausedAt: null, loading: false } });
+  const covers = () => [...container.querySelectorAll<HTMLElement>(".music-art")];
+  /** Covers in the player's flow, not in a copy on its way out. */
+  const inFlow = () => covers().filter((c) => !c.closest("[data-glide-ghost]"));
+  const copies = () => [...container.querySelectorAll<HTMLElement>(".music-now-playing [data-glide-ghost]")];
+  const sameKey = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.some((call) => String(call[0]).includes("same key"));
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    // @ts-expect-error jsdom has none; the test puts them there
+    delete Element.prototype.getAnimations;
+    // @ts-expect-error as above
+    delete Element.prototype.animate;
+  });
+
+  it("is one cover moving to the next in its place: the last one's copy leaves over it, out of the flow", async () => {
+    const played: { el: Element; frames: Keyframe[] }[] = [];
+    Element.prototype.getAnimations = () => [];
+    Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null) {
+      played.push({ el: this, frames: frames as Keyframe[] });
+      return { id: "", onfinish: null, cancel() {} } as unknown as Animation;
+    };
+    const errors = vi.spyOn(console, "error");
+    useMusicStore.setState({ room: playing(flac) });
+    await render();
+    // The track the tab opens on just shows.
+    expect(played).toEqual([]);
+
+    // Two changes, the second before the first one's copy has gone.
+    for (const entry of [video, third]) {
+      useMusicStore.setState({ room: playing(entry) });
+      await render();
+      expect(inFlow()).toHaveLength(1);
+      expect(container.querySelector(".music-track:not([data-glide-ghost]) .music-track-name")!.textContent).toBe(entry.title);
+    }
+    expect(inFlow()[0].classList.contains("music-art-empty")).toBe(true);
+    // One copy at a time, standing over the spot rather than in the flow, out of reach.
+    const [copy] = copies();
+    expect(copies()).toHaveLength(1);
+    expect([copy.style.position, copy.inert, copy.getAttribute("aria-hidden")]).toEqual(["absolute", true, "true"]);
+    expect(copy.querySelector(".music-track-name")!.textContent).toBe("Around the World");
+    // It leaves to the left as the next comes in from the right.
+    const arriving = container.querySelector(".music-track:not([data-glide-ghost])");
+    expect(played.find((p) => p.el === arriving)!.frames[0]).toMatchObject({ transform: "translate(32px, 0px)" });
+    expect(played.find((p) => p.el === copy)!.frames.slice(-1)[0]).toMatchObject({ transform: "translate(-32px, 0px)" });
+    expect(sameKey(errors)).toBe(false);
+  });
+
+  it("never piles covers up where nothing animates", async () => {
+    const errors = vi.spyOn(console, "error");
+    useMusicStore.setState({ room: playing(flac) });
+    await render();
+    for (const entry of [video, third, flac]) {
+      useMusicStore.setState({ room: playing(entry) });
+      await render();
+      expect(covers()).toHaveLength(1);
+    }
+    expect(covers()[0].getAttribute("src")).toMatch(/\/api\/music\/art\/al1\?w=\d+$/);
+    expect(sameKey(errors)).toBe(false);
+  });
+
+  it("fetches the next track's cover while this one plays", async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("Image", class {
+      set src(url: string) {
+        fetched.push(url);
+      }
+    });
+    try {
+      useMusicStore.setState({ room: room() });
+      await render();
+      expect(fetched).toEqual(["https://i.ytimg.com/vi/gAjR4_CbPpQ/mqdefault.jpg"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
