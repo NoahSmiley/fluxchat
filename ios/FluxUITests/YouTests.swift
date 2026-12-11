@@ -237,8 +237,10 @@ final class YouTests: XCTestCase {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2) + text)
     }
 
+    /// Swipes until the element is clear of the screen's foot: a row only peeking over the home
+    /// indicator counts as hittable, but a tap there is the system's, not the row's.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<6 where !(element.exists && element.isHittable) {
+        for _ in 0..<6 where !(element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 40) {
             app.swipeUp(velocity: .slow)
         }
     }
