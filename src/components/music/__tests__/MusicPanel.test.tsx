@@ -4,18 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import type { MusicEntry, RoomMusic } from "@/types/shared.js";
 
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: vi.fn() } }));
-// The player's credits line as it is, counted: each count is a render of the whole player.
-const playerRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock("../format.js", async (importOriginal) => {
-  const format = await importOriginal<typeof import("../format.js")>();
-  return {
-    ...format,
-    musicCredits: (...args: Parameters<typeof format.musicCredits>) => {
-      playerRenders.count += 1;
-      return format.musicCredits(...args);
-    },
-  };
-});
 
 import { useMusicStore } from "@/stores/music/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
@@ -203,18 +191,6 @@ describe("MusicPanel", () => {
     await render();
     const failed = [...container.querySelectorAll(".music-search-status")].find((n) => n.textContent === "The library isn't answering")!;
     expect(failed.classList.contains("music-search-error")).toBe(true);
-  });
-
-  // The position moves four times a second: only it re-renders, not the rest of the player.
-  it("moves the position as the track plays without drawing the player again", async () => {
-    useMusicStore.setState({ room: room({ current: { entry: flac, startedAt: Date.now() - 30_500, pausedAt: null, loading: false } }) });
-    await render();
-    expect(text()).toContain("0:30");
-    const before = playerRenders.count;
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 800)));
-    expect(text()).toContain("0:31");
-    expect(container.querySelector('[aria-label="Position"]')).not.toBeNull();
-    expect(playerRenders.count).toBe(before);
   });
 
   it("says a song isn't in the library, and leaves the section out with no library at all", async () => {

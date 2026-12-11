@@ -63,50 +63,11 @@ function useIsAdmin(): boolean {
   });
 }
 
-/**
- * Where the track is, and the slider to move it: the room's position, read four times a second
- * while it plays, or where it is being dragged to. Only this re-renders as the track plays, not the
- * rest of the player.
- */
-function MusicPosition({ current }: { current: MusicCurrent }) {
+export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
   const position = useRoomPosition(current);
   const [scrub, setScrub] = useState<number | null>(null);
-  const seek = useMusicStore((s) => s.seek);
-  const { entry, loading } = current;
-  const shown = scrub ?? position;
-  return (
-    <div className="music-progress">
-      <Slider
-        aria-label="Position"
-        min={0}
-        max={Math.max(entry.durationMs, 1)}
-        step={1000}
-        value={shown}
-        disabled={loading}
-        formatValue={formatTime}
-        onChange={setScrub}
-        onCommit={(ms) => {
-          setScrub(null);
-          void seek(ms);
-        }}
-      />
-      <div className="music-progress-times">
-        {loading ? (
-          <span className="music-progress-time music-loading">
-            <Spinner size={12} />{entry.source === "youtube" ? "Getting it from YouTube" : "Getting it ready"}
-          </span>
-        ) : (
-          <span className="music-progress-time">{formatTime(shown)}</span>
-        )}
-        <span className="music-progress-time">{formatTime(entry.durationMs)}</span>
-      </div>
-    </div>
-  );
-}
-
-export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
-  const { volume, setVolume, lossless, setLossless, play, pause, skip, notice, requests } = useMusicStore(useShallow((s) => ({
-    volume: s.volume, setVolume: s.setVolume, lossless: s.lossless, setLossless: s.setLossless,
+  const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, requests } = useMusicStore(useShallow((s) => ({
+    volume: s.volume, setVolume: s.setVolume, lossless: s.lossless, setLossless: s.setLossless, seek: s.seek,
     play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice, requests: s.room?.requests ?? false,
   })));
   const admin = useIsAdmin();
@@ -114,6 +75,7 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
   const { entry, loading } = current;
   const paused = current.startedAt === null;
   const muted = volume === 0;
+  const shown = scrub ?? position;
   // The next track slides in from the right as it starts (forward), cover and words together; the
   // track the tab opens on just shows.
   const [track, setTrack] = useState({ id: entry.id, changed: false });
@@ -135,7 +97,32 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
 
       <Appear show={!!notice}>{notice && <p className="music-notice ui-drop" role="status">{notice.text}</p>}</Appear>
 
-      <MusicPosition current={current} />
+      <div className="music-progress">
+        <Slider
+          aria-label="Position"
+          min={0}
+          max={Math.max(entry.durationMs, 1)}
+          step={1000}
+          value={shown}
+          disabled={loading}
+          formatValue={formatTime}
+          onChange={setScrub}
+          onCommit={(ms) => {
+            setScrub(null);
+            void seek(ms);
+          }}
+        />
+        <div className="music-progress-times">
+          {loading ? (
+            <span className="music-progress-time music-loading">
+              <Spinner size={12} />{entry.source === "youtube" ? "Getting it from YouTube" : "Getting it ready"}
+            </span>
+          ) : (
+            <span className="music-progress-time">{formatTime(shown)}</span>
+          )}
+          <span className="music-progress-time">{formatTime(entry.durationMs)}</span>
+        </div>
+      </div>
 
       <div className="music-controls">
         <div className="music-control-buttons">
