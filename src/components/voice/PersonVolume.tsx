@@ -16,8 +16,8 @@ export function nudgeVolume(percent: number, up: boolean): number {
 const ARROWS: Record<string, boolean> = { ArrowUp: true, ArrowRight: true, ArrowDown: false, ArrowLeft: false };
 
 /**
- * How loud we hear someone, 0 to 200%: in their call tile's volume popover and when they are
- * right-clicked in the sidebar's room card. Dragging moves a point at a time; the arrow keys too
+ * How loud we hear someone, 0 to 200%: under their face on the call's stage when it's clicked
+ * (or at the pointer, right-clicked) and when they are right-clicked in the sidebar's room card. Dragging moves a point at a time; the arrow keys too
  * at the quiet end, then 5 at a time (Page Up and Down move 20).
  */
 export function PersonVolume({ username, volume, onChange }: {

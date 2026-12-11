@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ComponentProps } from "react";
 import type { Channel, MemberWithUser } from "@/types/shared.js";
 
-// Who renders: every Avatar drawn, by name (rows and tiles draw one each, so a row or tile that
+// Who renders: every Avatar drawn, by name (rows and faces draw one each, so a row or face that
 // renders shows here), and every render of the composer.
 const counts = vi.hoisted(() => ({ avatars: new Map<string, number>(), composer: 0 }));
 vi.mock("@/components/ui/index.js", async (importOriginal) => {
@@ -26,7 +26,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { JoinVoiceSection } from "@/components/sidebar/JoinVoiceSection.js";
-import { VoiceParticipantGrid, type CallParticipant } from "@/components/voice/VoiceParticipantGrid.js";
+import { VoiceStage, type CallParticipant } from "@/components/voice/VoiceStage.js";
 import { MessageInput } from "@/components/chat/MessageInput.js";
 import { container, render, root, setupRender } from "@/test/render.js";
 
@@ -112,16 +112,16 @@ describe("the sidebar's rooms", () => {
   });
 });
 
-describe("the call's tiles", () => {
+describe("the call's faces", () => {
   const people = (mutedTim = false): CallParticipant[] => ["me", "maya", "tim"].map((id) => ({
     userId: id, username: id, isMuted: id === "tim" && mutedTim, isDeafened: false,
   }));
   const grid = (participants: CallParticipant[]) => (
-    <VoiceParticipantGrid participants={participants} members={useChatStore.getState().members} screenSharerIds={new Set()} onWatch={onWatch} />
+    <VoiceStage participants={participants} members={useChatStore.getState().members} screenSharerIds={new Set()} onWatch={onWatch} />
   );
   const onWatch = vi.fn();
 
-  it("render only the tile whose person changed", () => {
+  it("render only the face whose person changed", () => {
     render(grid(people()));
     expect(Object.keys(rendered()).sort()).toEqual(["maya", "me", "tim"]);
     reset();

@@ -14,7 +14,7 @@ import { StreamsTab } from "./StreamsTab.js";
 import { VoiceControlsBar } from "./VoiceControlsBar.js";
 import { GoLiveDialog } from "./GoLiveDialog.js";
 import { VoiceJoinPrompt } from "./VoiceJoinPrompt.js";
-import { VoiceParticipantGrid, type CallParticipant } from "./VoiceParticipantGrid.js";
+import { VoiceStage, type CallParticipant } from "./VoiceStage.js";
 
 /** Everyone in the channel: LiveKit participants plus users the gateway announced who are still connecting. */
 function useChannelUsers(): CallParticipant[] {
@@ -56,13 +56,15 @@ export function VoiceChannelView() {
   const pinnedId = pinnedScreenShare ?? screenSharers[0]?.participantId;
   const pinnedSharer = screenSharers.find((s) => s.participantId === pinnedId);
   const otherSharers = screenSharers.filter((s) => s.participantId !== pinnedId);
-  const theatre = theatreMode && activeTab === "streams" && !!pinnedSharer;
+  // The pinned stream fills the call view, from the voice tab's stage or the streams tab.
+  const theatre = theatreMode && (activeTab === "voice" || activeTab === "streams") && !!pinnedSharer;
 
-  // Jump to the streams tab when the first share starts.
+  // When the first share starts, bring it on stage: the voice tab shows it with everyone under it
+  // (the streams tab, if that's open, shows it too).
   const previousSharerCount = useRef(0);
   useEffect(() => {
     if (screenSharers.length > 0 && previousSharerCount.current === 0) {
-      setActiveTab("streams");
+      setActiveTab((tab) => (tab === "streams" ? tab : "voice"));
       useVoiceStore.setState({ floatingDismissed: false });
     }
     previousSharerCount.current = screenSharers.length;
@@ -85,12 +87,13 @@ export function VoiceChannelView() {
     return () => window.removeEventListener("keydown", onKey);
   }, [theatre]);
 
-  // The same function from render to render: the tiles are memoized on it.
-  const showStreams = useCallback((participantId?: string) => {
-    if (participantId) useVoiceStore.getState().pinScreenShare(participantId);
+  const showStreams = useCallback(() => {
     setActiveTab("streams");
     useVoiceStore.setState({ floatingDismissed: false });
   }, []);
+  // A sharer's screen mark on the stage puts their stream there. The same function from render
+  // to render: the faces are memoized on it.
+  const watch = useCallback((participantId: string) => useVoiceStore.getState().pinScreenShare(participantId), []);
 
   if (!isConnected) {
     return (
@@ -122,7 +125,7 @@ export function VoiceChannelView() {
       <div className="call-body">
         {activeTab === "voice" && (
           <>
-            <VoiceParticipantGrid participants={users} members={members} screenSharerIds={screenSharerIds} onWatch={showStreams} />
+            <VoiceStage participants={users} members={members} screenSharerIds={screenSharerIds} onWatch={watch} stream={pinnedSharer} />
             <div className="call-strips">
               <LobbyMusicBar />
               <NowPlayingBar onOpen={() => setActiveTab("music")} />
@@ -137,7 +140,8 @@ export function VoiceChannelView() {
       <VoiceControlsBar />
       <GoLiveDialog />
 
-      {activeTab !== "streams" && !floatingDismissed && pinnedSharer && (
+      {/* Over the music and sounds tabs: the voice and streams tabs show the stream themselves. */}
+      {(activeTab === "music" || activeTab === "sounds") && !floatingDismissed && pinnedSharer && (
         <PinnedStreamFloating
           participantId={pinnedSharer.participantId}
           identity={pinnedSharer.identity}

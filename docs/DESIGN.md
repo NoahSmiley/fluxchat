@@ -121,11 +121,11 @@ labels. No emoji in UI copy, no exclamation marks.
   8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
   surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
-  300ms curve and fades: call tiles as people join and leave (they slide and scale to their new
-  size, keeping their shape), people on the rail as presence re-sorts them, reaction chips under a
+  300ms curve and fades: the faces on a call's stage as people join and leave (they slide and scale
+  to their new size, keeping their shape), people on the rail as presence re-sorts them, reaction chips under a
   message, toasts as they arrive and close, and stream thumbnails as you pin one. New pieces fade in
   rising 8px; leaving ones fade out where they were (140ms), under the ones sliding over their
-  place, a video still playing. Only changes move: what loads (the tiles of a call you open, the
+  place, a video still playing. Only changes move: what loads (the faces of a call you open, the
   rail's members and their first presence, and a channel's reactions) lands as it is. Transform and
   opacity only; nothing there animates layout.
 - Speaking is a ring around the face, on the moment someone speaks and off the moment they stop,
@@ -361,8 +361,10 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   you first, then who is online, with the offline people together at its far end: the bottom of a
   column, the right end of a bar (they follow straight on once the list fills and scrolls).
 - **Profile card**: anyone's face, wherever it shows (the rail, a message's avatar and name, a mention,
-  a room's rows, call tiles, Members in settings, a DM's header), opens their card: pointing at it
-  for 450ms, or a click, which pins it (a second click closes it). Pointing never moves focus; the
+  a room's rows, a call's faces and their names, Members in settings, a DM's header), opens their
+  card: pointing at it for 450ms, or a click, which pins it (a second click closes it). On a call's
+  stage a click on someone else's face is their volume, so the click that pins is on their name.
+  Pointing never moves focus; the
   pointer has 200ms to cross into the card, and pointing at the next face while one is open
   switches at once. It doesn't open over a menu or picker, scrolling closes one opened by pointing,
   and pressing in it or opening its menu pins it. One card at a time, 340px, on the popover
@@ -378,7 +380,7 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   the username, no role, date or More. Settings, Profile shows your own as others see it, under it
   Server profile with your nickname.
 - **Nicknames** are Discord's: what a server calls someone, wherever it shows them (messages and
-  their reply quotes, mentions, the rail and its order, rooms, call tiles and streams, typing,
+  their reply quotes, mentions, the rail and its order, rooms, call faces and streams, typing,
   thread faces, pins, room music and soundboard credits, notifications, Members). A mention still
   writes `@username` and shows `@nickname`; the mention suggestions match either and show the
   username after the nickname, a step quieter, as Members does. Change nickname is a small dialog:
@@ -410,10 +412,19 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   tabular numbers, the full date on hover. Two Selects above narrow it (a kind of action, who
   acted); Load more ends the list; when there is nothing, one line says so and whether the
   filters are why; a footnote says how long entries are kept (90 days).
-- **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
-  Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
-  people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A
-  live stream's badge is the accent (an active state). Leaving is one control everywhere: a red
+- **Voice**: the Voice tab is a stage: faces on the page ground with no card, the name under each
+  (13px medium, cut at the face's column, 88px at least), and the speaking ring the strongest
+  signal on screen. Faces take their size from the headcount, 112px alone, 96 up to four, 80 for
+  six, 72 for nine, 64 for a dozen, stepping down to 48 while their rows don't fit (rows kept even:
+  seven is four over three), so 1 to 12 people fit the smallest window; past that it scrolls. Mute
+  and deafen are a small disc on the face's lower right, cut out of the ground: other people's
+  marks `--text-muted`, your own muted mic the one in danger. A click on someone's face opens
+  their volume under their name (a right-click, at the pointer, as in the sidebar); a volume other
+  than 100% stays beside the name in `--text-muted`. Someone still connecting is a dimmed face
+  with "Connecting" under the name. While someone streams, the stream takes the stage and the
+  faces become a strip of 40px faces under it (columns narrowing from 72 to 56px to keep a dozen in
+  sight, then sliding sideways); a sharer's face carries the sidebar's screen mark in the accent,
+  which puts their stream on the stage. Leaving is one control everywhere: a red
   icon on the danger tint when pointed at, in the tray and the voice panel alike, never a slab.
 - **Connection**: one grade, the worse of the round trip to the voice server and how deep jitter
   pushes the engine's playout buffer, in one vocabulary (Good, Fair, Poor, Measuring,
@@ -438,7 +449,7 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   she also started it), whoever else started it (a skip), and its last pause or resume ("paused by
   tim"); you are "you". Paused, the cover dims. What went wrong lately ("Skipped ...") is one line in
   `--danger` under the title.
-- **The call's music strip** (under the Voice tab's tiles) is a small player: the cover, which
+- **The call's music strip** (under the Voice tab's faces) is a small player: the cover, which
   holds a solid pause mark while the room's track is paused (a spinner while the server gets it
   ready), the title and artist, then two short lines of credits set right (who queued or played
   it over its latest start, pause or resume; the whole story in their title), Play or Pause, Skip
@@ -449,7 +460,7 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
   title bar, with no strip of its own under it. Its bar (Live, the figures, full screen) shows
   only while there is a stream, and a failed or dropped connection offers Retry.
-- **Lists that scroll with a hidden scrollbar** (the call grid, the rail, Go Live's targets) fade
+- **Lists that scroll with a hidden scrollbar** (the call's stage, the rail, Go Live's targets) fade
   their end edge while more lies past it: a mask on the content, not a painted gradient.
 
 ## iPhone

@@ -1,6 +1,6 @@
-/* ── Call view: header, connection readout, participant grid, join card ──
-   Tiles sit on --bg-tertiary; the speaking ring (Avatar, while someone speaks) is the only thing
-   that moves. Cyan marks what is actionable, active (a live stream) and speaking; danger marks
+/* ── Call view: header, connection readout, the stage of faces, join card ──
+   Faces sit on the page ground with no card; the speaking ring (Avatar, while someone speaks) is
+   the only thing that moves. Cyan marks what is actionable, active (a live stream) and speaking; danger marks
    your own muted mic, a poor connection and failures. */
 
 /* Positioned: the floating stream (screen-share-viewer.css) floats in its corners. */
@@ -390,78 +390,140 @@
   color: var(--text-secondary);
 }
 
-/* ── Participant grid ── */
-.call-grid {
+/* ── The stage: everyone's face on the page ground, no cards ──
+   Faces take their size from the headcount and the space (stageLayout.ts): 112px alone, down to
+   48 as the room fills or the window shrinks, so 1 to 12 people fit the smallest window. The
+   speaking ring is the strongest signal on screen and nothing competes with it. */
+.call-stage {
   display: flex;
   flex: 1;
   min-height: 0;
   padding: var(--space-6);
   overflow-y: auto;
 }
-/* More people below than fit (past nine in the smallest window): the foot fades, so the next row
-   reads as there to scroll to. A mask reads only alpha; the color is any opaque one. */
-.call-grid[data-more] {
+/* More people below than fit (past a dozen in the smallest window): the foot fades, so the next
+   row reads as there to scroll to. A mask reads only alpha; the color is any opaque one. */
+.call-stage[data-more] {
   -webkit-mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
   mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
 }
 
-/* margin: auto centers the tiles while they fit and lets them scroll from the top when they don't.
-   Tiles come, go and resize through Glide's flow mode (VoiceParticipantGrid.tsx); a leaving one
-   fades here, under the ones sliding over its place. */
-.call-grid-tiles {
+/* margin: auto centers the faces while they fit and lets them scroll from the top when they don't.
+   Faces come, go and resize through Glide's flow mode (VoiceStage.tsx); a leaving one fades
+   here, under the ones sliding over its place. */
+.call-stage-faces {
   position: relative;
   isolation: isolate;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-content: center;
-  gap: var(--tile-gap);
+  gap: var(--space-6);
   width: 100%;
   margin: auto;
   padding: 0;
   list-style: none;
 }
 
-.call-grid-cell {
+/* Each face's column: as wide as the face, never narrower than 88px, which is where names cut. */
+.call-stage-cell {
   flex: none;
-  width: var(--tile-width);
-  height: var(--tile-height);
+  width: var(--column);
 }
 
-.call-tile {
+.call-face {
+  --avatar-cutout: var(--bg-primary);
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  height: 100%;
-  padding-bottom: var(--space-6);
-  background: var(--bg-tertiary);
-  border-radius: var(--radius);
-  --avatar-cutout: var(--bg-tertiary);
+  gap: var(--space-2);
 }
 
-.call-tile-avatar {
+.call-face-avatar {
+  position: relative;
   display: flex;
+}
+
+.call-face-button {
+  display: flex;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
   transition: opacity var(--dur-2) var(--ease-out);
 }
-.call-tile[data-connecting] .call-tile-avatar {
+.call-face-button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.call-face[data-connecting] .call-face-button {
   opacity: 0.4;
 }
 
-.call-tile-footer {
+/* Mute, deafen and a stream: a small disc on the face's edge, cut out of the ground. Someone
+   else's mute or deafen is a calm fact in gray, as in the room card; your own muted mic is the one
+   worth red, so you never talk into it unheard. The stream mark is the sidebar's, in the accent. */
+.call-face-mark {
   position: absolute;
-  left: var(--space-3);
-  right: var(--space-3);
-  bottom: var(--space-2);
+  right: calc(var(--face) * 0.02);
+  bottom: calc(var(--face) * 0.02);
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  height: 24px;
+  justify-content: center;
+  width: max(20px, calc(var(--face) * 0.3));
+  height: max(20px, calc(var(--face) * 0.3));
+  padding: 0;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  border: 2px solid var(--bg-primary);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+/* 14px on faces of 72 and up, 12 below. */
+.call-face-mark svg {
+  width: clamp(12px, calc((var(--face) - 44px) / 2), 14px);
+  height: clamp(12px, calc((var(--face) - 44px) / 2), 14px);
+}
+.call-face[data-self] .call-face-state {
+  color: var(--danger);
+}
+.call-face-stream {
+  right: auto;
+  left: calc(var(--face) * 0.02);
+  color: var(--accent);
+}
+.call-face-stream svg {
+  width: 12px;
+  height: 12px;
+}
+button.call-face-stream {
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+button.call-face-stream:hover {
+  background: var(--bg-hover);
+}
+button.call-face-stream:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
 }
 
-.call-tile-name {
+/* The name under the face, cut at the column's width; a volume you changed stays beside it. */
+.call-face-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.call-face-name {
   overflow: hidden;
+  min-width: 0;
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   font-weight: var(--weight-medium);
@@ -470,62 +532,101 @@
   text-overflow: ellipsis;
 }
 
-/* Someone else's mute or deafen is a calm fact, in gray as in the room card; your own muted mic is
-   the one worth red, so you never talk into it unheard. */
-.call-tile-state {
-  display: inline-flex;
+.call-face-volume {
   flex-shrink: 0;
-  color: var(--text-muted);
-}
-.call-tile[data-self] .call-tile-state {
-  color: var(--danger);
-}
-.call-tile-state svg {
-  width: var(--icon-dense);
-  height: var(--icon-dense);
-}
-
-.call-tile-note {
-  flex-shrink: 0;
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
-}
-
-.call-tile-live {
-  position: absolute;
-  top: var(--space-2);
-  left: var(--space-2);
-  display: inline-flex;
-  padding: 0;
-  background: none;
-  border: none;
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-}
-
-.call-tile-volume {
-  position: absolute;
-  top: var(--space-1);
-  right: var(--space-1);
-  display: flex;
-  align-items: center;
-  gap: var(--space-0-5);
-  opacity: 0;
-  transition: opacity var(--dur-1) var(--ease-out);
-}
-.call-tile:hover .call-tile-volume,
-.call-tile-volume:focus-within,
-.call-tile-volume[data-adjusted],
-.call-tile-volume:has([aria-expanded="true"]) {
-  opacity: 1;
-}
-
-.call-tile-volume-value {
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* Under the name, in the gap below it, so the rows don't move while someone connects. */
+.call-face-note {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* ── With a stream: it takes the stage, the faces a strip under it ── */
+.call-stage-with-stream {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+
+.call-stage-stream {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+/* One row of 40px faces, sliding sideways past what fits with its end faded. The padding above
+   leaves room for a speaking ring, which a scrolling box would otherwise cut. */
+.call-stage-strip {
+  display: flex;
+  flex: none;
+  padding: var(--space-2) var(--space-4) var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.call-stage-strip::-webkit-scrollbar {
+  display: none;
+}
+.call-stage-strip[data-more] {
+  -webkit-mask-image: linear-gradient(to right, var(--text-primary) calc(100% - var(--space-12)), transparent);
+  mask-image: linear-gradient(to right, var(--text-primary) calc(100% - var(--space-12)), transparent);
+}
+/* As wide as its faces: centered while they fit, scrolling from the first when they don't. */
+.call-stage-strip .call-stage-faces {
+  flex-wrap: nowrap;
+  width: max-content;
+  margin: 0 auto;
+}
+.call-stage-strip .call-face {
+  gap: var(--space-1);
+}
+.call-stage-strip .call-face-name {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+/* On the small faces the discs sit just outside the face, so the initial stays readable. */
+.call-stage-strip .call-face-mark {
+  right: -5px;
+  bottom: -3px;
+  width: 18px;
+  height: 18px;
+}
+.call-stage-strip .call-face-stream {
+  right: auto;
+  left: -5px;
+}
+/* A strip has no gap under its names; the dimmed face says it on its own. */
+.call-stage-strip .call-face-note {
+  display: none;
+}
+
+/* Theatre mode from the voice tab: the stream alone fills the call view, as on the streams tab. */
+.voice-channel-view.theatre .call-stage-with-stream {
+  gap: 0;
+  padding-bottom: 0;
+}
+.voice-channel-view.theatre .call-stage-stream {
+  padding: 0;
+}
+.voice-channel-view.theatre .call-stage-strip,
+.voice-channel-view.theatre .call-strips {
+  display: none;
 }
 
 .call-volume-popover {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { NativeStats } from "@/stores/voice/native.js";
 import { gradeOf, qualityDetail, readRtt, voiceGrade, worseOf } from "../callQuality.js";
-import { avatarSizeFor, TILE_GAP, tileLayout } from "../tileLayout.js";
+import { STAGE_COLUMN, STAGE_GAP, STRIP_GAP, stageFit, stageSize, stripColumn } from "../stageLayout.js";
 
 describe("readRtt", () => {
   it("takes the round trip from the selected candidate pair, and knows nothing from an empty report", () => {
@@ -60,53 +60,60 @@ describe("qualityDetail", () => {
   });
 });
 
-describe("tileLayout", () => {
-  const W = 1088;
-  const H = 720;
-  const rows = (count: number) => {
-    const { columns } = tileLayout(count, W, H);
-    return Array.from({ length: Math.ceil(count / columns) }, (_, r) => Math.min(columns, count - r * columns));
+describe("stageFit", () => {
+  // The stage's content box in the default window (1280 x 800) and the smallest (940 x 560), with
+  // the room's music strip under it, as measured in the app.
+  const LARGE = { w: 928, h: 546 };
+  const SMALL = { w: 588, h: 306 };
+  const NAME = 26;
+  const rows = (count: number, { w, h }: { w: number; h: number }) => {
+    const { perRow } = stageFit(count, w, h);
+    return Array.from({ length: Math.ceil(count / perRow) }, (_, r) => Math.min(perRow, count - r * perRow));
+  };
+  const fits = (count: number, { w, h }: { w: number; h: number }) => {
+    const { size, perRow } = stageFit(count, w, h);
+    const rowCount = Math.ceil(count / perRow);
+    const column = Math.max(size, STAGE_COLUMN);
+    return rowCount * (size + NAME) + (rowCount - 1) * STAGE_GAP <= h && perRow * column + (perRow - 1) * STAGE_GAP <= w;
   };
 
-  it("fills rows before stacking them", () => {
-    expect(rows(1)).toEqual([1]);
-    expect(rows(2)).toEqual([2]);
-    expect(rows(3)).toEqual([3]);
-    expect(rows(5)).toEqual([3, 2]);
-    expect(rows(9)).toEqual([3, 3, 3]);
-    expect(rows(12)).toEqual([4, 4, 4]);
+  it("takes its size from the headcount: 112 alone, 96 up to four, 80 for six, 72 for nine, 64 for a dozen", () => {
+    expect([1, 2, 4, 5, 6, 7, 9, 10, 12].map(stageSize)).toEqual([112, 96, 96, 80, 80, 72, 72, 64, 64]);
+    for (const n of [1, 3, 6, 9, 12]) expect(stageFit(n, LARGE.w, LARGE.h).size).toBe(stageSize(n));
   });
 
-  it("keeps tiles between the minimum and maximum width, and scrolls past that", () => {
+  it("keeps rows even: six in one row, seven as four over three, a dozen as six over six", () => {
+    expect(rows(1, LARGE)).toEqual([1]);
+    expect(rows(4, LARGE)).toEqual([4]);
+    expect(rows(6, LARGE)).toEqual([6]);
+    expect(rows(7, LARGE)).toEqual([4, 3]);
+    expect(rows(9, LARGE)).toEqual([5, 4]);
+    expect(rows(12, LARGE)).toEqual([6, 6]);
+  });
+
+  it("fits 1 to 12 people in the smallest window without scrolling, stepping the faces down to fit", () => {
     for (let n = 1; n <= 12; n++) {
-      const { tileWidth, tileHeight } = tileLayout(n, W, H);
-      expect(tileWidth).toBeGreaterThanOrEqual(176);
-      expect(tileWidth).toBeLessThanOrEqual(440);
-      expect(tileHeight).toBe(Math.round(tileWidth / 1.6));
+      expect(fits(n, SMALL)).toBe(true);
+      expect(fits(n, LARGE)).toBe(true);
     }
-    // A short window: tiles stop at the minimum and the grid scrolls.
-    expect(tileLayout(12, 700, 300).tileWidth).toBeGreaterThanOrEqual(176);
+    // Five columns fit across, so a dozen is three rows of four, at the largest size those fit.
+    expect(stageFit(12, SMALL.w, SMALL.h)).toEqual({ size: 56, perRow: 4 });
+    expect(stageFit(3, SMALL.w, SMALL.h)).toEqual({ size: 96, perRow: 3 });
   });
 
-  it("fits up to nine people in the smallest window, and scrolls only past that", () => {
-    // The grid's content box in a 940 x 560 window, after the rail, sidebar, header and controls.
-    const w = 588;
-    const h = 358;
-    const fits = (count: number) => {
-      const { columns, tileHeight } = tileLayout(count, w, h);
-      const rowCount = Math.ceil(count / columns);
-      return rowCount * tileHeight + (rowCount - 1) * TILE_GAP <= h;
-    };
-    // Five people: three over two, not two columns with the fifth out of view.
-    expect(tileLayout(5, w, h).columns).toBe(3);
-    for (let n = 1; n <= 9; n++) expect(fits(n)).toBe(true);
-    expect(fits(10)).toBe(false);
+  it("narrows the strip under a stream to keep a dozen in sight in the default window, then slides", () => {
+    // The strip's content box: 944px wide in the default window, 604 in the smallest.
+    expect(stripColumn(6, 944)).toBe(72);
+    expect(stripColumn(12, 944)).toBe(67);
+    expect(12 * stripColumn(12, 944) + 11 * STRIP_GAP).toBeLessThanOrEqual(944);
+    expect(stripColumn(6, 604)).toBe(72);
+    // Too many to fit even at 56: it keeps 56 and slides sideways.
+    expect(stripColumn(12, 604)).toBe(56);
   });
 
-  it("sizes avatars from 56 to 96 px", () => {
-    expect(avatarSizeFor(440)).toBe(96);
-    expect(avatarSizeFor(300)).toBe(80);
-    expect(avatarSizeFor(220)).toBe(72);
-    expect(avatarSizeFor(188)).toBe(56);
+  it("goes no smaller than 48: past that the stage scrolls", () => {
+    expect(stageFit(12, SMALL.w, 200).size).toBe(48);
+    expect(stageFit(30, SMALL.w, SMALL.h).size).toBe(48);
+    expect(fits(30, SMALL)).toBe(false);
   });
 });

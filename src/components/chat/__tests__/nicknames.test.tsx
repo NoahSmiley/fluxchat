@@ -22,7 +22,7 @@ import { MessageList } from "@/components/chat/MessageList.js";
 import { MessageInput } from "@/components/chat/MessageInput.js";
 import { Composer, type Mentionable } from "@/components/chat/Composer.js";
 import { ServerSidebar } from "@/components/sidebar/ServerSidebar.js";
-import { ParticipantTile } from "@/components/voice/ParticipantTile.js";
+import { StageFace } from "@/components/voice/StageFace.js";
 import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
 import { MusicQueue } from "@/components/music/MusicQueue.js";
 import { useMusicStore } from "@/stores/music/index.js";
@@ -142,23 +142,24 @@ describe("the rail", () => {
 });
 
 describe("calls and rooms", () => {
-  it("call tiles and room rows name people by nickname, and open their card", () => {
+  it("call faces and room rows name people by nickname, and open their card", () => {
     render(
       <>
-        <ParticipantTile userId="u2" username="tim" image={null} isSelf={false} isMuted={false} isDeafened={false} connecting={false} streaming={false} avatarSize={80} />
+        <StageFace userId="u2" username="tim" image={null} isSelf={false} isMuted={false} isDeafened={false} connecting={false} streaming={false} volume={1} onVolumeChange={() => {}} size={80} />
         <VoiceUserRow userId="u3" username="maya" member={MEMBERS[2]} live={false} roomId="r1" />
         <ProfileCardHost />
       </>,
     );
-    expect(container.querySelector(".call-tile-name")?.textContent).toBe("Tim the Builder");
+    expect(container.querySelector(".call-face-name")?.textContent).toBe("Tim the Builder");
+    expect(container.querySelector(".call-face-button")?.getAttribute("aria-label")).toBe("Volume for Tim the Builder");
     expect(container.querySelector(".voice-user-name")?.textContent).toBe("Maya R.");
-    act(() => container.querySelector<HTMLElement>(".call-tile-avatar")!.click());
+    act(() => container.querySelector<HTMLElement>(".call-face-name")!.click());
     expect(card()?.querySelector(".profile-card-name")?.textContent).toBe("Tim the Builder");
     act(() => container.querySelector<HTMLElement>(".voice-user-main")!.click());
     expect(card()?.querySelector(".profile-card-name")?.textContent).toBe("Maya R.");
     // Someone the server doesn't list keeps the name the call gave.
     act(() => useChatStore.setState({ members: [] }));
-    expect(container.querySelector(".call-tile-name")?.textContent).toBe("tim");
+    expect(container.querySelector(".call-face-name")?.textContent).toBe("tim");
   });
 
   it("room music says who added a track by their nickname", () => {
