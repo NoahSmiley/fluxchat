@@ -18,6 +18,15 @@
 }
 .rail[data-rail="left"] { border-right: 1px solid var(--border); }
 .rail[data-rail="right"] { border-left: 1px solid var(--border); }
+/* A column ends on the message bar's band (--composer-height, base.css), settings on its centre
+   line with the voice panel's controls. */
+.rail:is([data-rail="left"], [data-rail="right"]) {
+  padding-bottom: var(--space-4);
+}
+.rail:is([data-rail="left"], [data-rail="right"]) .rail-foot {
+  justify-content: center;
+  height: var(--composer-height);
+}
 .rail:is([data-rail="top"], [data-rail="bottom"]) {
   --rail-gutter: var(--space-1);
 

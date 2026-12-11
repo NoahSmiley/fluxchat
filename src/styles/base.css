@@ -143,6 +143,10 @@
 
   /* Chrome */
   --titlebar-height: 24px;
+  /* The composer's shell on one line: 22px of text with 12px above and below, and its hairlines
+     (48). The window's foot shares its band, --space-4 above the bottom edge: the sidebar's voice
+     panel and the rail's settings sit on its centre line. */
+  --composer-height: calc(var(--leading-lg) + 2 * var(--space-3) + 2px);
 }
 
 /* ── Motion primitives ──

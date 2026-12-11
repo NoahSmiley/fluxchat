@@ -224,7 +224,7 @@ export function ServerSidebar() {
         })}
       </div>
 
-      <div className="rail-group">
+      <div className="rail-group rail-foot">
         <IconButton
           label="Settings"
           icon={<Settings />}

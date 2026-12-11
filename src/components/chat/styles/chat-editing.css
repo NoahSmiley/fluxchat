@@ -18,9 +18,11 @@
   color: var(--text-muted);
 }
 
+/* At least one line tall (--composer-height, base.css): the sidebar's voice panel shares its band. */
 .composer-shell {
   display: flex;
   flex-direction: column;
+  min-height: var(--composer-height);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-input);
