@@ -79,7 +79,7 @@
 }
 
 /* ── Glide: rooms, people, "Create room" and the voice panel come and go on the compositor ──
-   src/lib/glide.ts moves them with transforms and fades; nothing here animates layout. */
+   src/lib/glide.ts moves them with transforms, opacity riding along; nothing here animates layout. */
 .glide-slot {
   display: flow-root;
 }
@@ -136,6 +136,12 @@
 }
 
 /* ── Direct message conversations ── */
+/* Conversations come and go on the compositor (DMSidebar): one leaving is held here, under the rest. */
+.dm-list {
+  position: relative;
+  isolation: isolate;
+}
+
 .dm-row {
   position: relative;
   display: flex;

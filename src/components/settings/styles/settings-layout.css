@@ -65,6 +65,9 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
+  /* Pages switching slide in and out under the header, clipped here (SlideSwap). */
+  position: relative;
+  overflow: hidden;
 }
 
 .settings-header {
@@ -90,6 +93,12 @@
   color: var(--text-primary);
 }
 
+.settings-swap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .settings-scroll {
   flex: 1;
   min-height: 0;

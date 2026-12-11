@@ -56,11 +56,20 @@
 }
 
 .app-sidebar-content {
+  /* Switching between the server and Direct messages, the old content slides out here as the new
+     slides in (MainLayout's SlideSwap), clipped to the column above the voice panel. */
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+.app-sidebar-swap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .app-main {

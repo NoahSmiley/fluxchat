@@ -1,28 +1,14 @@
 /* ── Channel rows and categories ──
-   Each row lives in a slot that folds (height and fade) when its category collapses. The slot's
-   clip spans the column, so a row's edge markers (unread, selected) can sit on the column's edge. */
-.channel-slot {
-  --channel-fold:
-    grid-template-rows var(--dur-3) var(--ease-in-out),
-    opacity var(--dur-3) var(--ease-in-out),
-    visibility 0s;
-
-  display: grid;
-  grid-template-rows: 1fr;
-  transition: var(--channel-fold);
-}
-.channel-slot[data-hidden] {
-  --channel-fold:
-    grid-template-rows var(--dur-3-exit) var(--ease-in),
-    opacity var(--dur-2-exit) var(--ease-in),
-    visibility 0s linear var(--dur-3-exit);
-
-  grid-template-rows: 0fr;
-  opacity: 0;
-  visibility: hidden;
+   Each row lives in a slot that comes and goes on the compositor (ChannelTree's flow): collapsing
+   a category its rows slide back up into it under the ones closing over their place, expanding
+   they drop in. Nothing animates a height. The slot's clip spans the column, so a row's edge
+   markers (unread, selected) can sit on the column's edge. */
+.channel-list {
+  /* Rows leaving are held here, under the ones sliding over their place. */
+  position: relative;
+  isolation: isolate;
 }
 .channel-slot-clip {
-  min-height: 0;
   overflow: hidden;
   padding-bottom: var(--space-0-5);
 }
@@ -111,6 +97,11 @@
   height: 8px;
   background: var(--text-primary);
   border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+/* Gone unread while the sidebar was open: the pill pops out of the edge. */
+.channel-row[data-unread-arrived]::before {
+  transform-origin: 0 50%;
+  animation: ui-pop-in var(--dur-2) var(--ease-out);
 }
 
 /* Selected: the active tint, and a 2px accent bar on the column's edge. */

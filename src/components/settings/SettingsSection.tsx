@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type Ref, type RefObject } from "react";
 import { pushLayer } from "@/components/ui/internal/layers.js";
 import { Toggle } from "@/components/ui/index.js";
 
@@ -16,7 +16,7 @@ export function SettingsSection({ label, children }: { label?: string; children:
   );
 }
 
-export interface SettingsRowProps {
+export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLDivElement>, "children"> {
   label: ReactNode;
   description?: ReactNode;
   /** The control's id, so the label names it and clicking the label reaches it. */
@@ -29,9 +29,10 @@ export interface SettingsRowProps {
   alignTop?: boolean;
 }
 
-export function SettingsRow({ label, description, htmlFor, children, below, alignTop }: SettingsRowProps) {
+/** A row; it takes a ref and attributes on its root, so Appear can bring it in and out (ui-drop). */
+export function SettingsRow({ label, description, htmlFor, children, below, alignTop, className, ref, ...rest }: SettingsRowProps & { ref?: Ref<HTMLDivElement> }) {
   return (
-    <div className="settings-row" data-align={alignTop ? "top" : undefined}>
+    <div {...rest} ref={ref} className={`settings-row ${className ?? ""}`} data-align={alignTop ? "top" : undefined}>
       <div className="settings-row-info">
         {htmlFor
           ? <label htmlFor={htmlFor} className="settings-row-label">{label}</label>

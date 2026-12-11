@@ -2,7 +2,8 @@ import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragOverlay } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { buildTree, flattenTree, type TreeNode } from "@/lib/channel-tree.js";
+import { buildTree, flattenTree } from "@/lib/channel-tree.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { isMuteActive, useNotifStore } from "@/stores/notifications.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
@@ -10,22 +11,14 @@ import { ChannelIcon, DRAG_ACTIVATION, SortableChannelItem } from "./SortableCha
 import { useChannelReorder } from "./useChannelReorder.js";
 import { SidebarThreads } from "@/components/chat/threads/SidebarThreads.js";
 
-const NOTHING_COLLAPSED = new Set<string>();
-
 /**
- * Every row of the tree, each marked hidden when a collapsed category folds it away. Rows stay
- * mounted while hidden so collapsing and expanding can animate; the visible ones are what
- * `flattenTree` shows (which keeps the path to the open channel inside a collapsed category).
+ * The rows come and go on the compositor (src/lib/glideFlow.ts): collapsing a category, its rows
+ * slide back up into it as the ones below slide up over their place; expanding, they drop into
+ * place as the ones below slide down to make room. Transform and opacity only, never the rows'
+ * heights. While a row is dragged the drag moves them, so the flow only notes where they show.
  */
-function treeRows(tree: TreeNode[], collapsed: Set<string>, activeChannelId: string | null) {
-  const visible = flattenTree(tree, collapsed, activeChannelId);
-  const visibleById = new Map(visible.map((n) => [n.channel.id, n]));
-  const rows = flattenTree(tree, NOTHING_COLLAPSED).map((n) => ({
-    node: visibleById.get(n.channel.id) ?? n,
-    hidden: !visibleById.has(n.channel.id),
-  }));
-  return { rows, visible };
-}
+const glideChannels = (list: HTMLElement | null) =>
+  list ? glideFlow(list, { motion: "drop", paused: () => list.dataset.dragging !== undefined }) : undefined;
 
 export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleCollapse, onOverlay }: {
   serverId: string;
@@ -46,16 +39,18 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
   // Voice channels and rooms are listed under Rooms (JoinVoiceSection).
   const treeChannels = useMemo(() => channels.filter((c) => !c.isRoom && c.type !== "voice"), [channels]);
   const tree = useMemo(() => buildTree(treeChannels), [treeChannels]);
-  const { rows, visible } = useMemo(() => treeRows(tree, collapsed, activeChannelId), [tree, collapsed, activeChannelId]);
+  // What shows: a collapsed category's rows are gone (but for the way to the open channel).
+  const visible = useMemo(() => flattenTree(tree, collapsed, activeChannelId), [tree, collapsed, activeChannelId]);
   const reorder = useChannelReorder(visible, serverId);
   const dragged = visible.find((n) => n.channel.id === reorder.activeId);
 
-  if (rows.length === 0) {
+  if (visible.length === 0) {
     return <p className="sidebar-empty">{isOwnerOrAdmin ? "No channels yet. Create one with the plus above." : "No channels yet."}</p>;
   }
 
   return (
     <div
+      ref={glideChannels}
       className="channel-list"
       data-dragging={reorder.activeId ? "" : undefined}
       onContextMenu={(e) => {
@@ -71,8 +66,8 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
         onDragEnd={reorder.onDragEnd}
         onDragCancel={reorder.onDragCancel}
       >
-        <SortableContext items={rows.map((r) => r.node.channel.id)} strategy={verticalListSortingStrategy}>
-          {rows.map(({ node, hidden }) => {
+        <SortableContext items={visible.map((n) => n.channel.id)} strategy={verticalListSortingStrategy}>
+          {visible.map((node) => {
             const ch = node.channel;
             const isMuted = ch.type === "category"
               ? isMuteActive(mutedCategories[ch.id])
@@ -81,7 +76,7 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
               <SortableChannelItem
                 key={ch.id}
                 node={node}
-                hidden={hidden}
+
                 isActive={ch.id === activeChannelId}
                 isUnread={unreadChannels.has(ch.id) && ch.id !== activeChannelId}
                 mentionCount={mentionCounts[ch.id] ?? 0}

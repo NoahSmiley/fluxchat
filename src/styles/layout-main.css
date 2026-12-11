@@ -95,18 +95,23 @@
   cursor: default;
 }
 
-/* Zoom: out, the level (resets), in. Out of the way until the titlebar is hovered or zoom is off 100%. */
+/* Zoom: out, the level (resets), in. Out of the way until the titlebar is hovered or zoom is off
+   100%: then they slide in 6px from the side they sit on, and back out as the pointer leaves. */
 .zoom-controls {
   display: flex;
   align-items: center;
   gap: var(--space-0-5);
   opacity: 0;
-  transition: opacity var(--dur-2) var(--ease-out);
+  transform: translateX(var(--travel-sm));
+  transition: opacity var(--dur-2-exit) var(--ease-in), transform var(--dur-2-exit) var(--ease-in);
 }
 .titlebar:hover .zoom-controls,
 .zoom-controls:focus-within,
 .zoom-controls[data-zoomed] {
   opacity: 1;
+  transform: none;
+  transition-duration: var(--dur-2);
+  transition-timing-function: var(--ease-out);
 }
 .zoom-level {
   min-width: 36px;

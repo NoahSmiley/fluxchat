@@ -4,9 +4,13 @@ import { useDisplayName } from "@/stores/chat/index.js";
 import { useMusicStore } from "@/stores/music/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { MusicEntry } from "@/types/shared.js";
-import { Badge, IconButton } from "@/components/ui/index.js";
+import { Badge, IconButton, RollingCount } from "@/components/ui/index.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import { YouTubeIcon } from "./SourceIcons.js";
 import { artAt } from "./format.js";
+
+/** A track added drops into place, one played or taken off slides back up out of it (glideFlow). */
+const glideQueue = (list: HTMLElement | null) => (list ? glideFlow(list, { motion: "drop" }) : undefined);
 
 const NOTHING: MusicEntry[] = [];
 
@@ -23,16 +27,16 @@ export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
   return (
     <section className="music-queue" aria-labelledby="music-queue-title">
       <h3 id="music-queue-title" className="music-section-label type-2xs">
-        Up next <span className="music-queue-count">{queue.length}</span>
+        Up next <RollingCount className="music-queue-count" value={queue.length} />
       </h3>
       {queue.length === 0 ? (
         <p className="music-queue-empty">
           {hasTrack ? "Nothing queued. Search to add tracks." : "Tracks you add appear here."}
         </p>
       ) : (
-        <ol className="music-list">
+        <ol ref={glideQueue} className="music-list">
           {queue.map((entry) => (
-            <li key={entry.id} className="music-row">
+            <li key={entry.id} className="music-row" data-glide="">
               {entry.art ? <img src={artAt(entry.art, 40)} alt="" className="music-row-art" /> : <span className="music-row-art" />}
               <div className="music-row-info">
                 <span className="music-row-name">{entry.title}</span>

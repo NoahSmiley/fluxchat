@@ -16,8 +16,11 @@
   pointer-events: none;
   transform: translateY(calc(-1 * var(--main-floor, 0px)));
   transition: transform var(--dur-handoff) var(--ease-handoff);
-  /* A toast that closes fades under the ones sliding over its place. */
+  /* A toast that closes slides out under the ones sliding over its place. */
   isolation: isolate;
+  /* Toasts slide in from the edge they live on, and out there: past it (the window's, or the
+     rail's when the rail is on the right) they don't show. */
+  clip-path: inset(-100vh calc(var(--space-4) * -1) -100vh -100vw);
 }
 :root[data-rail="right"] .toast-viewport {
   right: calc(var(--rail-size) + var(--space-4));
@@ -26,8 +29,9 @@
   bottom: calc(var(--rail-bar-size) + var(--space-4));
 }
 
-/* Toasts come and go through Glide's flow mode (Toasts.tsx): a new one fades in rising, one that
-   closes fades where it was while the rest slide over its place. Nothing here animates. */
+/* Toasts come and go through Glide's flow mode (Toasts.tsx): a new one slides in from the right
+   edge and one that closes slides back out there, while the rest slide over its place. Nothing
+   here animates. */
 .toast {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -82,4 +86,11 @@
   justify-content: flex-end;
   gap: var(--space-2);
   margin-right: calc(-1 * var(--space-1));
+}
+
+/* A toast moving on to the next thing it says (an update downloaded and ready): the new words
+   rise in where the old ones were. */
+.toast [data-step] {
+  --ui-y: var(--travel-sm);
+  animation: ui-in var(--dur-2) var(--ease-out);
 }

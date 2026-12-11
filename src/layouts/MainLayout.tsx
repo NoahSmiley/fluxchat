@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore, teardownChatEvents } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -9,7 +9,7 @@ import { glide } from "@/lib/glide.js";
 import { requestNotificationPermission } from "@/lib/notifications.js";
 import { useKeybindListener } from "@/hooks/useKeybindListener.js";
 import { useIdleDetection } from "@/hooks/useIdleDetection.js";
-import { Spinner } from "@/components/ui/index.js";
+import { SlideSwap, Spinner, sideInOrder, slideIn } from "@/components/ui/index.js";
 import { ServerSidebar } from "@/components/sidebar/ServerSidebar.js";
 import { ChannelSidebar } from "@/components/sidebar/ChannelSidebar.js";
 import { DMSidebar } from "@/components/sidebar/DMSidebar.js";
@@ -89,6 +89,30 @@ function ResizeHandle({ onResize, onCommit }: { onResize: (delta: number) => voi
 /** Rooms, people and the voice panel come and go in the sidebar on the compositor (src/lib/glide.ts). */
 const glideSidebar = (el: HTMLElement | null) => (el ? glide(el) : undefined);
 
+/**
+ * The rail's two places, in its order: the server, then Direct messages. Switching between them is
+ * switching sibling tabs (docs/MOTION.md): the new one comes in from its side of the rail, below
+ * on a rail down an edge, to the right on a bar along the top or bottom.
+ */
+const RAIL_ORDER = ["server", "dms"] as const;
+
+/**
+ * The rail switching between the server and Direct messages: the sidebar's content slides over
+ * (SlideSwap), and the main view's new conversation slides in from the same side. Only the
+ * conversations move; the call view (its own motion) and the empty states land as they are.
+ */
+function useRailSwitch(main: HTMLElement | null, place: "server" | "dms", axis: "x" | "y") {
+  const shown = useRef(place);
+  useLayoutEffect(() => {
+    const previous = shown.current;
+    shown.current = place;
+    if (previous === place || !main) return;
+    const side = sideInOrder(RAIL_ORDER, axis)(previous, place);
+    const pane = main.querySelector<HTMLElement>(":scope > .chat-split .msg-pane, :scope > .chat-view .msg-pane");
+    if (side && pane) slideIn(pane, side);
+  }, [main, place, axis]);
+}
+
 /** An empty main view: a title and a line of guidance, centered. */
 function EmptyState({ title, children }: { title?: string; children?: ReactNode }) {
   return (
@@ -150,6 +174,8 @@ export function MainLayout() {
   const sidebar = useSidebarWidth();
   const [main, setMain] = useState<HTMLElement | null>(null);
   useMainFloor(main);
+  const railAxis = position === "top" || position === "bottom" ? "x" : "y";
+  useRailSwitch(main, showingDMs ? "dms" : "server", railAxis);
 
   useEffect(() => {
     // Before connecting: it loads the server's copy of the settings on each connect.
@@ -178,7 +204,11 @@ export function MainLayout() {
       <div className="app-rail"><ServerSidebar /></div>
       {sidebarContent && (
         <aside className="app-sidebar" ref={glideSidebar}>
-          <div className="app-sidebar-content">{sidebarContent}</div>
+          <div className="app-sidebar-content">
+            <SlideSwap swapKey={showingDMs ? "dms" : "server"} from={sideInOrder(RAIL_ORDER, railAxis)} className="app-sidebar-swap">
+              {sidebarContent}
+            </SlideSwap>
+          </div>
           <VoiceStatusBar />
           <ResizeHandle onResize={sidebar.resize} onCommit={sidebar.commit} />
         </aside>

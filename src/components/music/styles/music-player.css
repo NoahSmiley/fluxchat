@@ -103,6 +103,15 @@
 .music-now-playing[data-state="paused"] .music-art {
   opacity: 0.55;
 }
+/* Pausing dims the cover, and playing lifts it: a state, so it may ease rather than move. */
+.music-art {
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+/* The next track: cover and words slide in from the right (forward), a tab's travel. */
+.music-now-playing [data-next] {
+  --ui-x: var(--travel-tab);
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
 
 .music-track-source {
   display: inline-flex;

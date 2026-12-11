@@ -5,7 +5,11 @@ import { Avatar, Tooltip } from "@/components/ui/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { isNotes, useDMStore } from "@/stores/dm/index.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import { SectionHeader } from "./SectionHeader.js";
+
+/** A conversation that starts drops into place as the rest slide down for it (src/lib/glideFlow.ts). */
+const glideConversations = (list: HTMLElement | null) => (list ? glideFlow(list, { motion: "drop" }) : undefined);
 
 /**
  * Your direct message conversations, in the sidebar column while the DM view is open. Your notes
@@ -28,7 +32,7 @@ export function DMSidebar() {
     <div className="channel-sidebar">
       <div className="sidebar-scroll">
         <div className="sidebar-scroll-content">
-          <section className="sidebar-section" aria-label="Conversations">
+          <section ref={glideConversations} className="sidebar-section dm-list" aria-label="Conversations">
             <SectionHeader
               title="Conversations"
               note={(
@@ -60,7 +64,7 @@ export function DMSidebar() {
               const dot = status === "offline" || status === "invisible" ? null : status;
               const active = dm.id === activeDMChannelId;
               return (
-                <div key={dm.id} className="dm-row" data-active={active || undefined}>
+                <div key={dm.id} className="dm-row" data-glide="" data-active={active || undefined}>
                   <button
                     type="button"
                     className="dm-row-main"

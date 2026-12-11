@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowDownToLine, CircleAlert, RotateCw } from "lucide-react";
 import { useUIStore } from "@/stores/ui.js";
 import { useUpdater, type UpdateStatus } from "@/hooks/useUpdater.js";
-import { Button, Spinner } from "@/components/ui/index.js";
+import { Button, RollingCount, Spinner } from "@/components/ui/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
 import { Toast, ToastPortal, TOAST_EXIT_MS } from "@/layouts/Toasts.js";
 
@@ -37,7 +37,7 @@ export function UpdateToast() {
       description: "Download it now; a restart finishes the update.",
       actions: <>{dismiss("Later")}<Button size="sm" variant="primary" onClick={() => { setInstalling(true); downloadAndInstall(); }}>Update</Button></>,
     },
-    downloading: { icon: <Spinner size={16} label="Downloading" />, title: <>Downloading update <span className="tabular-nums">{progress}%</span></> },
+    downloading: { icon: <Spinner size={16} label="Downloading" />, title: <>Downloading update <RollingCount className="tabular-nums" value={progress} format={(n) => `${n}%`} /></> },
     ready: {
       icon: <RotateCw />,
       title: "Update ready",
@@ -51,7 +51,7 @@ export function UpdateToast() {
       <AnimatedList
         items={shown}
         duration={TOAST_EXIT_MS}
-        renderItem={(item, state) => <Toast key={item.key} state={state} {...toast(item.status)} />}
+        renderItem={(item, state) => <Toast key={item.key} state={state} step={item.status} {...toast(item.status)} />}
       />
     </ToastPortal>
   );

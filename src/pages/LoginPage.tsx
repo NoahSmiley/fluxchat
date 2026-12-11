@@ -5,8 +5,11 @@ import { UPGRADE_TEXT } from "@/stores/password.js";
 import { athionSignInUrl } from "@/lib/athion.js";
 import { codeDigits, groupCode } from "@/lib/setup-code.js";
 import { openExternal } from "@/lib/tauri.js";
-import { Button, Input } from "@/components/ui/index.js";
+import { Appear, Button, Input, SlideSwap, sideInOrder } from "@/components/ui/index.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
+
+/** The two ways in, in the order the switch between them goes: the password, then a code. */
+const SIGN_IN_ORDER = ["password", "code"];
 
 /** Dev builds only: sign in without Athion against a server started with a `test-` secret. */
 function LocalSignIn() {
@@ -138,22 +141,28 @@ export function LoginPage() {
         <FluxLogo size={44} className="auth-mark" />
         <h1 id="auth-title" className="auth-title type-3xl">Sign in to Flux</h1>
 
-        {upgrade ? (
-          <div className="auth-alert" role="alert">
-            <CircleAlert aria-hidden="true" />
-            <div className="auth-alert-body">
-              <span>{UPGRADE_TEXT}</span>
-              <Button size="sm" variant="secondary" onClick={() => void openExternal(athionSignInUrl())}>Open athion.me</Button>
+        {/* It drops in under the title, and slides back up once it's dealt with. */}
+        <Appear show={!!upgrade || !!error}>
+          {upgrade ? (
+            <div className="auth-alert ui-drop" role="alert">
+              <CircleAlert aria-hidden="true" />
+              <div className="auth-alert-body">
+                <span>{UPGRADE_TEXT}</span>
+                <Button size="sm" variant="secondary" onClick={() => void openExternal(athionSignInUrl())}>Open athion.me</Button>
+              </div>
             </div>
-          </div>
-        ) : error && (
-          <p className="auth-alert" role="alert">
-            <CircleAlert aria-hidden="true" />
-            <span>{error}</span>
-          </p>
-        )}
+          ) : !!error && (
+            <p className="auth-alert ui-drop" role="alert">
+              <CircleAlert aria-hidden="true" />
+              <span>{error}</span>
+            </p>
+          )}
+        </Appear>
 
-        {withCode ? <CodeSignIn /> : <PasswordSignIn />}
+        {/* The code is the way forward from the password (it comes in from the right), and back. */}
+        <SlideSwap swapKey={withCode ? "code" : "password"} from={sideInOrder(SIGN_IN_ORDER, "x")} className="auth-swap">
+          {withCode ? <CodeSignIn /> : <PasswordSignIn />}
+        </SlideSwap>
         <Button
           className="auth-switch"
           variant="ghost"

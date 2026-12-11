@@ -162,12 +162,13 @@ export function ServerSidebar() {
   const membersRef = useRef<HTMLDivElement>(null);
   useScrollMore(membersRef, horizontal ? "x" : "y");
   // As presence changes people slide to their new places, the way the sidebar's rooms move
-  // (src/lib/glideFlow.ts). From once the members are in, and past the presence that arrives with
+  // (src/lib/glideFlow.ts); someone new drops into place and someone gone slides back up out of it.
+  // From once the members are in, and past the presence that arrives with
   // them: a load, not a change.
   const membersIn = members.length > 0;
   useEffect(() => {
     const list = membersRef.current;
-    return membersIn && list ? glideFlow(list, { settle: PRESENCE_SETTLE_MS }) : undefined;
+    return membersIn && list ? glideFlow(list, { settle: PRESENCE_SETTLE_MS, motion: "drop" }) : undefined;
   }, [membersIn]);
 
   const sortedMembers = useMemo(() => sortMembers(members, onlineUsers, selfId), [members, onlineUsers, selfId]);

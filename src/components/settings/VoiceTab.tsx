@@ -5,7 +5,7 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore, type NativeDevice } from "@/stores/voice/native.js";
 import { useKeybindsStore } from "@/stores/keybinds.js";
 import { useMusicStore } from "@/stores/music/index.js";
-import { Button, Select, Slider, type SelectOption } from "@/components/ui/index.js";
+import { Appear, Button, Select, Slider, type SelectOption } from "@/components/ui/index.js";
 import { GlobalKeyAccessRow } from "./GlobalKeyAccessRow.js";
 import { KeybindField, RecordingError } from "./KeybindsTab.js";
 import { IntroExitSounds } from "./IntroExitSounds.js";
@@ -168,11 +168,14 @@ function PushToTalkRows() {
         checked={on}
         onChange={setPushToTalk}
       />
-      {on && entry && (
-        <SettingsRow label="Key" description={keyDescription}>
-          <KeybindField entry={entry} />
-        </SettingsRow>
-      )}
+      {/* It drops in under the switch as push to talk turns on, and slides back up as it turns off. */}
+      <Appear show={on && !!entry}>
+        {on && entry && (
+          <SettingsRow label="Key" description={keyDescription} className="ui-drop">
+            <KeybindField entry={entry} />
+          </SettingsRow>
+        )}
+      </Appear>
       {on && <RecordingError />}
       <GlobalKeyAccessRow />
       {on && <DiagnosticsRow />}

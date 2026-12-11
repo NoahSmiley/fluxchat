@@ -48,6 +48,9 @@
   margin: 0 calc(-1 * var(--space-2));
   padding: 0;
   list-style: none;
+  /* The queue's rows come and go on the compositor (MusicQueue): one leaving is held here, under the rest. */
+  position: relative;
+  isolation: isolate;
 }
 
 .music-row {

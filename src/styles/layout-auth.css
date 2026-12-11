@@ -17,6 +17,14 @@
   flex-direction: column;
   width: 100%;
   max-width: 360px;
+  /* It rises into place as the screen opens; the forms switch inside it (SlideSwap). */
+  position: relative;
+  --ui-y: var(--travel-lg);
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
+.auth-swap {
+  display: flex;
+  flex-direction: column;
 }
 
 .auth-mark {
@@ -66,8 +74,8 @@
   gap: var(--space-2);
 }
 .auth-alert + .ui-btn,
-.auth-alert + .auth-form,
-.auth-alert + .auth-code-form {
+.auth-alert + .auth-swap > .auth-form,
+.auth-alert + .auth-swap > .auth-code-form {
   margin-top: var(--space-4);
 }
 

@@ -2,7 +2,7 @@ import { useRef, useState, type UIEvent } from "react";
 import { X } from "lucide-react";
 import { useUIStore } from "@/stores/ui.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { Dialog, IconButton } from "@/components/ui/index.js";
+import { Dialog, IconButton, SlideSwap, sideInOrder } from "@/components/ui/index.js";
 import { SoundboardTab } from "./music/SoundboardTab.js";
 import { AppearanceTab } from "./settings/AppearanceTab.js";
 import { AuditLogTab } from "./settings/audit/AuditLogTab.js";
@@ -43,6 +43,8 @@ const SERVER_TABS = {
 } as const;
 
 const TAB_LABELS = { ...USER_TABS, ...APP_TABS, ...SERVER_TABS };
+/** The pages in the order the nav lists them, top to bottom. */
+const TAB_ORDER = Object.keys(TAB_LABELS);
 type SettingsTab = keyof typeof TAB_LABELS;
 
 const tabsOf = (group: object) => Object.keys(group) as SettingsTab[];
@@ -106,27 +108,30 @@ export function SettingsModal() {
             <h1 className="settings-title">{TAB_LABELS[tab]}</h1>
             <IconButton label="Close" shortcut="Esc" icon={<X />} size="sm" tooltipSide="bottom" onClick={closeSettings} />
           </header>
-          {/* Keyed by page, so each page opens at its top. */}
-          <div
-            key={tab}
-            className="settings-scroll"
-            onScroll={(e: UIEvent<HTMLDivElement>) => setScrolled(e.currentTarget.scrollTop > 0)}
-          >
-            {tab === "profile" && <ProfileTab />}
-            {tab === "appearance" && <AppearanceTab />}
-            {tab === "notifications" && <NotificationsTab />}
-            {tab === "voice" && <VoiceTab />}
-            {tab === "keybinds" && <KeybindsTab />}
-            {tab === "privacy" && <PrivacyTab />}
-            {tab === "updates" && <UpdatesTab />}
-            {tab === "debug" && <DebugTab />}
-            {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
-            {server && tab === "server-members" && <ServerMembersTab server={server} />}
-            {server && tab === "server-emojis" && <EmojiTab server={server} />}
-            {server && tab === "server-stickers" && <StickersTab server={server} />}
-            {server && tab === "server-soundboard" && <SoundboardTab serverId={server.id} />}
-            {server && tab === "server-audit" && <AuditLogTab server={server} />}
-          </div>
+          {/* Keyed by page, so each page opens at its top. Another page slides in from its side of
+              the list (one further down comes up from below) as the one before slides away. */}
+          <SlideSwap swapKey={tab} from={sideInOrder(TAB_ORDER, "y")} className="settings-swap">
+            <div
+              key={tab}
+              className="settings-scroll"
+              onScroll={(e: UIEvent<HTMLDivElement>) => setScrolled(e.currentTarget.scrollTop > 0)}
+            >
+              {tab === "profile" && <ProfileTab />}
+              {tab === "appearance" && <AppearanceTab />}
+              {tab === "notifications" && <NotificationsTab />}
+              {tab === "voice" && <VoiceTab />}
+              {tab === "keybinds" && <KeybindsTab />}
+              {tab === "privacy" && <PrivacyTab />}
+              {tab === "updates" && <UpdatesTab />}
+              {tab === "debug" && <DebugTab />}
+              {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
+              {server && tab === "server-members" && <ServerMembersTab server={server} />}
+              {server && tab === "server-emojis" && <EmojiTab server={server} />}
+              {server && tab === "server-stickers" && <StickersTab server={server} />}
+              {server && tab === "server-soundboard" && <SoundboardTab serverId={server.id} />}
+              {server && tab === "server-audit" && <AuditLogTab server={server} />}
+            </div>
+          </SlideSwap>
         </div>
       </div>
     </Dialog>

@@ -4,7 +4,7 @@ import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useMusicStore } from "@/stores/music/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { Button, IconButton, Slider, Spinner, Toggle } from "@/components/ui/index.js";
+import { Appear, Button, IconButton, Slider, Spinner, Toggle } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
 import { artAt, fileQuality, formatTime, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
@@ -76,21 +76,26 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
   const paused = current.startedAt === null;
   const muted = volume === 0;
   const shown = scrub ?? position;
+  // The next track slides in from the right as it starts (forward), cover and words together; the
+  // track the tab opens on just shows.
+  const [track, setTrack] = useState({ id: entry.id, changed: false });
+  if (track.id !== entry.id) setTrack({ id: entry.id, changed: true });
+  const next = track.changed || undefined;
 
   return (
     <div className="music-now-playing" data-state={loading ? "loading" : paused ? "paused" : "playing"}>
       {entry.art
-        ? <img src={artAt(entry.art, 300)} alt="" className="music-art" data-source={entry.source} />
-        : <span className="music-art music-art-empty" aria-hidden="true" />}
+        ? <img key={entry.id} src={artAt(entry.art, 300)} alt="" className="music-art" data-source={entry.source} data-next={next} />
+        : <span key={entry.id} className="music-art music-art-empty" aria-hidden="true" data-next={next} />}
 
-      <div className="music-track-info">
+      <div key={entry.id} className="music-track-info" data-next={next}>
         <span className="music-track-name">{entry.title}</span>
         <span className="music-track-artist">{entry.album ? `${entry.artist} · ${entry.album}` : entry.artist}</span>
         <span className="music-track-credits">{sentence(musicCredits(current, me))}</span>
         <QualityLine current={current} />
       </div>
 
-      {notice && <p className="music-notice" role="status">{notice.text}</p>}
+      <Appear show={!!notice}>{notice && <p className="music-notice ui-drop" role="status">{notice.text}</p>}</Appear>
 
       <div className="music-progress">
         <Slider

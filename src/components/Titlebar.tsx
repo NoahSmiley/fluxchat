@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, type ReactNode } from "react"
 import type { Window as TauriWindow } from "@tauri-apps/api/window";
 import { Minus, Square, Copy, X, Plus } from "lucide-react";
 import { dbg } from "@/lib/debug.js";
-import { Tooltip, isMac } from "@/components/ui/index.js";
+import { RollingCount, Tooltip, isMac } from "@/components/ui/index.js";
 
 const MIN_ZOOM = 0.8;
 const MAX_ZOOM = 1.5;
@@ -150,7 +150,7 @@ function ZoomControls() {
         <Minus />
       </TitlebarButton>
       <TitlebarButton label="Reset zoom" shortcut="Ctrl+0" className="zoom-level" onClick={() => applyZoom(1)}>
-        <span className="tabular-nums">{percent}%</span>
+        <RollingCount className="tabular-nums" value={percent} format={(n) => `${n}%`} />
       </TitlebarButton>
       <TitlebarButton label="Zoom in" shortcut="Ctrl+=" onClick={() => applyZoom(zoom + ZOOM_STEP)} disabled={zoom >= MAX_ZOOM}>
         <Plus />

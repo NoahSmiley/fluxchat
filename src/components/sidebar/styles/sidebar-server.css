@@ -48,7 +48,7 @@
 
 /* Members scroll; the bar's scrollbar stays hidden, the wheel scrolls it sideways. As presence
    changes they slide to their new places (Glide's flow mode, ServerSidebar.tsx); someone leaving
-   fades here, under the ones sliding over their place. */
+   slides back up out of their place here, under the ones sliding over it. */
 .rail-members {
   position: relative;
   isolation: isolate;
