@@ -4,7 +4,9 @@
 .voice-user {
   display: flex;
   align-items: center;
-  height: 32px;
+  /* 36px for a 24px face: its speaking ring reaches 3.5px past it (Avatar.css), so two people
+     talking at once keep 5px between their rings (sidebarRings.test.ts). */
+  height: 36px;
   /* The face lines up with the room name above it. */
   margin-left: 22px;
   padding-right: var(--space-1-5);
