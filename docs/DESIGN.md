@@ -498,7 +498,27 @@ only and portrait (a stream full screen alone turns). It differs only where touc
   music strip shows it (the cover with its pause mark or spinner, title, artist, the credits'
   first and last part, Play or Pause, Skip), and Streams, Music and Sounds, which open a sheet with
   the desktop's call tabs of those names and their words. The strip's volume is in the Music tab.
-- A stream is watched full screen rather than pinned in a grid: Live and whose, the desktop's
+- The call's faces in the call bar open the room's sheet on Voice, the first of the desktop's call
+  tabs (Voice, Streams, Music, Sounds), under the room's name and "3 people", on the page's ground as
+  the desktop's call view is. Voice is the desktop's stage: faces and names, no cards, the speaking
+  ring, mute and deafen as the disc on the lower right (gray for others, red for your own, "by a
+  moderator" when it was), someone connecting dimmed with "Connecting" under the name, a sharer's
+  screen mark. Faces take the desktop's sizes by headcount (112 alone, 96 up to four, 80 for six, 72
+  for nine, 64 for a dozen, down to 48 where space needs it) inside a 16pt edge, three to a row,
+  so 1 to 12 fit the smallest iPhone (375 x 667) without scrolling: a dozen are 64 there, or 56 with
+  the room's track under the stage. While someone streams, the stream takes the stage at its own
+  shape, in the middle of its space (the phone is upright), and the faces are the strip of 40 under
+  it, its columns narrowing from 72 to 56 to keep five in sight and then sliding sideways with its
+  end faded. A tap on someone's face opens their volume under their name (the desktop's slider, 44
+  points to touch; anything but 100% stays beside the name); a tap on a name, on your own face or on
+  someone connecting opens their card; a long press, their menu with their card over it, as
+  everywhere on the phone (the desktop's right-click on a face is the volume, which the tap is). A
+  sharer's mark (44 points to touch) puts their stream on the stage; a tap on the stream shows it
+  full screen over the sheet, and closing that comes back to the stage. A stream starting brings
+  the sheet to Voice unless Streams is open. A room's sheet from Home shows its people on the same
+  stage, their volume only for the room you're in.
+- Beside the stage, a stream is watched full screen (Watch, the Streams tab, a tap on the stage's
+  stream) rather than pinned in a grid or theatre mode: Live and whose, the desktop's
   figures (a tap shows how it arrives), Close, picture in picture, its volume and full screen,
   fading after four seconds and back on a tap. It is the one screen that turns with the phone. The
   pop-out's words say where it stands ("Waiting for a screen share", "Screen share ended"), and the

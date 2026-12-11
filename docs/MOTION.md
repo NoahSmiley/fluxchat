@@ -274,8 +274,18 @@ actions, as inventoried before that rebuild, and what they should be:
   rises 12, a deleted one slides 32 out to the leading side while its neighbours close over it
   (`ChatListLayout`), and a row whose content changed (a reaction, an edit, a pin, a thread's card)
   takes its new height on `move` with what's inside it on its own transitions.
-- The voice room's layout is as it was; only what it already has moves (the desktop's stage of
-  faces comes to the phone in a later step).
+- The call's stage (`Screens/Room/Stage.swift`, the room sheet's Voice tab and a room's sheet) moves
+  as the desktop's `callMotion.tsx` does, on the same numbers: someone joining rises 12 into their
+  place from 0.6 of their size (200 ms, opacity riding along) while the others slide over (240 ms);
+  someone leaving sinks 12 and shrinks to 0.6 where they were (140 ms, out of reach while it goes)
+  as the rest close the gap; faces resize on the large move (the avatar is drawn again at each step,
+  so its initial and ring stay sharp). A stream starting slides down onto the stage from 24 above,
+  growing from 0.98, as the faces travel down into the strip under it; stopping, it slides back up
+  as they travel back. The faces are one layer over the whole stage in both shapes (the strip slides
+  sideways by a drag of its own, not a scroll view), so nothing clips them on the way; a name keeps
+  one font and is scaled into the strip, since text whose font changes crossfades where it was. The
+  speaking ring never animates. Someone's volume drops 6 from under their name, growing from 0.97
+  (150 ms), and rises back as it closes.
 
 ### Lists that animate (the crash on leaving a call)
 
@@ -289,9 +299,10 @@ rooms and their people changing) reached it mid-animation. So every list that an
 in the call bar and in the room's sheet is a `ForEach(items, content: Row.init)` of a row whose
 `init` is `nonisolated` and takes plain values, the row reading the store in its own body, which
 SwiftUI runs on the main thread: the channel menu's rooms, sections, channels and threads, the
-faces on Home, every face pile, the call's faces, reaction chips, the composer's suggestions, the
-room sheet's people and other live rooms, and the music queue. `CallLeavingTests` (voicetest.sh)
-leaves a call five times with the menu open, then with it closed, from a thread and from your notes.
+faces on Home, every face pile, the call's faces, the stage's faces (`StageFace`), reaction chips,
+the composer's suggestions, the room sheet's other live rooms, and the music queue.
+`CallLeavingTests` (voicetest.sh) leaves a call five times with the menu open, then with it closed,
+from a thread and from your notes.
 
 ### Every action
 
@@ -391,7 +402,7 @@ did nothing before), **kept** (already moving the right way, or rightly instant)
 | Search's clear button | none | pops | new |
 | Search and Mentions results arriving | none | none | kept (what loads lands as it is) |
 | People sheet sections re-sorting | none | none | not changed this pass |
-| Room sheet: someone joins, leaves | none | faces slide and scale in their grid | new |
+| Room sheet: someone joins, leaves | none | faces slide and scale in their grid | new; now the stage's (below) |
 | Room sheet: another live room picked | crossfade, 150 ms | rises 32 pt into place as the last one leaves upward | fade → slide |
 | Room sheet: other live rooms come and go; its count | none | rows slide; count rolls | new |
 
@@ -426,6 +437,12 @@ did nothing before), **kept** (already moving the right way, or rightly instant)
 | Play, pause | none | icon turns | new |
 | Streams count on its chip and tab | none | pops, rolls | new |
 | Room panel tabs | none | the chosen tint slides across; the content slides 32 pt in from the tab's side, the last out the other way | new |
+| Stage: someone joins | (no stage) | rises 12 into place from 0.6, 200 ms, as the others slide over, 240 ms | as the desktop's stage |
+| Stage: someone leaves | (no stage) | sinks 12 and shrinks to 0.6 where they were, 140 ms, as the rest close the gap | as the desktop's stage |
+| Stage: the headcount changes the faces' size | (no stage) | faces resize and move, 240 ms | as the desktop's stage |
+| Stage: a stream starts, stops | (no stage) | the stream slides down from 24 above, growing from 0.98, as the faces travel into the strip under it; back up as they travel back | as the desktop's stage |
+| Stage: someone's volume opens, closes | (no stage) | drops 6 from under their name, growing from 0.97, 150 ms; rises back, 105 ms | as the desktop's popover |
+| Stage: the strip slides sideways | (no stage) | follows the finger, carries on from a flick and stops at the ends (260 ms) | phone only |
 | Music: nothing playing to a track | none | slides | new |
 | Music queue: added, played, removed | none | rows slide down into place, back up | new |
 | Soundboard favourite star | none | pops | new |
