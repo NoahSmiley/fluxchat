@@ -1,9 +1,9 @@
-import { FADE_ID, FADE_IN, FADE_OUT, GLIDE_MS, MOVE_EASING, MOVE_ID, RISE } from "./glide.js";
+import { FADE_ID, MOVE_ID } from "./glide.js";
+import { DURATION, EASE_ENTER, EASE_EXIT, exitMs, POP_IN, POP_TIMING, REDUCED_MS, reducedMotion, SCALE, TRAVEL } from "./motion.js";
 
 /**
  * Glide's flow mode: what sits side by side, in rows and grids, moved by the compositor the way
- * Glide moves the sidebar (src/lib/glide.ts), on its duration, curve and fades, so every change in
- * the app reads as the same motion.
+ * Glide moves the sidebar (src/lib/glide.ts).
  *
  * Glide moves the sidebar's stack, where a room rides in behind the voice panel and a card's
  * surface stretches. Elsewhere things sit side by side, wrap, and move both ways: tiles in the
@@ -15,11 +15,19 @@ import { FADE_ID, FADE_IN, FADE_OUT, GLIDE_MS, MOVE_EASING, MOVE_ID, RISE } from
  * - Moved: slides from where it showed (also from mid-flight) to where it is, across and down.
  *   `data-glide="scale"` also scales from the size it had, so a tile that shrinks or grows as
  *   people come and go keeps its shape and lands at its size.
- * - New: fades in where it lands, rising 8px.
+ * - New, and leaving, by the `motion` it's installed with (docs/MOTION.md):
+ *   - "drop": drops into place from 12px above, and slides back up that way as it goes (rows in a
+ *     list: people on the rail, conversations, channels, pins).
+ *   - "pop": pops in where it lands, 0.6 to 1.05 to 1, and shrinks away (reaction chips).
+ *   - "edge": slides in from the right edge it lives on, all of its width, and back out there
+ *     (toasts in their corner).
+ *   - "fade" (the default, kept for the stream thumbnails until the call view moves them on its
+ *     own): fades in rising 8px, and fades out where it was. It runs on its own older timing.
+ *   Every motion but "fade" runs on the app's timing: 200ms on its arriving curve, leaving in 140ms.
  * - Leaving (removed from the DOM, or `data-state="exiting"` from AnimatedList): lifted out of the
- *   flow where it showed, so the rest close over its place, and faded out there; under them when
+ *   flow where it showed, so the rest close over its place, and played out there; under them when
  *   its container isolates (`isolation: isolate`). What's removed leaves a copy, and a video in it
- *   keeps playing while it fades.
+ *   keeps playing while it goes.
  * - `data-glide="slide"`: only moves; it comes and goes as it is (a part whose own styles say
  *   whether it shows, like a message's add-reaction chip).
  * - Positions count within each element's container, so a container that moves as a whole (a
@@ -29,7 +37,8 @@ import { FADE_ID, FADE_IN, FADE_OUT, GLIDE_MS, MOVE_EASING, MOVE_ID, RISE } from
  *   a corner, like the toasts; it doesn't scroll).
  * - What's there when it's installed stays as it is; only changes from then on move. With
  *   `settle`, so does what arrives in its first moments (a message's reactions, fetched after it).
- * - Under prefers-reduced-motion nothing moves, and fades are 90ms or less (docs/DESIGN.md, Motion).
+ * - Under prefers-reduced-motion nothing moves: what arrives crossfades in a frame (90ms or less
+ *   for "fade"), and what leaves goes at once.
  */
 
 const TRACKED = "[data-glide]";
@@ -40,6 +49,9 @@ interface Box { left: number; top: number; width: number; height: number }
 /** Where layout puts an element: within its frame (`in`) and within the root. */
 interface Spot { in: Element; frame: Box; root: Box }
 
+/** How new elements arrive and leaving ones go (see above). */
+type FlowMotion = "fade" | "drop" | "pop" | "edge";
+
 export interface GlideFlowOptions {
   /** What positions count within: each element's container (the default), or the root. */
   frame?: "parent" | "root";
@@ -47,9 +59,52 @@ export interface GlideFlowOptions {
   anchor?: "start" | "end";
   /** For this long after it's installed (ms), changes land as they are: they arrive with it. */
   settle?: number;
+  /** How new elements arrive and leaving ones go: "fade" (the default), "drop", "pop" or "edge". */
+  motion?: FlowMotion;
+  /**
+   * While this says so, changes land as they are and only where things show is noted (a list being
+   * dragged to reorder, whose rows the drag moves itself): the next change after moves from there.
+   */
+  paused?: () => boolean;
 }
 
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** "fade": its own older timing (300ms moves; fades of 220ms after 60ms in, 140ms out; 8px rise). */
+export const FLOW_FADE = {
+  move: { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+  fadeIn: { duration: 220, delay: 60, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" } as KeyframeAnimationOptions,
+  fadeOut: { duration: 140, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" } as KeyframeAnimationOptions,
+  rise: 8,
+} as const;
+
+/** Every other motion: the app's (src/lib/motion.ts). */
+const MOVE = { duration: DURATION.enter, easing: EASE_ENTER };
+const ARRIVE: KeyframeAnimationOptions = { duration: DURATION.enter, easing: EASE_ENTER, fill: "backwards" };
+
+const LEAVE: KeyframeAnimationOptions = { duration: exitMs(DURATION.enter), easing: EASE_EXIT, fill: "forwards" };
+const POP_OUT: KeyframeAnimationOptions = { duration: exitMs(DURATION.small), easing: EASE_EXIT, fill: "forwards" };
+/** Toasts travel their own width and the corner's margin (16px), so they start and end off the edge. */
+const EDGE = "calc(100% + 16px) 0px";
+
+/**
+ * What an arrival plays, on the `translate` and `scale` properties (so it adds to any move on
+ * `transform`), with opacity riding along for its first 40%. Not for "fade".
+ */
+function arrival(motion: Exclude<FlowMotion, "fade">): [Keyframe[], KeyframeAnimationOptions] {
+  switch (motion) {
+    case "drop": return [[{ translate: `0px ${-TRAVEL.list}px`, opacity: 0 }, { opacity: 1, offset: 0.4 }, { translate: "0px 0px", opacity: 1 }], ARRIVE];
+    case "edge": return [[{ translate: EDGE }, { translate: "0px 0px" }], ARRIVE];
+    case "pop": return [POP_IN, POP_TIMING];
+  }
+}
+
+/** What a leaver plays where it's held: back the way it came. */
+function departure(motion: Exclude<FlowMotion, "fade">, opacity: string): [Keyframe[], KeyframeAnimationOptions] {
+  switch (motion) {
+    case "drop": return [[{ translate: "0px 0px" }, { translate: `0px ${-TRAVEL.list}px` }], LEAVE];
+    case "edge": return [[{ translate: "0px 0px" }, { translate: EDGE }], LEAVE];
+    case "pop": return [[{ scale: "1", opacity }, { scale: String(SCALE.pop), opacity: "0" }], POP_OUT];
+  }
+}
 
 function stateOf(el: HTMLElement): string | undefined {
   return el.closest<HTMLElement>("[data-state]")?.dataset.state;
@@ -124,9 +179,11 @@ function unlift(el: HTMLElement) {
 }
 
 /** Installs flow mode on `root`; returns its removal. A no-op where the page can't animate (tests). */
-export function glideFlow(root: HTMLElement, { frame = "parent", anchor = "start", settle = 0 }: GlideFlowOptions = {}): () => void {
+export function glideFlow(root: HTMLElement, { frame = "parent", anchor = "start", settle = 0, motion = "fade", paused }: GlideFlowOptions = {}): () => void {
   if (typeof root.animate !== "function" || typeof MutationObserver === "undefined") return () => {};
   const settled = performance.now() + settle;
+  // Glide, around it (the sidebar), leaves what this moves to it.
+  root.dataset.glideFlow = "";
 
   /** Each tracked element's layout at the last look. */
   let spots = new WeakMap<HTMLElement, Spot>();
@@ -218,19 +275,26 @@ export function glideFlow(root: HTMLElement, { frame = "parent", anchor = "start
     return copy;
   }
 
-  function fadeOut(el: HTMLElement, still: boolean, onDone?: () => void) {
+  /** A leaver's way out, where it is held. */
+  function goOut(el: HTMLElement, still: boolean, onDone?: () => void) {
     if (still) {
       el.style.visibility = "hidden";
       onDone?.();
       return;
     }
-    const a = el.animate({ opacity: [getComputedStyle(el).opacity, "0"] }, FADE_OUT);
+    const opacity = getComputedStyle(el).opacity || "1";
+    const a = motion === "fade"
+      ? el.animate({ opacity: [opacity, "0"] }, FLOW_FADE.fadeOut)
+      : el.animate(...departure(motion, opacity));
     a.id = FADE_ID;
     if (onDone) a.onfinish = onDone;
+    // A row is see-through, and the rows below slide up over its place: as it slides up it is
+    // gone by halfway, so its words are never under theirs.
+    if (motion === "drop") el.animate({ opacity: [opacity, "0"] }, { duration: LEAVE.duration as number / 2, easing: "linear", fill: "forwards" }).id = FADE_ID;
   }
 
   function pass(records: MutationRecord[]) {
-    if (!looked || (settle && performance.now() < settled)) {
+    if (!looked || (settle && performance.now() < settled) || paused?.()) {
       look();
       return;
     }
@@ -336,7 +400,7 @@ export function glideFlow(root: HTMLElement, { frame = "parent", anchor = "start
       ghost.style.top = `${top}px`;
       if (isolated) ghost.style.zIndex = "-1";
     }
-    const timing: KeyframeAnimationOptions = { duration: GLIDE_MS, easing: MOVE_EASING };
+    const timing: KeyframeAnimationOptions = motion === "fade" ? { ...FLOW_FADE.move } : { ...MOVE };
     for (const el of live) {
       const was = before.get(el);
       const now = after.get(el)!;
@@ -351,14 +415,18 @@ export function glideFlow(root: HTMLElement, { frame = "parent", anchor = "start
       }
       if (!fresh.has(el) || el.dataset.glide === "slide") continue;
       if (still) {
-        fadeIn(el, { ...FADE_IN, duration: 90, delay: 0 });
+        fadeIn(el, motion === "fade" ? { ...FLOW_FADE.fadeIn, duration: 90, delay: 0 } : { duration: REDUCED_MS, easing: "linear", fill: "backwards" });
         continue;
       }
-      el.animate({ transform: [`translate(0px, ${RISE}px)`, "translate(0px, 0px)"] }, timing).id = MOVE_ID;
-      fadeIn(el, FADE_IN);
+      if (motion === "fade") {
+        el.animate({ transform: [`translate(0px, ${FLOW_FADE.rise}px)`, "translate(0px, 0px)"] }, timing).id = MOVE_ID;
+        fadeIn(el, FLOW_FADE.fadeIn);
+        continue;
+      }
+      el.animate(...arrival(motion)).id = FADE_ID;
     }
-    for (const { ghost } of lifting) fadeOut(ghost, still);
-    for (const { ghost } of copies) fadeOut(ghost, still, () => ghost.remove());
+    for (const { ghost } of lifting) goOut(ghost, still);
+    for (const { ghost } of copies) goOut(ghost, still, () => ghost.remove());
 
     remember(after);
   }
@@ -391,5 +459,6 @@ export function glideFlow(root: HTMLElement, { frame = "parent", anchor = "start
     root.removeEventListener("scroll", relook, { capture: true });
     root.removeEventListener("loadeddata", onMedia, true);
     root.removeEventListener("playing", onMedia, true);
+    delete root.dataset.glideFlow;
   };
 }

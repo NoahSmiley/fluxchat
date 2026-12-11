@@ -4,7 +4,7 @@ import {
 } from "react";
 import { LayerPortal } from "./internal/LayerPortal.js";
 import { mergeRefs } from "./internal/focus.js";
-import { placeFloating, rectOf, type Align, type Placement, type Side } from "./internal/position.js";
+import { originOf, placeFloating, rectOf, type Align, type Placement, type Side } from "./internal/position.js";
 import { formatShortcut } from "./shortcut.js";
 import "./Tooltip.css";
 
@@ -137,12 +137,15 @@ export function TooltipBubble({ id, anchor, side, align, content, shortcut }: {
   shortcut?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [placement, setPlacement] = useState<Placement | null>(null);
+  const [placement, setPlacement] = useState<(Placement & { origin: string }) | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setPlacement(placeFloating(rectOf(anchor), { width: el.offsetWidth, height: el.offsetHeight }, { side, align, offset: 6 }));
+    const rect = rectOf(anchor);
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    const placed = placeFloating(rect, size, { side, align, offset: 6 });
+    setPlacement({ ...placed, origin: originOf(rect, placed, size) });
   }, [anchor, side, align, content, shortcut]);
 
   return (
@@ -154,7 +157,7 @@ export function TooltipBubble({ id, anchor, side, align, content, shortcut }: {
         className="ui-tooltip ui-motion"
         data-state="open"
         data-side={placement?.side ?? side}
-        style={placement ? { left: placement.left, top: placement.top } : { left: 0, top: 0, visibility: "hidden" }}
+        style={placement ? { left: placement.left, top: placement.top, transformOrigin: placement.origin } : { left: 0, top: 0, visibility: "hidden" }}
       >
         <span className="ui-tooltip-text">{content}</span>
         {shortcut && <span className="ui-tooltip-shortcut">{formatShortcut(shortcut)}</span>}

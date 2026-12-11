@@ -102,26 +102,39 @@
   --z-toast: 400;
   --z-tooltip: 500;
 
-  /* Motion. --motion is 1, or 0 under prefers-reduced-motion; multiply travel by it. */
+  /* Motion: docs/MOTION.md is the spec, and src/lib/motion.ts has the same numbers for script and
+     for the iPhone app to mirror (a test keeps the two equal). Content never just fades: it slides
+     in from where it comes from and back out the way it leaves, opacity riding along. --motion is
+     1, or 0 under prefers-reduced-motion; travel and scale are multiplied by it. */
   --motion: 1;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);       /* arriving */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);      /* arriving */
   --ease-in: cubic-bezier(0.4, 0, 1, 1);           /* leaving */
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);   /* moving */
-  --dur-1: 90ms;   /* hover, press */
-  --dur-2: 150ms;  /* menus, popovers, toggles */
-  --dur-3: 220ms;  /* modals, panels */
-  --dur-4: 320ms;  /* layout changes */
+  --dur-1: 90ms;      /* hover, press */
+  --dur-2: 150ms;     /* small things: menus, popovers, tooltips, toggles, badges, icon swaps */
+  --dur-3: 200ms;     /* arriving: dialogs, toasts, rows, messages, trays, tab content */
+  --dur-move: 240ms;  /* a large move: a face crossing the call's stage */
+  --dur-panel: 260ms; /* big panels from their edge: the thread panel */
+  --dur-4: 320ms;     /* layout changes */
   /* The voice panel's handoff with the call's controls (HANDOFF in src/lib/glide.ts): what moves
      because the open view changed starts at once and settles with it. */
   --dur-handoff: 240ms;
   --ease-handoff: cubic-bezier(0.2, 0, 0, 1);
+  /* Leaving takes 70% of arriving. */
   --dur-1-exit: calc(var(--dur-1) * 0.7);
   --dur-2-exit: calc(var(--dur-2) * 0.7);
   --dur-3-exit: calc(var(--dur-3) * 0.7);
-  --travel-sm: calc(4px * var(--motion));   /* menus, popovers: from their anchor */
-  --travel-md: calc(6px * var(--motion));   /* new messages rise */
-  --travel-lg: calc(8px * var(--motion));   /* modal sheets drop in */
-  --sheet-scale: calc(1 - 0.02 * var(--motion));
+  --dur-panel-exit: calc(var(--dur-panel) * 0.7);
+  --travel-sm: calc(6px * var(--motion));    /* menus, popovers, tooltips, cards: away from their anchor */
+  --travel-md: calc(12px * var(--motion));   /* lists and trays: messages rise, sidebar rows drop in */
+  --travel-lg: calc(14px * var(--motion));   /* dialogs rise */
+  --travel-tab: calc(32px * var(--motion));  /* sibling tabs: the new one from its side */
+  --travel-panel: calc(100% * var(--motion)); /* panels and toasts: from their own edge */
+  --pop-scale: calc(1 - 0.03 * var(--motion));   /* menus, popovers, tooltips, cards grow from 0.97 */
+  --sheet-scale: calc(1 - 0.02 * var(--motion)); /* dialogs grow from 0.98 */
+  --badge-from: calc(1 - 0.4 * var(--motion));   /* badges pop 0.6 -> 1.05 -> 1 */
+  --badge-peak: calc(1 + 0.05 * var(--motion));
+  --turn: calc(90deg * var(--motion));           /* an icon that swaps turns a quarter */
 
   /* Icons: lucide, stroke 1.75 (set globally below) */
   --icon-dense: 16px;
@@ -134,26 +147,65 @@
 
 /* ── Motion primitives ──
    Shared enter/exit keyframes. An element sets --ui-x / --ui-y / --ui-scale to say where it comes
-   from, then uses `animation: ui-in var(--dur-2) var(--ease-out)` or `ui-out ... forwards`. */
+   from, then uses `animation: ui-in var(--dur-2) var(--ease-out)` or `ui-out ... forwards`. The
+   travel is the motion: opacity is all there by 40% of the way in, and holds until halfway out,
+   so it only softens the first and last few pixels. Exits only run while the element is kept
+   mounted (usePresence, useExitGhost, AnimatedList). */
 @keyframes ui-in {
   from { opacity: 0; transform: translate3d(var(--ui-x, 0px), var(--ui-y, 0px), 0) scale(var(--ui-scale, 1)); }
+  40% { opacity: 1; }
 }
 @keyframes ui-out {
+  50% { opacity: 1; }
   to { opacity: 0; transform: translate3d(var(--ui-x, 0px), var(--ui-y, 0px), 0) scale(var(--ui-scale, 1)); }
 }
+/* Panels and toasts: from their own edge, opaque all the way (a see-through panel reads as a fade). */
+@keyframes ui-slide-in {
+  from { transform: translate3d(var(--ui-x, 0px), var(--ui-y, 0px), 0); }
+}
+@keyframes ui-slide-out {
+  to { transform: translate3d(var(--ui-x, 0px), var(--ui-y, 0px), 0); }
+}
+/* Badges and counts that appear: 0.6 -> 1.05 -> 1. Leaving, they shrink away. */
+@keyframes ui-pop-in {
+  from { opacity: 0; transform: scale(var(--badge-from)); }
+  40% { opacity: 1; }
+  65% { transform: scale(var(--badge-peak)); }
+}
+@keyframes ui-pop-out {
+  to { opacity: 0; transform: scale(var(--badge-from)); }
+}
+/* An icon that swaps (muted, deafened): the new one turns in a quarter turn and grows. */
+@keyframes ui-turn-in {
+  from { opacity: 0; transform: rotate(calc(var(--turn) * -1)) scale(var(--badge-from)); }
+  50% { opacity: 1; }
+}
+/* A count that changes: the new digits roll in from below when it goes up, from above when down. */
+@keyframes ui-roll-up {
+  from { opacity: 0; transform: translateY(calc(0.6em * var(--motion))); }
+  50% { opacity: 1; }
+}
+@keyframes ui-roll-down {
+  from { opacity: 0; transform: translateY(calc(-0.6em * var(--motion))); }
+  50% { opacity: 1; }
+}
+/* Scrims and backdrops only: they aren't content, so they may simply fade. */
 @keyframes ui-fade-in { from { opacity: 0; } }
 @keyframes ui-fade-out { to { opacity: 0; } }
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Nothing travels; what's tokenized becomes a one-frame crossfade. */
   :root {
     --motion: 0;
-    --dur-2: 90ms;
-    --dur-3: 90ms;
-    --dur-4: 90ms;
+    --dur-2: 16ms;
+    --dur-3: 16ms;
+    --dur-move: 16ms;
+    --dur-panel: 16ms;
+    --dur-4: 16ms;
   }
   /* Older, untokenized CSS: finish its animations at once. Elements marked .ui-motion run their
-     own (token-driven) reduced motion, which keeps short fades. */
+     own (token-driven) reduced motion, a one-frame crossfade. */
   :not(.ui-motion),
   ::before,
   ::after {

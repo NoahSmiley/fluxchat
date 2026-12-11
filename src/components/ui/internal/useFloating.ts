@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { placeFloating, type Align, type Placement, type Rect, type Side } from "./position.js";
+import { originOf, placeFloating, type Align, type Placement, type Rect, type Side } from "./position.js";
+
+/** A placement, and the point on the box its motion grows from (the anchor's side of it). */
+type FloatingPlacement = Placement & { origin: string };
 
 export interface FloatingOptions {
   side?: Side;
@@ -22,8 +25,8 @@ export function useFloating(
   getAnchor: () => Rect | null,
   { side = "bottom", align = "start", offset = 4, alignOffset = 0, track = false, getBounds }: FloatingOptions,
   key: unknown,
-): Placement | null {
-  const [placement, setPlacement] = useState<Placement | null>(null);
+): FloatingPlacement | null {
+  const [placement, setPlacement] = useState<FloatingPlacement | null>(null);
   const anchorRef = useRef(getAnchor);
   const boundsRef = useRef(getBounds);
   useLayoutEffect(() => {
@@ -36,8 +39,10 @@ export function useFloating(
     const anchor = anchorRef.current();
     if (!el || !anchor) return;
     const bounds = boundsRef.current?.() ?? null;
-    const next = placeFloating(anchor, { width: el.offsetWidth, height: el.offsetHeight }, { side, align, offset, alignOffset, bounds });
-    setPlacement((prev) => (prev && prev.left === next.left && prev.top === next.top && prev.side === next.side ? prev : next));
+    const size = { width: el.offsetWidth, height: el.offsetHeight };
+    const placed = placeFloating(anchor, size, { side, align, offset, alignOffset, bounds });
+    const next = { ...placed, origin: originOf(anchor, placed, size) };
+    setPlacement((prev) => (prev && prev.left === next.left && prev.top === next.top && prev.side === next.side && prev.origin === next.origin ? prev : next));
   }, [ref, side, align, offset, alignOffset]);
 
   useLayoutEffect(update, [update, key]);
@@ -63,8 +68,11 @@ export function useFloating(
 
 /**
  * Inline style for a floating element: invisible until placed. Not visibility: hidden, which
- * would stop it taking focus in the same commit (menus focus themselves on open).
+ * would stop it taking focus in the same commit (menus focus themselves on open). Placed, it
+ * grows from its anchor.
  */
-export function floatingStyle(placement: Placement | null): CSSProperties {
-  return placement ? { left: placement.left, top: placement.top } : { left: 0, top: 0, opacity: 0, pointerEvents: "none" };
+export function floatingStyle(placement: FloatingPlacement | null): CSSProperties {
+  return placement
+    ? { left: placement.left, top: placement.top, transformOrigin: placement.origin }
+    : { left: 0, top: 0, opacity: 0, pointerEvents: "none" };
 }

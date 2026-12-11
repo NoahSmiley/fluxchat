@@ -67,6 +67,9 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
   const photo = avatarUrl(src);
   const showPhoto = !!photo && failedSrc !== photo;
   const dot = status === "invisible" ? "offline" : (status ?? null);
+  // A status that changes while it shows pops in anew (docs/MOTION.md); the first just shows.
+  const [shownDot, setShownDot] = useState({ dot, turns: 0 });
+  if (shownDot.dot !== dot) setShownDot({ dot, turns: shownDot.turns + 1 });
   const text = initials(name);
   const label = dot ? `${name}, ${STATUS_LABELS[dot]}` : name;
 
@@ -86,7 +89,7 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
         )}
       </span>
       {hasRing && <span ref={ringRef} className="ui-avatar-ring" aria-hidden="true" />}
-      {dot && <span className="ui-avatar-status" data-status={dot} aria-hidden="true" />}
+      {dot && <span key={shownDot.turns} className="ui-avatar-status" data-status={dot} data-pop={shownDot.turns > 0 || undefined} aria-hidden="true" />}
     </span>
   );
 }

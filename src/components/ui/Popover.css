@@ -12,6 +12,8 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-popover);
   outline: none;
+  /* A short slide away from its anchor, growing from 0.97 there (the origin is set when placed). */
+  --ui-scale: var(--pop-scale);
   animation: ui-in var(--dur-2) var(--ease-out);
 }
 

@@ -40,7 +40,7 @@
   box-shadow: var(--shadow-modal);
   outline: none;
   pointer-events: auto;
-  /* Scale from the center, starting 8px low: --ui-* feed the shared ui-in/ui-out keyframes. */
+  /* It rises 14px, growing from 0.98 about its center, and sinks back out; the scrim only fades. */
   --ui-y: var(--travel-lg);
   --ui-scale: var(--sheet-scale);
   animation: ui-in var(--dur-3) var(--ease-out);

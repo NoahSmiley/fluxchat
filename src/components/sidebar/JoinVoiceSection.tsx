@@ -57,7 +57,7 @@ interface RoomItemProps {
  */
 const RoomItem = memo(function RoomItem(live: RoomItemProps) {
   // A card on its way out shows what it showed last: leaving a room takes away its accent edge,
-  // your row and everyone's live state at once, and none of that should flash as it fades.
+  // your row and everyone's live state at once, and none of that should flash as it slides out.
   const shown = useRef(live);
   if (live.state !== "exiting") shown.current = live;
   const props = live.state === "exiting" ? { ...shown.current, state: live.state } : live;
@@ -161,8 +161,8 @@ const RoomItem = memo(function RoomItem(live: RoomItemProps) {
 });
 
 /**
- * "Create room" at the foot of the list. It fades away while the room rules say no (someone is
- * alone in a room: you, or someone you could join) and fades back when a room may be opened.
+ * "Create room" at the foot of the list. It slides away while the room rules say no (someone is
+ * alone in a room: you, or someone you could join) and drops back when a room may be opened.
  */
 export function CreateRoomRow({ serverId }: { serverId: string }) {
   const blocked = useOpenRoomBlock() !== null;

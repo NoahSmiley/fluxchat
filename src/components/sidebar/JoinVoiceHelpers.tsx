@@ -4,7 +4,7 @@ import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.j
 import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
-import { GLIDE_MS } from "@/lib/glide.js";
+import { GLIDE_MS, HANDOFF } from "@/lib/glide.js";
 import { namesById } from "@/lib/names.js";
 import { nextRoomName, openRoomBlock, type OpenRoomBlock, type RoomOccupancy } from "@/lib/rooms.js";
 import { playLockSound, playUnlockSound } from "@/lib/sounds.js";
@@ -16,8 +16,8 @@ import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
 
 const LOCK_TOGGLE_DEBOUNCE_MS = 400;
-/** How long a row, card or the voice panel stays after leaving: until its glide out is over. */
-export const ROW_MOTION_MS = GLIDE_MS + 40;
+/** How long a row, card or the voice panel stays after leaving: until its glide out (or the panel's handoff) is over. */
+export const ROW_MOTION_MS = Math.max(GLIDE_MS, HANDOFF.duration) + 40;
 /** A collapsed room shows this many faces, then a count. */
 const STACK_MAX = 4;
 const lastLockToggle = new Map<string, number>();
@@ -108,7 +108,7 @@ export function CollapsedAvatars({ participants, members }: { participants: Voic
   const shown = participants.slice(0, STACK_MAX);
   const more = participants.length - shown.length;
   return (
-    <span className="room-stack" aria-hidden="true" data-glide="fade">
+    <span className="room-stack" aria-hidden="true" data-glide="pop">
       {shown.map((p) => (
         <Avatar key={p.userId} name={namesById(members).get(p.userId) ?? p.username} src={members.find((m) => m.userId === p.userId)?.image} size={20} decorative />
       ))}
@@ -153,7 +153,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
 
 /**
  * A person's row in a room card. On its way out it shows what it showed last: whoever leaves
- * takes their live mute and deafen state with them, and their row shouldn't change as it fades.
+ * takes their live mute and deafen state with them, and their row shouldn't change as it slides out.
  * Renders again only when its row does: someone joining a room leaves everyone else's be.
  */
 const PersonSlot = memo(function PersonSlot({ state, row }: { state: ItemState; row: RowProps }) {

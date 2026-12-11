@@ -12,10 +12,12 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-popover);
   user-select: none;
+  /* A short slide away from its anchor, growing from 0.97 there (the origin is set when placed). */
+  --ui-scale: var(--pop-scale);
   animation: ui-in var(--dur-2) var(--ease-out);
 }
 
-/* Fade plus 4px of travel away from the anchor; the exit retraces it, faster. */
+/* 6px of travel away from the anchor; the exit retraces it, faster. */
 .ui-menu[data-side="bottom"] { --ui-y: calc(var(--travel-sm) * -1); }
 .ui-menu[data-side="top"] { --ui-y: var(--travel-sm); }
 .ui-menu[data-side="right"] { --ui-x: calc(var(--travel-sm) * -1); }

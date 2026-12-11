@@ -116,6 +116,22 @@ export function placeFloating(
     : { left: Math.round(mainClamped), top: Math.round(cross), side: used };
 }
 
+/**
+ * Where on a floating box placed beside `anchor` its motion grows from: the anchor's middle, on
+ * the box's edge that faces it. Menus, popovers and tooltips scale from 0.97 about this point.
+ */
+export function originOf(anchor: Rect, placement: Placement, size: { width: number; height: number }): string {
+  const clampTo = (v: number, max: number) => Math.round(Math.min(Math.max(v, 0), max));
+  const x = clampTo((anchor.left + anchor.right) / 2 - placement.left, size.width);
+  const y = clampTo((anchor.top + anchor.bottom) / 2 - placement.top, size.height);
+  switch (placement.side) {
+    case "bottom": return `${x}px 0px`;
+    case "top": return `${x}px ${Math.round(size.height)}px`;
+    case "right": return `0px ${y}px`;
+    case "left": return `${Math.round(size.width)}px ${y}px`;
+  }
+}
+
 export function rectOf(el: Element): Rect {
   const { left, top, right, bottom } = el.getBoundingClientRect();
   return { left, top, right, bottom };

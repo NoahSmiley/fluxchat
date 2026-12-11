@@ -1,0 +1,71 @@
+/* ── Shared pieces of the motion language (docs/MOTION.md) ── */
+
+/* A number that rolls (RollingCount): the old digits (drawn from data-from) leave as the new ones
+   come, clipped to the line they sit on. */
+.ui-roll {
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  overflow: hidden;
+  vertical-align: top;
+}
+.ui-roll-in {
+  display: inline-block;
+}
+.ui-roll[data-roll="up"] > .ui-roll-in { animation: ui-roll-up var(--dur-2) var(--ease-out); }
+.ui-roll[data-roll="down"] > .ui-roll-in { animation: ui-roll-down var(--dur-2) var(--ease-out); }
+.ui-roll[data-from]::before {
+  content: attr(data-from);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.ui-roll[data-roll="up"]::before { animation: ui-roll-out-up var(--dur-2-exit) var(--ease-in); }
+.ui-roll[data-roll="down"]::before { animation: ui-roll-out-down var(--dur-2-exit) var(--ease-in); }
+@keyframes ui-roll-out-up {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(calc(-0.6em * var(--motion))); }
+}
+@keyframes ui-roll-out-down {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(calc(0.6em * var(--motion))); }
+}
+
+/* Something that pops in when it arrives and shrinks away when it goes (Appear, badges). */
+.ui-pop[data-arrived] {
+  animation: ui-pop-in var(--dur-2) var(--ease-out);
+}
+.ui-pop[data-state="closed"] {
+  animation: ui-pop-out var(--dur-2-exit) var(--ease-in) forwards;
+}
+
+/* A tray that rises from the bottom of what holds it and sinks back (Appear). */
+.ui-rise {
+  --ui-y: var(--travel-md);
+}
+.ui-rise[data-arrived] {
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
+.ui-rise[data-state="closed"] {
+  animation: ui-out var(--dur-3-exit) var(--ease-in) forwards;
+}
+
+/* A line that drops in from above, where it hangs from what's over it, and slides back up (Appear). */
+.ui-drop {
+  --ui-y: calc(var(--travel-md) * -1);
+}
+.ui-drop[data-arrived] {
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
+.ui-drop[data-state="closed"] {
+  animation: ui-out var(--dur-3-exit) var(--ease-in) forwards;
+}
+
+/* An icon that swapped for another (IconButton): it turns in a quarter turn. */
+[data-turn] {
+  transform-origin: 50% 50%;
+  animation: ui-turn-in var(--dur-2) var(--ease-out);
+}

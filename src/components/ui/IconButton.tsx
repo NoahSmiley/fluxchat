@@ -1,4 +1,6 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { cloneElement, isValidElement, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Appear } from "./Appear.js";
+import { RollingCount } from "./RollingCount.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Side } from "./internal/position.js";
 import "./IconButton.css";
@@ -31,11 +33,25 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   count?: number;
 }
 
+/**
+ * The icon, turning in a quarter turn each time it becomes a different one (Mic to MicOff as you
+ * mute, a lock as it locks): a small physical response to the switch (docs/MOTION.md). The first
+ * icon just shows.
+ */
+function useTurningIcon(icon: ReactNode): ReactNode {
+  const type = isValidElement(icon) ? icon.type : null;
+  const [seen, setSeen] = useState({ type, turns: 0 });
+  if (seen.type !== type) setSeen({ type, turns: seen.turns + 1 });
+  if (!isValidElement<{ "data-turn"?: string }>(icon)) return icon;
+  return cloneElement(icon, { key: seen.turns, "data-turn": seen.turns > 0 ? "" : undefined });
+}
+
 /** A square button with only an icon (and a count, when given). It always has a tooltip naming it. */
 export function IconButton({
   label, icon, size = "md", variant = "ghost", pressed, pressedTone, shortcut, tooltipSide = "top", count = 0,
   type = "button", className, ...rest
 }: IconButtonProps) {
+  const glyph = useTurningIcon(icon);
   return (
     <Tooltip content={label} shortcut={shortcut} side={tooltipSide} describe={false}>
       <button
@@ -50,8 +66,10 @@ export function IconButton({
         data-pressed-tone={pressedTone === "danger" ? "danger" : undefined}
         data-count={count > 0 || undefined}
       >
-        {icon}
-        {count > 0 && <span className="ui-icon-btn-count tabular-nums" aria-hidden="true">{count}</span>}
+        {glyph}
+        <Appear show={count > 0}>
+          <span className="ui-icon-btn-count ui-pop tabular-nums" aria-hidden="true"><RollingCount value={count} /></span>
+        </Appear>
       </button>
     </Tooltip>
   );

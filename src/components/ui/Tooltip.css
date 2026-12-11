@@ -13,11 +13,18 @@
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
   pointer-events: none;
-  animation: ui-fade-in var(--dur-1) var(--ease-out);
+  /* A short slide away from its anchor, growing from 0.97 there (the origin is set when placed). */
+  --ui-scale: var(--pop-scale);
+  animation: ui-in var(--dur-2) var(--ease-out);
 }
+.ui-tooltip[data-side="top"] { --ui-y: var(--travel-sm); }
+.ui-tooltip[data-side="bottom"] { --ui-y: calc(var(--travel-sm) * -1); }
+.ui-tooltip[data-side="left"] { --ui-x: var(--travel-sm); }
+.ui-tooltip[data-side="right"] { --ui-x: calc(var(--travel-sm) * -1); }
 
+/* Played on the copy LayerPortal keeps when the tooltip unmounts: back toward the anchor. */
 .ui-tooltip[data-state="closed"] {
-  animation: ui-fade-out var(--dur-1-exit) var(--ease-in) forwards;
+  animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
 }
 
 .ui-tooltip-shortcut {

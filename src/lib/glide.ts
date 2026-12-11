@@ -1,3 +1,5 @@
+import { DURATION, EASE_ENTER, EASE_EXIT, exitMs, POP_IN, POP_TIMING, REDUCED_MS, reducedMotion, SCALE, TRAVEL } from "./motion.js";
+
 /**
  * Glide: the sidebar's comings and goings, moved by the compositor.
  *
@@ -12,38 +14,41 @@
  * transform and animated home. Everything in one change moves on one duration and curve, so the
  * pieces move as one.
  * - Moved: slides from where it was, also from wherever an earlier glide had it mid-flight.
- * - New: fades in where it lands, moving the way the stack beneath it moves, or rising a little
- *   where nothing beneath moves.
+ * - New: moves the way the stack beneath it moves, or drops into place from 10px above where
+ *   nothing beneath moves; opacity rides along for the first 40%.
  * - The bottom of a stack, as the voice panel comes or goes beneath it, slides without fading:
  *   a new last room rides up from the sidebar's bottom edge behind the rising panel and covers
  *   "Create room"; a leaving one rides down out of it behind the falling panel and uncovers it. New elements whose `[data-glide-scope]` is new too (a sidebar that just
  *   mounted) appear as they are, and so do the insides of a new element (they come with it).
  * - Leaving (`data-state="exiting"`, kept by AnimatedList, or just removed from the DOM): lifted
- *   out of the flow where it was, so the rest close over it, and faded out there.
- * - Leaving elements outside a clip move the way the stack beneath them moves as they fade (most
+ *   out of the flow where it was, so the rest close over it, and slid back up 10px there under
+ *   them, the way rows arrive, fading only over the last half (on the leaving timing).
+ * - Leaving elements outside a clip move the way the stack beneath them moves as they go (most
  *   often they stay where they were), even inside something moving.
  * - `data-glide="panel"`: slides in from below and back out (its container clips it).
- * - `data-glide="fade"`: only fades in and out (a small part of a row, like a room's faces).
+ * - `data-glide="pop"`: a small part of a row (a room's faces) pops in where it is, 0.6 to 1.05
+ *   to 1, and shrinks away.
  * - A `.glide-frame` directly in a moved element (a room card's surface) stretches with the
  *   element's height in three pieces, so its rounded corners and border keep their shape. The
  *   `.glide-clip` after it follows the surface's bottom edge, cutting off what's inside there:
  *   rows leaving a card ride with it and are cut off at its edge rather than held still.
  */
 
-// The motion itself (durations, curves, the rise) is shared with flow mode (src/lib/glideFlow.ts),
-// which moves rows and grids elsewhere in the app the same way.
+// The motion itself is the app's (src/lib/motion.ts, docs/MOTION.md): rows arrive on the arriving
+// timing and leave on the leaving one, and nothing in the sidebar just fades.
 
 /** How long a move takes. Lists that keep leaving items for a while keep them at least this long. */
-export const GLIDE_MS = 300;
-/** Smooth at both ends: a slide that starts gently and settles without a long tail. */
-export const MOVE_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
-export const FADE_IN: KeyframeAnimationOptions = { duration: 220, delay: 60, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" };
-/** A new element carried in by the stack's motion fades in at once: it arrives with that motion. */
-const FADE_IN_CARRIED: KeyframeAnimationOptions = { duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" };
-/** Leaving fades fast at first: what arrives in its place shows through at once. */
-export const FADE_OUT: KeyframeAnimationOptions = { duration: 140, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" };
-/** How far a new element rises as it fades in, in px. */
-export const RISE = 8;
+export const GLIDE_MS = DURATION.enter;
+/** Quick off the mark and settling: the app's arriving curve, for everything that moves in a change. */
+export const MOVE_EASING = EASE_ENTER;
+/** Opacity rides along with a row dropping in, there by 40% of the way. */
+const FADE_IN: KeyframeAnimationOptions = { duration: Math.round(GLIDE_MS * 0.4), easing: EASE_ENTER, fill: "backwards" };
+/** A row leaving slides back up the way rows arrive, on the leaving timing, fading only at the end. */
+const SLIDE_OUT: KeyframeAnimationOptions = { duration: exitMs(GLIDE_MS), easing: EASE_EXIT, fill: "forwards" };
+/** Under reduced motion nothing travels, and what arrives crossfades in a frame. */
+const STILL_IN: KeyframeAnimationOptions = { duration: REDUCED_MS, easing: "linear", fill: "backwards" };
+/** How far a new row drops in from (above its place), and a leaving one slides back up, in px. */
+export const DROP = TRAVEL.list;
 
 /**
  * The voice panel's handoff with the call's controls. When the panel comes or goes (you open your
@@ -57,12 +62,12 @@ export const HANDOFF = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" } a
 
 /**
  * Raises `el` into place from below the bottom edge of `frame`, which clips it, on HANDOFF: the
- * call's control tray as the call view opens. Under reduced motion it only fades in (90ms).
+ * call's control tray as the call view opens. Under reduced motion it crossfades in a frame.
  */
 export function handIn(el: HTMLElement, frame: HTMLElement): void {
   if (typeof el.animate !== "function") return;
   if (reducedMotion()) {
-    el.animate({ opacity: [0, 1] }, { duration: 90, easing: "linear" }).id = FADE_ID;
+    el.animate({ opacity: [0, 1] }, { duration: REDUCED_MS, easing: "linear" }).id = FADE_ID;
     return;
   }
   const below = frame.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
@@ -75,6 +80,8 @@ interface Motion { duration: number; easing: string }
 const SLIDE: Motion = { duration: GLIDE_MS, easing: MOVE_EASING };
 
 const TRACKED = "[data-glide]";
+/** A root flow mode moves (src/lib/glideFlow.ts), which marks it so. */
+const FLOW = "[data-glide-flow]";
 const SCOPE = "[data-glide-scope]";
 export const MOVE_ID = "glide-move";
 export const FADE_ID = "glide-fade";
@@ -82,8 +89,6 @@ export const FADE_ID = "glide-fade";
 interface Box { top: number; left: number; width: number; height: number }
 /** A layout rect as a Box, `up` px lower than where it shows. */
 const box = (r: DOMRect, up = 0): Box => ({ top: r.top - up, left: r.left, width: r.width, height: r.height });
-
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The vertical offset a running glide has `el` at now. */
 export function liftOf(el: Element): number {
@@ -119,7 +124,8 @@ export function glide(root: HTMLElement): () => void {
     }
     return false;
   };
-  const tracked = () => [...root.querySelectorAll<HTMLElement>(TRACKED)].filter((el) => !isGhost(el));
+  // What a flow inside it moves (src/lib/glideFlow.ts: the channels, the conversations) is the flow's.
+  const tracked = () => [...root.querySelectorAll<HTMLElement>(TRACKED)].filter((el) => !isGhost(el) && !el.parentElement?.closest(FLOW));
   /** Tracked elements around `el`, nearest first. */
   const ancestors = (el: Element) => {
     const out: HTMLElement[] = [];
@@ -167,13 +173,21 @@ export function glide(root: HTMLElement): () => void {
     for (const p of ["position", "width", "margin", "pointerEvents", "zIndex", "top", "left"] as const) el.style[p] = "";
   }
 
-  function fadeOut(el: HTMLElement, onDone?: () => void) {
+  /**
+   * A leaving element's own way out, where it is held: back up the way rows drop in (a pop shrinks
+   * away). It moves the `translate` and `scale` properties, so it adds to the stack's move of it
+   * (on `transform`) rather than replacing it.
+   */
+  function slideOut(el: HTMLElement, onDone?: () => void) {
     if (reducedMotion()) {
       el.style.visibility = "hidden";
       onDone?.();
       return;
     }
-    const a = el.animate({ opacity: [getComputedStyle(el).opacity, "0"] }, FADE_OUT);
+    const opacity = getComputedStyle(el).opacity || "1";
+    const a = el.dataset.glide === "pop" || el.dataset.glideKind === "pop"
+      ? el.animate([{ scale: "1", opacity }, { scale: String(SCALE.pop), opacity: "0" }], SLIDE_OUT)
+      : el.animate([{ translate: "0px 0px", opacity }, { opacity, offset: 0.5 }, { translate: `0px ${-DROP}px`, opacity: "0" }], SLIDE_OUT);
     a.id = FADE_ID;
     if (onDone) a.onfinish = onDone;
   }
@@ -309,6 +323,7 @@ export function glide(root: HTMLElement): () => void {
     const copies = removed.map(({ el, parent, next, was }) => {
       const copy = el.cloneNode(true) as HTMLElement;
       copy.dataset.glideGhost = "";
+      if (el.dataset.glide === "pop") copy.dataset.glideKind = "pop";
       delete copy.dataset.glide;
       for (const t of copy.querySelectorAll<HTMLElement>(TRACKED)) delete t.dataset.glide;
       parent.insertBefore(copy, next && next.parentNode === parent ? next : null);
@@ -373,8 +388,8 @@ export function glide(root: HTMLElement): () => void {
     // Bottom up, so a new element above another new one goes with it.
     for (const el of [...entering].reverse()) {
       const kind = el.dataset.glide;
-      const sweep = kind === "panel" || kind === "fade" ? null : sweepOf(el);
-      if (still || kind === "fade") start.set(el, 0);
+      const sweep = kind === "panel" || kind === "pop" ? null : sweepOf(el);
+      if (still || kind === "pop") start.set(el, 0);
       else if (kind === "panel") start.set(el, after.get(el)!.height);
       else if (sweep !== null) {
         // Rising: up from the bottom edge. Falling: uncovered where it is.
@@ -383,7 +398,8 @@ export function glide(root: HTMLElement): () => void {
       } else {
         const d = drift(el);
         if (Math.abs(d) >= 0.5) carried.add(el);
-        start.set(el, carried.has(el) ? d : RISE);
+        // Carried in by the stack beneath it, or dropping into place from just above it.
+        start.set(el, carried.has(el) ? d : -DROP);
       }
     }
 
@@ -414,10 +430,11 @@ export function glide(root: HTMLElement): () => void {
     }
     for (const el of entering) {
       if (el.dataset.glide === "panel" && !still) continue;
-      // Under reduced motion nothing moves, and fades are 90ms (docs/DESIGN.md, Motion).
+      // Under reduced motion nothing moves, and what arrives crossfades in a frame (docs/MOTION.md).
       if (unfaded.has(el)) continue;
-      const fade = still ? { ...FADE_IN, duration: 90, delay: 0 } : carried.has(el) ? FADE_IN_CARRIED : FADE_IN;
-      el.animate({ opacity: [0, 1] }, fade).id = FADE_ID;
+      if (still) el.animate({ opacity: [0, 1] }, STILL_IN).id = FADE_ID;
+      else if (el.dataset.glide === "pop") el.animate(POP_IN, POP_TIMING).id = FADE_ID;
+      else el.animate({ opacity: [0, 1] }, FADE_IN).id = FADE_ID;
     }
     if (!still) {
       for (const el of live) {
@@ -429,10 +446,10 @@ export function glide(root: HTMLElement): () => void {
       }
     }
 
-    for (const el of lifted) if (!unfaded.has(el)) fadeOut(el);
+    for (const el of lifted) if (!unfaded.has(el)) slideOut(el);
     for (const { copy } of copies) {
       if (unfaded.has(copy)) setTimeout(() => copy.remove(), motion.duration);
-      else fadeOut(copy, () => copy.remove());
+      else slideOut(copy, () => copy.remove());
     }
     for (const el of leaving) {
       if (el.dataset.glide !== "panel" || !ghosts.has(el) || el.getAnimations().some((a) => a.id === MOVE_ID)) continue;

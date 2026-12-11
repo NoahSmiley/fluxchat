@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FADE_IN, FADE_OUT, GLIDE_MS, MOVE_EASING } from "../glide.js";
-import { glideFlow } from "../glideFlow.js";
+import { FLOW_FADE, glideFlow } from "../glideFlow.js";
+import { DURATION, EASE_ENTER, EASE_EXIT, exitMs, POP_IN, POP_TIMING, REDUCED_MS, SCALE, TRAVEL } from "../motion.js";
+
+const { fadeIn: FADE_IN, fadeOut: FADE_OUT } = FLOW_FADE;
+const { duration: GLIDE_MS, easing: MOVE_EASING } = FLOW_FADE.move;
 
 /**
  * jsdom has no layout and no Web Animations: a list stands in for layout (each element in the flow
@@ -264,5 +267,86 @@ describe("glideFlow", () => {
     delete Element.prototype.animate;
     const root = document.createElement("div");
     expect(glideFlow(root)).toBeTypeOf("function");
+  });
+});
+
+/** The keyframes of the arrivals and departures the motions play (as Keyframe lists). */
+const playedOn = (el: Element) => calls
+  .filter((c) => c.el === el && Array.isArray(c.keyframes))
+  .map((c) => ({ frames: c.keyframes as unknown as Keyframe[], options: c.options, anim: c.anim }));
+
+describe("glideFlow's motions (docs/MOTION.md): nothing just fades", () => {
+  it("drop: a new row drops in from 12px above, opacity riding along, on the arriving timing", async () => {
+    const root = list(["a", "b"], { motion: "drop" });
+    root.append(item("c"));
+    await flush();
+    const [arrive] = playedOn(byId("c"));
+    expect(arrive.frames[0]).toMatchObject({ translate: `0px ${-TRAVEL.list}px`, opacity: 0 });
+    expect(arrive.frames.slice(-1)[0]).toMatchObject({ translate: "0px 0px", opacity: 1 });
+    expect(arrive.options).toMatchObject({ duration: DURATION.enter, easing: EASE_ENTER });
+    expect(fadesOf(byId("c"))).toEqual([]);
+  });
+
+  it("drop: a removed row slides back up where it was, on the leaving timing, and its copy goes when it ends", async () => {
+    const root = list(["a", "b", "c"], { motion: "drop" });
+    byId("b").remove();
+    await flush();
+    const copy = root.querySelector<HTMLElement>("[data-glide-ghost]")!;
+    const [leave] = playedOn(copy);
+    expect(leave.frames.slice(-1)[0]).toMatchObject({ translate: `0px ${-TRAVEL.list}px` });
+    expect(leave.options).toMatchObject({ duration: exitMs(DURATION.enter), easing: EASE_EXIT, fill: "forwards" });
+    // A row is see-through and the rows below slide over its place: it's gone by halfway.
+    expect(fadesOf(copy).map((c) => [c.keyframes.opacity[1], c.options.duration])).toEqual([["0", exitMs(DURATION.enter) / 2]]);
+    // The rest close over its place, on the arriving timing.
+    expect(calls.filter((c) => c.el === byId("c") && c.keyframes.transform).map((c) => c.options.duration)).toEqual([DURATION.enter]);
+    expect(copy.isConnected).toBe(true);
+    leave.anim.finish();
+    expect(copy.isConnected).toBe(false);
+  });
+
+  it("pop: a new chip pops in 0.6 to 1.05 to 1, and one taken away shrinks", async () => {
+    const root = list(["a", "b"], { motion: "pop" });
+    root.append(item("c"));
+    byId("a").remove();
+    await flush();
+    expect(playedOn(byId("c"))[0]).toMatchObject({ frames: POP_IN, options: POP_TIMING });
+    const copy = root.querySelector<HTMLElement>("[data-glide-ghost]")!;
+    expect(playedOn(copy)[0].frames.slice(-1)[0]).toMatchObject({ scale: String(SCALE.pop), opacity: "0" });
+  });
+
+  it("edge: a toast slides in from the right edge, all of its width, and back out there", async () => {
+    const root = list(["a"], { motion: "edge" });
+    root.append(item("b"));
+    byId("a").dataset.state = "exiting";
+    await flush();
+    expect(playedOn(byId("b"))[0].frames[0]).toMatchObject({ translate: "calc(100% + 16px) 0px" });
+    expect(playedOn(byId("a"))[0].frames.slice(-1)[0]).toMatchObject({ translate: "calc(100% + 16px) 0px" });
+    // Opaque all the way: a see-through toast would read as a fade.
+    expect([...playedOn(byId("a")), ...playedOn(byId("b"))].some((p) => p.frames.some((f) => "opacity" in f))).toBe(false);
+  });
+
+  it("under reduced motion nothing travels: arrivals crossfade in a frame, leavers go at once", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") }));
+    const root = list(["a", "b"], { motion: "drop" });
+    root.append(item("c"));
+    byId("a").remove();
+    await flush();
+    expect(calls.filter((c) => c.keyframes.transform || Array.isArray(c.keyframes))).toEqual([]);
+    expect(fadesOf(byId("c")).map((c) => c.options.duration)).toEqual([REDUCED_MS]);
+    expect(root.querySelector("[data-glide-ghost]")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("while paused (a drag moving the rows itself), changes land as they are", async () => {
+    let dragging = true;
+    const root = list(["a", "b", "c"], { motion: "drop", paused: () => dragging });
+    root.prepend(byId("c"));
+    root.append(item("d"));
+    await flush();
+    expect(calls).toEqual([]);
+    dragging = false;
+    root.append(item("e"));
+    await flush();
+    expect(playedOn(byId("e"))).toHaveLength(1);
   });
 });

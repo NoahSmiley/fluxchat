@@ -81,3 +81,7 @@
 .ui-avatar-status[data-status="idle"] { background: var(--status-idle); }
 .ui-avatar-status[data-status="dnd"] { background: var(--status-dnd); }
 .ui-avatar-status[data-status="offline"] { background: var(--status-offline); }
+/* Someone's status changed while you watched: the dot pops in, 0.6 to 1.05 to 1. */
+.ui-avatar-status[data-pop] {
+  animation: ui-pop-in var(--dur-2) var(--ease-out);
+}
