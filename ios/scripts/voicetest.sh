@@ -188,11 +188,12 @@ run_phase() {
 
 # The call with the server's own settings, a room opened on the phone (Create room in the
 # channel menu, RoomOpeningTests.swift) and the call left from each place its bar shows, the
-# channel menu open on Home among them (CallLeavingTests.swift), then a call that outlives its tokens, LiveKit's restart
+# channel menu open on Home among them (CallLeavingTests.swift), and the call's stage with the
+# desktop's side in it (StageCallTests.swift); then a call that outlives its tokens, LiveKit's restart
 # and the server's sweeps: tokens last 20 s, the sweep runs every 3 s from the start (test
 # deployments only, crates/server/src/config.rs).
 phases=" ${FLUX_VOICE_PHASES:-default fast} "
-case $phases in *" default "*) run_phase default "testACallWithTheDesktopIsEncryptedBothWays testARoomOpenedOnThePhoneHasItsCall testLeavingACallFromEveryScreen" ;; esac
+case $phases in *" default "*) run_phase default "testACallWithTheDesktopIsEncryptedBothWays testARoomOpenedOnThePhoneHasItsCall testLeavingACallFromEveryScreen testTheCallsStage" ;; esac
 case $phases in *" fast "*) run_phase fast testALongCallOutlivesItsTokenAndTheSweep \
   FLUX_TEST_VOICE_TOKEN_TTL_SECS=20 FLUX_TEST_VOICE_SWEEP_SECS=3 FLUX_TEST_VOICE_SWEEP_GRACE_SECS=0 ;; esac
 echo "failures=$failures"

@@ -4,8 +4,9 @@
 // headless Chrome with its sound muted. It is the meeting point of the three sides:
 //
 //   GET  /setup     the people (tokens, ids) and the room, for the page and the UI test
-//   POST /command   {peer, action: join|leave, channelId?}: the page does it; answers once done.
-//                   lock and accept (a knock, {userId}) the harness does itself, as that peer
+//   POST /command   {peer, action: join|leave|mute|unmute, channelId?}: the page does it; answers
+//                   once done. lock, accept (a knock, {userId}) and moderate ({userId, muted,
+//                   deafened}: a moderator's mute) the harness does itself, as that peer
 //   POST /report    the page's peers, four times a second
 //   POST /phone     the app's probe (CallProbe.swift), twice a second
 //   GET  /state     {setup, peers, phone}: what each side last said
@@ -300,6 +301,12 @@ const http = createServer(async (req, res) => {
         await stopLivekit();
         await startLivekit();
         log("LiveKit restarted");
+        return json({ error: null });
+      }
+      // A moderator's mute (and deafen) of someone, as the desktop's owner sets it on their card.
+      if (command.action === "moderate" && who) {
+        await api("PUT", `/api/servers/${community.id}/members/${command.userId}/voice`, who.token,
+          { muted: !!command.muted, deafened: !!command.deafened });
         return json({ error: null });
       }
       if (command.action === "accept" && who) {

@@ -72,6 +72,39 @@ final class RoomMediaUITests: XCTestCase {
         XCTAssertTrue(state.cues.contains("streamStart"), "the desktop's cue for a stream starting: \(state.cues)")
         keep("room 1 call bar")
 
+        // MARK: The stage
+
+        // The call bar's faces open the Voice tab: dana's stream on the stage, decrypting there,
+        // and everyone a strip of faces under it, hers with the screen mark.
+        app.descendants(matching: .any)["call-faces"].tap()
+        let onStage = app.descendants(matching: .any)["stage-stream"]
+        try require(onStage, "dana's stream takes the stage", timeout: 10)
+        XCTAssertEqual(onStage.label, "dana's screen")
+        XCTAssertTrue(app.descendants(matching: .any)["stage-strip"].exists, "the faces are a strip under it")
+        XCTAssertTrue(app.images["stage-sharing-\(dana)"].exists, "dana's face says she shares the stream on the stage")
+        XCTAssertGreaterThan(app.buttons["stage-face-\(phone)"].frame.minY, onStage.frame.maxY, "under the stream")
+        try await until("the stage shows dana's picture as she sends it", timeout: 25) { s in
+            guard let w = s.watched, w["member"] as? String == dana, w["phase"] as? String == "playing" else { return false }
+            return (w["frames"] as? Int ?? 0) > 30 && Self.isPattern(w["quarters"] as? [[Int]] ?? [])
+        }
+        try await until("and says so as the stage's stream", timeout: 10) { _ in onStage.value as? String == "Playing" }
+        keep("room 1a the stage")
+        // A tap shows it full screen over the sheet; closing that comes back to the stage, still
+        // watching.
+        onStage.tap()
+        try require(app.descendants(matching: .any)["stream-viewer"], "the stage's stream full screen", timeout: 10)
+        if !app.buttons["stream-close"].exists { app.descendants(matching: .any)["stream-video"].tap() }
+        app.buttons["stream-close"].tap()
+        try require(onStage, "back on the stage", timeout: 10)
+        try await Task.sleep(for: .seconds(2))
+        state = try await harness.state()
+        XCTAssertEqual(state.watched?["member"] as? String, dana, "the stage still watches dana")
+        XCTAssertEqual(state.watched?["phase"] as? String, "playing")
+        keep("room 1b back on the stage")
+        // Closing the sheet stops watching.
+        app.buttons["room-panel-close"].tap()
+        try await until("closed, the phone stops watching", timeout: 10) { $0.watched == nil }
+
         app.buttons["call-watch"].tap()
         try require(app.descendants(matching: .any)["stream-viewer"], "the viewer opens", timeout: 10)
         try await until("the phone decodes dana's picture as she sends it", timeout: 25) { s in

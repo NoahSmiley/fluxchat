@@ -25,6 +25,7 @@ final class RoomProbe {
     private static let streamTones: [Double] = [784, 440]
     private var streamAudio = ToneMeter(frequencies: RoomProbe.streamTones)
     private var streamAudioOf: String?
+    private weak var streamTrack: RemoteAudioTrack?
     private let pattern = PatternReader()
     /// Every remote track's audio as it goes to the speaker, after each one's volume: what would
     /// be heard (the call probe's mix, at the screen shares' tones).
@@ -50,8 +51,11 @@ final class RoomProbe {
             AudioManager.shared.add(remoteAudioRenderer: mix)
         }
         screen.onStreamAudio = { [weak self] member, track in
-            guard let self, self.streamAudioOf != member else { return }
+            // Each new subscription: watching a stream again (the stage's, then full screen) brings
+            // a new track for the same member.
+            guard let self, self.streamTrack !== track else { return }
             self.streamAudioOf = member
+            self.streamTrack = track
             let meter = ToneMeter(frequencies: Self.streamTones)
             self.streamAudio = meter
             track.add(audioRenderer: meter)

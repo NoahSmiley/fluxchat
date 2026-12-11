@@ -129,6 +129,39 @@ final class MotionEvidenceTests: XCTestCase {
         mark("done")
     }
 
+    /// The call's stage, as the desktop's callMotion strips have it, on the fixture's people
+    /// (`-FluxStage`, StageTests): joining 3 to 4, 4 to 5 (the size step), leaving 5 to 4, a stream
+    /// starting and stopping on six, the tabs Voice to Music to Streams and back, someone's volume
+    /// opening and closing, and a dozen's last joining.
+    func testStageMotion() async throws {
+        let reader = try await APIClient(baseURL: server).signInLocally(username: "stagewatcher")
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxNoPush", "YES", "-FluxServerURL", server.absoluteString,
+                                "-FluxDevToken", reader.token, "-FluxStage", "3", "-FluxStageControls", "YES"]
+        if let screen = ProcessInfo.processInfo.environment["FLUX_STAGE_SCREEN"] { app.launchArguments += ["-FluxStageScreen", screen] }
+        app.launch()
+        let join = app.buttons["fixture-join"]
+        XCTAssertTrue(join.waitForExistence(timeout: 20))
+        let leave = app.buttons["fixture-leave"]
+        let stream = app.buttons["fixture-stream"]
+        try await pause(2)
+        mark("join-3-4"); join.tap(); try await pause(1.4)
+        mark("join-4-5"); join.tap(); try await pause(1.4)
+        mark("leave-5-4"); leave.tap(); try await pause(1.4)
+        join.tap(); try await pause(0.6)
+        join.tap(); try await pause(1.2)
+        mark("stream-starts"); stream.tap(); try await pause(1.6)
+        mark("stream-stops"); stream.tap(); try await pause(1.6)
+        mark("tab-voice-music"); app.buttons["room-tab-music"].tap(); try await pause(1.2)
+        mark("tab-music-streams"); app.buttons["room-tab-streams"].tap(); try await pause(1.2)
+        mark("tab-streams-voice"); app.buttons["room-tab-voice"].tap(); try await pause(1.4)
+        mark("volume-open"); app.buttons["stage-face-u-tim"].tap(); try await pause(1.2)
+        mark("volume-close"); app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86)).tap(); try await pause(1.2)
+        for _ in 0..<5 { join.tap(); try await pause(0.5) }
+        try await pause(1)
+        mark("join-11-12"); join.tap(); try await pause(1.4)
+        mark("done")
+    }
 }
 
 /// A call's comings and goings, with the voice test's harness (ios/scripts/voicetest.sh's stack):

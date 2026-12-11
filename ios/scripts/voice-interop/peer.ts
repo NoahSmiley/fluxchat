@@ -226,6 +226,17 @@ class Peer {
     this.note(`sending as ${this.spec.userId} under a kept key at index ${stolen.index}`);
   }
 
+  /** Its microphone muted or back on, as the desktop's mute button does it: the publication says
+   * so, and the others show the mute. */
+  async setMuted(muted: boolean) {
+    for (const publication of this.room?.localParticipant.audioTrackPublications.values() ?? []) {
+      if (publication.source !== Track.Source.Microphone) continue;
+      if (muted) await publication.mute();
+      else await publication.unmute();
+    }
+    this.note(muted ? "muted" : "unmuted");
+  }
+
   /** Its frames go out in clear while its track stays marked encrypted: bare (`clear`), with the
    * trailer LiveKit's server named for server-injected frames (`sif`), or with LiveKit's default
    * magic bytes (`magic`), at 990 Hz; `off` goes back to encrypting its own tone. */
@@ -453,6 +464,7 @@ async function main() {
     try {
       if (peer && command.action === "join" && command.channelId) await peer.join(command.channelId);
       if (peer && command.action === "leave") await peer.leave();
+      if (peer && (command.action === "mute" || command.action === "unmute")) await peer.setMuted(command.action === "mute");
       if (peer && command.action === "leaveGroupKeepSending") await peer.leaveGroupKeepSending();
       if (peer && command.action === "steal" && command.userId) peer.steal(command.userId);
       if (peer && command.action === "relink") await peer.relink();
