@@ -1,4 +1,5 @@
 import { Component, createRef, type ReactNode } from "react";
+import { DURATION, EASE_ENTER, EASE_EXIT, exitMs, reducedMotion, SCALE, TRAVEL } from "@/lib/motion.js";
 
 /**
  * The call view's motion: nothing on the voice tab just fades. People slide and scale in at their
@@ -16,29 +17,28 @@ import { Component, createRef, type ReactNode } from "react";
  * slide, never on its own. Input stays live throughout. Under reduced motion nothing travels: the
  * change lands at once.
  *
- * Timing follows the app's motion language: arriving 200ms on cubic-bezier(0.2, 0.8, 0.2, 1),
- * moving 240ms on the same curve (a face crossing the stage is a large move), leaving 140ms on
- * cubic-bezier(0.4, 0, 1, 1).
+ * Timing follows the app's motion language (src/lib/motion.ts): arriving 200ms on
+ * cubic-bezier(0.2, 0.8, 0.2, 1), moving 240ms on the same curve (a face crossing the stage is a
+ * large move), leaving 140ms on cubic-bezier(0.4, 0, 1, 1).
  */
 
-const ENTER: KeyframeAnimationOptions = { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "backwards" };
-const MOVE: KeyframeAnimationOptions = { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
-const EXIT: KeyframeAnimationOptions = { duration: 140, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" };
+const ENTER: KeyframeAnimationOptions = { duration: DURATION.enter, easing: EASE_ENTER, fill: "backwards" };
+const MOVE: KeyframeAnimationOptions = { duration: DURATION.move, easing: EASE_ENTER };
+const EXIT: KeyframeAnimationOptions = { duration: exitMs(DURATION.enter), easing: EASE_EXIT, fill: "forwards" };
 /** What a face rides in and out on: up from 12px below its place, from 0.6 of its size. */
-const FACE_RISE = 12;
-const FACE_SCALE = 0.6;
+const FACE_RISE = TRAVEL.list;
+const FACE_SCALE = SCALE.pop;
 /** A stream slides down onto the stage from 24px above it, from 0.98 of its size. */
 const STREAM_DROP = 24;
-const STREAM_SCALE = 0.98;
+const STREAM_SCALE = SCALE.sheet;
 /** How far a tab slides in from its side, and the old one out the other way. */
-const TAB_TRAVEL = 32;
+const TAB_TRAVEL = TRAVEL.tab;
 
 /** The animations this file starts carry this id, so a new change can cancel them. */
 export const MOTION_ID = "call-motion";
 const GHOST = "data-motion-ghost";
 const TAB_ORDER = ["voice", "streams", "music", "sounds"];
 
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const canAnimate = (el: Element | null): el is HTMLElement => !!el && typeof (el as HTMLElement).animate === "function" && !reducedMotion();
 
 function cancelMotion(el: Element) {
