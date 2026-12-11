@@ -105,6 +105,10 @@ struct MotionSlide: Transition {
                     .offset(x: shown ? 0 : x, y: shown ? 0 : y)
                     .opacity(shown ? 1 : 0)
             }
+            // What is leaving stays where it was until it has gone, out of reach: no touch lands on
+            // it and VoiceOver doesn't find it.
+            .allowsHitTesting(phase != .didDisappear)
+            .accessibilityHidden(phase == .didDisappear)
     }
 
     /// Itself on these animations, attached too (so the view stays until its exit has run).
@@ -142,6 +146,9 @@ struct PaneSlide: Transition {
                 $0.offset(x: axis == .tab ? distance : 0, y: axis == .channel ? distance : 0)
                     .opacity(phase.isIdentity ? 1 : 0)
             }
+            // The pane sliding out is out of reach while it goes.
+            .allowsHitTesting(!leaving)
+            .accessibilityHidden(leaving)
     }
 }
 

@@ -36,6 +36,8 @@ struct ProfileSheet: View {
                 guard let nav else { return dismiss() }
                 nav.person = nil
                 nav.room = nil
+                // Opened from the call's stage: the room's sheet goes too.
+                session.call.media.panel = nil
                 Task { await messagePerson(userId, session: session, chat: chat, nav: nav) }
             } label: {
                 Label { Text(userId == chat.me.id ? "Message yourself" : "Message") } icon: { IconView(icon: .messageSquare, size: 16) }

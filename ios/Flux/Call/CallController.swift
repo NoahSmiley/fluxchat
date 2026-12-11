@@ -8,7 +8,7 @@ import LiveKit
 import UIKit
 import UserNotifications
 
-/// Someone in the call, as the call bar shows them.
+/// Someone in the call, as the call bar and the stage show them.
 struct CallFace: Identifiable, Equatable {
     let id: String
     let name: String
@@ -16,6 +16,11 @@ struct CallFace: Identifiable, Equatable {
     var talking: Bool
     var muted: Bool
     var deafened: Bool
+    /// The mute or deafen is a moderator's.
+    var moderated = false
+    /// The gateway has them in the room, the call's LiveKit room not yet (this phone: until its
+    /// call connects).
+    var connecting = false
 }
 
 /// The phone's one call: joining a room (or knocking on a locked one), talking and listening with
@@ -75,6 +80,9 @@ final class CallController: ObservableObject {
     @Published private(set) var micSourceOpen = false
     /// What went wrong, in a sentence, until the next join or dismissal.
     @Published var problem: String?
+    /// How loud this phone plays each person, 0 to 2 (1 as they send it), by user id: the stage's
+    /// volume, kept for the app's session as the desktop keeps it.
+    @Published private(set) var volumes: [String: Double] = [:]
 
     /// True from the join until the call ends: the gateway then stays open in the background.
     var inCall: Bool { phase == .connecting || phase == .connected }
@@ -223,6 +231,14 @@ final class CallController: ObservableObject {
         refreshFaces()
     }
 
+    /// How loud `userId` plays here, 0 to 2, from now on and in later calls of this session.
+    func setVolume(_ volume: Double, for userId: String) {
+        let clamped = min(max(volume, 0), 2)
+        guard volumes[userId] != clamped else { return }
+        volumes[userId] = clamped
+        voice?.setPersonVolume(clamped, for: userId)
+    }
+
     func cancelKnock() {
         guard phase == .knocking else { return }
         phase = .idle
@@ -289,6 +305,7 @@ final class CallController: ObservableObject {
         }
         guard attempt == generation else { return }
         let voice = VoiceRoom(selfId: me.id)
+        voice.personVolumes = volumes
         voice.onChange = { [weak self, weak voice] in
             guard let self, let voice, self.voice === voice else { return }
             self.refreshFaces()
@@ -543,7 +560,8 @@ final class CallController: ObservableObject {
         let remote = voice?.remote ?? [:]
         micSourceOpen = voice?.micSourceOpen ?? false
         let sent = sending && micSourceOpen
-        faces = occupants.map { person in
+        let connected = phase == .connected
+        let next = occupants.map { person in
             let isMe = person.userId == me.id
             let live = remote[person.userId]
             return CallFace(
@@ -553,9 +571,14 @@ final class CallController: ObservableObject {
                 // From the decrypted audio of those heard, and our own as it goes out (VoiceRoom).
                 talking: speaking.contains(person.userId) && (!isMe || sent),
                 muted: isMe ? !sent : (person.serverMuted || person.serverDeafened || !(live?.micLive ?? false)),
-                deafened: isMe ? (isDeafened || serverDeafened) : (person.serverDeafened || (live?.deafened ?? false))
+                deafened: isMe ? (isDeafened || serverDeafened) : (person.serverDeafened || (live?.deafened ?? false)),
+                moderated: isMe ? (serverMuted || serverDeafened) : (person.serverMuted || person.serverDeafened),
+                // Announced by the gateway, not in the call's room yet, as the desktop's stage
+                // says it (VoiceChannelView.tsx); this phone, until its own call connects.
+                connecting: isMe ? !connected : (connected && live == nil)
             )
         }
+        if next != faces { faces = next }
         unheard = Set(remote.filter { $0.value.unencrypted || $0.value.unreadable }.keys)
         let holders = Set(encryption?.roster.map(\.userId) ?? [])
         let unreadable = remote.filter { $0.value.unreadable && holders.contains($0.key) }.map(\.key).sorted()

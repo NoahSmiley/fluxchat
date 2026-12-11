@@ -120,13 +120,15 @@ struct CallBar: View {
         }
     }
 
+    /// Who is in the call; a tap opens the room's Voice tab, where everyone is on its stage.
     private var faces: some View {
         let shown = Array(call.faces.prefix(4))
         return HStack(spacing: 8) {
             // Four faces fit beside a room's name; the rest are a count. Each face is made by its
             // own init, not a closure of this body: SwiftUI may make a list's items on its render
             // thread while something animates (ChannelList.swift).
-            ForEach(shown.map { CallFaceView.Item(face: $0, unheard: call.unheard.contains($0.id)) }, content: CallFaceView.init)
+            ForEach(shown.map { CallFaceView.Item(face: $0, unheard: call.unheard.contains($0.id), isSelf: $0.id == call.selfId) },
+                    content: CallFaceView.init)
             if call.faces.count > 4 {
                 Text("+\(call.faces.count - 4)")
                     .font(Inter.font(12, .semibold))
@@ -138,6 +140,16 @@ struct CallBar: View {
         // Someone joining scales up into their place as the others slide over for them; someone
         // leaving sinks out as the rest close up.
         .animation(Motion.move, value: shown.map(\.id))
+        // 44 points tall to touch, around the 34-point faces.
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .padding(.vertical, -5)
+        .onTapGesture { call.media.panel = .voice }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Voice")
+        .accessibilityHint("Shows everyone in the call")
+        .accessibilityAction { call.media.panel = .voice }
+        .accessibilityIdentifier("call-faces")
     }
 
     /// One line when something needs saying: a moderator's mute, a missing microphone, a
@@ -298,22 +310,26 @@ struct CallBar: View {
     }
 }
 
-/// One face in the call: their picture or initials, ringed green while they talk, with a red
-/// slashed microphone (or headphones) at the corner when they're muted (or deafened).
+/// One face in the call: their picture or initials, ringed while they talk, with a slashed
+/// microphone (or headphones) at the corner when they're muted (or deafened): gray for others, as
+/// the stage's and the desktop's room card's, and red for your own.
 private struct CallFaceView: View {
     struct Item: Identifiable {
         let face: CallFace
         let unheard: Bool
+        let isSelf: Bool
         var id: String { face.id }
     }
 
     let face: CallFace
     let unheard: Bool
+    let isSelf: Bool
 
     /// Made off the main actor when SwiftUI makes the faces' items there (CallBar.faces).
     nonisolated init(_ item: Item) {
         face = item.face
         unheard = item.unheard
+        isSelf = item.isSelf
     }
 
     var body: some View {
@@ -330,7 +346,7 @@ private struct CallFaceView: View {
                 // Muted or deafened, the slashed mark pops onto the corner.
                 if face.deafened || face.muted {
                     IconView(icon: face.deafened ? .headphonesOff : .micOff, size: 10)
-                        .foregroundStyle(Theme.danger)
+                        .foregroundStyle(isSelf ? Theme.danger : Theme.textMuted)
                         .padding(2)
                         .background(Circle().fill(CallColors.card))
                         .offset(x: 4, y: 4)

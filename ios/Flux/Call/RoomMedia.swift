@@ -45,10 +45,11 @@ final class CallKeySink: FrameKeySink, @unchecked Sendable {
 final class RoomMedia: ObservableObject {
     /// The call views the room's sheet opens to, as the desktop's call tabs (CallHeader.tsx).
     enum Panel: String, Identifiable, CaseIterable {
-        case streams, music, sounds
+        case voice, streams, music, sounds
         var id: String { rawValue }
         var title: String {
             switch self {
+            case .voice: "Voice"
             case .streams: "Streams"
             case .music: "Music"
             case .sounds: "Sounds"
@@ -71,6 +72,11 @@ final class RoomMedia: ObservableObject {
     @Published var panel: Panel?
     /// Whose stream fills the screen.
     @Published var viewing: String?
+    /// Whose stream the stage shows, picked with their screen mark (the desktop's pin); the first
+    /// sharer's when nobody was picked or the one picked stopped.
+    @Published var staged: String?
+    /// The stream the stage is showing now: it holds the watch while the Voice tab is on screen.
+    @Published private(set) var onStage: String?
     /// The call's room, while there is a call.
     @Published private(set) var roomId: String?
 
@@ -91,8 +97,10 @@ final class RoomMedia: ObservableObject {
         }
         pip.onClose = { [weak self] in
             guard let self, self.viewing == nil else { return }
-            self.screen?.stopWatching()
             self.pip.use(nil)
+            // The stage on screen keeps showing it.
+            if let member = self.onStage, self.screen?.watched?.member == member { return }
+            self.screen?.stopWatching()
         }
     }
 
@@ -124,6 +132,8 @@ final class RoomMedia: ObservableObject {
         sharers = []
         roomId = nil
         viewing = nil
+        staged = nil
+        onStage = nil
         panel = nil
         music.detach()
         sounds.detach()
@@ -152,9 +162,45 @@ final class RoomMedia: ObservableObject {
         }
     }
 
+    /// The stream the stage would show: the one picked, while they share, else the first.
+    var stageStream: String? {
+        if let staged, sharers.contains(where: { $0.id == staged }) { return staged }
+        return sharers.first?.id
+    }
+
+    /// The Voice tab shows `member`'s stream on the stage: it's watched (subscribed to and drawn)
+    /// for as long as the stage shows it.
+    func showOnStage(_ member: String) {
+        onStage = member
+        if screen?.watched?.member != member { screen?.watch(member) }
+    }
+
+    /// The stage is off screen (another tab, the sheet closed): its stream stops being watched,
+    /// unless it went full screen or floats.
+    func leaveStage() {
+        guard let member = onStage else { return }
+        // Covered by its own stream full screen (a cover hides what's under it): the stage still
+        // holds it, and shows it again when the viewer closes.
+        if viewing == member { return }
+        onStage = nil
+        guard viewing == nil, !pip.active, screen?.watched?.member == member else { return }
+        screen?.stopWatching()
+        pip.use(nil)
+    }
+
+    /// The stage's stream full screen, over the room's sheet (the phone's theatre mode); closing
+    /// it goes back to the stage.
+    func viewStage() {
+        guard let member = onStage, screen?.watched?.member == member else { return }
+        pip.use(screen?.renderer?.layer)
+        viewing = member
+    }
+
     /// Opens `member`'s stream full screen, once a sheet in front has gone (`after`).
     func watch(_ member: String, after delay: Duration = .zero) {
         let fromSheet = panel != nil
+        // The stage hands its watch over: the sheet closing doesn't stop this one.
+        onStage = nil
         panel = nil
         screen?.watch(member)
         pip.use(screen?.renderer?.layer)
@@ -168,12 +214,16 @@ final class RoomMedia: ObservableObject {
         }
     }
 
-    /// The viewer closes: watching ends, unless the stream floats on in picture in picture.
+    /// The viewer closes: watching ends, unless the stream floats on in picture in picture or the
+    /// stage under the viewer shows it.
     func closeViewer() {
+        // Once: the cover's own dismissal asks again after the close button.
+        guard let member = viewing else { return }
         viewing = nil
         guard !pip.active else { return }
-        screen?.stopWatching()
         pip.use(nil)
+        if onStage == member { return }
+        screen?.stopWatching()
     }
 
     /// Picture in picture: the stream floats, and the viewer closes behind it.

@@ -139,7 +139,9 @@ struct RoomOverlays: ViewModifier {
             .sheet(item: $media.panel) { panel in
                 RoomPanel(media: media, start: panel)
             }
-            .fullScreenCover(isPresented: Binding(get: { media.viewing != nil && media.screen != nil }, set: { if !$0 { media.closeViewer() } })) {
+            // Over Home; over the room's sheet the sheet shows it (the stage's stream).
+            .fullScreenCover(isPresented: Binding(get: { media.viewing != nil && media.screen != nil && media.panel == nil },
+                                                  set: { if !$0 { media.closeViewer() } })) {
                 if let screen = media.screen, let member = media.viewing {
                     StreamViewer(media: media, screen: screen, pip: media.pip, member: member)
                 }

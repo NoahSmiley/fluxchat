@@ -123,7 +123,8 @@ struct HomeShell: View {
     /// over Home), `-FluxMessagesAs pushed|sheet` (the direct messages pushed, or in a sheet),
     /// `-FluxMentions YES`, `-FluxSearch <text>`, `-FluxPerson <name>` (their card), `-FluxRoom
     /// <name>` (a room's sheet), `-FluxJoin <name>` (its call); on Home, `-FluxMenu YES` (the
-    /// channel menu) and `-FluxPeople YES` (the people sheet).
+    /// channel menu) and `-FluxPeople YES` (the people sheet); `-FluxStage <count>[,stream][,states]`
+    /// (the call's stage with made-up people, StageFixture.swift).
     private func debugOpen() {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "FluxOpen") {
@@ -153,6 +154,11 @@ struct HomeShell: View {
         }
         if let name = defaults.string(forKey: "FluxJoin") {
             nav.joining = chat.rooms.first { $0.name == name }?.id
+        }
+        // The call's stage with made-up people (StageFixture.swift), in the room's sheet.
+        if let fixture = StageFixture.fromLaunchArguments() {
+            StageFixture.current = fixture
+            session.call.media.panel = .voice
         }
     }
     #endif

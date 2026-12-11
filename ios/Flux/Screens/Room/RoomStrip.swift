@@ -123,6 +123,8 @@ private struct StreamLine: View {
 struct NowPlayingStrip: View {
     @ObservedObject var media: RoomMedia
     @ObservedObject var music: RoomMusicController
+    /// What the cover and title open: the room's Music (in the room's sheet, its own tab).
+    var open: (() -> Void)?
     @Environment(ChatStore.self) private var chat
 
     var body: some View {
@@ -130,7 +132,7 @@ struct NowPlayingStrip: View {
             let entry = current.entry
             let said = current.isPaused ? "Paused" : current.loading ? "Getting it ready" : "Now playing"
             HStack(spacing: 10) {
-                Button { media.panel = .music } label: {
+                Button { if let open { open() } else { media.panel = .music } } label: {
                     // The next track slides in from the right as the last goes out to the left.
                     HStack(spacing: 10) {
                         MusicArt(art: entry.art, size: 36, paused: current.isPaused, loading: current.loading)

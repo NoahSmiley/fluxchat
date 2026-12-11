@@ -309,7 +309,9 @@ struct OverlayButtonStyle: ButtonStyle {
     }
 }
 
-/// The stream's display layer in the view hierarchy (the same layer picture in picture floats).
+/// The stream's display layer in the view hierarchy (the same layer picture in picture floats). One
+/// layer shows in one place: the call's stage hands it to the full screen viewer over it while that
+/// is open (passing nil), and takes it back after.
 struct StreamVideoView: UIViewRepresentable {
     let layer: AVSampleBufferDisplayLayer?
 
@@ -328,10 +330,11 @@ struct StreamVideoView: UIViewRepresentable {
         private weak var hosted: CALayer?
 
         func host(_ layer: CALayer?) {
-            guard layer !== hosted else { return }
-            hosted?.removeFromSuperlayer()
+            // Only what is still ours goes: another view may hold the layer by now.
+            if let hosted, hosted !== layer, hosted.superlayer === self.layer { hosted.removeFromSuperlayer() }
             hosted = layer
-            if let layer { self.layer.addSublayer(layer) }
+            guard let layer, layer.superlayer !== self.layer else { return }
+            self.layer.addSublayer(layer)
             setNeedsLayout()
         }
 
@@ -339,7 +342,7 @@ struct StreamVideoView: UIViewRepresentable {
             super.layoutSubviews()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            hosted?.frame = bounds
+            if let hosted, hosted.superlayer === layer { hosted.frame = bounds }
             CATransaction.commit()
         }
     }

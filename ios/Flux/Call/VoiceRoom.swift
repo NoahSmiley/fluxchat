@@ -190,6 +190,15 @@ final class VoiceRoom: NSObject {
     var deafened = false {
         didSet { if deafened != oldValue { refresh() } }
     }
+    /// How loud each person plays, 0 to 2 by user id (the stage's volume); 1 for anyone not here.
+    /// Only ever on top of what the policy lets play: a track it holds silent stays at 0.
+    var personVolumes: [String: Double] = [:]
+
+    func setPersonVolume(_ volume: Double, for identity: String) {
+        guard personVolumes[identity] != volume else { return }
+        personVolumes[identity] = volume
+        refresh()
+    }
 
     var onChange: (() -> Void)?
     var onDisconnected: ((LiveKitError?) -> Void)?
@@ -385,7 +394,7 @@ final class VoiceRoom: NSObject {
             let allowed = PlaybackPolicy.mayPlay(identity: entry.identity, markedEncrypted: entry.publication.encryptionType == .gcm,
                                                  decrypted: decrypted[ObjectIdentifier(entry.publication)] != nil, group: group,
                                                  deafened: deafened)
-            setVolume(allowed ? 1 : 0, sid: sid, track: entry.track)
+            setVolume(allowed ? personVolumes[entry.identity] ?? 1 : 0, sid: sid, track: entry.track)
             if allowed { next[entry.identity, default: Remote()].playing = true }
         }
         let now = Date()

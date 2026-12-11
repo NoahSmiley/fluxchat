@@ -1,3 +1,4 @@
+import FluxCall
 import FluxChat
 import FluxProtocol
 import SwiftUI
@@ -306,15 +307,21 @@ struct RoomSheet: View {
                 .padding(.bottom, 8)
                 // The streams and music of the room you're in (Screens/Room).
                 RoomSheetMedia(roomId: roomId, media: session.call.media) { nav.room = nil }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 4), spacing: 4) {
-                    // Each made by its own init, not a closure of this body: SwiftUI may make a
-                    // list's items on its render thread while something animates (ChannelList.swift).
-                    ForEach(people.map { RoomPersonCell.Item(participant: $0, open: { person = $0 }) }, content: RoomPersonCell.init)
+                // Who is here, on the call's stage (Screens/Room/Stage.swift): in the room you're
+                // in, with each one's volume and what the call knows of them.
+                if !people.isEmpty {
+                    RoomStage(roomId: roomId, people: people, call: session.call, media: session.call.media,
+                              height: stageHeight(people.count, others: others.count), open: { person = $0 }) { id in
+                        // Their stream on the stage, in the room's Voice tab, once this sheet has gone.
+                        nav.room = nil
+                        let media = session.call.media
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(450))
+                            media.staged = id
+                            media.panel = .voice
+                        }
+                    }
                 }
-                .padding(.horizontal, 8)
-                // Someone joining scales up into their place as the others slide over; someone
-                // leaving sinks out as the rest close up.
-                .animation(Motion.move, value: people.map(\.userId))
             }
             .id(roomId)
             .transition(.asymmetric(insertion: .slide(.bottom, by: Motion.Travel.pane), removal: .slide(.top, by: Motion.Travel.pane)))
@@ -331,8 +338,9 @@ struct RoomSheet: View {
             }
             Spacer(minLength: 0)
         }
-        // Taller by the other live rooms' list, and by the room's streams and music.
-        .modifier(RoomSheetDetents(base: (people.count > 4 ? 330 : 230) + (others.isEmpty ? 0 : 36 + CGFloat(others.count) * 44),
+        // As tall as the room's stage, the other live rooms' list, and the room's streams and music.
+        .modifier(RoomSheetDetents(base: Self.header + (people.isEmpty ? 16 : stageHeight(people.count, others: others.count))
+                                   + (others.isEmpty ? 0 : 36 + CGFloat(others.count) * 44) + 12,
                                    roomId: roomId, media: session.call.media, music: session.call.media.music))
         .presentationBackground(Theme.bgTertiary)
         .presentationCornerRadius(18)
@@ -344,33 +352,61 @@ struct RoomSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("room-sheet")
     }
+
+    /// The sheet above its people: the room's mark, name and count, and Join.
+    static let header: CGFloat = 76
+
+    /// The stage's height for `count` people: their rows at the largest faces the headcount asks
+    /// for that fit what the screen leaves for them (the sheet tops out short of the screen's top).
+    private func stageHeight(_ count: Int, others: Int) -> CGFloat {
+        let screen = UIScreen.main.bounds.size
+        let room = screen.height * 0.86 - Self.header - (others == 0 ? 0 : 36 + CGFloat(others) * 44)
+            - RoomSheetMedia.extra(session.call.media, roomId: picked ?? roomId)
+        let edge = StageGeometry.edge
+        let fit = StageLayout.fit(count: count, width: Double(screen.width - 2 * edge), height: Double(max(0, room - 2 * edge)))
+        return min(CGFloat(fit.height(count)) + 2 * edge, max(room, 120))
+    }
 }
 
-/// Someone in the room's sheet: their face and name, and whether a moderator muted them; a tap
-/// opens their card, a long press what you may do to them.
-private struct RoomPersonCell: View {
-    struct Item: Identifiable {
-        let participant: VoiceParticipant
-        let open: @MainActor (String) -> Void
-        var id: String { participant.userId }
-    }
-
-    let item: Item
+/// The people in a room's sheet, on the call's stage: in the call you're in, as its Voice tab shows
+/// them (a tap on a face is their volume); in another room, who the gateway says is there and
+/// whether a moderator muted them, a tap on a face their card. A tap on a name opens their card, a
+/// long press their menu.
+private struct RoomStage: View {
+    let roomId: String
+    let people: [VoiceParticipant]
+    @ObservedObject var call: CallController
+    @ObservedObject var media: RoomMedia
+    let height: CGFloat
+    let open: (String) -> Void
+    /// A sharer's mark: their stream on the call's stage.
+    let watch: (String) -> Void
+    @State private var actions = StageActions()
     @Environment(ChatStore.self) private var chat
 
-    nonisolated init(_ item: Item) {
-        self.item = item
-    }
-
     var body: some View {
-        if let entry = MemberEntry.of(item.participant.userId, in: chat) {
-            Button { item.open(entry.id) } label: {
-                PersonCell(entry: entry, participant: item.participant, surface: Theme.bgTertiary)
+        let inCall = call.inCall && call.roomId == roomId
+        let sharing = Set(media.sharers.map(\.id))
+        let shown: [StagePerson] = inCall
+            ? call.faces.map { face in
+                StagePerson(id: face.id, name: face.name, image: face.image, isSelf: face.id == call.selfId, talking: face.talking,
+                            muted: face.muted, deafened: face.deafened, moderated: face.moderated, connecting: face.connecting,
+                            streaming: sharing.contains(face.id),
+                            volume: face.id == call.selfId || face.connecting ? nil : call.volumes[face.id] ?? 1,
+                            known: chat.members[face.id] != nil)
             }
-            .buttonStyle(.plain)
-            .personActions(entry.id)
-            .transition(.face)
-        }
+            : people.map { person in
+                StagePerson(id: person.userId, name: chat.displayName(of: person.userId), image: chat.image(of: person.userId),
+                            isSelf: person.userId == chat.me.id, muted: person.serverMuted || person.serverDeafened,
+                            deafened: person.serverDeafened, moderated: person.serverMuted || person.serverDeafened,
+                            known: chat.members[person.userId] != nil)
+            }
+        let controller = call
+        actions.setVolume = { id, volume in controller.setVolume(volume, for: id) }
+        actions.profile = open
+        actions.watch = watch
+        return VoiceStage(people: shown, streamId: nil, actions: actions, ground: Theme.bgTertiary) { EmptyView() }
+            .frame(height: height)
     }
 }
 

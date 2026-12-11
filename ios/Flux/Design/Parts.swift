@@ -56,6 +56,8 @@ enum Icon: String {
     case headphones
     case headphonesOff = "headphone-off"
     case leaveCall = "phone-off"
+    /// A sharer's mark on their face on the call's stage, as the desktop's.
+    case screenShare = "screen-share"
     // Streams, the room's music and the soundboard (Screens/Room).
     case stream = "monitor"
     case music
@@ -158,12 +160,15 @@ struct Avatar: View {
     var status: String?
     /// The surface behind the avatar, which the dot is cut out of.
     var surface: Color = Theme.bgPrimary
+    /// The longest side to decode the picture at, in pixels: by default three times the size. A
+    /// face that changes size (the call's stage) decodes once at its largest.
+    var pixels: CGFloat?
 
     var body: some View {
         ZStack {
             Circle().fill(Theme.avatarFace)
             if let url, let address = URL(string: url) {
-                RemoteImage(url: address, maxPixel: size * 3) { initials }
+                RemoteImage(url: address, maxPixel: pixels ?? size * 3) { initials }
             } else {
                 initials
             }

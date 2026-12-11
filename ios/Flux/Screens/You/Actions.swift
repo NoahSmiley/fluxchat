@@ -155,7 +155,9 @@ struct PersonMenu: View {
     var body: some View {
         if !onCard {
             Button {
-                if let nav { nav.person = userId } else { actions?.sheet = .person(userId) }
+                // Over whatever the menu is in (a sheet: the room's, the people's), from the
+                // nearest place that shows sheets; Home's when there's none.
+                if let actions { actions.sheet = .person(userId) } else { nav?.person = userId }
             } label: { Label { Text("View profile") } icon: { Image(Icon.members.rawValue) } }
         }
         Button {
