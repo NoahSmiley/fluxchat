@@ -107,7 +107,10 @@ impl Source for Plugin {
     }
 
     async fn check(&self) -> Result<Option<Update>, String> {
-        let mut builder = self.app.updater_builder().timeout(flow::BACKGROUND_CHECK_TIMEOUT);
+        let mut builder = self
+            .app
+            .updater_builder()
+            .timeout(flow::BACKGROUND_CHECK_TIMEOUT);
         if self.beta.load(Ordering::SeqCst) {
             let beta = BETA_ENDPOINT.parse().map_err(|e| format!("{e}"))?;
             builder = builder.endpoints(vec![beta]).map_err(|e| e.to_string())?;
@@ -182,7 +185,11 @@ impl Host for Shell {
             log::info!(
                 "updates: the main window shows {} ms after start{}",
                 since_start(),
-                if page.loaded.load(Ordering::SeqCst) { "" } else { ", before its page loaded" }
+                if page.loaded.load(Ordering::SeqCst) {
+                    ""
+                } else {
+                    ", before its page loaded"
+                }
             );
             // Open now: another launch beside this one opens without checking.
             let _ = tauri::async_runtime::spawn_blocking(move || lock.share()).await;
@@ -265,7 +272,13 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let checks = launch_checks();
     let (lock, start) = if checks {
         let (lock, others) = Lock::take(disk.dir());
-        let start = gate::decide(others, disk.mark().as_ref(), &current, flow::now_ms(), cfg!(windows));
+        let start = gate::decide(
+            others,
+            disk.mark().as_ref(),
+            &current,
+            flow::now_ms(),
+            cfg!(windows),
+        );
         (lock, start)
     } else {
         (Lock::none(), Start::OthersOpen)
@@ -292,10 +305,21 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|k| k.as_str())
         .unwrap_or_default()
         .to_string();
-    let source = Plugin { app: handle.clone(), beta: beta.clone(), pubkey };
-    let shell = Shell { app: handle.clone(), lock: Arc::new(lock), page };
+    let source = Plugin {
+        app: handle.clone(),
+        beta: beta.clone(),
+        pubkey,
+    };
+    let shell = Shell {
+        app: handle.clone(),
+        lock: Arc::new(lock),
+        page,
+    };
     let updater = Updater::new(source, shell, disk, current);
-    app.manage(Updates { updater: updater.clone(), beta });
+    app.manage(Updates {
+        updater: updater.clone(),
+        beta,
+    });
 
     tauri::async_runtime::spawn(async move {
         if !checks {
@@ -304,7 +328,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         match updater.launch(start).await {
             Launched::Opened { checked } => {
-                let first = if checked { flow::CHECK_EVERY } else { flow::CHECK_SOON };
+                let first = if checked {
+                    flow::CHECK_EVERY
+                } else {
+                    flow::CHECK_SOON
+                };
                 updater.run(Some(first)).await;
             }
             Launched::Relaunching => {}
@@ -364,7 +392,9 @@ mod tests {
             updater["pubkey"].as_str().unwrap(),
         )
         .unwrap();
-        assert!(String::from_utf8(key).unwrap().contains("minisign public key: 642DD0E4D5917DC4"));
+        assert!(String::from_utf8(key)
+            .unwrap()
+            .contains("minisign public key: 642DD0E4D5917DC4"));
         assert!(updater.get("dangerousInsecureTransportProtocol").is_none());
         assert!(BETA_ENDPOINT.starts_with("https://github.com/NoahSmiley/fluxchat/releases/"));
     }
@@ -374,11 +404,18 @@ mod tests {
     #[test]
     fn windows_installs_passively_into_the_users_own_folder() {
         let config = config();
-        assert_eq!(config["plugins"]["updater"]["windows"]["installMode"], "passive");
-        assert_eq!(config["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
+        assert_eq!(
+            config["plugins"]["updater"]["windows"]["installMode"],
+            "passive"
+        );
+        assert_eq!(
+            config["bundle"]["windows"]["nsis"]["installMode"],
+            "currentUser"
+        );
         // A Windows checkout may have it with CRLF line ends.
         let template = include_str!("../../windows/installer.nsi").replace("\r\n", "\n");
-        assert!(template.contains("!if \"${INSTALLMODE}\" == \"currentUser\"\n  RequestExecutionLevel user"));
+        assert!(template
+            .contains("!if \"${INSTALLMODE}\" == \"currentUser\"\n  RequestExecutionLevel user"));
     }
 
     #[test]
@@ -386,9 +423,18 @@ mod tests {
         let config = config();
         let windows = config["app"]["windows"].as_array().unwrap();
         assert_eq!(windows.len(), 1);
-        assert_eq!(windows[0]["create"], false, "made by updater::setup once the lock is taken");
-        assert_eq!(windows[0]["visible"], false, "shown once the launch opens it");
+        assert_eq!(
+            windows[0]["create"], false,
+            "made by updater::setup once the lock is taken"
+        );
+        assert_eq!(
+            windows[0]["visible"], false,
+            "shown once the launch opens it"
+        );
         let vite = include_str!("../../../vite.config.ts");
-        assert!(vite.contains("splash: resolve(__dirname, \"splash.html\")"), "the splash's page is built");
+        assert!(
+            vite.contains("splash: resolve(__dirname, \"splash.html\")"),
+            "the splash's page is built"
+        );
     }
 }

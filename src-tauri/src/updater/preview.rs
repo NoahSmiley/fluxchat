@@ -29,9 +29,27 @@ pub fn run(app: &tauri::App) -> bool {
         let version = || "0.8.4".to_string();
         let steps = [
             ("1-checking", Splash::Checking),
-            ("2-updating-0", Splash::Downloading { version: version(), percent: Some(0) }),
-            ("3-updating-42", Splash::Downloading { version: version(), percent: Some(42) }),
-            ("4-updating-100", Splash::Downloading { version: version(), percent: Some(100) }),
+            (
+                "2-updating-0",
+                Splash::Downloading {
+                    version: version(),
+                    percent: Some(0),
+                },
+            ),
+            (
+                "3-updating-42",
+                Splash::Downloading {
+                    version: version(),
+                    percent: Some(42),
+                },
+            ),
+            (
+                "4-updating-100",
+                Splash::Downloading {
+                    version: version(),
+                    percent: Some(100),
+                },
+            ),
             ("5-installing", Splash::Installing { version: version() }),
             ("6-restarting", Splash::Restarting { version: version() }),
         ];
@@ -75,7 +93,8 @@ fn snapshot(window: &tauri::WebviewWindow, path: PathBuf) {
             // SAFETY: an NSImage from WebKit, turned into PNG data by AppKit's own classes.
             unsafe {
                 let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
-                let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
+                let rep: *mut AnyObject =
+                    msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
                 let properties: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
                 // NSBitmapImageFileTypePNG
                 let png: *mut AnyObject =

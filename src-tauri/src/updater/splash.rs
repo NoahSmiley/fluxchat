@@ -25,7 +25,9 @@ pub struct Step(Mutex<Option<Splash>>);
 
 fn push(window: &WebviewWindow, step: &Splash) {
     if let Ok(json) = serde_json::to_string(step) {
-        let _ = window.eval(format!("window.__fluxSplash && window.__fluxSplash({json})"));
+        let _ = window.eval(format!(
+            "window.__fluxSplash && window.__fluxSplash({json})"
+        ));
     }
 }
 
@@ -76,9 +78,11 @@ pub fn show(app: &AppHandle, step: Splash) {
     }
 }
 
-/// Closes the splash, if it is open.
+/// Closes the splash, if it is open: off the screen at once, then torn down (which takes WebKit a
+/// moment more, and the main window is up by then).
 pub fn close(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.hide();
         let _ = window.destroy();
     }
 }

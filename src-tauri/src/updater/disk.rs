@@ -139,12 +139,12 @@ fn base64_text(value: &str) -> Result<String, String> {
 /// under `pubkey` (base64, as tauri.conf.json gives it): the plugin's own check, for a package
 /// kept on disk since it was downloaded.
 pub fn verify(package: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
-    let key = PublicKey::decode(&base64_text(pubkey).map_err(|e| format!("the public key is {e}"))?)
-        .map_err(|e| format!("the public key doesn't read: {e}"))?;
-    let signature = Signature::decode(
-        &base64_text(signature).map_err(|e| format!("the signature is {e}"))?,
-    )
-    .map_err(|e| format!("the signature doesn't read: {e}"))?;
+    let key =
+        PublicKey::decode(&base64_text(pubkey).map_err(|e| format!("the public key is {e}"))?)
+            .map_err(|e| format!("the public key doesn't read: {e}"))?;
+    let signature =
+        Signature::decode(&base64_text(signature).map_err(|e| format!("the signature is {e}"))?)
+            .map_err(|e| format!("the signature doesn't read: {e}"))?;
     key.verify(package, &signature, true)
         .map_err(|e| format!("the package isn't the signed one: {e}"))
 }
@@ -190,12 +190,20 @@ mod tests {
         let (_dir, disk) = disk();
         assert_eq!(disk.mark(), None);
         assert_eq!(disk.saved(), Saved::default());
-        let mark = Mark { version: "0.9.0".into(), from: "0.8.4".into(), at: 42 };
+        let mark = Mark {
+            version: "0.9.0".into(),
+            from: "0.8.4".into(),
+            at: 42,
+        };
         disk.set_mark(&mark).unwrap();
         assert_eq!(disk.mark(), Some(mark));
         disk.clear_mark();
         assert_eq!(disk.mark(), None);
-        let saved = Saved { beta: true, last_check: Some(7), error: Some("offline".into()) };
+        let saved = Saved {
+            beta: true,
+            last_check: Some(7),
+            error: Some("offline".into()),
+        };
         disk.save(&saved);
         assert_eq!(disk.saved(), saved);
     }

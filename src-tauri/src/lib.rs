@@ -110,12 +110,14 @@ pub fn run() -> tauri::Result<()> {
                 output_devices::let_pages_list_outputs(&window);
             }
         }
-        // Development builds open the inspector on launch. Release builds have none, unless built
-        // with the `devtools` feature (Cargo.toml) to diagnose one.
+        // Development builds open the inspector on launch, but for a launch watched off the
+        // screen (updater::windows_at), which shows nothing. Release builds have none, unless
+        // built with the `devtools` feature (Cargo.toml) to diagnose one.
         #[cfg(debug_assertions)]
         {
             use tauri::Manager;
-            if let Some(window) = app.get_webview_window("main") {
+            let watched_off_screen = updater::windows_at().is_some();
+            if let Some(window) = app.get_webview_window("main").filter(|_| !watched_off_screen) {
                 window.open_devtools();
             }
         }

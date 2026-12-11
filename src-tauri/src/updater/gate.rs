@@ -133,13 +133,21 @@ pub enum Start {
 /// Decides how a launch of `current` starts, from what the lock said, the mark the last install
 /// left, the time (milliseconds since the Unix epoch), and whether the installer runs after Flux
 /// has quit (Windows).
-pub fn decide(others: Others, mark: Option<&Mark>, current: &str, now: u64, installer_runs_apart: bool) -> Start {
+pub fn decide(
+    others: Others,
+    mark: Option<&Mark>,
+    current: &str,
+    now: u64,
+    installer_runs_apart: bool,
+) -> Start {
     if others == Others::Updating {
         return Start::Quit;
     }
     if let Some(mark) = mark {
         if mark.version == current {
-            return Start::JustUpdated { from: mark.from.clone() };
+            return Start::JustUpdated {
+                from: mark.from.clone(),
+            };
         }
         let newer = match (Version::parse(&mark.version), Version::parse(current)) {
             (Ok(marked), Ok(current)) => marked > current,
@@ -148,14 +156,15 @@ pub fn decide(others: Others, mark: Option<&Mark>, current: &str, now: u64, inst
         if newer {
             // A clock set back makes the mark look new for as long as it was moved; that one is
             // taken as old.
-            let installing = installer_runs_apart
-                && now >= mark.at
-                && now - mark.at < INSTALLER_WINDOW_MS;
+            let installing =
+                installer_runs_apart && now >= mark.at && now - mark.at < INSTALLER_WINDOW_MS;
             if installing {
                 return Start::Quit;
             }
             if others == Others::None {
-                return Start::DidNotFinish { version: mark.version.clone() };
+                return Start::DidNotFinish {
+                    version: mark.version.clone(),
+                };
             }
         }
         // A mark of an older version is left from before this one was installed some other way.
@@ -171,7 +180,11 @@ mod tests {
     use super::*;
 
     fn mark(version: &str, at: u64) -> Mark {
-        Mark { version: version.into(), from: "0.8.4".into(), at }
+        Mark {
+            version: version.into(),
+            from: "0.8.4".into(),
+            at,
+        }
     }
 
     const NOW: u64 = 1_000_000_000;
@@ -179,17 +192,40 @@ mod tests {
     #[test]
     fn alone_checks_beside_an_open_flux_opens_and_beside_an_update_quits() {
         assert_eq!(decide(Others::None, None, "0.8.4", NOW, true), Start::Check);
-        assert_eq!(decide(Others::Open, None, "0.8.4", NOW, true), Start::OthersOpen);
-        assert_eq!(decide(Others::Updating, None, "0.8.4", NOW, true), Start::Quit);
-        assert_eq!(decide(Others::Updating, Some(&mark("0.8.5", NOW)), "0.8.5", NOW, false), Start::Quit);
+        assert_eq!(
+            decide(Others::Open, None, "0.8.4", NOW, true),
+            Start::OthersOpen
+        );
+        assert_eq!(
+            decide(Others::Updating, None, "0.8.4", NOW, true),
+            Start::Quit
+        );
+        assert_eq!(
+            decide(
+                Others::Updating,
+                Some(&mark("0.8.5", NOW)),
+                "0.8.5",
+                NOW,
+                false
+            ),
+            Start::Quit
+        );
     }
 
     #[test]
     fn the_launch_an_install_started_opens_at_once() {
         for windows in [true, false] {
             assert_eq!(
-                decide(Others::None, Some(&mark("0.8.5", NOW - 5_000)), "0.8.5", NOW, windows),
-                Start::JustUpdated { from: "0.8.4".into() }
+                decide(
+                    Others::None,
+                    Some(&mark("0.8.5", NOW - 5_000)),
+                    "0.8.5",
+                    NOW,
+                    windows
+                ),
+                Start::JustUpdated {
+                    from: "0.8.4".into()
+                }
             );
         }
     }
@@ -197,12 +233,17 @@ mod tests {
     #[test]
     fn while_the_windows_installer_works_another_launch_quits() {
         let fresh = mark("0.8.5", NOW - 10_000);
-        assert_eq!(decide(Others::None, Some(&fresh), "0.8.4", NOW, true), Start::Quit);
+        assert_eq!(
+            decide(Others::None, Some(&fresh), "0.8.4", NOW, true),
+            Start::Quit
+        );
         // macOS installs inside Flux, which holds the lock while it does: a mark it left with
         // the lock free is an install that stopped.
         assert_eq!(
             decide(Others::None, Some(&fresh), "0.8.4", NOW, false),
-            Start::DidNotFinish { version: "0.8.5".into() }
+            Start::DidNotFinish {
+                version: "0.8.5".into()
+            }
         );
     }
 
@@ -211,21 +252,40 @@ mod tests {
         let old = mark("0.8.5", NOW - INSTALLER_WINDOW_MS - 1);
         assert_eq!(
             decide(Others::None, Some(&old), "0.8.4", NOW, true),
-            Start::DidNotFinish { version: "0.8.5".into() }
+            Start::DidNotFinish {
+                version: "0.8.5".into()
+            }
         );
         // A clock moved back doesn't hold launches off.
         let ahead = mark("0.8.5", NOW + 3_600_000);
         assert_eq!(
             decide(Others::None, Some(&ahead), "0.8.4", NOW, true),
-            Start::DidNotFinish { version: "0.8.5".into() }
+            Start::DidNotFinish {
+                version: "0.8.5".into()
+            }
         );
-        assert_eq!(decide(Others::Open, Some(&old), "0.8.4", NOW, true), Start::OthersOpen);
+        assert_eq!(
+            decide(Others::Open, Some(&old), "0.8.4", NOW, true),
+            Start::OthersOpen
+        );
     }
 
     #[test]
     fn a_mark_from_before_this_version_is_ignored() {
-        assert_eq!(decide(Others::None, Some(&mark("0.8.3", NOW)), "0.8.4", NOW, true), Start::Check);
-        assert_eq!(decide(Others::None, Some(&mark("garbage", NOW)), "0.8.4", NOW, true), Start::Check);
+        assert_eq!(
+            decide(Others::None, Some(&mark("0.8.3", NOW)), "0.8.4", NOW, true),
+            Start::Check
+        );
+        assert_eq!(
+            decide(
+                Others::None,
+                Some(&mark("garbage", NOW)),
+                "0.8.4",
+                NOW,
+                true
+            ),
+            Start::Check
+        );
     }
 
     #[test]
@@ -249,7 +309,11 @@ mod tests {
         drop(second);
         assert!(first.take_alone(), "alone once the other has quit");
         let (_third, others) = Lock::take(dir.path());
-        assert_eq!(others, Others::Updating, "the first holds it while it installs");
+        assert_eq!(
+            others,
+            Others::Updating,
+            "the first holds it while it installs"
+        );
         first.release();
         drop(_third);
         let (_fourth, others) = Lock::take(dir.path());

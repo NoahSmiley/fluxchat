@@ -97,9 +97,16 @@ pub trait Host: Send + Sync + 'static {
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub enum Splash {
     Checking,
-    Downloading { version: String, percent: Option<u8> },
-    Installing { version: String },
-    Restarting { version: String },
+    Downloading {
+        version: String,
+        percent: Option<u8>,
+    },
+    Installing {
+        version: String,
+    },
+    Restarting {
+        version: String,
+    },
     /// Checked; the main window is on its way.
     Opening,
 }
@@ -267,7 +274,12 @@ impl<S: Source, H: Host> Updater<S, H> {
 
     fn set_ready(&self, update: S::Update) {
         let version = S::version(&update);
-        let was = self.ready.lock().unwrap().replace(update).map(|u| S::version(&u));
+        let was = self
+            .ready
+            .lock()
+            .unwrap()
+            .replace(update)
+            .map(|u| S::version(&u));
         if was.as_deref() != Some(version.as_str()) {
             self.note(
                 Level::Info,
@@ -315,7 +327,10 @@ impl<S: Source, H: Host> Updater<S, H> {
             s.progress = percent;
         });
         if changed && self.splash_follows.load(Ordering::SeqCst) {
-            self.host.splash(Splash::Downloading { version: version.to_string(), percent });
+            self.host.splash(Splash::Downloading {
+                version: version.to_string(),
+                percent,
+            });
         }
     }
 
@@ -329,7 +344,10 @@ impl<S: Source, H: Host> Updater<S, H> {
         };
         let package = self.source.download(update, progress).await?;
         if let Err(e) = self.disk.keep_package(&version, &package) {
-            self.note(Level::Warn, &format!("couldn't keep the package of Flux {version}: {e}"));
+            self.note(
+                Level::Warn,
+                &format!("couldn't keep the package of Flux {version}: {e}"),
+            );
         }
         Ok(package)
     }
@@ -337,12 +355,24 @@ impl<S: Source, H: Host> Updater<S, H> {
     /// Installs `package`, leaving the mark the next launch reads, and starts Flux again on it.
     async fn install(self: &Arc<Self>, update: S::Update, package: Vec<u8>) -> Result<(), String> {
         let version = S::version(&update);
-        self.host.splash(Splash::Installing { version: version.clone() });
-        let mark = Mark { version: version.clone(), from: self.current.clone(), at: now_ms() };
+        self.host.splash(Splash::Installing {
+            version: version.clone(),
+        });
+        let mark = Mark {
+            version: version.clone(),
+            from: self.current.clone(),
+            at: now_ms(),
+        };
         if let Err(e) = self.disk.set_mark(&mark) {
-            self.note(Level::Warn, &format!("couldn't leave the install's mark: {e}"));
+            self.note(
+                Level::Warn,
+                &format!("couldn't leave the install's mark: {e}"),
+            );
         }
-        self.note(Level::Info, &format!("installing Flux {version} over {}", self.current));
+        self.note(
+            Level::Info,
+            &format!("installing Flux {version} over {}", self.current),
+        );
         match self.source.install(update, package).await {
             Ok(()) => {
                 self.host.splash(Splash::Restarting { version });
@@ -353,7 +383,9 @@ impl<S: Source, H: Host> Updater<S, H> {
                 self.disk.clear_mark();
                 self.disk.drop_packages();
                 *self.ready.lock().unwrap() = None;
-                self.failed(format!("Flux {version} didn't install: {e}. Flux tries again the next time it starts."));
+                self.failed(format!(
+                    "Flux {version} didn't install: {e}. Flux tries again the next time it starts."
+                ));
                 Err(e)
             }
         }
@@ -362,7 +394,10 @@ impl<S: Source, H: Host> Updater<S, H> {
     fn open(&self, began: Instant, why: &str, checked: bool) -> Launched {
         self.note(
             Level::Info,
-            &format!("launch: {why}; opening after {} ms", began.elapsed().as_millis()),
+            &format!(
+                "launch: {why}; opening after {} ms",
+                began.elapsed().as_millis()
+            ),
         );
         self.host.open_main();
         Launched::Opened { checked }
@@ -380,7 +415,10 @@ impl<S: Source, H: Host> Updater<S, H> {
             Start::JustUpdated { from } => {
                 self.disk.clear_mark();
                 self.disk.drop_packages();
-                self.note(Level::Info, &format!("updated from Flux {from} to {}", self.current));
+                self.note(
+                    Level::Info,
+                    &format!("updated from Flux {from} to {}", self.current),
+                );
                 self.up_to_date();
                 return self.open(began, "just updated", true);
             }
@@ -429,7 +467,10 @@ impl<S: Source, H: Host> Updater<S, H> {
             Ok(()) => {
                 self.note(
                     Level::Info,
-                    &format!("launch: installed Flux {version} in {} ms", began.elapsed().as_millis()),
+                    &format!(
+                        "launch: installed Flux {version} in {} ms",
+                        began.elapsed().as_millis()
+                    ),
                 );
                 Launched::Relaunching
             }
@@ -445,7 +486,10 @@ impl<S: Source, H: Host> Updater<S, H> {
         let work = self.work.clone().lock_owned().await;
         self.bytes_came();
         self.splash_follows.store(true, Ordering::SeqCst);
-        self.host.splash(Splash::Downloading { version: version.clone(), percent: None });
+        self.host.splash(Splash::Downloading {
+            version: version.clone(),
+            percent: None,
+        });
         self.update_status(|s| {
             s.state = State::Downloading;
             s.available = Some(version.clone());
@@ -536,7 +580,8 @@ impl<S: Source, H: Host> Updater<S, H> {
         if ready.is_none() {
             self.update_status(|s| s.state = State::Checking);
         }
-        let update = match tokio::time::timeout(BACKGROUND_CHECK_TIMEOUT, self.source.check()).await {
+        let update = match tokio::time::timeout(BACKGROUND_CHECK_TIMEOUT, self.source.check()).await
+        {
             Err(_) => return self.failed("No answer from the update server.".into()),
             Ok(Err(e)) => return self.failed(format!("The update check failed: {e}")),
             Ok(Ok(update)) => update,
@@ -598,7 +643,9 @@ impl<S: Source, H: Host> Updater<S, H> {
             return Err("Another Flux window is open. Close it, then restart to update.".into());
         }
         self.host.hide_main();
-        self.install(update, package).await.inspect_err(|_| self.host.open_main())
+        self.install(update, package)
+            .await
+            .inspect_err(|_| self.host.open_main())
     }
 }
 
@@ -623,7 +670,10 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Download {
         /// `chunks` equal parts, `step` apart.
-        Ok { step: Duration, chunks: u64 },
+        Ok {
+            step: Duration,
+            chunks: u64,
+        },
         Fail(&'static str),
         /// A first quarter, then nothing.
         Stall,
@@ -654,7 +704,11 @@ mod tests {
         async fn check(&self) -> Result<Option<FakeUpdate>, String> {
             let next = {
                 let mut checks = self.0.checks.lock().unwrap();
-                if checks.len() > 1 { checks.pop_front() } else { checks.front().copied() }
+                if checks.len() > 1 {
+                    checks.pop_front()
+                } else {
+                    checks.front().copied()
+                }
             }
             .unwrap_or(Check::UpToDate);
             match next {
@@ -665,7 +719,11 @@ mod tests {
             }
         }
 
-        async fn download(&self, _update: FakeUpdate, progress: Progress) -> Result<Vec<u8>, String> {
+        async fn download(
+            &self,
+            _update: FakeUpdate,
+            progress: Progress,
+        ) -> Result<Vec<u8>, String> {
             self.0.downloads.fetch_add(1, Ordering::SeqCst);
             let download = *self.0.download.lock().unwrap();
             match download {
@@ -742,7 +800,11 @@ mod tests {
             self.0.published.lock().unwrap().push(status.clone());
         }
         fn note(&self, level: Level, message: &str) {
-            self.0.notes.lock().unwrap().push((level, message.to_string()));
+            self.0
+                .notes
+                .lock()
+                .unwrap()
+                .push((level, message.to_string()));
         }
     }
 
@@ -770,7 +832,12 @@ mod tests {
                 Disk::new(dir.path().to_path_buf()),
                 CURRENT.into(),
             );
-            Self { updater, script, shell, dir }
+            Self {
+                updater,
+                script,
+                shell,
+                dir,
+            }
         }
 
         fn disk(&self) -> Disk {
@@ -783,7 +850,11 @@ mod tests {
 
         fn warnings(&self) -> Vec<String> {
             let notes = self.shell.notes.lock().unwrap();
-            notes.iter().filter(|(l, _)| *l == Level::Warn).map(|(_, m)| m.clone()).collect()
+            notes
+                .iter()
+                .filter(|(l, _)| *l == Level::Warn)
+                .map(|(_, m)| m.clone())
+                .collect()
         }
 
         fn installs(&self) -> usize {
@@ -795,26 +866,47 @@ mod tests {
         }
     }
 
-    const QUICK: Download = Download::Ok { step: Duration::from_millis(100), chunks: 4 };
+    const QUICK: Download = Download::Ok {
+        step: Duration::from_millis(100),
+        chunks: 4,
+    };
 
     fn downloading(percent: Option<u8>) -> Event {
-        Event::Splash(Splash::Downloading { version: "0.9.0".into(), percent })
+        Event::Splash(Splash::Downloading {
+            version: "0.9.0".into(),
+            percent,
+        })
     }
 
     #[tokio::test(start_paused = true)]
     async fn up_to_date_opens_at_once() {
         let f = Fixture::new(&[Check::UpToDate], QUICK);
         let began = Instant::now();
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: true });
-        assert_eq!(began.elapsed(), Duration::ZERO, "no wait beyond the check itself");
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: true }
+        );
+        assert_eq!(
+            began.elapsed(),
+            Duration::ZERO,
+            "no wait beyond the check itself"
+        );
         assert_eq!(
             f.events(),
-            [Event::Splash(Splash::Checking), Event::Splash(Splash::Opening), Event::OpenMain]
+            [
+                Event::Splash(Splash::Checking),
+                Event::Splash(Splash::Opening),
+                Event::OpenMain
+            ]
         );
         let status = f.updater.status();
         assert_eq!(status.state, State::UpToDate);
         assert!(status.last_check.is_some());
-        assert_eq!(f.disk().saved().last_check, status.last_check, "kept for the next launch");
+        assert_eq!(
+            f.disk().saved().last_check,
+            status.last_check,
+            "kept for the next launch"
+        );
         assert_eq!((f.downloads(), f.installs()), (0, 0));
     }
 
@@ -822,12 +914,21 @@ mod tests {
     async fn a_check_without_an_answer_opens_flux_after_three_seconds() {
         let f = Fixture::new(&[Check::Hang], QUICK);
         let began = Instant::now();
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: false });
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: false }
+        );
         assert_eq!(began.elapsed(), CHECK_TIMEOUT);
-        assert_eq!(f.events(), [Event::Splash(Splash::Checking), Event::OpenMain]);
+        assert_eq!(
+            f.events(),
+            [Event::Splash(Splash::Checking), Event::OpenMain]
+        );
         let status = f.updater.status();
         assert_eq!(status.state, State::Failed);
-        assert_eq!(status.error.as_deref(), Some("No answer from the update server in 3 seconds."));
+        assert_eq!(
+            status.error.as_deref(),
+            Some("No answer from the update server in 3 seconds.")
+        );
         assert_eq!(f.warnings(), [status.error.unwrap()]);
     }
 
@@ -835,9 +936,15 @@ mod tests {
     async fn offline_opens_flux_at_once() {
         let f = Fixture::new(&[Check::Fail("error sending request")], QUICK);
         let began = Instant::now();
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: false });
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: false }
+        );
         assert_eq!(began.elapsed(), Duration::ZERO);
-        assert_eq!(f.events(), [Event::Splash(Splash::Checking), Event::OpenMain]);
+        assert_eq!(
+            f.events(),
+            [Event::Splash(Splash::Checking), Event::OpenMain]
+        );
         assert_eq!(
             f.updater.status().error.as_deref(),
             Some("The update check failed: error sending request")
@@ -857,15 +964,22 @@ mod tests {
                 downloading(Some(50)),
                 downloading(Some(75)),
                 downloading(Some(100)),
-                Event::Splash(Splash::Installing { version: "0.9.0".into() }),
-                Event::Splash(Splash::Restarting { version: "0.9.0".into() }),
+                Event::Splash(Splash::Installing {
+                    version: "0.9.0".into()
+                }),
+                Event::Splash(Splash::Restarting {
+                    version: "0.9.0".into()
+                }),
                 Event::Relaunch,
             ],
             "nobody clicks anything, and the main window never opens on the old version"
         );
         assert_eq!((f.downloads(), f.installs()), (1, 1));
         let mark = f.disk().mark().expect("the next launch reads how it went");
-        assert_eq!((mark.version.as_str(), mark.from.as_str()), ("0.9.0", CURRENT));
+        assert_eq!(
+            (mark.version.as_str(), mark.from.as_str()),
+            ("0.9.0", CURRENT)
+        );
         assert!(f.warnings().is_empty());
     }
 
@@ -888,8 +1002,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_failed_download_or_signature_opens_this_version_and_is_noted() {
-        let f = Fixture::new(&[Check::Found("0.9.0"), Check::Found("0.9.0")], Download::Fail("signature verification failed"));
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: true });
+        let f = Fixture::new(
+            &[Check::Found("0.9.0"), Check::Found("0.9.0")],
+            Download::Fail("signature verification failed"),
+        );
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: true }
+        );
         assert_eq!(f.events().last(), Some(&Event::OpenMain));
         assert!(!f.events().contains(&Event::Relaunch));
         assert_eq!(f.installs(), 0);
@@ -897,7 +1017,11 @@ mod tests {
         assert_eq!(f.updater.status().error.as_deref(), Some(error));
         assert_eq!(f.updater.status().state, State::Failed);
         assert_eq!(f.warnings(), [error]);
-        assert_eq!(f.disk().saved().error.as_deref(), Some(error), "Settings shows it after a restart too");
+        assert_eq!(
+            f.disk().saved().error.as_deref(),
+            Some(error),
+            "Settings shows it after a restart too"
+        );
         assert_eq!(f.disk().package("0.9.0"), None);
 
         // The next launch tries again, and gets it.
@@ -910,12 +1034,19 @@ mod tests {
     async fn a_failed_install_opens_this_version_and_is_noted() {
         let f = Fixture::new(&[Check::Found("0.9.0")], QUICK);
         *f.script.install.lock().unwrap() = Err("Permission denied".into());
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: true });
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: true }
+        );
         assert_eq!(f.installs(), 1);
         let events = f.events();
         assert_eq!(events.last(), Some(&Event::OpenMain));
         assert!(!events.contains(&Event::Relaunch));
-        assert_eq!(f.disk().mark(), None, "no mark of an install that didn't happen");
+        assert_eq!(
+            f.disk().mark(),
+            None,
+            "no mark of an install that didn't happen"
+        );
         assert_eq!(f.disk().package("0.9.0"), None);
         assert_eq!(
             f.warnings(),
@@ -926,16 +1057,28 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_slow_download_opens_flux_and_finishes_in_the_background() {
         // 16 x 10 s: moving, but past the two minutes the splash waits.
-        let slow = Download::Ok { step: Duration::from_secs(10), chunks: 16 };
+        let slow = Download::Ok {
+            step: Duration::from_secs(10),
+            chunks: 16,
+        };
         let f = Fixture::new(&[Check::Found("0.9.0")], slow);
         let began = Instant::now();
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: true });
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: true }
+        );
         let waited = began.elapsed();
-        assert!(waited >= DOWNLOAD_BUDGET && waited < DOWNLOAD_BUDGET + Duration::from_secs(1), "{waited:?}");
+        assert!(
+            waited >= DOWNLOAD_BUDGET && waited < DOWNLOAD_BUDGET + Duration::from_secs(1),
+            "{waited:?}"
+        );
         assert_eq!(f.events().last(), Some(&Event::OpenMain));
         tokio::time::sleep(Duration::from_secs(60)).await;
         let status = f.updater.status();
-        assert_eq!((status.state, status.available.as_deref()), (State::Ready, Some("0.9.0")));
+        assert_eq!(
+            (status.state, status.available.as_deref()),
+            (State::Ready, Some("0.9.0"))
+        );
         assert_eq!(f.installs(), 0, "it waits for the next launch");
         assert_eq!(f.disk().package("0.9.0").as_deref(), Some(PACKAGE));
     }
@@ -944,23 +1087,35 @@ mod tests {
     async fn a_stalled_download_opens_flux() {
         let f = Fixture::new(&[Check::Found("0.9.0")], Download::Stall);
         let began = Instant::now();
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: true });
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: true }
+        );
         let waited = began.elapsed();
-        assert!(waited >= STALL_TIMEOUT && waited < STALL_TIMEOUT + Duration::from_secs(1), "{waited:?}");
+        assert!(
+            waited >= STALL_TIMEOUT && waited < STALL_TIMEOUT + Duration::from_secs(1),
+            "{waited:?}"
+        );
         assert_eq!(f.installs(), 0);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_background_update_during_a_call_never_installs_mid_call() {
         let f = Fixture::new(&[Check::UpToDate, Check::Found("0.9.0")], QUICK);
-        assert_eq!(f.updater.launch(Start::Check).await, Launched::Opened { checked: true });
+        assert_eq!(
+            f.updater.launch(Start::Check).await,
+            Launched::Opened { checked: true }
+        );
         f.shell.in_call.store(true, Ordering::SeqCst);
 
         // The hourly check, mid-call: it downloads and keeps the update, and that's all.
         let run = tokio::spawn(f.updater.clone().run(Some(CHECK_EVERY)));
         tokio::time::sleep(CHECK_EVERY + Duration::from_secs(5)).await;
         let status = f.updater.status();
-        assert_eq!((status.state, status.available.as_deref()), (State::Ready, Some("0.9.0")));
+        assert_eq!(
+            (status.state, status.available.as_deref()),
+            (State::Ready, Some("0.9.0"))
+        );
         assert_eq!((f.downloads(), f.installs()), (1, 0));
 
         // Restart to update is refused during the call.
@@ -969,8 +1124,16 @@ mod tests {
             Err("Flux restarts to update once the call is over.".into())
         );
         assert_eq!(f.installs(), 0);
-        let after_launch = [Event::Splash(Splash::Checking), Event::Splash(Splash::Opening), Event::OpenMain];
-        assert_eq!(f.events(), after_launch, "no splash, no window hidden, no relaunch mid-call");
+        let after_launch = [
+            Event::Splash(Splash::Checking),
+            Event::Splash(Splash::Opening),
+            Event::OpenMain,
+        ];
+        assert_eq!(
+            f.events(),
+            after_launch,
+            "no splash, no window hidden, no relaunch mid-call"
+        );
 
         // Hours of calls later, still nothing installed and nothing downloaded again.
         tokio::time::sleep(CHECK_EVERY * 3).await;
@@ -984,8 +1147,12 @@ mod tests {
             f.events()[after_launch.len()..],
             [
                 Event::HideMain,
-                Event::Splash(Splash::Installing { version: "0.9.0".into() }),
-                Event::Splash(Splash::Restarting { version: "0.9.0".into() }),
+                Event::Splash(Splash::Installing {
+                    version: "0.9.0".into()
+                }),
+                Event::Splash(Splash::Restarting {
+                    version: "0.9.0".into()
+                }),
                 Event::Relaunch,
             ]
         );
@@ -1003,7 +1170,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_background_check_downloads_once_and_drops_what_the_channel_no_longer_offers() {
-        let f = Fixture::new(&[Check::Found("0.9.0"), Check::Found("0.9.0"), Check::UpToDate], QUICK);
+        let f = Fixture::new(
+            &[
+                Check::Found("0.9.0"),
+                Check::Found("0.9.0"),
+                Check::UpToDate,
+            ],
+            QUICK,
+        );
         f.updater.check_in_background().await;
         f.updater.check_in_background().await;
         assert_eq!(f.downloads(), 1);
@@ -1021,15 +1195,29 @@ mod tests {
         f.updater.check_in_background().await;
         f.updater.check_in_background().await;
         let status = f.updater.status();
-        assert_eq!((status.state, status.error.as_deref()), (State::Ready, Some("The update check failed: offline")));
+        assert_eq!(
+            (status.state, status.error.as_deref()),
+            (State::Ready, Some("The update check failed: offline"))
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_launch_after_an_update_opens_at_once_and_cleans_up() {
         let f = Fixture::new(&[], QUICK);
         f.disk().keep_package("0.8.4", PACKAGE).unwrap();
-        f.disk().set_mark(&Mark { version: CURRENT.into(), from: "0.8.3".into(), at: 1 }).unwrap();
-        let launched = f.updater.launch(Start::JustUpdated { from: "0.8.3".into() }).await;
+        f.disk()
+            .set_mark(&Mark {
+                version: CURRENT.into(),
+                from: "0.8.3".into(),
+                at: 1,
+            })
+            .unwrap();
+        let launched = f
+            .updater
+            .launch(Start::JustUpdated {
+                from: "0.8.3".into(),
+            })
+            .await;
         assert_eq!(launched, Launched::Opened { checked: true });
         assert_eq!(f.events(), [Event::OpenMain]);
         assert_eq!(f.disk().mark(), None);
@@ -1040,8 +1228,19 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_install_that_didnt_finish_opens_this_version_and_says_so() {
         let f = Fixture::new(&[], QUICK);
-        f.disk().set_mark(&Mark { version: "0.9.0".into(), from: CURRENT.into(), at: 1 }).unwrap();
-        let launched = f.updater.launch(Start::DidNotFinish { version: "0.9.0".into() }).await;
+        f.disk()
+            .set_mark(&Mark {
+                version: "0.9.0".into(),
+                from: CURRENT.into(),
+                at: 1,
+            })
+            .unwrap();
+        let launched = f
+            .updater
+            .launch(Start::DidNotFinish {
+                version: "0.9.0".into(),
+            })
+            .await;
         assert_eq!(launched, Launched::Opened { checked: false });
         assert_eq!(f.events(), [Event::OpenMain]);
         assert_eq!(f.disk().mark(), None, "the next launch tries again");
@@ -1054,7 +1253,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn beside_an_open_flux_it_opens_without_checking() {
         let f = Fixture::new(&[Check::Found("0.9.0")], QUICK);
-        assert_eq!(f.updater.launch(Start::OthersOpen).await, Launched::Opened { checked: false });
+        assert_eq!(
+            f.updater.launch(Start::OthersOpen).await,
+            Launched::Opened { checked: false }
+        );
         assert_eq!(f.events(), [Event::OpenMain]);
         assert_eq!((f.downloads(), f.installs()), (0, 0));
     }
@@ -1077,9 +1279,16 @@ mod tests {
             })
         );
         assert_eq!(
-            serde_json::to_value(Splash::Downloading { version: "0.9.0".into(), percent: Some(42) }).unwrap(),
+            serde_json::to_value(Splash::Downloading {
+                version: "0.9.0".into(),
+                percent: Some(42)
+            })
+            .unwrap(),
             serde_json::json!({ "phase": "downloading", "version": "0.9.0", "percent": 42 })
         );
-        assert_eq!(serde_json::to_value(Splash::Checking).unwrap(), serde_json::json!({ "phase": "checking" }));
+        assert_eq!(
+            serde_json::to_value(Splash::Checking).unwrap(),
+            serde_json::json!({ "phase": "checking" })
+        );
     }
 }
