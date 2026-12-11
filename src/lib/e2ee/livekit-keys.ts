@@ -1,4 +1,4 @@
-import { BaseKeyProvider } from "livekit-client";
+import { BaseKeyProvider, KeyProviderEvent, type KeyInfo } from "livekit-client";
 
 /**
  * Frame keys for one LiveKit room in an end-to-end encrypted call (docs/E2EE.md, "Frame keys").
@@ -15,6 +15,14 @@ import { BaseKeyProvider } from "livekit-client";
  * of someone who left the group. Use one provider per room connection (`new Room({ encryption:
  * { keyProvider, worker } })`): one call's keys must not outlive it. The webview only decrypts with
  * it; everything the app sends, the native engine encrypts.
+ *
+ * Each key handed to LiveKit costs its worker a derivation: PBKDF2's 100,000 rounds, 13 ms of one
+ * core in the macOS webview and 6 ms in Chromium's, one after another in the worker's queue. So
+ * each key goes to the worker once: livekit-client asks for every key again (`getKeys`) whenever a
+ * track is published in the room and whenever the room (re)connects, up to 16 slots for each of
+ * everyone's two screen room identities each time (64 when one member went live in a call of two),
+ * and a new track's decryption waited behind them (`getKeys` below). And a slot is overwritten with random bytes
+ * the worker derives with HKDF, which costs nothing: nobody can know the key either way (`wipe`).
  */
 export class FluxKeyProvider extends BaseKeyProvider {
   static readonly KEY_RING_SIZE = 16;
@@ -24,6 +32,10 @@ export class FluxKeyProvider extends BaseKeyProvider {
   private readonly installed = new Map<string, Set<number>>();
   /** Key changes, one at a time, so they reach LiveKit's worker in the order they were asked for. */
   private queue: Promise<void> = Promise.resolve();
+  /** Keys set while no worker was listening (`identity-index`), which the next one still needs. */
+  private readonly undelivered = new Set<string>();
+  /** A worker's manager started listening since keys were last asked for: it needs every key. */
+  private handover = false;
 
   constructor() {
     super({
@@ -34,6 +46,31 @@ export class FluxKeyProvider extends BaseKeyProvider {
       ratchetWindowSize: 0,
       // ratchetSalt (the PBKDF2 salt) and failureTolerance stay at livekit-client's defaults.
     });
+    // livekit-client's E2EE manager hands each key to its worker as it is set (`SetKey`), and
+    // registers for that when it takes this provider on.
+    (this as unknown as NewListenerEmitter).on("newListener", (event) => {
+      if (event === KeyProviderEvent.SetKey) this.handover = true;
+    });
+  }
+
+  /**
+   * The keys livekit-client's E2EE manager hands its worker when the worker starts, a track is
+   * published or the room connects: every key for a manager that has not had them yet (one that
+   * just took this provider on), and otherwise only those set while no worker was listening. The
+   * worker keeps every key it is given for as long as it runs (each participant's ring of 16), so
+   * handing it one again would only derive it again.
+   */
+  override getKeys(): KeyInfo[] {
+    const all = super.getKeys();
+    if (this.handover) {
+      this.handover = false;
+      this.undelivered.clear();
+      return all;
+    }
+    if (this.undelivered.size === 0) return [];
+    const pending = all.filter((info) => this.undelivered.has(slotName(info.participantIdentity, info.keyIndex)));
+    this.undelivered.clear();
+    return pending;
   }
 
   /**
@@ -85,11 +122,17 @@ export class FluxKeyProvider extends BaseKeyProvider {
     return [...this.installed.keys()];
   }
 
-  /** Random bytes at each of `indices` for `identity`. Runs inside the queue. */
+  /**
+   * Random bytes at each of `indices` for `identity`. Runs inside the queue. They go in as HKDF
+   * key material, which LiveKit's worker derives from in well under a millisecond, where PBKDF2
+   * takes 13 ms each in the macOS webview (16 for everyone who leaves, under each of their two
+   * identities). The slot's AES key is as unknowable either way, and no member's key is ever given
+   * as HKDF material, so no frame decrypts under it.
+   */
   private async wipe(identity: string, indices: number[]): Promise<void> {
     const slots = this.installed.get(identity);
     for (const index of indices) {
-      await this.install(identity, index, crypto.getRandomValues(new Uint8Array(FluxKeyProvider.KEY_LENGTH)));
+      await this.install(identity, index, crypto.getRandomValues(new Uint8Array(FluxKeyProvider.KEY_LENGTH)), "HKDF");
       slots?.delete(index);
     }
     if (slots?.size === 0) this.installed.delete(identity);
@@ -101,14 +144,31 @@ export class FluxKeyProvider extends BaseKeyProvider {
     return next;
   }
 
-  private async install(identity: string, index: number, key: Uint8Array<ArrayBuffer>): Promise<void> {
+  private async install(
+    identity: string,
+    index: number,
+    key: Uint8Array<ArrayBuffer>,
+    algorithm: "PBKDF2" | "HKDF" = "PBKDF2",
+  ): Promise<void> {
     // Raw bytes as PBKDF2 key material, the import livekit-client uses for passphrase keys: its
     // worker then derives with PBKDF2, the native engine's derivation. (An ArrayBuffer given to
     // ExternalE2EEKeyProvider would be imported for HKDF instead, which the native side would not
-    // match.)
-    const material = await crypto.subtle.importKey("raw", key, "PBKDF2", false, ["deriveBits", "deriveKey"]);
+    // match.) Only overwrites go in as HKDF (`wipe`).
+    const material = await crypto.subtle.importKey("raw", key, algorithm, false, ["deriveBits", "deriveKey"]);
+    // With nobody listening, the key reaches a worker only when its manager asks (`getKeys`).
+    if (this.listenerCount(KeyProviderEvent.SetKey) === 0) this.undelivered.add(slotName(identity, index));
     this.onSetEncryptionKey(material, identity, index);
   }
+}
+
+/** What `on("newListener")` hands a listener: livekit-client's EventEmitter has it, its types don't. */
+interface NewListenerEmitter {
+  on(event: "newListener", listener: (event: string | symbol) => void): unknown;
+}
+
+/** A key's place in BaseKeyProvider's map: one participant's slot. */
+function slotName(identity: string | undefined, index: number | undefined): string {
+  return `${identity ?? "shared"}-${index ?? 0}`;
 }
 
 function allSlots(): number[] {

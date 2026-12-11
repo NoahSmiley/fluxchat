@@ -78,10 +78,18 @@ describe("verified frames", () => {
   });
 });
 
-/** The material is imported non-extractable: keys are told apart by what each derives. */
+/**
+ * The material is imported non-extractable: keys are told apart by what each derives, and by how
+ * the worker would derive from it (a member's key is PBKDF2 material, an overwrite HKDF).
+ */
 async function fingerprint(material: CryptoKey): Promise<string> {
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new Uint8Array(1), iterations: 1, hash: "SHA-256" }, material, 64);
-  return Buffer.from(bits).toString("hex");
+  const algorithm = material.algorithm.name;
+  const params =
+    algorithm === "HKDF"
+      ? { name: "HKDF", salt: new Uint8Array(1), info: new Uint8Array(0), hash: "SHA-256" }
+      : { name: "PBKDF2", salt: new Uint8Array(1), iterations: 1, hash: "SHA-256" };
+  const bits = await crypto.subtle.deriveBits(params, material, 64);
+  return `${algorithm}:${Buffer.from(bits).toString("hex")}`;
 }
 
 async function fingerprintOf(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -119,8 +127,11 @@ describe("the screen room's keys", () => {
     await settled();
     expect(set.filter((s) => s.identity === "carol").map((s) => s.index)).toEqual([...Array(16).keys()]);
     expect(set.filter((s) => s.identity === "bob").map((s) => s.index)).toEqual([1]);
-    // Random bytes, none of them a key anyone was given.
+    // Random bytes, none of them a key anyone was given, as HKDF material: the worker derives the
+    // slot's key from it at once, where PBKDF2 takes it 13 ms each in the macOS webview.
     expect(set.every((s) => !real.has(s.key))).toBe(true);
+    expect(set.every((s) => s.key.startsWith("HKDF:"))).toBe(true);
+    expect([...real].every((k) => k.startsWith("PBKDF2:"))).toBe(true);
     expect(new Set(set.map((s) => s.key)).size).toBe(set.length);
     expect(provider.holders()).toEqual(["bob"]);
   });
@@ -157,6 +168,52 @@ describe("the screen room's keys", () => {
     expect(atFive[1].key).not.toBe(await fingerprintOf(key(5)));
     expect(set[set.length - 1]).toEqual({ identity: "carol", index: 7, key: await fingerprintOf(key(7)) });
     expect(provider.holders()).toEqual(["carol"]);
+  });
+
+  // livekit-client's E2EE manager hands its worker each key as it is set, and asks for every key
+  // again (`getKeys`) when its worker starts, whenever a track is published and whenever the room
+  // connects. Each one handed over costs the worker a PBKDF2 derivation (13 ms of the macOS
+  // webview's CPU, 6 ms of Chromium's), one after another: going live in a call of two asked for 64.
+  it("hands each key to LiveKit's worker once, however often its manager asks", async () => {
+    const provider = new FluxKeyProvider();
+    // Keys from before the room's manager took the provider on: no worker has them yet.
+    await provider.setKey("bob", 1, key(1));
+    await provider.setKey("carol", 1, key(2));
+    const { set, settled } = await recording(provider);
+    // Its worker starts: it gets them all.
+    expect(provider.getKeys().map((k) => `${k.participantIdentity}@${k.keyIndex}`)).toEqual(["bob@1", "carol@1"]);
+    // A track published, the room reconnecting: nothing to hand over again.
+    expect(provider.getKeys()).toEqual([]);
+    expect(provider.getKeys()).toEqual([]);
+    // A key set while it listens goes once, as it is set, and isn't asked for again.
+    await provider.setKey("bob", 2, key(3));
+    await settled();
+    expect(set.map((s) => `${s.identity}@${s.index}`)).toEqual(["bob@2"]);
+    expect(provider.getKeys()).toEqual([]);
+  });
+
+  it("hands every key to a manager that takes the provider on later, once", async () => {
+    const provider = new FluxKeyProvider();
+    await recording(provider);
+    await provider.setKey("bob", 1, key(1));
+    expect(provider.getKeys()).toHaveLength(1);
+    expect(provider.getKeys()).toEqual([]);
+    // Another room's manager (a new worker) starts listening: it needs what the first one had.
+    await recording(provider);
+    expect(provider.getKeys().map((k) => `${k.participantIdentity}@${k.keyIndex}`)).toEqual(["bob@1"]);
+    expect(provider.getKeys()).toEqual([]);
+  });
+
+  it("keeps a key set while no worker listens for the next one that asks", async () => {
+    const provider = new FluxKeyProvider();
+    const listener = () => {};
+    provider.on(KeyProviderEvent.SetKey, listener);
+    expect(provider.getKeys()).toEqual([]);
+    provider.off(KeyProviderEvent.SetKey, listener);
+    // Nobody listening: the key waits.
+    await provider.setKey("bob", 3, key(3));
+    expect(provider.getKeys().map((k) => `${k.participantIdentity}@${k.keyIndex}`)).toEqual(["bob@3"]);
+    expect(provider.getKeys()).toEqual([]);
   });
 
   it("refuses keys of the wrong size or index without touching anything", async () => {

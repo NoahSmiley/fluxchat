@@ -463,6 +463,16 @@ in LiveKit's rooms, and keeps no key anyone outside it could use:
   departed member's last key no longer than 1.5 s past the shrink). Overwrites are
   made in the order they were decided, so a member who leaves and is back at once keeps their new
   key. A departed member is never re-armed with an old key either.
+- In the webview, each key reaches LiveKit's worker once, and an overwrite costs nothing. The
+  worker derives every key it is handed, one after another (PBKDF2's 100,000 rounds: 13 ms of one
+  core in the macOS webview, 6 ms in Chromium), keeps each participant's ring for as long as it
+  runs, and livekit-client hands it every key again whenever a track is published in the room and
+  whenever the room (re)connects: up to 16 for each of everyone's two screen room identities (64
+  when one member of a call of two went live). `FluxKeyProvider.getKeys` gives it every key only
+  when its manager has just taken the provider on, otherwise only keys set while no worker
+  listened. The random bytes of an overwrite go in as HKDF key material, which the worker derives
+  from at once; the slot's key is as unknowable, and no member's key is HKDF material, so nothing
+  decrypts under it.
 - Out of the group, a client's own key is dropped: the native engine and the native stream point
   their senders back at the index with no key (`clear_send_key`), so nothing goes out until the
   next epoch is executed, and a stream started meanwhile waits for it. The call panel says
