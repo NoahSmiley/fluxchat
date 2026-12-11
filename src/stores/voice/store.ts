@@ -3,7 +3,7 @@ import { holdKey, setPushToTalk, toggleDeafen, toggleMute, toggleScreenShare } f
 import { initVoiceEvents } from "./events.js";
 import { LOBBY_DEFAULT_VOLUME, rampLobbyMusic, stopLobbyMusic } from "./lobby.js";
 import { activeSession, applyAudioSetting, applyBitrate, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
-import { loadAudioSettings, saveAudioSettings } from "./settings.js";
+import { loadAudioSettings, loadParticipantVolumes, saveAudioSettings, saveParticipantVolumes } from "./settings.js";
 import type { VoiceState } from "./types.js";
 
 const LOBBY_VOLUME_KEY = "flux-lobby-music-volume";
@@ -25,7 +25,7 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   serverMuted: false,
   serverDeafened: false,
   audioSettings: loadAudioSettings(),
-  participantVolumes: {},
+  participantVolumes: loadParticipantVolumes(),
   speakingUserIds: new Set<string>(),
   lastSpokeAt: 0,
   participants: [],
@@ -52,7 +52,9 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   setPushToTalk: (on) => setPushToTalk(store, on),
 
   setParticipantVolume: (participantId, volume) => {
-    set((s) => ({ participantVolumes: { ...s.participantVolumes, [participantId]: volume } }));
+    const participantVolumes = { ...get().participantVolumes, [participantId]: volume };
+    set({ participantVolumes });
+    saveParticipantVolumes(participantVolumes);
     activeSession()?.setParticipantVolume(participantId, volume);
   },
 

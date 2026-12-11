@@ -65,3 +65,30 @@ export function saveAudioSettings(settings: AudioSettings) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch { /* storage full or unavailable: the setting still applies for this run */ }
 }
+
+const VOLUMES_KEY = "flux-participant-volumes";
+
+/**
+ * How loud each person plays here, by user id (0 to 2; 1 is as they come and isn't stored). Kept
+ * across launches, so a friend set to 53% stays at 53%.
+ */
+export function loadParticipantVolumes(): Record<string, number> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(VOLUMES_KEY) ?? "{}") as unknown;
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    const volumes: Record<string, number> = {};
+    for (const [userId, volume] of Object.entries(saved)) {
+      if (typeof volume === "number" && Number.isFinite(volume) && volume >= 0 && volume <= 2 && volume !== 1) volumes[userId] = volume;
+    }
+    return volumes;
+  } catch {
+    return {};
+  }
+}
+
+export function saveParticipantVolumes(volumes: Record<string, number>) {
+  const kept = Object.fromEntries(Object.entries(volumes).filter(([, v]) => v !== 1));
+  try {
+    localStorage.setItem(VOLUMES_KEY, JSON.stringify(kept));
+  } catch { /* storage full or unavailable: the volume still applies for this run */ }
+}
