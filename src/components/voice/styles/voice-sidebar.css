@@ -88,17 +88,26 @@
   overflow: hidden;
 }
 
-/* On the message bar's band (--composer-height, base.css): its top hairline level with the
-   composer's top edge, its contents on the composer's centre line, and the composer's bottom gap
-   below. The hairline is drawn inside rather than taking a row, so the content box is the band. */
+/* The sidebar's foot under the panel, with the composer's bottom gap below it: what scrolls
+   behind it doesn't show around the box. It is what slides (data-glide), the gap with it, so the
+   box starts wholly below the sidebar's edge. */
+.voice-panel-band {
+  padding: 0 var(--space-2) var(--space-4);
+  background: var(--bg-secondary);
+}
+
+/* A box the composer shell's height (--composer-height, base.css) on the same rows, so its top and
+   bottom are the message bar's: the shell's hairline and corners, the room cards' surface and
+   side edges, its contents centred in it. */
 .voice-panel {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: calc(var(--composer-height) + var(--space-4));
-  padding: 0 var(--space-2) var(--space-4) var(--space-3);
-  background: var(--bg-secondary);
-  box-shadow: inset 0 1px 0 var(--border);
+  height: var(--composer-height);
+  padding: 0 var(--space-1-5) 0 var(--space-3);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .voice-panel-info {

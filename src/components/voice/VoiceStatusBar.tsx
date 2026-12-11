@@ -170,7 +170,7 @@ export function VoiceStatusBar() {
       duration={ROW_MOTION_MS}
       renderItem={(item, state) => (
         <div key={item.key} ref={slot} className="voice-panel-slot" data-state={state}>
-          <div data-glide="panel"><LiveVoicePanel /></div>
+          <div className="voice-panel-band" data-glide="panel"><LiveVoicePanel /></div>
         </div>
       )}
     />

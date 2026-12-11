@@ -378,9 +378,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   the server needs a KLIPY key and where it goes.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
-  connection's grade (the figures on hover), mute, deafen and disconnect. It sits on the
-  composer's band (`--composer-height`): its top hairline level with the message bar's top edge,
-  its contents and the rail's settings on the bar's centre line. While your connected
+  connection's grade (the figures on hover), mute, deafen and disconnect. It is a box the
+  message bar's height (`--composer-height`) with its hairline and corners, on the same rows: the
+  same top and bottom, its contents and the rail's settings on the bar's centre line. While your connected
   room is on screen the panel slides away, since the call's header and controls say the same.
   The rail rings people in your room only in the DM view, where no room card shows them. It lists
   you first, then who is online, with the offline people together at its far end: the bottom of a

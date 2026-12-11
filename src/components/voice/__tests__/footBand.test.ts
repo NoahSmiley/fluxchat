@@ -4,14 +4,15 @@ import { resolve } from "path";
 
 /**
  * The window's foot is one band: the sidebar's voice panel, the composer and the rail's settings
- * share the composer shell's one-line height (--composer-height, base.css), so the panel's top
- * hairline is level with the shell's top edge and their contents sit on one centre line.
+ * share the composer shell's one-line height (--composer-height, base.css): the panel is a box of
+ * that height with the shell's top and bottom, and their contents sit on one centre line.
  */
 const read = (path: string) => readFileSync(resolve(__dirname, path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 const base = read("../../../styles/base.css");
 const composer = read("../../chat/styles/chat-editing.css");
 const panel = read("../styles/voice-sidebar.css");
 const rail = read("../../sidebar/styles/sidebar-server.css");
+const rooms = read("../styles/voice-rooms.css");
 
 /** One rule's declarations, by its exact selector list. */
 function rule(css: string, selector: string): Record<string, string> {
@@ -38,16 +39,23 @@ describe("the window's foot band", () => {
     expect(rule(composer, ".composer-shell")["min-height"]).toBe("var(--composer-height)");
   });
 
-  it("puts the voice panel on the shell's band, ending the composer's bottom gap above the edge", () => {
+  it("makes the voice panel a box the shell's height, with the composer's bottom gap below it", () => {
+    const shell = rule(composer, ".composer-shell");
     const shellGap = rule(composer, ".composer").padding.split(/\s+/)[2];
     expect(shellGap).toBe("var(--space-4)");
-    const voice = rule(panel, ".voice-panel");
-    expect(voice.height).toBe(`calc(var(--composer-height) + ${shellGap})`);
-    expect(voice.padding.split(/\s+/)[0]).toBe("0");
-    expect(voice.padding.split(/\s+/)[2]).toBe(shellGap);
-    // The hairline is drawn inside, so it takes no row from the band.
-    expect(voice["border-top"]).toBeUndefined();
-    expect(voice["box-shadow"]).toBe("inset 0 1px 0 var(--border)");
+    const box = rule(panel, ".voice-panel");
+    expect(box.height).toBe("var(--composer-height)");
+    // The shell's hairline and corners; no hairline across the sidebar above it.
+    expect(box.border).toBe(shell.border);
+    expect(box["border-radius"]).toBe(shell["border-radius"]);
+    expect(box["box-shadow"]).toBeUndefined();
+    expect(box["align-items"]).toBe("center");
+    // The band it sits in: the gap below, and the room cards' inset (voice-rooms.css) at its sides.
+    const band = rule(panel, ".voice-panel-band");
+    const [bandTop, bandSides, bandBottom] = band.padding.split(/\s+/);
+    expect(bandTop).toBe("0");
+    expect(bandBottom).toBe(shellGap);
+    expect(rule(rooms, ".room").margin.split(/\s+/)[1]).toBe(bandSides);
   });
 
   it("puts the rail's settings on the same centre line", () => {
