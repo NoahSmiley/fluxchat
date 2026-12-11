@@ -43,10 +43,15 @@ struct DMChatScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DMHeader(dm: dm, name: otherName, notes: notes, searching: $searching, verify: { comparing = true })
-            // Down from the header's search button, and back up into it.
-            if searching { searchBar.transition(.menu(.top)) }
-            CallBar(call: session.call, edge: .top)
+            VStack(spacing: 0) {
+                DMHeader(dm: dm, name: otherName, notes: notes, searching: $searching, verify: { comparing = true })
+                // Down from the header's search button, and back up into it.
+                if searching { searchBar.transition(.menu(.top)) }
+            }
+            // Over the call bar, which slides in from under its edge and back under it.
+            .background(Theme.bgPrimary.ignoresSafeArea(edges: .top))
+            .zIndex(2)
+            CallBar(call: session.call, edge: .top).zIndex(1)
             ZStack {
                 MessageList(rows: rows, actions: actions)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }

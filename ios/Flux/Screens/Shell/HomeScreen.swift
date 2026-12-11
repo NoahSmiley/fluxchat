@@ -18,15 +18,21 @@ struct HomeScreen: View {
     var body: some View {
         let people = MemberEntry.ordered(chat).filter { !$0.isMe }
         VStack(spacing: 0) {
-            TopRow(online: people.filter(\.online).count)
-            FacesRow(people: people) {
-                setSwitching(false)
-                showingPeople = true
+            VStack(spacing: 0) {
+                TopRow(online: people.filter(\.online).count)
+                FacesRow(people: people) {
+                    setSwitching(false)
+                    showingPeople = true
+                }
+                .equatable()
+                ChannelBar(channelId: nav.channel, menuOpen: switching) { setSwitching(!switching) }
             }
-            .equatable()
-            ChannelBar(channelId: nav.channel, menuOpen: switching) { setSwitching(!switching) }
+            // Over the call bar, and the call bar over the conversation: it slides in from under the
+            // channel bar's edge and back under it, never across the bars above.
+            .background(Theme.bgPrimary.ignoresSafeArea(edges: .top))
+            .zIndex(2)
             // The call you're in, between the channel bar and the conversation.
-            CallBar(call: session.call, edge: .top)
+            CallBar(call: session.call, edge: .top).zIndex(1)
             ZStack(alignment: .top) {
                 // A container of its own (a Group would hand the clip to each chat, under the
                 // transition, so the arriving one would slide over the channel bar).

@@ -129,8 +129,11 @@ struct ChatScreen: View, Equatable {
                     rename: { renaming = thread?.name ?? "" },
                     delete: { deletingThread = true }
                 )))
+                // Over the call bar, which slides in from under its edge and back under it.
+                .background(Theme.bgPrimary.ignoresSafeArea(edges: .top))
+                .zIndex(2)
                 // The call you're in, under the header.
-                CallBar(call: session.call, edge: .top)
+                CallBar(call: session.call, edge: .top).zIndex(1)
             }
             ZStack(alignment: .top) {
             VStack(spacing: 0) {

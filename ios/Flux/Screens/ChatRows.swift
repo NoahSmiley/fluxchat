@@ -131,7 +131,10 @@ struct NewThreadScreen: View {
         let channel = chat.channel(starter.channelId)?.name ?? ""
         VStack(spacing: 0) {
             ChatHeader(title: "New thread", thread: (channel: channel, channelId: starter.channelId, archived: false))
-            CallBar(call: session.call, edge: .top)
+                // Over the call bar, which slides in from under its edge and back under it.
+                .background(Theme.bgPrimary.ignoresSafeArea(edges: .top))
+                .zIndex(2)
+            CallBar(call: session.call, edge: .top).zIndex(1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     MessageRowView(model: starterModel, actions: MessageListActions())
