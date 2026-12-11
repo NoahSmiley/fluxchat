@@ -451,6 +451,14 @@
   gap: var(--space-2);
 }
 
+/* The face and its name: the part that opens the volume on hover (Watch sits below it, apart). */
+.call-face-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .call-face-avatar {
   position: relative;
   display: flex;

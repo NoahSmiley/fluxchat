@@ -50,7 +50,7 @@ export const StageFace = memo(function StageFace({
   userId, username: accountName, image, isSelf, isMuted, isDeafened, moderated, connecting, streaming, watched = false, onWatch, volume, onVolumeChange, size,
 }: StageFaceProps) {
   const username = useDisplayName(userId, accountName);
-  const [itemEl, setItemEl] = useState<HTMLDivElement | null>(null);
+  const [personEl, setPersonEl] = useState<HTMLDivElement | null>(null);
   const [faceEl, setFaceEl] = useState<HTMLElement | null>(null);
   const adjustable = volume !== undefined && !!onVolumeChange;
   const hover = useHoverVolume(adjustable);
@@ -62,14 +62,14 @@ export const StageFace = memo(function StageFace({
 
   return (
     <div
-      ref={setItemEl}
       className="call-face"
       data-self={isSelf || undefined}
       data-connecting={connecting || undefined}
       style={{ "--face": `${size}px` } as CSSProperties}
-      onPointerEnter={hover.enter}
-      onPointerLeave={hover.leave}
     >
+      {/* The face and name are what pointing opens the volume from; Watch under them is not, so
+          reaching for Watch never brings the volume up over it. */}
+      <div ref={setPersonEl} className="call-face-person" onPointerEnter={hover.enter} onPointerLeave={hover.leave}>
       <span className="call-face-avatar">
         {adjustable ? (
           <button
@@ -88,12 +88,12 @@ export const StageFace = memo(function StageFace({
         {adjustable && (
           <HoverVolumePanel
             state={hover}
-            anchor={itemEl}
+            anchor={personEl}
             username={username}
             volume={volume}
             onChange={(v) => onVolumeChange(userId, v)}
-            // Under the name, so it stays in sight.
-            side="bottom"
+            // Under the name, so it stays in sight; above the face when Watch is under the name.
+            side={canWatch ? "top" : "bottom"}
             align="center"
             offset={8}
           />
@@ -125,6 +125,7 @@ export const StageFace = memo(function StageFace({
           {username}
         </button>
       </span>
+      </div>
       {connecting && <span className="call-face-note">Connecting</span>}
       {canWatch && (
         <button type="button" className="call-face-note call-face-watch" onClick={() => onWatch(userId)} aria-label={`Watch ${username}'s screen`}>

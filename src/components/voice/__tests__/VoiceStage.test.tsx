@@ -197,6 +197,18 @@ describe("pointing at someone opens their volume, never their card", () => {
     expect(faceButton("bob").getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("doesn't come up from Watch under the name, only from the face", () => {
+    vi.useFakeTimers();
+    stage([person("me"), person("bob")], { sharers: ["bob"] });
+    const watch = face("bob").querySelector<HTMLElement>(".call-face-watch")!;
+    point(null, watch);
+    act(() => vi.advanceTimersByTime(VOLUME_OPEN_MS * 3));
+    expect(volumePanel()).toBeNull();
+    point(watch, faceButton("bob"));
+    act(() => vi.advanceTimersByTime(VOLUME_OPEN_MS + 10));
+    expect(volumePanel()?.getAttribute("aria-label")).toBe("Volume for bob");
+  });
+
   it("stays open once pressed in, so a slider being dragged out of it isn't lost", () => {
     vi.useFakeTimers();
     stage([person("me"), person("bob")]);
