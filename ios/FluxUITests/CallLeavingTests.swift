@@ -17,12 +17,13 @@ extension VoiceCallTests {
         let harness = Harness(url: url)
         let setup = try await harness.setup()
         guard setup.phase == "default" else { throw XCTSkip("for the server with its own settings (voicetest.sh's first phase)") }
-        let room = setup.roomId
-
-        // A thread to leave from: started on a message in the community's first text channel.
         let api = APIClient(baseURL: server, token: setup.phoneToken)
         let servers = try await api.servers()
         let community = try XCTUnwrap(servers.first)
+        // A room of its own: the phase's room is locked by the test before this one.
+        let room = try await api.createRoom(serverId: community.id, name: "Leaving").id
+
+        // A thread to leave from: started on a message in the community's first text channel.
         let channels = try await api.channels(serverId: community.id)
         let text = try XCTUnwrap(channels.first { $0.type == .text })
         let starter = try await api.send("leaving from a thread", to: text.id, nonce: UUID().uuidString)
@@ -36,7 +37,7 @@ extension VoiceCallTests {
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", setup.phoneServer,
                                 "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
-                                "-FluxCallTone", "660", "-FluxOpen", text.name]
+                                "-FluxCallTone", "660", "-FluxNoPush", "YES", "-FluxOpen", text.name]
         app.launch()
         let menu = app.descendants(matching: .any)["channel-switcher"]
         let leave = app.buttons["call-leave"]
