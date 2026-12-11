@@ -127,11 +127,6 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.call-strip-open:hover .call-strip-title {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  text-decoration-thickness: 1px;
-}
 
 /* The cover says whether the room's track plays: paused, it dims under a pause mark; while the
    server gets it ready, a spinner. Playing, it is just the cover. */

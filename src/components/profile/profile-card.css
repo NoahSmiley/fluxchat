@@ -268,9 +268,4 @@
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
-/* A name that opens the card underlines on hover, as Discord's does. */
-.profile-trigger[data-name]:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-thickness: 1px;
-}
+
