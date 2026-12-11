@@ -61,7 +61,7 @@ struct ImageViewer: View {
                     .background(Capsule().fill(Theme.bgTertiary))
                     .padding(.bottom, 24)
                     // Up from the bottom edge it lives on, and back down into it.
-                    .transition(.slide(.bottom, by: Motion.Travel.pane))
+                    .transition(.edge(.bottom))
             }
         }
         .statusBarHidden()

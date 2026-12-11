@@ -225,12 +225,12 @@ struct Composer: View {
                 .type(.xs)
                 .foregroundStyle(Theme.textMuted)
                 .accessibilityIdentifier("reconnecting")
-                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
+                .transition(.slide(.bottom, by: Motion.Travel.line, enter: Motion.enterSmall, exit: Motion.exitSmall))
         case .notice(let notice):
             Text(notice)
                 .type(.xs)
                 .foregroundStyle(Theme.danger)
-                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
+                .transition(.slide(.bottom, by: Motion.Travel.line, enter: Motion.enterSmall, exit: Motion.exitSmall))
         case .typing(let names):
             HStack(spacing: 6) {
                 TypingDots()
@@ -239,7 +239,7 @@ struct Composer: View {
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
             }
-            .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
+            .transition(.slide(.bottom, by: Motion.Travel.line, enter: Motion.enterSmall, exit: Motion.exitSmall))
         }
     }
 

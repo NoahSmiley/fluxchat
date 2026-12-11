@@ -197,7 +197,7 @@ struct ChatScreen: View, Equatable {
                 ChannelSwitcher(current: channelId) { setSwitching(false) }
                     .padding(.top, 6)
                     .padding(.bottom, 24)
-                    .transition(.menu(.top, enter: Motion.enterPanel, exit: Motion.exitPanel))
+                    .transition(.menu(.top))
             }
             }
         }
@@ -386,7 +386,7 @@ struct ChatScreen: View, Equatable {
         if open {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        withAnimation(open ? Motion.enterPanel : Motion.exitPanel) { switching = open }
+        withAnimation(open ? Motion.enterSmall : Motion.exitSmall) { switching = open }
     }
 
     /// The line above the field: "Reconnecting…" while the socket is down, the server's last
@@ -848,9 +848,9 @@ struct ChatScreen: View, Equatable {
 private struct Pill: View {
     let text: String
     var spinning = false
-    /// Going: back up 24 points, its opacity down at the end.
+    /// Going: back up under the chat's top edge, its opacity riding along.
     var leaving = false
-    /// Arrived: down 24 points from the top once it's there, its opacity up at the start.
+    /// Arrived: down from under the chat's top edge (its height and its gap) once it's there.
     @State private var arrived = false
 
     var body: some View {
@@ -867,8 +867,8 @@ private struct Pill: View {
         .frame(height: 36)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
-        .offset(y: shown ? 0 : -Motion.travel(Motion.Travel.pane))
-        .animation(leaving ? Motion.fadeOut : Motion.fadeIn) { $0.opacity(shown ? 1 : 0) }
+        .offset(y: shown ? 0 : -Motion.travel(Motion.Travel.toast))
+        .opacity(shown ? 1 : 0)
         .onAppear { withAnimation(Motion.enter) { arrived = true } }
         .padding(.horizontal, 32)
         .accessibilityElement(children: .combine)

@@ -105,10 +105,10 @@ struct CallBar: View {
     @ViewBuilder private var elapsed: some View {
         if call.phase == .connecting || call.encryption?.state == .securing {
             Text("Securing").font(Inter.font(12)).foregroundStyle(Theme.textMuted)
-                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
+                .transition(.slide(.bottom, by: Motion.Travel.line, enter: Motion.enterSmall, exit: Motion.exitSmall))
         } else if call.encryption?.state == .failed {
             Text("Not encrypted").font(Inter.font(12)).foregroundStyle(Theme.danger)
-                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
+                .transition(.slide(.bottom, by: Motion.Travel.line, enter: Motion.enterSmall, exit: Motion.exitSmall))
         } else if let since = call.joinedAt {
             TimelineView(.periodic(from: since, by: 1)) { context in
                 Text(Self.clock(context.date.timeIntervalSince(since)))
@@ -116,7 +116,7 @@ struct CallBar: View {
                     .monospacedDigit()
                     .foregroundStyle(Theme.textMuted)
             }
-            .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
+            .transition(.slide(.bottom, by: Motion.Travel.line, enter: Motion.enterSmall, exit: Motion.exitSmall))
         }
     }
 

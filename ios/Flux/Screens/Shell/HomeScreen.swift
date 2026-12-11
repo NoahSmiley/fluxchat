@@ -29,11 +29,11 @@ struct HomeScreen: View {
             CallBar(call: session.call, edge: .top)
             ZStack(alignment: .top) {
                 // A container of its own (a Group would hand the clip to each chat, under the
-                // transition, so the leaving one would slide over the channel bar).
+                // transition, so the arriving one would slide over the channel bar).
                 ZStack {
                     if let channel = nav.channel {
-                        // A channel further down the list rises in from below as the one it
-                        // replaces leaves upward; one further up comes down from above.
+                        // A channel further down the list rises 32 points in from below, one
+                        // further up comes down from above; the one it replaces goes at once.
                         ChatScreen(channelId: channel, embedded: true)
                             .equatable()
                             .id(channel)
@@ -43,7 +43,7 @@ struct HomeScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The chats sliding past each other keep to the conversation's own space.
+                // The chat sliding in keeps to the conversation's own space.
                 .clipped()
                 // The channel menu stays in place, shown and hidden: making its rows (each with its
                 // own menu) and taking them down again cost a late frame each way, every time it
@@ -55,14 +55,14 @@ struct HomeScreen: View {
                         .opacity(switching ? 1 : 0)
                         .allowsHitTesting(switching)
                         .accessibilityHidden(true)
-                    // It drops from the channel bar: down a few points from it and up from 0.97
-                    // there, its opacity only at the ends (Design/Motion.swift).
+                    // It drops from the channel bar as a menu does: down 6 points from it and up
+                    // from 0.97 there, its opacity riding along (Design/Motion.swift).
                     ChannelSwitcher(current: channel, open: switching) { setSwitching(false) }
                         .padding(.top, 6)
                         .padding(.bottom, 24)
                         .scaleEffect(switching || Motion.reduced ? 1 : Motion.menuScale, anchor: .top)
                         .offset(y: switching ? 0 : -Motion.travel(Motion.Travel.menu))
-                        .animation(switching ? Motion.fadeIn : Motion.fadeOut) { $0.opacity(switching ? 1 : 0) }
+                        .opacity(switching ? 1 : 0)
                         .allowsHitTesting(switching)
                         .accessibilityHidden(!switching)
                 }
@@ -109,7 +109,7 @@ struct HomeScreen: View {
         if open {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        withAnimation(open ? Motion.enterPanel : Motion.exitPanel) { switching = open }
+        withAnimation(open ? Motion.enterSmall : Motion.exitSmall) { switching = open }
     }
 }
 

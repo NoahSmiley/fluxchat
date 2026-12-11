@@ -515,8 +515,8 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
     }
 
     /// A new message's entrance, the desktop's `.msg[data-fresh]` (chat-messages.css): it rises
-    /// into place from 10 points below on the arriving spring, its opacity up in the first few
-    /// points (Design/Motion.swift); with Reduce Motion it's there in a frame.
+    /// 12 points into place in 200 ms, its opacity riding along (Design/Motion.swift); with
+    /// Reduce Motion it's there in a frame.
     private func rise(_ ids: [String]) {
         collectionView.layoutIfNeeded()
         let cells = ids.compactMap { dataSource.indexPath(for: $0).flatMap(collectionView.cellForItem(at:)) }
@@ -528,10 +528,10 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
             cell.transform = CGAffineTransform(translationX: 0, y: -travel)
         }
         UIView.animate(Motion.enter) {
-            for cell in cells { cell.transform = .identity }
-        }
-        UIView.animate(Motion.fadeIn) {
-            for cell in cells { cell.alpha = 1 }
+            for cell in cells {
+                cell.transform = .identity
+                cell.alpha = 1
+            }
         }
     }
 
