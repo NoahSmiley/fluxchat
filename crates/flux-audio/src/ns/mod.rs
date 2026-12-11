@@ -13,6 +13,7 @@ use std::str::FromStr;
 
 use crate::frame::Frame;
 
+mod broadcast;
 mod dpdfnet;
 mod gru;
 mod switcher;
@@ -137,6 +138,26 @@ impl NsModel {
                 Box::new(dpdfnet::DpdfNet::load(&path)?)
             }
         })
+    }
+}
+
+impl NsModel {
+    /// The model exactly as tract builds it: DPDFNet-2 without its native
+    /// GRUs and loops, which are checked against it (`tools/ns-check`, the
+    /// `ns_check` test). Not for the app.
+    #[doc(hidden)]
+    pub fn build_reference(self, opts: &NsOptions) -> Result<Box<dyn NoiseSuppressor>, NsError> {
+        match self {
+            NsModel::Off => self.build(opts),
+            NsModel::DpdfNet2 => {
+                let path = opts.models_dir().ok_or(NsError::NoModelsDir)?;
+                let path = path.join(DPDFNET2_WEIGHTS);
+                if !path.is_file() {
+                    return Err(NsError::MissingWeights(path));
+                }
+                Ok(Box::new(dpdfnet::DpdfNet::load_with(&path, false)?))
+            }
+        }
     }
 }
 

@@ -1,0 +1,23 @@
+# Checks that DPDFNet-2's native paths (src/ns/gru.rs, src/ns/broadcast.rs) give tract's output
+# bit for bit, over the DNS5 headset clips and three synthetic ones, and times both. It builds
+# flux-audio's noise suppression sources alone (no WebRTC), so it runs on any computer with
+# Rust: `cargo run --release` here, or scripts/ns-check.sh for this computer or another over SSH.
+# A workspace of its own: not part of the app.
+
+[package]
+name = "flux-ns-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+log = "0.4"
+realfft = "3.3"
+thiserror = "2"
+tract-onnx = "=0.21.4"
+
+# The app's tract-linalg (NEON kernels on macOS instead of Apple AMX).
+[patch.crates-io]
+tract-linalg = { path = "../../../../third_party/tract-linalg" }

@@ -11,7 +11,9 @@
 //! offline path trims `2 * win_len` samples for that), so the end-to-end
 //! latency is 480 + 4 x 480 samples.
 //!
-//! The intra-frame GRUs run natively ([`super::gru`]), with the same output.
+//! The intra-frame GRUs run natively ([`super::gru`]) and the broadcasting
+//! element-wise ops as plain loops ([`super::broadcast`]), with the same
+//! output.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,6 +22,7 @@ use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use tract_onnx::prelude::*;
 
+use super::broadcast::Broadcast;
 use super::gru::NativeGru;
 use super::{onnx_metadata, NoiseSuppressor, NsError, NsModel, SendCell, DPDFNET_LATENCY};
 use crate::frame::{Frame, FRAME_SIZE};
@@ -101,9 +104,10 @@ impl DpdfNet {
         Self::load_with(path, true)
     }
 
-    /// Loads the model, with its GRUs run natively where they give the same
-    /// bits as tract's Scans (`native`) or all of them as Scans.
-    pub(crate) fn load_with(path: &Path, native: bool) -> Result<Self, NsError> {
+    /// Loads the model with its GRUs run natively and its broadcasting
+    /// element-wise ops as loops wherever they give the same bits as tract
+    /// on this computer (`fast`), or entirely as tract builds it.
+    pub(crate) fn load_with(path: &Path, fast: bool) -> Result<Self, NsError> {
         let meta = onnx_metadata(path).map_err(load_err)?;
         if meta.get("sample_rate").map(String::as_str) != Some("48000")
             || meta.get("n_fft").map(String::as_str) != Some("960")
@@ -136,13 +140,13 @@ impl DpdfNet {
             .map_err(load_err)?
             .into_optimized()
             .map_err(load_err)?;
-        let (scans, native) = if native {
-            NativeGru::replace_scans(&mut model)
-        } else {
-            (0, 0)
-        };
-        if scans > 0 {
-            log::info!("DPDFNet: {native} of its {scans} GRU layers run natively");
+        if fast {
+            let (scans, native) = NativeGru::replace_scans(&mut model);
+            let loops = Broadcast::replace(&mut model);
+            log::info!(
+                "DPDFNet: {native} of its {scans} GRU layers run natively, {loops} broadcasting \
+                 ops as loops"
+            );
         }
         let reset_states = model
             .nodes()
@@ -284,10 +288,11 @@ mod tests {
             .collect()
     }
 
-    /// The GRU layers run natively give the very bits tract's Scans give, on
-    /// the whole model: on this computer, and so on each CI runner.
+    /// With its GRU layers run natively and its broadcasting ops as loops,
+    /// the whole model gives the very bits it gives as tract builds it: on
+    /// this computer, and so on each CI runner.
     #[test]
-    fn native_grus_give_the_same_output_bit_for_bit() {
+    fn the_native_paths_give_the_same_output_bit_for_bit() {
         let Some(dir) = NsOptions::default().models_dir() else {
             eprintln!("skipped: DPDFNet-2's weights are not here ($FLUX_AUDIO_MODELS_DIR)");
             return;

@@ -256,6 +256,11 @@ impl NativeGru {
             if facts.is_some_and(|f| same_as_scan(scan, &native, &f)) {
                 model.nodes_mut()[id].op = Box::new(native);
                 replaced += 1;
+            } else {
+                log::warn!(
+                    "DPDFNet: {} gave other bits natively than as a Scan here; it stays a Scan",
+                    node.name
+                );
             }
         }
         (scans, replaced)
