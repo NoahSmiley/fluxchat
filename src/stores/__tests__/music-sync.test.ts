@@ -4,7 +4,7 @@ import type { MusicCurrent } from "@/types/shared.js";
 vi.mock("@/lib/api/index.js", () => ({ getMusicClock: vi.fn() }));
 
 import * as api from "@/lib/api/index.js";
-import { cantKeepUp, correction, median, roomPosition } from "@/stores/music/sync.js";
+import { cantKeepUp, correction, median, roomPosition, shownPosition } from "@/stores/music/sync.js";
 import { measureClock, offsetFromSample, serverNow } from "@/stores/music/clock.js";
 import { fileQuality, formatTime, opusReason, streamLabel } from "@/components/music/format.js";
 
@@ -20,6 +20,15 @@ describe("the room's timeline", () => {
     expect(roomPosition(current({ startedAt: null, pausedAt: 5_000 }), 12_500)).toBeNull();
     expect(roomPosition(current({ loading: true }), 12_500)).toBeNull();
     expect(roomPosition(null, 0)).toBeNull();
+  });
+
+  it("shows on the bar as the timeline's place, else where it paused, held to the track (as the phone's)", () => {
+    expect(shownPosition(current({ startedAt: null, pausedAt: 2_000 }), 9_000)).toBe(2_000);
+    expect(shownPosition(current(), 12_500)).toBe(2_500);
+    expect(shownPosition(current(), 9_000)).toBe(0);
+    expect(shownPosition(current(), 999_000)).toBe(200_000);
+    expect(shownPosition(current({ loading: true }), 12_500)).toBe(0);
+    expect(shownPosition(null, 0)).toBe(0);
   });
 });
 

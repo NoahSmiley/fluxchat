@@ -4,11 +4,11 @@ import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useMusicStore } from "@/stores/music/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { Appear, Button, IconButton, Slider, SlideSwap, Spinner, Toggle, type Side } from "@/components/ui/index.js";
+import { Appear, Button, IconButton, Slider, SlideSwap, Toggle, type Side } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
-import { artAt, fileQuality, formatTime, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
-import { useRoomPosition } from "./useNowPlaying.js";
+import { artAt, fileQuality, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
+import { MusicScrubber } from "./MusicScrubber.js";
 
 /**
  * What you hear, quietly: "Opus 256", "Lossless", a lossy original's "MP3 320", or YouTube. When you
@@ -79,8 +79,6 @@ function usePreloadedCover(art: string | undefined) {
 }
 
 export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
-  const position = useRoomPosition(current);
-  const [scrub, setScrub] = useState<number | null>(null);
   const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, requests, upNext } = useMusicStore(useShallow((s) => ({
     volume: s.volume, setVolume: s.setVolume, lossless: s.lossless, setLossless: s.setLossless, seek: s.seek,
     play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice, requests: s.room?.requests ?? false,
@@ -92,7 +90,6 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
   const { entry, loading } = current;
   const paused = current.startedAt === null;
   const muted = volume === 0;
-  const shown = scrub ?? position;
 
   return (
     <div className="music-now-playing" data-state={loading ? "loading" : paused ? "paused" : "playing"}>
@@ -114,32 +111,7 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
 
       <Appear show={!!notice}>{notice && <p className="music-notice ui-drop" role="status">{notice.text}</p>}</Appear>
 
-      <div className="music-progress">
-        <Slider
-          aria-label="Position"
-          min={0}
-          max={Math.max(entry.durationMs, 1)}
-          step={1000}
-          value={shown}
-          disabled={loading}
-          formatValue={formatTime}
-          onChange={setScrub}
-          onCommit={(ms) => {
-            setScrub(null);
-            void seek(ms);
-          }}
-        />
-        <div className="music-progress-times">
-          {loading ? (
-            <span className="music-progress-time music-loading">
-              <Spinner size={12} />{entry.source === "youtube" ? "Getting it from YouTube" : "Getting it ready"}
-            </span>
-          ) : (
-            <span className="music-progress-time">{formatTime(shown)}</span>
-          )}
-          <span className="music-progress-time">{formatTime(entry.durationMs)}</span>
-        </div>
-      </div>
+      <MusicScrubber current={current} onSeek={seek} />
 
       <div className="music-controls">
         <div className="music-control-buttons">

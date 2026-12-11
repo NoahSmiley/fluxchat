@@ -18,6 +18,13 @@ export function roomPosition(current: MusicCurrent | null, serverTime: number): 
   return serverTime - current.startedAt;
 }
 
+/** Where the room is, for the position bar: the timeline's place, else where it paused, held to the track. */
+export function shownPosition(current: MusicCurrent | null, serverTime: number): number {
+  if (!current) return 0;
+  const position = roomPosition(current, serverTime) ?? current.pausedAt ?? 0;
+  return Math.max(0, Math.min(position, current.entry.durationMs));
+}
+
 export interface Correction {
   /** Jump to the room's position. */
   seek: boolean;

@@ -5,6 +5,66 @@
   gap: var(--space-1);
 }
 
+/* The position bar (MusicScrubber): the shared Slider's look (ui/Slider.css), drawn as a track, a
+   fill and a thumb that move by transform, so following the pointer and the clock every frame
+   costs no layout. The thumb's center travels from half a thumb in from each end, as a range
+   input's does, and always covers the fill's end. */
+.music-scrubber {
+  --scrub-track-h: 4px;
+  --scrub-thumb: 14px;
+
+  position: relative;
+  height: var(--scrub-thumb);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.music-scrubber-track {
+  position: absolute;
+  inset-inline: 0;
+  top: calc((var(--scrub-thumb) - var(--scrub-track-h)) / 2);
+  height: var(--scrub-track-h);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+.music-scrubber-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform: translateX(-100%);
+  will-change: transform;
+}
+
+.music-scrubber-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--scrub-thumb);
+  height: var(--scrub-thumb);
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  transition: box-shadow var(--dur-1) var(--ease-out);
+  will-change: transform;
+}
+
+/* Hover and a drag put a ring around the thumb, in the surface's own hover tint; focus, the accent. */
+.music-scrubber:hover:not([data-disabled]) .music-scrubber-thumb,
+.music-scrubber[data-dragging] .music-scrubber-thumb {
+  box-shadow: 0 0 0 4px var(--bg-modifier-active);
+}
+.music-scrubber:focus-visible .music-scrubber-thumb {
+  box-shadow: 0 0 0 3px var(--accent-line);
+}
+
+.music-scrubber[data-disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .music-progress-times {
   display: flex;
   justify-content: space-between;
