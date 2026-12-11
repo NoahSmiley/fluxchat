@@ -27,7 +27,7 @@ import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
 import { MusicQueue } from "@/components/music/MusicQueue.js";
 import { useMusicStore } from "@/stores/music/index.js";
 import { ProfileCardHost } from "@/components/profile/ProfileCardHost.js";
-import { closeProfileCard, useProfileCard } from "@/components/profile/cardStore.js";
+import { HOVER_OPEN_MS, closeProfileCard, useProfileCard } from "@/components/profile/cardStore.js";
 import { container, render, setupRender } from "@/test/render.js";
 
 setupRender();
@@ -127,17 +127,31 @@ describe("the composer", () => {
 });
 
 describe("the rail", () => {
-  it("lists and names people by nickname, and a click opens their card rather than a conversation", () => {
+  it("lists and names people by nickname, and a click opens the conversation rather than their card", () => {
     useChatStore.setState({ onlineUsers: new Set(["u1", "u2", "u3", "u4"]), userStatuses: { u1: "online", u2: "online", u3: "online", u4: "online" } });
-    const openDM = vi.fn();
-    useDMStore.setState({ openDM } as never);
+    const openDM = vi.fn(async () => {});
+    const showDMs = vi.fn();
+    useDMStore.setState({ openDM, showDMs } as never);
     render(<><ServerSidebar /><ProfileCardHost /></>);
     const names = [...container.querySelectorAll(".rail-member")].map((el) => el.getAttribute("aria-label")!.split(",")[0]);
     expect(names).toEqual(["noah (you)", "abe", "Maya R.", "Tim the Builder"]);
     act(() => container.querySelector<HTMLElement>('.rail-member[aria-label^="Maya R."]')!.click());
-    expect(openDM).not.toHaveBeenCalled();
-    expect(card()?.querySelector(".profile-card-name")?.textContent).toBe("Maya R.");
-    expect(container.querySelector('.rail-member[aria-label^="Maya R."]')!.hasAttribute("data-selected")).toBe(true);
+    expect(showDMs).toHaveBeenCalledTimes(1);
+    expect(openDM).toHaveBeenCalledWith("u3");
+    expect(card()).toBeFalsy();
+  });
+
+  it("shows their card on hover", () => {
+    vi.useFakeTimers();
+    try {
+      render(<><ServerSidebar /><ProfileCardHost /></>);
+      const maya = container.querySelector<HTMLElement>('.rail-member[aria-label^="Maya R."]')!;
+      act(() => { maya.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })); });
+      act(() => vi.advanceTimersByTime(HOVER_OPEN_MS + 10));
+      expect(card()?.querySelector(".profile-card-name")?.textContent).toBe("Maya R.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

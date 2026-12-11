@@ -14,7 +14,7 @@ import { namesById } from "@/lib/names.js";
 import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 import { STATUS_LABELS } from "@/components/profile/ProfileCard.js";
-import { profileTrigger, toggleProfile, useProfileCard } from "@/components/profile/cardStore.js";
+import { closeProfileCard, profileTrigger, toggleProfile, useProfileCard } from "@/components/profile/cardStore.js";
 import { MEMBER_DRAG_TYPE, useVoiceRooms } from "./voicePresence.js";
 
 /** How long after the members load their presence is still arriving (the server sends it person by person). */
@@ -107,13 +107,19 @@ const RailMember = memo(function RailMember({ member, name, status, isSelf, isOn
         type="button"
         className="rail-member"
         aria-label={`${name}${isSelf ? " (you)" : ""}, ${detail}`}
-        aria-haspopup="dialog"
-        aria-expanded={selected}
+        aria-description={isSelf ? "Opens your notes" : "Opens your messages with them"}
         data-offline={!isOnline && !isSelf ? "" : undefined}
         data-selected={selected || undefined}
         draggable={!isSelf}
         onDragStart={isSelf ? undefined : startDrag}
         {...profileTrigger(member.userId, "server", { side, align: "start" })}
+        // Hover shows their card; a click opens the conversation (your own face: your notes).
+        onClick={() => {
+          closeProfileCard();
+          const dms = useDMStore.getState();
+          dms.showDMs();
+          void dms.openDM(member.userId);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           toggleProfile({ userId: member.userId, anchor: e.currentTarget, scope: "server", side, align: "start" });
