@@ -34,37 +34,3 @@ struct YouTubeGlyph: View {
         .accessibilityHidden(true)
     }
 }
-
-/// The desktop's motion tokens (src/styles/base.css): durations by what moves, eased out when
-/// arriving and in when leaving (at 0.7 of the time), and in and out when moving. Reduced motion
-/// holds every one to 90 ms, as the desktop does.
-@MainActor
-enum RoomMotion {
-    enum Step {
-        /// --dur-1: hover, press.
-        case press
-        /// --dur-2: menus, popovers, toggles.
-        case menus
-        /// --dur-3: modals, panels.
-        case panels
-        /// --dur-4: layout changes.
-        case layout
-
-        @MainActor var seconds: Double {
-            if UIAccessibility.isReduceMotionEnabled { return 0.09 }
-            switch self {
-            case .press: return 0.09
-            case .menus: return 0.15
-            case .panels: return 0.22
-            case .layout: return 0.32
-            }
-        }
-    }
-
-    /// --ease-out: cubic-bezier(0.16, 1, 0.3, 1).
-    static func `in`(_ step: Step) -> Animation { .timingCurve(0.16, 1, 0.3, 1, duration: step.seconds) }
-    /// --ease-in: cubic-bezier(0.4, 0, 1, 1), at the exit's 0.7.
-    static func out(_ step: Step) -> Animation { .timingCurve(0.4, 0, 1, 1, duration: step.seconds * 0.7) }
-    /// --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1).
-    static func moving(_ step: Step) -> Animation { .timingCurve(0.65, 0, 0.35, 1, duration: step.seconds) }
-}

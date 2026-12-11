@@ -74,6 +74,9 @@ struct ChatScreen: View, Equatable {
     @State private var proxy = MessageListProxy()
     /// A word over the list for a moment ("Copied", "Saved to Photos").
     @State private var toast: String?
+    /// What the pill over the list says (the toast, or a file opening), kept while it leaves.
+    @State private var pillText: String?
+    @State private var pillLeaving = false
 
     private enum AfterSheet: Equatable {
         case delete(Message)
@@ -104,7 +107,7 @@ struct ChatScreen: View, Equatable {
     var body: some View {
         // A thread opened from a notification may not be listed yet: the notification named it.
         let name = chat.placeName(channelId) ?? fetchedThread?.name ?? PushCenter.shared.placeNames[channelId] ?? ""
-        alerts(sheets(lifecycle(screen(name: name))))
+        alerts(sheets(lifecycle(pill(screen(name: name)))))
     }
 
     /// The header, the list over the composer, and the channel menu when it is down.
@@ -155,14 +158,15 @@ struct ChatScreen: View, Equatable {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if !position.atBottom, position.far || newCount(history) > 0 {
+                    // Up from the composer's edge as you read away from the newest, back down
+                    // into it as you return.
                     JumpToPresent(newCount: newCount(history), since: liveSince(history)) {
                         proxy.scrollToBottom(animated: !position.far)
                     }
                     .padding(.bottom, 8)
-                    .transition(.opacity.combined(with: .offset(y: 6)))
+                    .transition(.slide(.bottom, by: Motion.Travel.message))
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: position)
             Composer(
                 placeholder: "Message \(name)",
                 text: $draft,
@@ -184,6 +188,7 @@ struct ChatScreen: View, Equatable {
             )
             }
             if switching {
+                // The scrim fades (it isn't content); the menu drops from the header's name.
                 Theme.scrim
                     .ignoresSafeArea(edges: .bottom)
                     .onTapGesture { setSwitching(false) }
@@ -192,11 +197,37 @@ struct ChatScreen: View, Equatable {
                 ChannelSwitcher(current: channelId) { setSwitching(false) }
                     .padding(.top, 6)
                     .padding(.bottom, 24)
-                    .transition(.opacity.combined(with: .offset(y: -8)))
+                    .transition(.menu(.top, enter: Motion.enterPanel, exit: Motion.exitPanel))
             }
             }
         }
         .background(Theme.bgPrimary)
+    }
+
+    /// The pill over the list ("Copied", "Opening plan.pdf"): down from the top edge it lives on,
+    /// and back up into it. Its own state moves it, not a transition: what puts it up is often the
+    /// message's sheet closing, whose change comes with SwiftUI's animations off.
+    private func pill(_ view: some View) -> some View {
+        let label = opening.map { "Opening \($0)" } ?? toast
+        return view
+        .overlay(alignment: .top) {
+            if let pillText {
+                Pill(text: pillText, spinning: opening != nil, leaving: pillLeaving)
+                    .padding(.top, embedded ? 8 : Theme.headerHeight + 8)
+            }
+        }
+        .onChange(of: label) { _, label in
+            if let label {
+                pillLeaving = false
+                pillText = label
+            } else if pillText != nil {
+                withAnimation(Motion.exit) { pillLeaving = true }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if pillLeaving { pillText = nil }
+                }
+            }
+        }
     }
 
     /// Opening and leaving: the draft, the read point, the thread's details, a jump on its way.
@@ -204,13 +235,6 @@ struct ChatScreen: View, Equatable {
         let history = chat.histories[channelId]
         return view
         .sheet(isPresented: $showingPeople) { PeopleSheet() }
-        .overlay(alignment: .top) {
-            if let label = opening.map({ "Opening \($0)" }) ?? toast {
-                Pill(text: label, spinning: opening != nil)
-                    .padding(.top, embedded ? 8 : Theme.headerHeight + 8)
-                    .transition(.opacity)
-            }
-        }
         .fullScreenCover(item: $viewing) { gallery in
             ImageViewer(items: gallery.items, index: gallery.index)
         }
@@ -362,7 +386,7 @@ struct ChatScreen: View, Equatable {
         if open {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        withAnimation(.easeOut(duration: 0.16)) { switching = open }
+        withAnimation(open ? Motion.enterPanel : Motion.exitPanel) { switching = open }
     }
 
     /// The line above the field: "Reconnecting…" while the socket is down, the server's last
@@ -564,10 +588,11 @@ struct ChatScreen: View, Equatable {
     }
 
     private func say(_ text: String) {
-        withAnimation(.easeOut(duration: 0.15)) { toast = text }
+        // The pill moves itself in and out (the overlay in `lifecycle`).
+        toast = text
         Task {
             try? await Task.sleep(for: .seconds(2))
-            if toast == text { withAnimation(.easeOut(duration: 0.15)) { toast = nil } }
+            if toast == text { toast = nil }
         }
     }
 
@@ -709,9 +734,9 @@ struct ChatScreen: View, Equatable {
     /// A file from a message, fetched once and shown in Quick Look.
     private func open(_ file: AttachmentFile) {
         guard opening == nil else { return }
-        withAnimation(.easeOut(duration: 0.15)) { opening = file.attachment.filename }
+        opening = file.attachment.filename
         Task {
-            defer { withAnimation(.easeOut(duration: 0.15)) { opening = nil } }
+            defer { opening = nil }
             guard let local = try? await FileDownloads.fetch(file) else {
                 chat.report("Couldn't open \(file.attachment.filename).")
                 return
@@ -823,8 +848,13 @@ struct ChatScreen: View, Equatable {
 private struct Pill: View {
     let text: String
     var spinning = false
+    /// Going: back up 24 points, its opacity down at the end.
+    var leaving = false
+    /// Arrived: down 24 points from the top once it's there, its opacity up at the start.
+    @State private var arrived = false
 
     var body: some View {
+        let shown = arrived && !leaving
         HStack(spacing: 8) {
             if spinning { ProgressView().controlSize(.small).tint(Theme.textSecondary) }
             Text(text)
@@ -837,6 +867,9 @@ private struct Pill: View {
         .frame(height: 36)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgTertiary))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+        .offset(y: shown ? 0 : -Motion.travel(Motion.Travel.pane))
+        .animation(leaving ? Motion.fadeOut : Motion.fadeIn) { $0.opacity(shown ? 1 : 0) }
+        .onAppear { withAnimation(Motion.enter) { arrived = true } }
         .padding(.horizontal, 32)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)

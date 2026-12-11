@@ -71,7 +71,7 @@ struct SearchScreen: View {
 
     private func close() {
         focused = false
-        withAnimation(Navigator.slide) { nav.searching = false }
+        nav.searching = false
     }
 
     private var header: some View {
@@ -105,6 +105,7 @@ struct SearchScreen: View {
                     }
                     // "Clear search" once a search has come back, as the desktop's says once it has results.
                     .accessibilityLabel(phase == .done || !results.isEmpty ? "Clear search" : "Clear")
+                    .transition(.pop)
                 }
             }
             .padding(.leading, 12)

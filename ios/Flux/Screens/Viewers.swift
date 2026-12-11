@@ -60,7 +60,8 @@ struct ImageViewer: View {
                     .frame(height: 36)
                     .background(Capsule().fill(Theme.bgTertiary))
                     .padding(.bottom, 24)
-                    .transition(.opacity)
+                    // Up from the bottom edge it lives on, and back down into it.
+                    .transition(.slide(.bottom, by: Motion.Travel.pane))
             }
         }
         .statusBarHidden()
@@ -140,9 +141,9 @@ struct ImageViewer: View {
         Task {
             let done = await PhotoSaver.save([item.url])
             UINotificationFeedbackGenerator().notificationOccurred(done ? .success : .error)
-            withAnimation(.easeOut(duration: 0.15)) { saved = done ? "Saved to Photos" : "Couldn't save to Photos" }
+            withAnimation(Motion.enter) { saved = done ? "Saved to Photos" : "Couldn't save to Photos" }
             try? await Task.sleep(for: .seconds(1.6))
-            withAnimation(.easeOut(duration: 0.15)) { saved = nil }
+            withAnimation(Motion.exit) { saved = nil }
         }
     }
 }

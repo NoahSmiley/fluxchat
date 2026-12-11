@@ -10,6 +10,8 @@ struct RoomStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Someone's stream and the room's track each slide down into the card as they start,
+            // and back up out of it as they stop (StreamLine, NowPlayingStrip).
             if let screen = media.screen { StreamLine(media: media, screen: screen) }
             NowPlayingStrip(media: media, music: media.music)
             HStack(spacing: 8) {
@@ -40,7 +42,7 @@ private struct RoomChipLabel: View {
         HStack(spacing: 6) {
             IconView(icon: icon, size: 16)
             Text(label).font(Inter.font(12.5, .semibold))
-            if count > 0 { Badge(count: count, tone: .accent) }
+            if count > 0 { Badge(count: count, tone: .accent).transition(.pop) }
         }
         .foregroundStyle(count > 0 ? Theme.textPrimary : Theme.textSecondary)
         .frame(maxWidth: .infinity, minHeight: 36)
@@ -110,6 +112,7 @@ private struct StreamLine: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("call-streaming")
+            .transition(.row)
         }
     }
 }
@@ -128,6 +131,7 @@ struct NowPlayingStrip: View {
             let said = current.isPaused ? "Paused" : current.loading ? "Getting it ready" : "Now playing"
             HStack(spacing: 10) {
                 Button { media.panel = .music } label: {
+                    // The next track slides in from the right as the last goes out to the left.
                     HStack(spacing: 10) {
                         MusicArt(art: entry.art, size: 36, paused: current.isPaused, loading: current.loading)
                         VStack(alignment: .leading, spacing: 1) {
@@ -141,6 +145,8 @@ struct NowPlayingStrip: View {
                         }
                         Spacer(minLength: 4)
                     }
+                    .id(entry.id)
+                    .transition(.asymmetric(insertion: .slide(.trailing, by: Motion.Travel.pane), removal: .slide(.leading, by: Motion.Travel.pane)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -148,7 +154,7 @@ struct NowPlayingStrip: View {
                 .accessibilityLabel("\(said): \(entry.title) by \(entry.artist). Open music")
                 .accessibilityIdentifier("call-now-playing")
                 Button { current.isPaused ? music.play() : music.pause() } label: {
-                    IconView(icon: current.isPaused ? .play : .pause, size: 18)
+                    TurningIcon(icon: current.isPaused ? .play : .pause, size: 18)
                 }
                 .buttonStyle(IconButtonStyle(size: 40))
                 .disabled(current.loading)
@@ -159,6 +165,7 @@ struct NowPlayingStrip: View {
                     .accessibilityLabel(music.room?.queue.first.map { "Skip to \($0.title)" } ?? "Skip")
                     .accessibilityIdentifier("strip-skip")
             }
+            .transition(.row)
         }
     }
 }

@@ -98,7 +98,7 @@ struct ForwardSheet: View {
                         .submitLabel(.send)
                         .onSubmit { forward() }
                     if let problem {
-                        Text(problem).type(.sm).foregroundStyle(Theme.danger)
+                        Text(problem).type(.sm).foregroundStyle(Theme.danger).transition(.row)
                     }
                 }
                 .padding(16)
@@ -160,9 +160,10 @@ struct ForwardSheet: View {
                         Circle()
                             .fill(Theme.accent)
                             .frame(width: 8, height: 8)
-                            .scaleEffect(isChosen ? 1 : 0.01)
+                            .scaleEffect(isChosen || Motion.reduced ? 1 : 0.01)
                             .opacity(isChosen ? 1 : 0)
-                            .animation(.easeOut(duration: 0.09), value: isChosen)
+                            // It pops in (just past its size and back) and shrinks away.
+                            .animation(isChosen ? Motion.pop : Motion.exitSmall, value: isChosen)
                     }
                     .frame(width: 16, height: 16)
             }
@@ -330,17 +331,20 @@ struct CreatePollSheet: View {
                                     .focused($focus, equals: index)
                                 if index >= PollText.minAnswers {
                                     Button {
-                                        answers.remove(at: index)
+                                        withAnimation(Motion.move) { _ = answers.remove(at: index) }
                                         focus = min(index, answers.count - 1)
                                     } label: { IconView(icon: .close, size: 16) }
                                         .buttonStyle(IconButtonStyle())
                                         .accessibilityLabel("Remove answer \(index + 1)")
                                 }
                             }
+                            // A new answer slides down into place under the last, the rest making
+                            // room; a removed one slides back up as they close over it.
+                            .transition(.row)
                         }
                         if answers.count < PollText.maxAnswers {
                             Button {
-                                answers.append("")
+                                withAnimation(Motion.move) { answers.append("") }
                                 focus = answers.count - 1
                             } label: {
                                 Label { Text("Add answer") } icon: { IconView(icon: .plus, size: 16) }
@@ -369,9 +373,9 @@ struct CreatePollSheet: View {
                     .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
                     .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
                     if let error = check.error {
-                        Text(error).type(.sm).foregroundStyle(Theme.danger)
+                        Text(error).type(.sm).foregroundStyle(Theme.danger).transition(.row)
                     } else if offline {
-                        Text("Reconnecting. Post again in a moment.").type(.sm).foregroundStyle(Theme.danger)
+                        Text("Reconnecting. Post again in a moment.").type(.sm).foregroundStyle(Theme.danger).transition(.row)
                     }
                 }
                 .padding(16)

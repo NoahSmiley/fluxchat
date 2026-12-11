@@ -110,12 +110,17 @@ final class Navigator {
         if let chat, chat.channel(channelId) == nil {
             push(channelId)
         } else {
-            withAnimation(Self.swap) { show(channelId) }
+            show(channelId)
         }
     }
 
-    /// Home shows the channel, and opens on it next time.
+    /// Home shows the channel, and opens on it next time. Its chat slides in from the side the
+    /// channel lies on in the list (Motion's channel swap): from below for one further down.
     func show(_ channelId: String) {
+        if let channel, channel != channelId, let ids = chat?.channelRows.map(\.channel.id),
+           let from = ids.firstIndex(of: channel), let to = ids.firstIndex(of: channelId) {
+            PaneSide.channel = to > from ? 1 : -1
+        }
         channel = channelId
         UserDefaults.standard.set(channelId, forKey: Self.lastChannelKey)
     }
@@ -160,11 +165,6 @@ final class Navigator {
         searching = false
         path = [.dm(dmChannelId)]
     }
-
-    /// A screen's slide over another (search): quick, settling without a bounce, as a push moves.
-    static let slide = Animation.spring(response: 0.34, dampingFraction: 1)
-    /// A channel swapping in Home: the desktop's fade (`ui-fade-in`, --dur-2 and --ease-out).
-    static let swap = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.15)
 
     /// The channel Home showed last, which the app opens on.
     static let lastChannelKey = "FluxLastChannel"

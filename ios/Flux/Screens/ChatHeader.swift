@@ -76,6 +76,7 @@ struct ChatHeader: View {
                 if mentionsElsewhere > 0 {
                     Circle().fill(Theme.mention).frame(width: 8, height: 8).padding(.leading, 2)
                         .accessibilityLabel("Mentioned elsewhere")
+                        .transition(.pop)
                 }
             }
         }
@@ -87,18 +88,23 @@ struct ChatHeader: View {
     private func faces(_ open: @escaping () -> Void) -> some View {
         let on = MemberEntry.ordered(chat).filter(\.online)
         return Button(action: open) {
+            let shown = Array(on.filter { !$0.isMe }.prefix(4))
             HStack(spacing: 6) {
                 HStack(spacing: -7) {
-                    ForEach(on.filter { !$0.isMe }.prefix(4)) { person in
+                    // Someone coming on scales up into their place as the others slide over.
+                    ForEach(shown) { person in
                         Avatar(name: person.member.displayName, url: person.member.image, size: 26)
                             .padding(2)
                             .background(Circle().fill(Theme.bgPrimary))
+                            .transition(.face)
                     }
                 }
+                .animation(Motion.move, value: shown.map(\.id))
                 Text("\(on.count)")
                     .type(size: 13, leading: 16, .semibold)
                     .monospacedDigit()
                     .foregroundStyle(Theme.textSecondary)
+                    .rolling(on.count)
             }
             .frame(height: 44)
             .contentShape(Rectangle())

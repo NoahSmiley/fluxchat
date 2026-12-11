@@ -11,8 +11,11 @@ struct MusicTab: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                // The track playing slides down into the idle line's place as music starts, and
+                // back up out of it as the room falls quiet.
                 if let current = music.current {
                     MusicNowPlaying(music: music, current: current)
+                        .transition(.row)
                 } else {
                     HStack(spacing: 12) {
                         IconView(icon: .music, size: 22)
@@ -27,6 +30,7 @@ struct MusicTab: View {
                     .padding(16)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("music-idle")
+                    .transition(.row)
                 }
                 MusicSearch(music: music)
                 MusicQueue(music: music)
@@ -400,7 +404,6 @@ private struct MusicResultRow: View {
 /// Up next: everyone's additions in order, each with where it plays from and who added it.
 struct MusicQueue: View {
     @ObservedObject var music: RoomMusicController
-    @Environment(ChatStore.self) private var chat
 
     var body: some View {
         let queue = music.room?.queue ?? []
@@ -414,33 +417,60 @@ struct MusicQueue: View {
                     .frame(minHeight: 36)
                     .accessibilityIdentifier("music-queue-empty")
             }
-            ForEach(queue) { entry in
-                HStack(spacing: 10) {
-                    MusicArt(art: entry.art, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title).type(.md, .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                        Text("\(entry.artist) · added by \(entry.addedBy == music.me.id ? "you" : chat.displayName(of: entry.addedBy))")
-                            .type(.xs)
-                            .foregroundStyle(Theme.textMuted)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if entry.isYouTube {
-                        YouTubeGlyph().frame(width: 14, height: 14).foregroundStyle(Theme.textMuted).accessibilityLabel("YouTube")
-                    } else if entry.quality?.lossless == true {
-                        Badge(label: "Lossless")
-                    }
-                    Button { music.remove(entry.id) } label: { IconView(icon: .close, size: 16) }
-                        .buttonStyle(IconButtonStyle(size: 44))
-                        .accessibilityLabel("Remove \(entry.title)")
-                        .accessibilityIdentifier("remove-\(entry.id)")
-                }
-                .padding(.leading, 16)
-                .padding(.trailing, 6)
-                .frame(minHeight: 56)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("queue-\(entry.id)")
-            }
+            // Made by the row's own init, not a closure of this body: SwiftUI may make a list's
+            // items on its render thread while something animates (ChannelList.swift).
+            ForEach(queue.map { QueueRow.Item(entry: $0, mine: $0.addedBy == music.me.id, remove: { music.remove($0) }) },
+                    content: QueueRow.init)
         }
+        // A track added slides down into place at the foot; one played or removed slides back up
+        // as the rest close over it.
+        .animation(Motion.move, value: queue.map(\.id))
+    }
+}
+
+/// A track waiting: its art, title, artist and who added it, and a way to take it out.
+private struct QueueRow: View {
+    struct Item: Identifiable {
+        let entry: MusicEntry
+        let mine: Bool
+        let remove: @MainActor (String) -> Void
+        var id: String { entry.id }
+    }
+
+    let item: Item
+    @Environment(ChatStore.self) private var chat
+
+    nonisolated init(_ item: Item) {
+        self.item = item
+    }
+
+    var body: some View {
+        let entry = item.entry
+        HStack(spacing: 10) {
+            MusicArt(art: entry.art, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title).type(.md, .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                Text("\(entry.artist) · added by \(item.mine ? "you" : chat.displayName(of: entry.addedBy))")
+                    .type(.xs)
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if entry.isYouTube {
+                YouTubeGlyph().frame(width: 14, height: 14).foregroundStyle(Theme.textMuted).accessibilityLabel("YouTube")
+            } else if entry.quality?.lossless == true {
+                Badge(label: "Lossless")
+            }
+            Button { item.remove(entry.id) } label: { IconView(icon: .close, size: 16) }
+                .buttonStyle(IconButtonStyle(size: 44))
+                .accessibilityLabel("Remove \(entry.title)")
+                .accessibilityIdentifier("remove-\(entry.id)")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
+        .frame(minHeight: 56)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("queue-\(entry.id)")
+        .transition(.row)
     }
 }

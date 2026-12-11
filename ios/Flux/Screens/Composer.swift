@@ -61,12 +61,15 @@ struct Composer: View {
                 .padding(.horizontal, 4)
                 .frame(height: 18, alignment: .leading)
             VStack(spacing: 0) {
+                // The reply or edit bar and the files' tray rise out of the field; the field's
+                // own buttons pop back as editing ends.
                 bar
                 if !uploads.isEmpty, !mode.isEditing {
                     UploadTray(queue: uploads)
+                        .transition(.slide(.bottom))
                 }
                 HStack(alignment: .bottom, spacing: 0) {
-                    if !mode.isEditing, allowsFiles { attach }
+                    if !mode.isEditing, allowsFiles { attach.transition(.pop) }
                     TextField("", text: $text, selection: $selection, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.textMuted),
                               axis: .vertical)
                         .lineLimit(1...6)
@@ -86,6 +89,7 @@ struct Composer: View {
                         }
                         .accessibilityLabel("Emoji")
                         .accessibilityIdentifier("expressions")
+                        .transition(.pop)
                     }
                     Button {
                         if send() { text = "" }
@@ -186,18 +190,16 @@ struct Composer: View {
         if let trigger = Suggest.trigger(text) {
             let options = SuggestionOption.options(for: trigger, from: source)
             if !options.isEmpty {
+                let pick: @MainActor (String) -> Void = { value in
+                    text = Suggest.complete(text, trigger, with: value)
+                    caretToEnd()
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(options) { option in
-                            Button {
-                                text = Suggest.complete(text, trigger, with: option.value)
-                                caretToEnd()
-                            } label: {
-                                SuggestionRow(option: option)
-                            }
-                            .buttonStyle(RowButtonStyle())
-                            .accessibilityIdentifier("suggestion-\(option.value)")
-                        }
+                        // Made by the row's own init, not a closure of this body: SwiftUI may make
+                        // a list's items on its render thread while something animates
+                        // (ChannelList.swift), and these change with each letter typed.
+                        ForEach(options.map { SuggestionButton.Item(option: $0, pick: pick) }, content: SuggestionButton.init)
                     }
                     .padding(.vertical, 4)
                 }
@@ -206,10 +208,13 @@ struct Composer: View {
                 .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
                 .accessibilityLabel(trigger.kind == .mention ? "Members" : "Emoji")
+                // Up a few points from the field it hangs over, and back down into it.
+                .transition(.menu(.bottom))
             }
         }
     }
 
+    /// Each line rises into its reserved place from the field, and sinks back into it.
     @ViewBuilder
     private var statusLine: some View {
         switch status {
@@ -220,10 +225,12 @@ struct Composer: View {
                 .type(.xs)
                 .foregroundStyle(Theme.textMuted)
                 .accessibilityIdentifier("reconnecting")
+                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
         case .notice(let notice):
             Text(notice)
                 .type(.xs)
                 .foregroundStyle(Theme.danger)
+                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
         case .typing(let names):
             HStack(spacing: 6) {
                 TypingDots()
@@ -232,6 +239,7 @@ struct Composer: View {
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
             }
+            .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
         }
     }
 
@@ -275,6 +283,7 @@ struct Composer: View {
                         .foregroundStyle(ping ? Theme.accent : Theme.textSecondary)
                         .frame(width: 32, height: 32)
                         .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(ping ? Theme.accentSoft : .clear))
+                        .animation(Motion.enterSmall, value: ping)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(ping ? "Mentioning \(author(original))" : "Not mentioning \(author(original))")
@@ -283,6 +292,7 @@ struct Composer: View {
             .padding(.leading, 12)
             .padding(.trailing, 4)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            .transition(.slide(.bottom))
         case .editing:
             HStack(spacing: 4) {
                 Text("Editing message")
@@ -294,6 +304,7 @@ struct Composer: View {
             .padding(.leading, 12)
             .padding(.trailing, 4)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            .transition(.slide(.bottom))
         }
     }
 

@@ -32,6 +32,8 @@ struct SignInView: View {
                         .foregroundStyle(Theme.textPrimary)
                         .accessibilityAddTraits(.isHeader)
 
+                    // What went wrong slides down into place under the title, and back up as it's
+                    // cleared.
                     if auth.upgrade {
                         alert {
                             VStack(alignment: .leading, spacing: 8) {
@@ -43,6 +45,7 @@ struct SignInView: View {
                                     .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
                             }
                         }
+                        .transition(.row)
                     } else if let error = auth.error {
                         alert {
                             Text(error)
@@ -50,6 +53,7 @@ struct SignInView: View {
                                 .foregroundStyle(Theme.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .transition(.row)
                     }
 
                     passwordForm

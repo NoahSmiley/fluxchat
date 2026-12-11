@@ -44,7 +44,8 @@ struct DMChatScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             DMHeader(dm: dm, name: otherName, notes: notes, searching: $searching, verify: { comparing = true })
-            if searching { searchBar }
+            // Down from the header's search button, and back up into it.
+            if searching { searchBar.transition(.menu(.top)) }
             CallBar(call: session.call, edge: .top)
             ZStack {
                 MessageList(rows: rows, actions: actions)
@@ -60,7 +61,9 @@ struct DMChatScreen: View {
                 }
             }
             if let error = dms.errors[dmChannelId] {
+                // Up out of the composer it sits on, and back down into it.
                 DMErrorStrip(text: error, dismiss: { dms.clearError(dmChannelId) }, retry: { Task { await dms.retryEncryptionSetup(dmChannelId) } })
+                    .transition(.slide(.bottom))
             }
             if let dm {
                 DMKeysGate(dm: dm, name: otherName, notes: notes, comparing: $comparing) {

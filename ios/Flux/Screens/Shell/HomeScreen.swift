@@ -28,17 +28,23 @@ struct HomeScreen: View {
             // The call you're in, between the channel bar and the conversation.
             CallBar(call: session.call, edge: .top)
             ZStack(alignment: .top) {
-                Group {
+                // A container of its own (a Group would hand the clip to each chat, under the
+                // transition, so the leaving one would slide over the channel bar).
+                ZStack {
                     if let channel = nav.channel {
+                        // A channel further down the list rises in from below as the one it
+                        // replaces leaves upward; one further up comes down from above.
                         ChatScreen(channelId: channel, embedded: true)
                             .equatable()
                             .id(channel)
-                            .transition(.opacity)
+                            .transition(.channelSwap)
                     } else {
                         loading
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The chats sliding past each other keep to the conversation's own space.
+                .clipped()
                 // The channel menu stays in place, shown and hidden: making its rows (each with its
                 // own menu) and taking them down again cost a late frame each way, every time it
                 // opened and closed. Hidden, nothing in it can be touched or read out.
@@ -49,11 +55,14 @@ struct HomeScreen: View {
                         .opacity(switching ? 1 : 0)
                         .allowsHitTesting(switching)
                         .accessibilityHidden(true)
+                    // It drops from the channel bar: down a few points from it and up from 0.97
+                    // there, its opacity only at the ends (Design/Motion.swift).
                     ChannelSwitcher(current: channel, open: switching) { setSwitching(false) }
                         .padding(.top, 6)
                         .padding(.bottom, 24)
-                        .opacity(switching ? 1 : 0)
-                        .offset(y: switching ? 0 : -8)
+                        .scaleEffect(switching || Motion.reduced ? 1 : Motion.menuScale, anchor: .top)
+                        .offset(y: switching ? 0 : -Motion.travel(Motion.Travel.menu))
+                        .animation(switching ? Motion.fadeIn : Motion.fadeOut) { $0.opacity(switching ? 1 : 0) }
                         .allowsHitTesting(switching)
                         .accessibilityHidden(!switching)
                 }
@@ -100,7 +109,7 @@ struct HomeScreen: View {
         if open {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        withAnimation(.easeOut(duration: 0.16)) { switching = open }
+        withAnimation(open ? Motion.enterPanel : Motion.exitPanel) { switching = open }
     }
 }
 
@@ -119,6 +128,8 @@ private struct TopRow: View {
             Text("Online · \(online)")
                 .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
                 .foregroundStyle(Theme.textMuted)
+                // Its count rolls up as someone comes on, down as someone goes.
+                .rolling(online)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("online-count")
             Spacer(minLength: 8)
@@ -127,14 +138,14 @@ private struct TopRow: View {
                     .frame(width: 40, height: 44)
                     .overlay(alignment: .topTrailing) {
                         if mentions > 0 {
-                            Badge(count: mentions, tone: .mention).offset(y: 4)
+                            Badge(count: mentions, tone: .mention).offset(y: 4).transition(.pop)
                         }
                     }
             }
             .buttonStyle(HeaderIconStyle())
             .accessibilityLabel(mentions > 0 ? "Mentions, \(mentions) new" : "Mentions")
             .accessibilityIdentifier("home-mentions")
-            Button { withAnimation(Navigator.slide) { nav.searching = true } } label: {
+            Button { nav.searching = true } label: {
                 IconView(icon: .search, size: 20).frame(width: 40, height: 44)
             }
             .buttonStyle(HeaderIconStyle())
@@ -145,7 +156,7 @@ private struct TopRow: View {
                     .frame(width: 40, height: 44)
                     .overlay(alignment: .topTrailing) {
                         if unreadDMs > 0 {
-                            Badge(count: unreadDMs, tone: .mention).offset(y: 4)
+                            Badge(count: unreadDMs, tone: .mention).offset(y: 4).transition(.pop)
                         }
                     }
             }
@@ -192,7 +203,6 @@ private struct HeaderIconStyle: ButtonStyle {
 private struct FacesRow: View, Equatable {
     let people: [MemberEntry]
     let showEveryone: () -> Void
-    @Environment(Navigator.self) private var nav
 
     /// Redrawn when the people change, not each time Home redraws (its menu opening and closing,
     /// a channel swapping in).
@@ -202,19 +212,18 @@ private struct FacesRow: View, Equatable {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    ForEach(people) { person in
-                        Button { nav.person = person.id } label: { face(person) }
-                            .buttonStyle(.plain)
-                            .personActions(person.id)
-                            .accessibilityLabel(person.member.displayName)
-                            .accessibilityValue(person.room.map { "In \($0), \(Avatar.statusLabel(person.status))" } ?? person.detail)
-                            .accessibilityIdentifier("face-\(person.member.username)")
-                    }
+                    // Each face is made by FaceButton's own init, not a closure of this body:
+                    // SwiftUI may make a list's items on its render thread while something
+                    // animates, and a closure of a view's body traps there (ChannelList.swift).
+                    ForEach(people, content: FaceButton.init)
                 }
                 .padding(.leading, 16)
                 .padding(.trailing, 8)
                 .padding(.top, 6)
                 .padding(.bottom, 14)
+                // Someone coming on or going into a room slides to their place as the others
+                // make room; a new face scales up into its slot, a leaving one sinks out.
+                .animation(Motion.move, value: people)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("faces")
@@ -233,19 +242,39 @@ private struct FacesRow: View, Equatable {
         .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
     }
 
-    private func face(_ person: MemberEntry) -> some View {
-        Avatar(name: person.member.displayName, url: person.member.image, size: Self.size, status: person.dot)
-            .opacity(person.online ? 1 : 0.55)
-            .speakingRing(person.room != nil, size: Self.size)
-            .contentShape(Circle())
+    static let size: CGFloat = 38
+}
+
+/// One face in Home's row: a tap opens their card, a long press what you may do to them.
+private struct FaceButton: View {
+    let person: MemberEntry
+    @Environment(Navigator.self) private var nav
+
+    /// Made off the main actor when SwiftUI makes the row's items there (FacesRow).
+    nonisolated init(_ person: MemberEntry) {
+        self.person = person
     }
 
-    static let size: CGFloat = 38
+    var body: some View {
+        Button { nav.person = person.id } label: {
+            Avatar(name: person.member.displayName, url: person.member.image, size: FacesRow.size, status: person.dot)
+                .opacity(person.online ? 1 : 0.55)
+                .speakingRing(person.room != nil, size: FacesRow.size)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .personActions(person.id)
+        .accessibilityLabel(person.member.displayName)
+        .accessibilityValue(person.room.map { "In \($0), \(Avatar.statusLabel(person.status))" } ?? person.detail)
+        .accessibilityIdentifier("face-\(person.member.username)")
+        .transition(.face)
+    }
 }
 
 extension View {
     /// The desktop's speaking ring (Avatar.css `.ui-avatar-ring`): 2 in the speaking color, a gap
-    /// of 5% of the face (1.5 to 3) out from it, taking no room of its own.
+    /// of 5% of the face (1.5 to 3) out from it, taking no room of its own. Here it says someone is
+    /// in a room: it grows onto the face as they go in, and shrinks off it as they leave.
     func speakingRing(_ on: Bool, size: CGFloat) -> some View {
         let gap = min(max(1.5, size * 0.05), 3)
         return overlay {
@@ -253,6 +282,7 @@ extension View {
                 Circle()
                     .strokeBorder(Theme.accent, lineWidth: 2)
                     .padding(-(gap + 2))
+                    .transition(.grow)
                     .accessibilityHidden(true)
             }
         }
@@ -285,6 +315,7 @@ private struct ChannelBar: View {
                         .rotationEffect(.degrees(menuOpen ? 180 : 0))
                     if newElsewhere {
                         Circle().fill(Theme.mention).frame(width: 8, height: 8).padding(.leading, 2)
+                            .transition(.pop)
                     }
                 }
                 .frame(height: 44)
@@ -306,9 +337,16 @@ private struct ChannelBar: View {
                     .padding(.trailing, busiest == nil ? -8 : -6)
             }
             if let room = busiest {
+                // In from the screen's edge as a room goes live, the threads and pins sliding aside
+                // for it on the same spring; back out to the edge as it empties. Another room
+                // taking its place slides in for it.
                 LiveChip(room: room, people: chat.voiceStates[room.id] ?? [])
+                    .id(room.id)
+                    .transition(.edge(.trailing, enter: Motion.move, exit: Motion.move))
             }
         }
+        // The threads and pins slide aside for the chip, and back.
+        .animation(Motion.move, value: busiest?.id)
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .frame(height: 48)

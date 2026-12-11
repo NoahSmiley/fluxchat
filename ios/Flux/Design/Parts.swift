@@ -241,6 +241,8 @@ struct Badge: View {
                 .font(Inter.font(11, .semibold))
                 .monospacedDigit()
                 .foregroundStyle(on)
+                // Its digits roll to the next count (it pops in where it's shown: `.transition(.pop)`).
+                .rolling(min(count, 100))
                 .padding(.horizontal, 4)
                 .frame(minWidth: 16, minHeight: 16)
                 .background(Capsule().fill(color))

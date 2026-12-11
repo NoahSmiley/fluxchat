@@ -263,7 +263,8 @@ struct ChoiceRow: View {
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
-                if chosen { IconView(icon: .check, size: 18).foregroundStyle(Theme.accent) }
+                // The check pops onto the one chosen and shrinks off the last.
+                if chosen { IconView(icon: .check, size: 18).foregroundStyle(Theme.accent).transition(.pop) }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -291,6 +292,8 @@ struct FormError: View {
             .padding(.top, 10)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("form-error")
+            // Down into place under what it's about, back up as it's put right.
+            .transition(.row)
         }
     }
 }
@@ -420,6 +423,7 @@ struct SearchField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear")
+                .transition(.pop)
             }
         }
         .padding(.leading, 12)

@@ -27,21 +27,23 @@ struct DMKeysGate<Composer: View>: View {
     var body: some View {
         let locked = keys.mode == .locked
         let notice = keys.notices[dm.otherUser.id]
+        // Each notice slides up out of the composer as it's needed and back down as it's dealt
+        // with; the locked panel and a key change's notice take the composer's place the same way.
         VStack(spacing: 0) {
             if !locked {
-                if let alert = keys.snapshot.alert { BackupAlertBanner(kind: alert) }
+                if let alert = keys.snapshot.alert { BackupAlertBanner(kind: alert).transition(.slide(.bottom)) }
                 PendingKeyAction()
                 PasswordNotice()
-                if !keys.snapshot.joined.isEmpty { JoinedNotice(joined: keys.snapshot.joined) }
-                if let joinedWhile = keys.snapshot.joinedWhile { JoinedWhileNotice(joinedWhile: joinedWhile) }
-                if let notice, notice.kind == .unknownKey { UnknownKeyNotice(name: name, notice: notice) }
+                if !keys.snapshot.joined.isEmpty { JoinedNotice(joined: keys.snapshot.joined).transition(.slide(.bottom)) }
+                if let joinedWhile = keys.snapshot.joinedWhile { JoinedWhileNotice(joinedWhile: joinedWhile).transition(.slide(.bottom)) }
+                if let notice, notice.kind == .unknownKey { UnknownKeyNotice(name: name, notice: notice).transition(.slide(.bottom)) }
             }
             if locked {
-                LockedPanel()
+                LockedPanel().transition(.slide(.bottom))
             } else if let notice, notice.kind == .changed, !notes {
-                KeyChangeNotice(dm: dm, name: name, notice: notice) { comparing = true }
+                KeyChangeNotice(dm: dm, name: name, notice: notice) { comparing = true }.transition(.slide(.bottom))
             } else {
-                composer()
+                composer().transition(.slide(.bottom))
             }
         }
         .sheet(isPresented: $comparing) {

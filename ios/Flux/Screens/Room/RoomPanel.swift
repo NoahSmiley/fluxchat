@@ -38,19 +38,25 @@ struct RoomPanel: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             Theme.border.frame(height: 1)
-            Group {
-                switch tab {
-                case .streams:
-                    if let screen = media.screen {
-                        StreamsTab(media: media, screen: screen)
-                    } else {
-                        RoomEmpty(title: "No one is sharing", text: "When someone shares their screen, it shows here.")
+            // A tab's content slides in from the tab's side as the last one leaves the other way.
+            ZStack(alignment: .top) {
+                Group {
+                    switch tab {
+                    case .streams:
+                        if let screen = media.screen {
+                            StreamsTab(media: media, screen: screen)
+                        } else {
+                            RoomEmpty(title: "No one is sharing", text: "When someone shares their screen, it shows here.")
+                        }
+                    case .music: MusicTab(music: media.music)
+                    case .sounds: SoundsTab(sounds: media.sounds)
                     }
-                case .music: MusicTab(music: media.music)
-                case .sounds: SoundsTab(sounds: media.sounds)
                 }
+                .id(tab)
+                .transition(.tabSwap)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .clipped()
         }
         .background(Theme.bgTertiary)
         .presentationDetents([.large])
@@ -66,18 +72,25 @@ struct RoomPanel: View {
 private struct RoomTabs: View {
     @Binding var tab: RoomMedia.Panel
     let streams: Int
+    @Namespace private var segment
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(RoomMedia.Panel.allCases) { option in
-                Button { tab = option } label: {
+                Button { select(option) } label: {
                     HStack(spacing: 6) {
                         Text(option.title).type(.md, .medium)
-                        if option == .streams, streams > 0 { Badge(count: streams, tone: .accent) }
+                        if option == .streams, streams > 0 { Badge(count: streams, tone: .accent).transition(.pop) }
                     }
                     .foregroundStyle(tab == option ? Theme.textPrimary : Theme.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 36)
-                    .background(RoundedRectangle(cornerRadius: Theme.radiusMedium - 2).fill(tab == option ? Theme.bgHover : .clear))
+                    // The chosen segment's tint slides across to the one tapped.
+                    .background {
+                        if tab == option {
+                            RoundedRectangle(cornerRadius: Theme.radiusMedium - 2).fill(Theme.bgHover)
+                                .matchedGeometryEffect(id: "chosen", in: segment)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -89,6 +102,14 @@ private struct RoomTabs: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(Theme.bgInput))
         .overlay(RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border))
+    }
+
+    /// The tab to the right of this one comes in from the right, one to the left from the left.
+    private func select(_ option: RoomMedia.Panel) {
+        guard option != tab else { return }
+        let all = RoomMedia.Panel.allCases
+        PaneSide.tab = (all.firstIndex(of: option) ?? 0) > (all.firstIndex(of: tab) ?? 0) ? 1 : -1
+        withAnimation(Motion.move) { tab = option }
     }
 }
 

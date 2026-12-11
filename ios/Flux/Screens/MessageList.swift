@@ -206,6 +206,35 @@ final class MessageListProxy {
     func spot() -> ScrollSpot? { controller?.spot() }
 }
 
+/// The list's layout: the plain list, except that a row deleted in an animated update slides out
+/// to the leading side as it goes (its opacity down only at the end), while the rows around it
+/// close over its place.
+final class ChatListLayout: UICollectionViewCompositionalLayout {
+    private var deleted: Set<IndexPath> = []
+
+    convenience init(list: UICollectionLayoutListConfiguration) {
+        self.init { _, environment in NSCollectionLayoutSection.list(using: list, layoutEnvironment: environment) }
+    }
+
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        super.prepare(forCollectionViewUpdates: updateItems)
+        deleted = Set(updateItems.compactMap { $0.updateAction == .delete ? $0.indexPathBeforeUpdate : nil })
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        deleted = []
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
+        guard deleted.contains(itemIndexPath), let moved = attributes?.copy() as? UICollectionViewLayoutAttributes else { return attributes }
+        moved.transform = CGAffineTransform(translationX: -Motion.Travel.pane, y: 0)
+        moved.alpha = 0
+        return moved
+    }
+}
+
 /// The message list. A collection view drawn upside down, the way chat lists are built: it
 /// starts at the newest message without measuring everything above it, rows above can change
 /// height without moving what is on screen, and older pages land above it.
@@ -260,7 +289,7 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
         var list = UICollectionLayoutListConfiguration(appearance: .plain)
         list.showsSeparators = false
         list.backgroundColor = .clear
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: list))
+        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: ChatListLayout(list: list))
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = .clear
         collectionView.transform = CGAffineTransform(scaleX: 1, y: -1)
@@ -327,8 +356,22 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
         // rows are the newest); a whole new list (another channel) isn't an arrival.
         var fresh = previous.isEmpty || !opened ? [] : Array(ids.prefix { previous[$0] == nil })
         if fresh.count == ids.count { fresh = [] }
-        // The list moves as the desktop's does, at once; only what arrived comes in, rising.
-        dataSource.apply(snapshot, animatingDifferences: false)
+        // A message or two deleted from what's on screen, and nothing new: each slides out to the
+        // side as the messages around it close over its place. Anything else moves at once, as the
+        // desktop's list does; only what arrived comes in, rising.
+        let gone = Set(order).subtracting(ids)
+        let visible = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
+        if opened, !gone.isEmpty, gone.count <= 3, gone.isSubset(of: visible), Set(ids).isSubset(of: Set(order)), !Motion.reduced {
+            UIView.animate(Motion.exit) { self.dataSource.apply(snapshot, animatingDifferences: true) }
+        } else if opened, ids == order, !Motion.reduced {
+            // Only what rows hold changed (a reaction, an edit, a pin, a thread's card): applied
+            // with animations on, so what comes and goes inside a row moves on its own transition
+            // (applied without them, SwiftUI takes its own as off too) and the row's new height
+            // moves the rows around it rather than jumping them.
+            UIView.animate(Motion.move) { self.dataSource.apply(snapshot, animatingDifferences: true) }
+        } else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+        }
         if atBottom, !fresh.isEmpty { rise(fresh) }
         if newerArrived && !atBottom {
             // Something arrived below while you read above: what you read stays where it was.
@@ -471,27 +514,25 @@ final class MessageListController: UIViewController, UICollectionViewDelegate, U
         }
     }
 
-    /// A new message's entrance, the desktop's `.msg[data-fresh]` (chat-messages.css): a 6 point
-    /// rise and a fade over 150 ms, easing out; with Reduce Motion, the fade alone.
+    /// A new message's entrance, the desktop's `.msg[data-fresh]` (chat-messages.css): it rises
+    /// into place from 10 points below on the arriving spring, its opacity up in the first few
+    /// points (Design/Motion.swift); with Reduce Motion it's there in a frame.
     private func rise(_ ids: [String]) {
         collectionView.layoutIfNeeded()
         let cells = ids.compactMap { dataSource.indexPath(for: $0).flatMap(collectionView.cellForItem(at:)) }
         guard !cells.isEmpty else { return }
         // Upside down, a smaller y is lower on the screen.
-        let travel: CGFloat = UIAccessibility.isReduceMotionEnabled ? 0 : 6
+        let travel = Motion.travel(Motion.Travel.message)
         for cell in cells {
             cell.alpha = 0
             cell.transform = CGAffineTransform(translationX: 0, y: -travel)
         }
-        let curve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.16, y: 1), controlPoint2: CGPoint(x: 0.3, y: 1))
-        let animator = UIViewPropertyAnimator(duration: 0.15, timingParameters: curve)
-        animator.addAnimations {
-            for cell in cells {
-                cell.alpha = 1
-                cell.transform = .identity
-            }
+        UIView.animate(Motion.enter) {
+            for cell in cells { cell.transform = .identity }
         }
-        animator.startAnimation()
+        UIView.animate(Motion.fadeIn) {
+            for cell in cells { cell.alpha = 1 }
+        }
     }
 
     #if DEBUG
@@ -724,19 +765,24 @@ struct MessageRowView: View {
                     }
                     if let pinnedBy = model.pinnedBy {
                         PinMark(by: pinnedBy)
+                            .transition(.row)
                     }
                     if !model.reactions.isEmpty {
+                        // The first reaction pops in with its chip; the rest pop in beside it.
                         ReactionChips(messageId: model.message.id, groups: model.reactions, me: model.me,
                                       toggle: { emoji in actions.toggleReaction(emoji, model.message) },
                                       reactors: { emoji in actions.showReactors(model.message, emoji) })
                             .padding(.top, 4)
+                            .transition(.popping(from: .leading))
                     }
                     if let thread = model.thread {
                         ThreadCard(thread: thread) { actions.openThread(thread.id) }
                             .padding(.top, 4)
+                            .transition(.row)
                     } else if model.nudge {
                         ThreadNudge { actions.continueInThread(model.message) }
                             .padding(.top, 4)
+                            .transition(.row)
                     }
                 }
                 // To the row's right margin: a Spacer here would take the stack's spacing too.
@@ -1007,32 +1053,64 @@ struct ReactionChips: View {
 
     var body: some View {
         FlowLayout(spacing: 4) {
-            ForEach(groups) { group in
-                let mine = group.userIds.contains(me)
-                HStack(spacing: 6) {
-                    Text(verbatim: group.emoji).font(.system(size: 15))
-                    Text("\(group.count)")
-                        .type(.sm, .medium)
-                        .monospacedDigit()
-                }
-                .foregroundStyle(mine ? Theme.accent : Theme.textSecondary)
-                .padding(.leading, 6)
-                .padding(.trailing, 8)
-                .frame(minHeight: 26)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
-                .contentShape(Rectangle())
-                .tapOrHold(tap: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    toggle(group.emoji)
-                }, hold: { reactors(group.emoji) })
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("\(group.emoji), \(group.count) \(group.count == 1 ? "reaction" : "reactions")\(mine ? ", including yours" : "")")
-                .accessibilityAction { toggle(group.emoji) }
-                .accessibilityAction(named: "Who reacted") { reactors(group.emoji) }
-                .accessibilityIdentifier("reaction-\(messageId)-\(group.emoji)")
+            // Made by Chip's own init, not a closure of this body: SwiftUI may make a list's items
+            // on its render thread while something animates (ChannelList.swift).
+            ForEach(groups.map { Chip.Item(group: $0, mine: $0.userIds.contains(me), messageId: messageId,
+                                           toggle: { toggle($0) }, reactors: { reactors($0) }) },
+                    content: Chip.init)
+        }
+        // A new reaction pops in and the chips after it slide over for it; one taken back to
+        // nothing shrinks away as they close up.
+        .animation(Motion.move, value: groups.map(\.emoji))
+    }
+
+    /// One reaction: its emoji and count, the accent while yours is in it.
+    private struct Chip: View {
+        struct Item: Identifiable {
+            let group: ReactionGroup
+            let mine: Bool
+            let messageId: String
+            let toggle: @MainActor (String) -> Void
+            let reactors: @MainActor (String) -> Void
+            var id: String { group.emoji }
+        }
+
+        let item: Item
+
+        nonisolated init(_ item: Item) {
+            self.item = item
+        }
+
+        var body: some View {
+            let group = item.group
+            let mine = item.mine
+            HStack(spacing: 6) {
+                Text(verbatim: group.emoji).font(.system(size: 15))
+                // The count rolls up and down as people react and take theirs back.
+                Text("\(group.count)")
+                    .type(.sm, .medium)
+                    .monospacedDigit()
+                    .rolling(group.count)
             }
+            .foregroundStyle(mine ? Theme.accent : Theme.textSecondary)
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .frame(minHeight: 26)
+            .background(RoundedRectangle(cornerRadius: Theme.radiusSmall).fill(mine ? Theme.accentSoft : Theme.bgSecondary))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(mine ? Theme.accentLine : Theme.border))
+            .animation(Motion.enterSmall, value: mine)
+            .contentShape(Rectangle())
+            .tapOrHold(tap: {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                item.toggle(group.emoji)
+            }, hold: { item.reactors(group.emoji) })
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(group.emoji), \(group.count) \(group.count == 1 ? "reaction" : "reactions")\(mine ? ", including yours" : "")")
+            .accessibilityAction { item.toggle(group.emoji) }
+            .accessibilityAction(named: "Who reacted") { item.reactors(group.emoji) }
+            .accessibilityIdentifier("reaction-\(item.messageId)-\(group.emoji)")
+            .transition(.pop)
         }
     }
 }

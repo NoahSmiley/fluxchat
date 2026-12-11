@@ -81,6 +81,30 @@ struct SuggestionOption: Identifiable {
     }
 }
 
+/// One of the composer's suggestions, which completes what is typed (Composer's list).
+struct SuggestionButton: View {
+    struct Item: Identifiable {
+        let option: SuggestionOption
+        let pick: @MainActor (String) -> Void
+        var id: SuggestionOption.ID { option.id }
+    }
+
+    let item: Item
+
+    /// Made off the main actor when SwiftUI makes the list's items there (Composer).
+    nonisolated init(_ item: Item) {
+        self.item = item
+    }
+
+    var body: some View {
+        Button { item.pick(item.option.value) } label: {
+            SuggestionRow(option: item.option)
+        }
+        .buttonStyle(RowButtonStyle())
+        .accessibilityIdentifier("suggestion-\(item.option.value)")
+    }
+}
+
 struct SuggestionRow: View {
     let option: SuggestionOption
 

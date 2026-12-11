@@ -214,17 +214,20 @@ struct PollView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Button {
                     guard tally.count > 0 else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { shownVoters = shownVoters == index ? nil : index }
+                    withAnimation(Motion.move) { shownVoters = shownVoters == index ? nil : index }
                 } label: {
                     HStack(spacing: 12) {
                         Text(label).type(.md).foregroundStyle(Theme.textPrimary)
-                        if mine { IconView(icon: .check, size: 16).foregroundStyle(Theme.accent).padding(.leading, -4) }
+                        if mine { IconView(icon: .check, size: 16).foregroundStyle(Theme.accent).padding(.leading, -4).transition(.pop) }
                         Spacer(minLength: 8)
+                        // The counts roll as votes come in.
                         Text("\(tally.count)").type(.sm).monospacedDigit().foregroundStyle(Theme.textMuted)
+                            .rolling(tally.count)
                         Text("\(Int((share * 100).rounded()))%")
                             .type(.sm, .medium)
                             .monospacedDigit()
                             .foregroundStyle(Theme.textPrimary)
+                            .rolling(Int((share * 100).rounded()))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -234,7 +237,7 @@ struct PollView: View {
                             Rectangle()
                                 .fill(mine ? Theme.accentSoft : Theme.modifierActive)
                                 .frame(width: max(0, box.size.width * share))
-                                .animation(.easeOut(duration: 0.22), value: share)
+                                .animation(Motion.move, value: share)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Theme.radiusXS))
@@ -246,11 +249,13 @@ struct PollView: View {
                 .accessibilityLabel("\(label), \(tally.count) \(tally.count == 1 ? "vote" : "votes")\(mine ? ", your vote" : "")")
                 .accessibilityValue(tally.count > 0 ? who : "")
                 if shownVoters == index, tally.count > 0 {
+                    // Down from the answer it names the voters of, and back up into it.
                     Text(who)
                         .type(.xs)
                         .foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 12)
                         .accessibilityHidden(true)
+                        .transition(.row)
                 }
             }
         } else {
@@ -294,12 +299,14 @@ struct PollView: View {
                         .fill(checked ? Theme.accent : .clear)
                     RoundedRectangle(cornerRadius: Theme.radiusXS)
                         .strokeBorder(checked ? Theme.accent : Theme.textMuted, lineWidth: 1.5)
-                    if checked { IconView(icon: .check, size: 12).foregroundStyle(Theme.onAccent) }
+                    if checked { IconView(icon: .check, size: 12).foregroundStyle(Theme.onAccent).transition(.pop) }
                 } else {
                     Circle().strokeBorder(checked ? Theme.accent : Theme.textMuted, lineWidth: 1.5)
-                    if checked { Circle().fill(Theme.accent).frame(width: 8, height: 8) }
+                    if checked { Circle().fill(Theme.accent).frame(width: 8, height: 8).transition(.pop) }
                 }
             }
+            // The tick or dot pops in as the box or ring takes the accent.
+            .animation(Motion.enterSmall, value: checked)
             .frame(width: 18, height: 18)
         }
     }

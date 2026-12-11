@@ -27,8 +27,10 @@ struct HomeShell: View {
         }
         .overlay {
             if nav.searching {
+                // In from the right as a push comes, back out to the right however it closes
+                // (back, the swipe, a result opening).
                 SearchScreen()
-                    .transition(.move(edge: .trailing))
+                    .transition(AnyTransition.move(edge: .trailing).animation(Motion.push))
             }
         }
         .background(Theme.bgPrimary)

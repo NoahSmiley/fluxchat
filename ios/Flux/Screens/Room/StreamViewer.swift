@@ -49,17 +49,23 @@ struct StreamViewer: View {
                 }
                 .ignoresSafeArea()
                 notice
-                if controls {
-                    VStack(spacing: 0) {
-                        topBar
-                        if details, let watched = screen.watched { StreamDetails(watched: watched).padding(.top, 8) }
-                        Spacer()
-                        bottomBar(landscape: landscape)
+                // The controls slide in from the edges they sit on and back out to them; the
+                // stream's details drop from the button that shows them.
+                VStack(spacing: 0) {
+                    if controls {
+                        topBar.transition(.edge(.top))
+                        if details, let watched = screen.watched {
+                            StreamDetails(watched: watched).padding(.top, 8)
+                                .transition(.menu(.topTrailing))
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .transition(.opacity)
+                    Spacer()
+                    if controls {
+                        bottomBar(landscape: landscape).transition(.edge(.bottom))
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
         }
         .background(Color.black)
@@ -170,6 +176,8 @@ struct StreamViewer: View {
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("stream-notice")
+            // Rises into the middle as the stream waits or ends, and sinks away as it plays.
+            .transition(.modal)
         }
     }
 
@@ -194,7 +202,8 @@ struct StreamViewer: View {
     }
 
     private func toggleControls() {
-        withAnimation(controls ? RoomMotion.out(.menus) : RoomMotion.in(.menus)) { controls.toggle() }
+        // The bars slide on their own transitions (and the status bar goes with them).
+        withAnimation(controls ? Motion.exit : Motion.enter) { controls.toggle() }
         if controls { scheduleHide() }
     }
 
@@ -204,7 +213,7 @@ struct StreamViewer: View {
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, !details else { return }
-            withAnimation(RoomMotion.out(.menus)) { controls = false }
+            withAnimation(Motion.exit) { controls = false }
         }
     }
 
@@ -234,7 +243,7 @@ struct StreamViewer: View {
     }
 
     private func toggleZoom() {
-        withAnimation(RoomMotion.moving(.layout)) {
+        withAnimation(Motion.move) {
             if scale > 1 {
                 reset()
             } else {

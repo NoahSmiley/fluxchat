@@ -66,11 +66,13 @@ struct CreateRoomRow: View {
                     .accessibilityLabel("Create room")
                     .accessibilityHint("Creates a room and joins its call")
                     .accessibilityIdentifier("menu-create-room")
+                    // Down into place under the rooms as a room may open, back up as one may not.
+                    .transition(.row)
                 }
             }
-            // No fade: the row comes and goes with the rooms changing beside it, and an animation
-            // here had SwiftUI's display-link thread lay the menu out while the rooms' list was
-            // changing, calling ChannelList's ForEach off the main actor (a crash in Swift 6).
+            // The rows under it make room and close up again (ChannelList's own animation, which
+            // lays its rows out with it).
+            .animation(Motion.move, value: open)
         }
 
         /// The desktop's `.room-create` (voice-rooms.css): the plus and "Create room" together in

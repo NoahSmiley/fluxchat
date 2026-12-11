@@ -24,14 +24,17 @@ struct ChatHeaderExtras: View {
                     IconView(icon: .thread, size: 20)
                         .overlay(alignment: .topTrailing) {
                             if count > 0 {
+                                // Pops on with the first thread; its count rolls with the rest.
                                 Text("\(count)")
                                     .font(Inter.font(10, .semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(Theme.textPrimary)
+                                    .rolling(count)
                                     .padding(.horizontal, 4)
                                     .frame(minWidth: 16, minHeight: 16)
                                     .background(Capsule().fill(Theme.bgHover))
                                     .offset(x: 9, y: -7)
+                                    .transition(.pop)
                             }
                         }
                 }
@@ -56,7 +59,8 @@ struct ChatHeaderExtras: View {
             Button {
                 Task { await chat.setFollowing(channelId, !following) }
             } label: {
-                IconView(icon: following ? .bellOff : .bell, size: 20)
+                // The bell turns into its other self as you follow or stop.
+                TurningIcon(icon: following ? .bellOff : .bell, size: 20)
             }
             .buttonStyle(IconButtonStyle())
             // The thread panel's button (ThreadPanel.tsx), whose text the phone's icon stands for.
@@ -96,24 +100,34 @@ struct ThreadsSheet: View {
     @State private var search = ""
 
     var body: some View {
-        VStack(spacing: 0) {
+        // Archived threads push in from the right, as a screen does, the active ones stepping
+        // aside to the left; back, they slide out to the right again.
+        ZStack(alignment: .top) {
             if showingArchived {
-                HStack(spacing: 4) {
-                    Button { showingArchived = false } label: { IconView(icon: .back, size: 20) }
-                        .buttonStyle(IconButtonStyle())
-                        .accessibilityLabel("Back to active threads")
-                    Text("Archived threads").type(.xl, .semibold).foregroundStyle(Theme.textPrimary).accessibilityAddTraits(.isHeader)
-                    Spacer()
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        Button { withAnimation(Motion.push) { showingArchived = false } } label: { IconView(icon: .back, size: 20) }
+                            .buttonStyle(IconButtonStyle())
+                            .accessibilityLabel("Back to active threads")
+                        Text("Archived threads").type(.xl, .semibold).foregroundStyle(Theme.textPrimary).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: Metrics.headerHeight)
+                    .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
+                    archived
                 }
-                .padding(.horizontal, 8)
-                .frame(minHeight: Metrics.headerHeight)
-                .overlay(alignment: .bottom) { Theme.border.frame(height: 1) }
-                archived
+                .background(Theme.bgTertiary)
+                .transition(Motion.reduced ? .opacity : .move(edge: .trailing))
             } else {
-                SheetHeader(title: "Threads", cancel: "Done")
-                active
+                VStack(spacing: 0) {
+                    SheetHeader(title: "Threads", cancel: "Done")
+                    active
+                }
+                .transition(.offset(x: -Motion.travel(Motion.Travel.pane * 2)).combined(with: .opacity))
             }
         }
+        .clipped()
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.bgTertiary)
         .presentationDetents([.medium, .large])
@@ -132,7 +146,7 @@ struct ThreadsSheet: View {
                 } else {
                     ForEach(threads) { thread in row(thread) }
                 }
-                Button { showingArchived = true } label: {
+                Button { withAnimation(Motion.push) { showingArchived = true } } label: {
                     HStack {
                         Text("Archived threads").type(.md)
                         Spacer()

@@ -87,6 +87,7 @@ private struct SoundButton: View {
             .overlay(alignment: .topTrailing) {
                 if sound.favorited {
                     IconView(icon: .star, size: 12).foregroundStyle(Theme.statusIdle).padding(6)
+                        .transition(.pop)
                 }
             }
             .contentShape(Rectangle())

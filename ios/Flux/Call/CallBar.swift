@@ -67,11 +67,14 @@ struct CallBar: View {
             // Its streams, music and sounds (Screens/Room).
             RoomStrip(media: call.media)
             if let line = noticeLine {
+                // Down into place over the controls as something needs saying, back up as it's
+                // settled.
                 Text(line)
                     .font(Inter.font(12))
                     .foregroundStyle(call.encryption?.state == .failed ? Theme.danger : Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("call-notice")
+                    .transition(.row)
             }
             HStack(spacing: 8) {
                 control(call.isMuted || call.serverMuted ? .micOff : .mic,
@@ -97,12 +100,15 @@ struct CallBar: View {
         .sheet(isPresented: $details) { CallDetails(call: call) }
     }
 
-    /// How long since the join; "Securing" until the call's keys are in.
+    /// How long since the join; "Securing" until the call's keys are in. Each word rises into the
+    /// place of the last.
     @ViewBuilder private var elapsed: some View {
         if call.phase == .connecting || call.encryption?.state == .securing {
             Text("Securing").font(Inter.font(12)).foregroundStyle(Theme.textMuted)
+                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
         } else if call.encryption?.state == .failed {
             Text("Not encrypted").font(Inter.font(12)).foregroundStyle(Theme.danger)
+                .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
         } else if let since = call.joinedAt {
             TimelineView(.periodic(from: since, by: 1)) { context in
                 Text(Self.clock(context.date.timeIntervalSince(since)))
@@ -110,21 +116,28 @@ struct CallBar: View {
                     .monospacedDigit()
                     .foregroundStyle(Theme.textMuted)
             }
+            .transition(.slide(.bottom, by: 6, enter: Motion.enterSmall, exit: Motion.exitSmall))
         }
     }
 
     private var faces: some View {
-        HStack(spacing: 8) {
-            // Four faces fit beside a room's name; the rest are a count.
-            ForEach(call.faces.prefix(4)) { face in
-                CallFaceView(face: face, unheard: call.unheard.contains(face.id))
-            }
+        let shown = Array(call.faces.prefix(4))
+        return HStack(spacing: 8) {
+            // Four faces fit beside a room's name; the rest are a count. Each face is made by its
+            // own init, not a closure of this body: SwiftUI may make a list's items on its render
+            // thread while something animates (ChannelList.swift).
+            ForEach(shown.map { CallFaceView.Item(face: $0, unheard: call.unheard.contains($0.id)) }, content: CallFaceView.init)
             if call.faces.count > 4 {
                 Text("+\(call.faces.count - 4)")
                     .font(Inter.font(12, .semibold))
                     .foregroundStyle(Theme.textSecondary)
+                    .rolling(call.faces.count - 4)
+                    .transition(.pop)
             }
         }
+        // Someone joining scales up into their place as the others slide over for them; someone
+        // leaving sinks out as the rest close up.
+        .animation(Motion.move, value: shown.map(\.id))
     }
 
     /// One line when something needs saying: a moderator's mute, a missing microphone, a
@@ -160,12 +173,17 @@ struct CallBar: View {
                          spoken: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                IconView(icon: icon, size: 18)
+                // The icon turns into its other self (mic to slashed mic) and the word rolls to
+                // its other one, as the button takes or loses its red.
+                TurningIcon(icon: icon, size: 18)
                 Text(label).font(Inter.font(12.5, .semibold))
+                    .contentTransition(.numericText())
             }
             .foregroundStyle(leave || on ? Theme.danger : Theme.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(on ? Theme.dangerSoft : CallColors.control))
+            .animation(Motion.enterSmall, value: on)
+            .animation(Motion.enterSmall, value: label)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -179,10 +197,14 @@ struct CallBar: View {
     /// problem; until then the dot says how far it has got.
     @ViewBuilder
     private var statusMark: some View {
+        // The dot turns into the lock as the call's keys come in.
         if call.encryption?.state == .encrypted {
             IconView(icon: .lock, size: 11).foregroundStyle(call.security.hasProblem ? Theme.danger : Theme.textMuted)
+                .transition(.turn)
         } else {
             Circle().fill(statusColor).frame(width: 8, height: 8)
+                .animation(Motion.enterSmall, value: statusColor)
+                .transition(.turn)
         }
     }
 
@@ -279,29 +301,46 @@ struct CallBar: View {
 /// One face in the call: their picture or initials, ringed green while they talk, with a red
 /// slashed microphone (or headphones) at the corner when they're muted (or deafened).
 private struct CallFaceView: View {
+    struct Item: Identifiable {
+        let face: CallFace
+        let unheard: Bool
+        var id: String { face.id }
+    }
+
     let face: CallFace
     let unheard: Bool
+
+    /// Made off the main actor when SwiftUI makes the faces' items there (CallBar.faces).
+    nonisolated init(_ item: Item) {
+        face = item.face
+        unheard = item.unheard
+    }
 
     var body: some View {
         Avatar(name: face.name, url: face.image, size: 34, surface: CallColors.card)
             .opacity(unheard ? 0.5 : 1)
             .overlay {
+                // On the moment they speak and off the moment they stop: never animated
+                // (docs/DESIGN.md, Motion).
                 if face.talking {
                     Circle().strokeBorder(Theme.accent, lineWidth: 2).padding(-4)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
+                // Muted or deafened, the slashed mark pops onto the corner.
                 if face.deafened || face.muted {
                     IconView(icon: face.deafened ? .headphonesOff : .micOff, size: 10)
                         .foregroundStyle(Theme.danger)
                         .padding(2)
                         .background(Circle().fill(CallColors.card))
                         .offset(x: 4, y: 4)
+                        .transition(.pop)
                 }
             }
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityIdentifier("call-face-\(face.id)")
+            .transition(.face)
     }
 
     private var label: String {

@@ -40,6 +40,13 @@ struct ChannelSwitcher: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.immediately)
                 .frame(maxHeight: listHeight ?? .infinity)
+                // Hidden, its rows change at once: nothing animates where nobody sees it.
+                .transaction { transaction in
+                    if !open {
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
+                    }
+                }
             }
             // Hidden, it starts again: the find field lets the keyboard go, as it did when the
             // menu went away, nothing is typed, and the list is at its top. (Its scroll isn't

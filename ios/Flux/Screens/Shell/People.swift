@@ -39,24 +39,50 @@ struct FacePile: View {
     var size: CGFloat = 24
     var surface: Color = Theme.bgPrimary
     var limit = 3
-    @Environment(ChatStore.self) private var chat
 
     var body: some View {
         HStack(spacing: -7) {
-            ForEach(people.prefix(limit), id: \.userId) { person in
-                Avatar(name: chat.displayName(of: person.userId), url: chat.image(of: person.userId), size: size)
-                    .padding(2)
-                    .background(Circle().fill(surface))
-            }
+            // Made by Face's own init, not a closure of this body: SwiftUI may make a list's items
+            // on its render thread while something animates (ChannelList.swift).
+            ForEach(people.prefix(limit).map { Face.Item(userId: $0.userId, size: size, surface: surface) }, content: Face.init)
             if people.count > limit {
                 Text("+\(people.count - limit)")
                     .type(size: 12, leading: 16, .semibold)
                     .monospacedDigit()
                     .foregroundStyle(Theme.textMuted)
+                    .rolling(people.count - limit)
                     .padding(.leading, 11)
+                    .transition(.pop)
             }
         }
+        // Someone joining scales up into their place as the others slide over; someone leaving
+        // sinks out of it as the others close up.
+        .animation(Motion.move, value: people.map(\.userId))
         .accessibilityHidden(true)
+    }
+
+    /// One face of the pile, cut out of the surface behind it.
+    private struct Face: View {
+        struct Item: Identifiable {
+            let userId: String
+            let size: CGFloat
+            let surface: Color
+            var id: String { userId }
+        }
+
+        let item: Item
+        @Environment(ChatStore.self) private var chat
+
+        nonisolated init(_ item: Item) {
+            self.item = item
+        }
+
+        var body: some View {
+            Avatar(name: chat.displayName(of: item.userId), url: chat.image(of: item.userId), size: item.size)
+                .padding(2)
+                .background(Circle().fill(item.surface))
+                .transition(.face)
+        }
     }
 }
 
@@ -256,38 +282,42 @@ struct RoomSheet: View {
             .filter { $0.id != roomId && !(chat.voiceStates[$0.id] ?? []).isEmpty }
             .sorted { (chat.voiceStates[$0.id]?.count ?? 0) > (chat.voiceStates[$1.id]?.count ?? 0) }
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                RoomGlyph(size: 20)
-                    .frame(width: 40, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.statusOnline.opacity(0.12)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(room?.name ?? "Room")
-                        .type(size: 17, leading: 22, .semibold)
-                        .foregroundStyle(Theme.textPrimary)
-                    Text(people.isEmpty ? "No one is here yet" : people.count == 1 ? "1 person is here" : "\(people.count) people are here")
-                        .type(size: 13, leading: 17)
-                        .foregroundStyle(Theme.textMuted)
-                }
-                Spacer(minLength: 8)
-                JoinButton(room: roomId, solid: true)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
-            // The streams and music of the room you're in (Screens/Room).
-            RoomSheetMedia(roomId: roomId, media: session.call.media) { nav.room = nil }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 4), spacing: 4) {
-                ForEach(people, id: \.userId) { participant in
-                    if let entry = MemberEntry.of(participant.userId, in: chat) {
-                        Button { person = entry.id } label: {
-                            PersonCell(entry: entry, participant: participant, surface: Theme.bgTertiary)
-                        }
-                        .buttonStyle(.plain)
-                        .personActions(entry.id)
+            // Another live room picked from the list below slides up into this one's place.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    RoomGlyph(size: 20)
+                        .frame(width: 40, height: 40)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.statusOnline.opacity(0.12)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(room?.name ?? "Room")
+                            .type(size: 17, leading: 22, .semibold)
+                            .foregroundStyle(Theme.textPrimary)
+                        Text(people.isEmpty ? "No one is here yet" : people.count == 1 ? "1 person is here" : "\(people.count) people are here")
+                            .type(size: 13, leading: 17)
+                            .foregroundStyle(Theme.textMuted)
+                            .contentTransition(.numericText(value: Double(people.count)))
+                            .animation(Motion.enterSmall, value: people.count)
                     }
+                    Spacer(minLength: 8)
+                    JoinButton(room: roomId, solid: true)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
+                // The streams and music of the room you're in (Screens/Room).
+                RoomSheetMedia(roomId: roomId, media: session.call.media) { nav.room = nil }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 4), spacing: 4) {
+                    // Each made by its own init, not a closure of this body: SwiftUI may make a
+                    // list's items on its render thread while something animates (ChannelList.swift).
+                    ForEach(people.map { RoomPersonCell.Item(participant: $0, open: { person = $0 }) }, content: RoomPersonCell.init)
+                }
+                .padding(.horizontal, 8)
+                // Someone joining scales up into their place as the others slide over; someone
+                // leaving sinks out as the rest close up.
+                .animation(Motion.move, value: people.map(\.userId))
             }
-            .padding(.horizontal, 8)
+            .id(roomId)
+            .transition(.asymmetric(insertion: .slide(.bottom, by: Motion.Travel.pane), removal: .slide(.top, by: Motion.Travel.pane)))
             if !others.isEmpty {
                 Text("Also live")
                     .type(size: 11.5, leading: 14, .semibold, tracking: 0.06, uppercase: true)
@@ -296,25 +326,8 @@ struct RoomSheet: View {
                     .padding(.top, 14)
                     .padding(.bottom, 4)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(others) { other in
-                    Button { withAnimation(.easeOut(duration: 0.15)) { picked = other.id } } label: {
-                        HStack(spacing: 10) {
-                            RoomGlyph(size: 16)
-                            Text(other.name)
-                                .type(size: 14, leading: 18, .medium)
-                                .foregroundStyle(Theme.textPrimary)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            FacePile(people: chat.voiceStates[other.id] ?? [], size: 22, surface: Theme.bgTertiary)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(other.name)
-                    .accessibilityIdentifier("also-live-\(other.name)")
-                }
+                ForEach(others.map { AlsoLiveRow.Item(room: $0, pick: { id in withAnimation(Motion.move) { picked = id } }) },
+                        content: AlsoLiveRow.init)
             }
             Spacer(minLength: 0)
         }
@@ -330,6 +343,71 @@ struct RoomSheet: View {
         .youActions()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("room-sheet")
+    }
+}
+
+/// Someone in the room's sheet: their face and name, and whether a moderator muted them; a tap
+/// opens their card, a long press what you may do to them.
+private struct RoomPersonCell: View {
+    struct Item: Identifiable {
+        let participant: VoiceParticipant
+        let open: @MainActor (String) -> Void
+        var id: String { participant.userId }
+    }
+
+    let item: Item
+    @Environment(ChatStore.self) private var chat
+
+    nonisolated init(_ item: Item) {
+        self.item = item
+    }
+
+    var body: some View {
+        if let entry = MemberEntry.of(item.participant.userId, in: chat) {
+            Button { item.open(entry.id) } label: {
+                PersonCell(entry: entry, participant: item.participant, surface: Theme.bgTertiary)
+            }
+            .buttonStyle(.plain)
+            .personActions(entry.id)
+            .transition(.face)
+        }
+    }
+}
+
+/// Another room people are in, under the room's sheet: a tap shows it in the sheet.
+private struct AlsoLiveRow: View {
+    struct Item: Identifiable {
+        let room: Channel
+        let pick: @MainActor (String) -> Void
+        var id: String { room.id }
+    }
+
+    let item: Item
+    @Environment(ChatStore.self) private var chat
+
+    nonisolated init(_ item: Item) {
+        self.item = item
+    }
+
+    var body: some View {
+        Button { item.pick(item.room.id) } label: {
+            HStack(spacing: 10) {
+                RoomGlyph(size: 16)
+                Text(item.room.name)
+                    .type(size: 14, leading: 18, .medium)
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                FacePile(people: chat.voiceStates[item.room.id] ?? [], size: 22, surface: Theme.bgTertiary)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.room.name)
+        .accessibilityIdentifier("also-live-\(item.room.name)")
+        .transition(.row)
     }
 }
 
