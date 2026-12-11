@@ -342,9 +342,9 @@ describe("native voice in the desktop app", () => {
     useNativeVoiceStore.setState({ noiseNotice: null });
     emit({ type: "noise", off: null });
     expect(useNativeVoiceStore.getState().noiseOff).toBeNull();
-    emit({ type: "noise", off: "tooSlow" });
-    emit(stats(true, "tooSlow"));
-    expect(useNativeVoiceStore.getState()).toMatchObject({ noiseOff: "tooSlow", noiseNotice: null });
+    emit({ type: "noise", off: "unavailable" });
+    emit(stats(true, "unavailable"));
+    expect(useNativeVoiceStore.getState()).toMatchObject({ noiseOff: "unavailable", noiseNotice: null });
   });
 
   it("applies a channel's new bitrate to the call", async () => {

@@ -352,17 +352,13 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   matrices AMX was a third slower, with identical output. Its weights (Apache-2.0, 10.5 MB) ship as a
   bundled resource; `src-tauri/build.rs` puts them in `src-tauri/resources/models` at build time
   (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once from a pinned revision and checked by
-  SHA-256). Nothing stands in for it. When it cannot load (its file is missing or damaged), or a
-  watchdog on the capture thread finds that the computer cannot keep up with it (more than a tenth
-  of the frames over 7 ms, or a capture overflow, in three 2 s windows in a row), calls and the mic
-  test go on without noise suppression for the rest of the session: the first time a call or the
-  mic test runs that way a notice says so, once a run, and Settings, Voice says why under the
-  switch. It never comes back on by itself, so it can't flap; turning it off and on again tries
-  again. The watchdog waits for that much because a busy computer that keeps up has a few slow
-  frames (8 over 7 ms in 19 s on an M4 Pro at a load average of 25), and the remedy now is no noise
-  suppression rather than a lighter model. DPDFNet-2 runs while muted and deafened too, about nine
-  tenths of a call's CPU; pausing it then is still open. Turning it on or off crossfades without
-  clicks. Settings once
+  SHA-256). Nothing stands in for it. When it cannot load (its file is missing or damaged), calls
+  and the mic test go on without noise suppression for the rest of the session: the first time a
+  call or the mic test runs that way a notice says so, once a run, and Settings, Voice says why
+  under the switch; turning it off and on again tries again. Nothing else turns it off: however
+  slowly it runs, only the user's own switch does. DPDFNet-2 runs while muted and deafened too,
+  about nine tenths of a call's CPU; pausing it then is still open. Turning it on or off crossfades
+  without clicks. Settings once
   also offered DeepFilterNet3, RNNoise and WebRTC's statistical suppressor; a saved choice of any of
   them means noise suppression on, and Off picked by hand stays off.
 - **Starts and switches.** A neural model that has not heard the stream yet starts too quiet: until
@@ -378,8 +374,7 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   minute), and a state from another recording left some clips 60 to 90 dB too quiet for seconds.
   Turning noise suppression on during a call keeps the sound as it was until DPDFNet-2 has settled
   (2 s; `ns/switcher.rs`), then crossfades; having run on every frame since, it sounds from then on
-  exactly as if it had been on all along. Turning it off, by hand or by the watchdog, crossfades
-  after 200 ms.
+  exactly as if it had been on all along. Turning it off crossfades after 200 ms.
 - **The model is built at launch and stays loaded.** The web client sends its saved settings as it
   starts; from then on, while noise suppression is on, the voice client keeps DPDFNet-2 built
   (`voice_configure` calls `prepare_noise_model`). It builds it on a thread of its own, off the UI

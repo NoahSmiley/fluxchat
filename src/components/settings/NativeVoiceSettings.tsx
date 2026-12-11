@@ -26,7 +26,6 @@ export const ms = (v: number) => (v < 0.1 ? v.toFixed(2) : v < 10 ? v.toFixed(1)
 /** Why noise suppression is off although it is on, under its switch. */
 const OFF_NOTE: Record<NoiseOffReason, string> = {
   unavailable: "Off for this session: its model couldn't load.",
-  tooSlow: "Off for this session: this computer couldn't keep up with it.",
 };
 
 /** Noise suppression on or off, and why it is off when it should be on. */

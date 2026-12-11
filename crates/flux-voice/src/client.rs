@@ -257,9 +257,8 @@ struct Inner {
     gate_logs: AtomicU32,
     gains: Mutex<HashMap<String, Arc<AtomicU32>>>,
     /// Why noise suppression is off although the settings have it on: its
-    /// model could not load, or this computer could not keep up with it.
-    /// Calls and the mic test go on without it, for the rest of the session
-    /// or until the user turns it off and on again.
+    /// model could not load. Calls and the mic test go on without it, for
+    /// the rest of the session or until the user turns it off and on again.
     noise_off: Mutex<Option<NoiseOff>>,
     /// Frame keys and the send index for the next or current call.
     e2ee: KeyStore,
@@ -985,24 +984,6 @@ impl Inner {
         }
         self.ticker_wake.notify_one();
         Ok(rt)
-    }
-
-    /// The capture thread could not keep up with `slow`. When that is
-    /// DPDFNet-2, noise suppression goes off for the session (said once),
-    /// after the shortest warm-up (200 ms), so the call goes on without
-    /// breaking up.
-    fn on_too_slow(&self, audio: &AudioRuntime, slow: NsModel) {
-        if slow == NsModel::Off || self.noise_off.lock().is_some() {
-            log::info!("{slow} is not keeping up with real time on this computer");
-            return;
-        }
-        if let Err(e) = audio.set_noise_model(Box::new(Passthrough)) {
-            log::warn!("turning noise suppression off failed: {e}");
-            return;
-        }
-        if self.mark_noise_off(NoiseOff::TooSlow) {
-            self.say_noise_off(NoiseOff::TooSlow);
-        }
     }
 
     /// Stops the audio runtime when neither a call nor the mic test needs
@@ -1972,23 +1953,6 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
                 inner.rearm_failed(call);
             }
         }
-        if let Some(audio) = &audio {
-            if audio.capture.too_slow.swap(false, Ordering::Relaxed) {
-                let c = &audio.capture;
-                let index = c.slow_model.load(Ordering::Relaxed) as usize;
-                let slow = NsModel::ALL[index % NsModel::ALL.len()];
-                log::warn!(
-                    "{slow} too slow: {} of 200 frames over 7 ms{}",
-                    c.slow_frames.load(Ordering::Relaxed),
-                    if c.slow_overflow.load(Ordering::Relaxed) {
-                        ", capture overflowed"
-                    } else {
-                        ""
-                    }
-                );
-                inner.on_too_slow(audio, slow);
-            }
-        }
         let every = if inner.mic_test.load(Ordering::Relaxed) {
             2
         } else if call.is_some() {
@@ -2715,11 +2679,11 @@ mod tests {
         assert_eq!(*said.lock(), [off, None, off, None, off]);
     }
 
-    /// A computer that cannot keep up with DPDFNet-2 goes on without it:
-    /// the watchdog turns noise suppression off for the session after the
-    /// shortest warm-up, and the client says so once.
+    /// A computer that cannot keep up with DPDFNet-2 keeps it all the same:
+    /// only the user's switch turns noise suppression off, and nothing is
+    /// said.
     #[test]
-    fn a_computer_too_slow_for_noise_suppression_goes_on_without_it() {
+    fn noise_suppression_stays_on_however_slow_it_runs() {
         let rt = runtime();
         let (events, said) = noise_events();
         let client = client_with(true, NsOptions::default(), events);
@@ -2730,22 +2694,18 @@ mod tests {
             frame_ms: 8,
         }));
         rt.block_on(client.set_mic_test(true)).unwrap();
-        // The watchdog skips its first 2 s window, then needs two slow ones.
-        wait_until("noise suppression went off", || {
-            client.inner.noise_off.lock().is_some()
-        });
-        assert_eq!(*said.lock(), [Some(NoiseOff::TooSlow)]);
-        wait_until("off is heard", || {
-            let stats = client.inner.stats();
-            stats.model == "off" && !stats.switching
-        });
+        // Past the 8 s after which the client once turned it off (three slow
+        // 2 s windows after the first), and the 230 ms that took.
+        std::thread::sleep(Duration::from_millis(9_000));
+        let stats = client.inner.stats();
+        assert_eq!((stats.model.as_str(), stats.switching), ("dpdfnet2", false));
+        assert_eq!(stats.noise_off, None);
         let n = frames.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(frames.load(Ordering::Relaxed), n, "the slow model stopped");
+        assert!(frames.load(Ordering::Relaxed) > n, "the model still runs");
         rt.block_on(client.set_mic_test(false)).unwrap();
-        assert_eq!(kept(&client), Some(NsModel::Off));
-        assert_eq!(client.inner.stats().noise_off, Some(NoiseOff::TooSlow));
-        assert_eq!(said.lock().len(), 1);
+        assert_eq!(kept(&client), Some(NsModel::DpdfNet2));
+        assert!(said.lock().is_empty());
     }
 
     /// The ticker sleeps while nothing runs, wakes when the audio runtime

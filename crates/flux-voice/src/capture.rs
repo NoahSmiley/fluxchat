@@ -70,31 +70,7 @@ pub struct CaptureShared {
     pub process_max_us: AtomicU32,
     pub sent_frames: AtomicU64,
     pub send_failures: AtomicU64,
-    /// Latched when the running model could not keep up for
-    /// [`SLOW_WINDOWS`] consecutive 2 s windows (more than a tenth of their
-    /// frames over [`SLOW_FRAME_US`], or the input ring overflowed); the
-    /// control side clears it. `slow_model` is the model that was running,
-    /// `slow_frames` how many frames of the last window were over budget and
-    /// `slow_overflow` whether the capture fell behind the microphone.
-    pub too_slow: AtomicBool,
-    pub slow_model: AtomicU32,
-    pub slow_frames: AtomicU32,
-    pub slow_overflow: AtomicBool,
 }
-
-/// Frame time above which a frame counts as slow: 7 ms of the 10 ms budget.
-pub const SLOW_FRAME_US: f32 = 7_000.0;
-/// Frames per watchdog window (2 s).
-const WINDOW_FRAMES: u32 = 200;
-/// Slow frames that make a window slow: more than a tenth. A computer too
-/// slow for the model has nearly every frame over; a busy one that keeps up
-/// has a few (8 in 19 s at a load average of 25, an M4 Pro running
-/// DPDFNet-2).
-const SLOW_WINDOW_FRAMES: u32 = WINDOW_FRAMES / 10;
-/// Consecutive slow windows before the model counts as too slow: what it
-/// leads to (noise suppression off for the session) waits for 6 s of it, not
-/// one bad moment such as another app starting up.
-const SLOW_WINDOWS: u32 = 3;
 
 /// The ring from the current input device, with its rate.
 pub struct InputLink {
@@ -195,8 +171,6 @@ struct Processor {
     mean_us: f32,
     max_us: f32,
     max_age: u32,
-    watchdog: Watchdog,
-    overflows_seen: u64,
 }
 
 impl Processor {
@@ -205,23 +179,6 @@ impl Processor {
         let st = self.engine.process_capture(frame);
         let us = t0.elapsed().as_secs_f32() * 1e6;
         let shared = Arc::clone(&self.shared);
-        let seen = &mut self.overflows_seen;
-        let overflowed = || {
-            let overflows = shared.input_overflows.load(Ordering::Relaxed);
-            std::mem::replace(seen, overflows) < overflows
-        };
-        if let Some(slow) = self.watchdog.frame(us, st.switching, overflowed) {
-            let index = flux_audio::NsModel::ALL
-                .iter()
-                .position(|&m| m == st.model)
-                .unwrap_or(0);
-            shared.slow_model.store(index as u32, Ordering::Relaxed);
-            shared.slow_frames.store(slow.frames, Ordering::Relaxed);
-            shared
-                .slow_overflow
-                .store(slow.overflowed, Ordering::Relaxed);
-            shared.too_slow.store(true, Ordering::Relaxed);
-        }
         self.mean_us += 0.02 * (us - self.mean_us);
         self.max_age += 1;
         if us > self.max_us || self.max_age > 200 {
@@ -332,83 +289,6 @@ impl Processor {
     }
 }
 
-/// The real-time watchdog: a 2 s window is slow when more than a tenth of
-/// its frames take over 7 ms or the input ring overflowed (the capture fell
-/// behind the microphone); three slow windows in a row flag the running model
-/// as too slow. Windows during start-up, device changes and model switches
-/// (two models run while they crossfade) are ignored.
-struct Watchdog {
-    window_frames: u32,
-    window_slow: u32,
-    /// Windows still to ignore (start-up, model switches, device changes).
-    window_skip: u32,
-    /// Consecutive slow windows so far.
-    slow_windows: u32,
-}
-
-/// What the watchdog saw in the window that made the model count as too slow.
-struct TooSlow {
-    frames: u32,
-    overflowed: bool,
-}
-
-impl Watchdog {
-    /// Starting up: the first window is ignored.
-    fn new() -> Self {
-        Self {
-            window_frames: 0,
-            window_slow: 0,
-            window_skip: 1,
-            slow_windows: 0,
-        }
-    }
-
-    /// Starts a fresh window and ignores it (a new device, a model switch).
-    fn restart(&mut self) {
-        self.window_frames = 0;
-        self.window_slow = 0;
-        self.window_skip = self.window_skip.max(1);
-    }
-
-    /// One frame that took `us`, during a model switch or not; `overflowed`
-    /// says at a window's end whether the input ring overflowed during it.
-    /// Returns what made the model count as too slow, when it does.
-    fn frame(
-        &mut self,
-        us: f32,
-        switching: bool,
-        overflowed: impl FnOnce() -> bool,
-    ) -> Option<TooSlow> {
-        if switching {
-            self.restart();
-            return None;
-        }
-        self.window_frames += 1;
-        if us > SLOW_FRAME_US {
-            self.window_slow += 1;
-        }
-        if self.window_frames < WINDOW_FRAMES {
-            return None;
-        }
-        let overflowed = overflowed();
-        let frames = std::mem::take(&mut self.window_slow);
-        self.window_frames = 0;
-        if self.window_skip > 0 {
-            self.window_skip -= 1;
-            self.slow_windows = 0;
-        } else if frames > SLOW_WINDOW_FRAMES || overflowed {
-            self.slow_windows += 1;
-            if self.slow_windows >= SLOW_WINDOWS {
-                self.slow_windows = 0;
-                return Some(TooSlow { frames, overflowed });
-            }
-        } else {
-            self.slow_windows = 0;
-        }
-        None
-    }
-}
-
 fn push_frame(tx: &mut Producer<f32>, frame: &Frame) {
     if let Ok(chunk) = tx.write_chunk_uninit(FRAME_SIZE) {
         chunk.fill_from_iter(frame.iter().copied());
@@ -460,8 +340,6 @@ pub fn run(
         mean_us: 0.0,
         max_us: 0.0,
         max_age: 0,
-        watchdog: Watchdog::new(),
-        overflows_seen: 0,
     };
     loop {
         loop {
@@ -469,8 +347,6 @@ pub fn run(
                 Ok(CaptureCmd::Input(link)) => {
                     input = link;
                     assembler.clear();
-                    // A new device starts with a fresh watchdog window.
-                    p.watchdog.restart();
                 }
                 Ok(CaptureCmd::Publisher(source)) => p.publisher = source,
                 Ok(CaptureCmd::Loopback(tx)) => p.loopback = tx,
@@ -503,65 +379,5 @@ pub fn run(
         if !worked {
             std::thread::park_timeout(Duration::from_millis(20));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Runs `windows` 2 s windows, `slow` of each window's frames over 7 ms
-    /// and the input ring overflowing in each or not; returns the windows
-    /// (counted from 1) at whose end the model counted as too slow.
-    fn run(watchdog: &mut Watchdog, windows: u32, slow: u32, overflow: bool) -> Vec<u32> {
-        let mut flagged = Vec::new();
-        for window in 1..=windows {
-            for frame in 0..WINDOW_FRAMES {
-                let us = if frame < slow { 8_000.0 } else { 2_400.0 };
-                if watchdog.frame(us, false, || overflow).is_some() {
-                    flagged.push(window);
-                }
-            }
-        }
-        flagged
-    }
-
-    /// The busy computer of the native benchmark kept up with 8 frames over
-    /// 7 ms in 19 s: 3 in every window here, which the earlier rule (more
-    /// than 1 % in two windows) took for a computer too slow.
-    #[test]
-    fn a_busy_computer_that_keeps_up_is_not_too_slow() {
-        let mut watchdog = Watchdog::new();
-        assert!(run(&mut watchdog, 60, 3, false).is_empty());
-        // Nor a tenth of every window's frames over, for two minutes.
-        assert!(run(&mut watchdog, 60, 20, false).is_empty());
-    }
-
-    #[test]
-    fn a_computer_too_slow_counts_after_three_windows() {
-        let mut watchdog = Watchdog::new();
-        // The first window (starting up) is ignored, then three slow ones.
-        assert_eq!(run(&mut watchdog, 4, 21, false), [4]);
-        assert_eq!(run(&mut watchdog, 6, 200, false), [3, 6]);
-    }
-
-    #[test]
-    fn overflows_make_a_window_slow() {
-        let mut watchdog = Watchdog::new();
-        assert_eq!(run(&mut watchdog, 4, 0, true), [4]);
-    }
-
-    #[test]
-    fn a_new_device_or_a_model_switch_starts_over() {
-        let mut watchdog = Watchdog::new();
-        assert!(run(&mut watchdog, 3, 200, false).is_empty());
-        watchdog.restart();
-        // The window after is ignored, and three slow ones follow it.
-        assert_eq!(run(&mut watchdog, 4, 200, false), [4]);
-
-        let mut watchdog = Watchdog::new();
-        assert!(run(&mut watchdog, 3, 200, false).is_empty());
-        assert!(watchdog.frame(8_000.0, true, || false).is_none());
-        assert_eq!(run(&mut watchdog, 4, 200, false), [4]);
     }
 }

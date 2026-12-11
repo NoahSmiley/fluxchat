@@ -6,7 +6,6 @@ import { Toast, ToastPortal, TOAST_EXIT_MS } from "@/layouts/Toasts.js";
 
 const WHY: Record<NoiseOffReason, string> = {
   unavailable: "Its model couldn't load, so calls go on without it.",
-  tooSlow: "This computer couldn't keep up with it, so calls go on without it.",
 };
 
 const dismiss = () => useNativeVoiceStore.setState({ noiseNotice: null });

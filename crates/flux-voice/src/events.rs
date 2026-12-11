@@ -30,14 +30,13 @@ pub struct Participant {
 
 /// Why noise suppression is off although the settings have it on. Calls
 /// and the mic test go on without it, for the rest of the session or until
-/// the user turns it off and on again.
+/// the user turns it off and on again. Nothing else turns it off: only the
+/// user's own switch does, however slowly it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NoiseOff {
     /// DPDFNet-2 could not load: its weights file is missing or damaged.
     Unavailable,
-    /// This computer could not keep up with it in real time.
-    TooSlow,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

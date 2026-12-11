@@ -48,11 +48,11 @@ interface NativeDeviceStatus {
 }
 
 /**
- * Why noise suppression is off although it is on in settings: its model couldn't load, or this
- * computer couldn't keep up with it. Calls and the mic test go on without it for the session, or
- * until it is turned off and on again.
+ * Why noise suppression is off although it is on in settings: its model couldn't load. Calls and
+ * the mic test go on without it for the session, or until it is turned off and on again. Running
+ * slowly never turns it off.
  */
-export type NoiseOffReason = "unavailable" | "tooSlow";
+export type NoiseOffReason = "unavailable";
 
 type NativeConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
 
