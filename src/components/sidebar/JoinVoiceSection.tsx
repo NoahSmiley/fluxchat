@@ -232,7 +232,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
   const now = useRef({ connectedChannelId, selfId, isOwnerOrAdmin, serverId, onOverlay, onToggleRoomCollapse });
   now.current = { connectedChannelId, selfId, isOwnerOrAdmin, serverId, onOverlay, onToggleRoomCollapse };
 
-  /** Opens the room on its Voice tab (also when a stream had switched it to Streams). */
+  /** Opens the room on its Voice tab (also when Streams was open). */
   const join = useCallback((room: Channel) => {
     const { connectedChannelId: connected, selfId: self, isOwnerOrAdmin: admin } = now.current;
     const { selectChannel } = useChatStore.getState();

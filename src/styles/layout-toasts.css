@@ -14,7 +14,9 @@
   gap: var(--space-2);
   width: min(340px, calc(100vw - var(--space-8)));
   pointer-events: none;
-  transform: translateY(calc(-1 * var(--main-floor, 0px)));
+  /* Above the open view's bottom bar, and above the floating player when it sits in the corner the
+     toasts stack from (--toast-lift, FloatingStream.tsx). */
+  transform: translateY(calc(-1 * (var(--main-floor, 0px) + var(--toast-lift, 0px))));
   transition: transform var(--dur-handoff) var(--ease-handoff);
   /* A toast that closes slides out under the ones sliding over its place. */
   isolation: isolate;

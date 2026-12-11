@@ -22,6 +22,8 @@ import { RoomToasts } from "@/components/voice/RoomToasts.js";
 import { NoiseToast } from "@/components/voice/NoiseToast.js";
 import { DMKeysDialogs } from "@/components/dm-keys/DMKeysDialogs.js";
 import { FloatingStream } from "@/components/voice/FloatingStream.js";
+import { StreamToasts } from "@/components/voice/StreamToasts.js";
+import { followPopout } from "@/components/voice/watchActions.js";
 import { ProfileCardHost } from "@/components/profile/ProfileCardHost.js";
 import { useMainFloor } from "./mainFloor.js";
 
@@ -163,12 +165,11 @@ export function MainLayout() {
   }, [position]);
   useKeybindListener();
   useIdleDetection();
-  const { loadServers, selectServer, servers, activeServerId, viewingVoice } = useChatStore(useShallow((s) => ({
+  const { loadServers, selectServer, servers, activeServerId } = useChatStore(useShallow((s) => ({
     loadServers: s.loadServers,
     selectServer: s.selectServer,
     servers: s.servers,
     activeServerId: s.activeServerId,
-    viewingVoice: s.channels.find((c) => c.id === s.activeChannelId)?.type === "voice",
   })));
   const showingDMs = useDMStore((s) => s.showingDMs);
   const sidebar = useSidebarWidth();
@@ -189,6 +190,9 @@ export function MainLayout() {
       gateway.disconnect();
     };
   }, [loadServers]);
+
+  // The watched stream's own window, closed with its close button, stops watching.
+  useEffect(() => followPopout(), []);
 
   // Flux is used with a single server; open it as soon as it's known.
   useEffect(() => {
@@ -217,8 +221,10 @@ export function MainLayout() {
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
       <NoiseToast />
+      <StreamToasts />
       <DMKeysDialogs />
-      <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
+      {/* The stream you watch, wherever you look but the call's Streams tab. */}
+      <FloatingStream />
       {/* Masked links ask before they open, and spoilers reveal, wherever message text shows. */}
       <MessageGuard />
       {/* Anyone's profile card, from their avatar wherever it shows. */}

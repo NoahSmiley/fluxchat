@@ -32,10 +32,12 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   channelParticipants: {},
   isScreenSharing: false,
   screenSharers: [],
-  pinnedScreenShare: null,
+  watchedScreenShare: null,
+  streamPoppedOut: false,
+  streamViewers: {},
+  streamStarts: {},
   theatreMode: false,
   floatingCorner: "bottom-right",
-  floatingDismissed: false,
   floatingSize: { width: 320, height: 180 },
   lobbyMusicPlaying: false,
   lobbyMusicVolume: loadLobbyVolume(),
@@ -68,11 +70,14 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   applyBitrate,
 
   toggleScreenShare: () => toggleScreenShare(store),
-  pinScreenShare: (participantId) => set({ pinnedScreenShare: participantId }),
-  unpinScreenShare: () => set({ pinnedScreenShare: null }),
-  toggleTheatreMode: () => set((s) => ({ theatreMode: !s.theatreMode })),
+  watchScreenShare: (participantId) => {
+    if (!get().screenSharers.some((s) => s.participantId === participantId)) return;
+    set({ watchedScreenShare: participantId });
+  },
+  stopWatchingScreenShare: () => set({ watchedScreenShare: null, streamPoppedOut: false, theatreMode: false }),
+  setStreamPoppedOut: (streamPoppedOut) => set((s) => (s.watchedScreenShare ? { streamPoppedOut, theatreMode: false } : {})),
+  toggleTheatreMode: () => set((s) => ({ theatreMode: !!s.watchedScreenShare && !s.streamPoppedOut && !s.theatreMode })),
   setFloatingCorner: (floatingCorner) => set({ floatingCorner }),
-  dismissFloating: () => set({ floatingDismissed: true }),
   setFloatingSize: (floatingSize) => set({ floatingSize }),
   dismissE2EENewKeys: () => set({ e2eeNewKeys: [] }),
   acknowledgeE2EEFlags: () => activeSession()?.encryption?.acknowledgeFlags(),

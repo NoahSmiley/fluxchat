@@ -15,8 +15,8 @@ setupRender();
 
 /**
  * jsdom lays nothing out and runs no animations, so here the page has a layout of its own (each
- * face in its row, by its size; the stream across the top; the strip under it) and every animation
- * started is recorded, as the browser would run it.
+ * face in its row, by its size) and every animation started is recorded, as the browser would run
+ * it.
  */
 interface Recorded { el: Element; keyframes: Keyframe[]; options: KeyframeAnimationOptions; anim: FakeAnimation }
 class FakeAnimation {
@@ -42,28 +42,25 @@ const box = (left: number, top: number, width: number, height: number) =>
 function layout(this: HTMLElement): DOMRect {
   const cell = this.closest<HTMLElement>(".call-stage-cell");
   if (cell) {
-    const strip = !!cell.closest(".call-stage-strip");
     const cells = [...(cell.parentElement?.children ?? [])].filter((c) => c.classList.contains("call-stage-cell"));
     const i = cells.indexOf(cell);
     const size = parseFloat(cell.querySelector<HTMLElement>(".ui-avatar")?.style.getPropertyValue("--avatar-size") ?? "0");
-    const column = strip ? 72 : Math.max(size, 88);
+    const column = Math.max(size, 88);
     const left = 500 + (i - (cells.length - 1) / 2) * (column + 24);
-    const top = strip ? 600 : 300;
+    const top = 300;
     return this.classList.contains("ui-avatar") ? box(left + (column - size) / 2, top, size, size) : box(left, top, column, size + 26);
   }
-  if (this.classList.contains("call-stage-stream")) return box(16, 16, 960, 560);
   return box(0, 0, 1000, 800);
 }
 
 const members = ["me", "bob", "cat", "dan", "eve", "fay"].map((id) => ({ userId: id, serverId: "s1", role: "member", joinedAt: "", username: id, image: null }) as unknown as MemberWithUser);
 const people = (n: number): CallParticipant[] => members.slice(0, n).map((m) => ({ userId: m.userId, username: m.username!, isMuted: false, isDeafened: false }));
-const stage = (n: number, stream?: string) => (
+const stage = (n: number, streaming?: string) => (
   <VoiceStage
     participants={people(n)}
     members={members}
-    screenSharerIds={new Set(stream ? [stream] : [])}
+    screenSharerIds={new Set(streaming ? [streaming] : [])}
     onWatch={() => {}}
-    stream={stream ? { participantId: stream, identity: stream, username: stream } : undefined}
   />
 );
 /** Renders the change, and lets the motion start (it waits for the stage to settle). */
@@ -145,26 +142,20 @@ describe("the stage's motion", () => {
     expect(first(cellOf("me"))).toMatch(/scale\(1\.2\)$/);
   });
 
-  it("moves the faces down into the strip as a stream slides in from above, and back as it goes", async () => {
+  it("keeps its faces where they are when a stream starts and stops: nothing on the stage moves", async () => {
     render(stage(4));
     await change(stage(4, "bob"));
-    const stream = container.querySelector<HTMLElement>('.call-stage-stream[data-motion="stream"]')!;
-    expect(first(stream)).toBe("translate(0px, -24px) scale(0.98)");
-    // From the 96px faces on the stage to the 40px ones in the strip, their middles from 348px down to 620px.
-    expect(first(cellOf("me"))).toMatch(/^translate\(-?\d+(\.\d+)?px, -272px\) scale\(2\.4\)$/);
-
-    played = [];
     await change(stage(4));
-    const leaving = container.querySelector<HTMLElement>('[data-motion-ghost][data-motion-key="stream"]')!;
-    expect(last(leaving)).toMatchObject({ transform: "translate(0px, -24px) scale(0.98)", opacity: 0 });
-    expect(first(cellOf("me"))).toMatch(/px, 272px\) scale\(0\.41/);
+    expect(played).toHaveLength(0);
+    expect(container.querySelector(".call-stage-stream, .call-stage-strip, [data-motion-ghost]")).toBeNull();
+    expect(new Set([...container.querySelectorAll<HTMLElement>(".ui-avatar")].map((a) => a.style.getPropertyValue("--avatar-size")))).toEqual(new Set(["96px"]));
   });
 
   it("doesn't travel under reduced motion: the change lands at once", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
     render(stage(3));
     await change(stage(4));
-    await change(stage(4, "bob"));
+    await change(stage(3));
     expect(played).toHaveLength(0);
     expect(container.querySelector("[data-motion-ghost]")).toBeNull();
   });

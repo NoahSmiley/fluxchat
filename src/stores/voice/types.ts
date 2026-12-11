@@ -66,6 +66,8 @@ export interface ScreenShareInfo {
    */
   identity: string;
   username: string;
+  /** What they share, in a word or two ("Zed", "Built-in Display"), when their app says (`flux.sharing`). */
+  sharing?: string;
 }
 
 export type FloatingCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -102,12 +104,24 @@ export interface VoiceState {
   channelParticipants: Record<string, VoiceParticipant[]>;
 
   isScreenSharing: boolean;
+  /** The live streams of the call, announced: nothing of them is received until one is watched. */
   screenSharers: ScreenShareInfo[];
-  pinnedScreenShare: string | null;
+  /**
+   * The stream the user chose to watch (its sharer's member id), or null. Watching starts only with
+   * Watch and ends only with Stop watching, closing the floating player or the pop-out with its
+   * close button, watching another stream, leaving the call or the stream ending (docs/DESIGN.md,
+   * "Watching"). Only the watched stream's video and audio are received (subscriptions.ts).
+   */
+  watchedScreenShare: string | null;
+  /** The watched stream shows in its own window (the pop-out), not in this one. */
+  streamPoppedOut: boolean;
+  /** Who watches each live stream: its sharer's member id to the members watching it, us included. */
+  streamViewers: Record<string, string[]>;
+  /** When each live stream started while we were in the call (ms), by its sharer: the stream toasts. */
+  streamStarts: Record<string, number>;
+  /** The watched stream fills the call view (from the Streams tab). */
   theatreMode: boolean;
   floatingCorner: FloatingCorner;
-  /** The user closed the picture-in-picture stream. */
-  floatingDismissed: boolean;
   floatingSize: { width: number; height: number };
 
   lobbyMusicPlaying: boolean;
@@ -140,11 +154,12 @@ export interface VoiceState {
 
   /** Opens the Go Live picker, or stops our stream. */
   toggleScreenShare: () => Promise<void>;
-  pinScreenShare: (participantId: string) => void;
-  unpinScreenShare: () => void;
+  /** Watches `participantId`'s stream (ending any other); the call view's Watch is `watchStream`. */
+  watchScreenShare: (participantId: string) => void;
+  stopWatchingScreenShare: () => void;
+  setStreamPoppedOut: (poppedOut: boolean) => void;
   toggleTheatreMode: () => void;
   setFloatingCorner: (corner: FloatingCorner) => void;
-  dismissFloating: () => void;
   setFloatingSize: (size: { width: number; height: number }) => void;
 
   /** Clears the new-key notices once they have been seen. */

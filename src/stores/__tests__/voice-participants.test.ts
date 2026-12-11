@@ -94,25 +94,60 @@ describe("voice_state from the gateway", () => {
 });
 
 describe("screen sharers", () => {
-  it("pins the first sharer and keeps the pin while it is live", () => {
+  it("allows theatre mode only for a stream you chose, and not while it is in its own window", () => {
     const room = connectedRoom();
     share(room, "bob");
-    share(room, "carol");
-    expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
-
-    useVoiceStore.getState().pinScreenShare("carol");
-    syncScreenSharers(useVoiceStore);
-    expect(useVoiceStore.getState().pinnedScreenShare).toBe("carol");
+    useVoiceStore.getState().toggleTheatreMode();
+    expect(useVoiceStore.getState().theatreMode).toBe(false);
+    useVoiceStore.getState().watchScreenShare("bob");
+    useVoiceStore.getState().setStreamPoppedOut(true);
+    useVoiceStore.getState().toggleTheatreMode();
+    expect(useVoiceStore.getState().theatreMode).toBe(false);
+    useVoiceStore.getState().setStreamPoppedOut(false);
+    useVoiceStore.getState().toggleTheatreMode();
+    expect(useVoiceStore.getState().theatreMode).toBe(true);
+    useVoiceStore.getState().stopWatchingScreenShare();
+    expect(useVoiceStore.getState().theatreMode).toBe(false);
   });
 
-  it("moves the pin when the pinned sharer stops", () => {
+
+  it("announces a stream without watching it: nothing is chosen for you", () => {
     const room = connectedRoom();
     share(room, "bob");
     share(room, "carol");
+    expect(useVoiceStore.getState().screenSharers.map((s) => s.participantId)).toEqual(["bob", "carol"]);
+    expect(useVoiceStore.getState().watchedScreenShare).toBeNull();
+
+    useVoiceStore.getState().watchScreenShare("carol");
+    syncScreenSharers(useVoiceStore);
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("carol");
+  });
+
+  it("stops watching when the watched stream ends, and watches nothing in its place", () => {
+    const room = connectedRoom();
+    share(room, "bob");
+    share(room, "carol");
+    useVoiceStore.getState().watchScreenShare("bob");
+    useVoiceStore.getState().setStreamPoppedOut(true);
     room.remoteParticipants.get("bob")!.videoTrackPublications.clear();
     syncScreenSharers(useVoiceStore);
 
-    expect(useVoiceStore.getState().pinnedScreenShare).toBe("carol");
+    expect(useVoiceStore.getState()).toMatchObject({ watchedScreenShare: null, streamPoppedOut: false });
+  });
+
+  it("watches only a stream that is live", () => {
+    const room = connectedRoom();
+    share(room, "bob");
+    useVoiceStore.getState().watchScreenShare("carol");
+    expect(useVoiceStore.getState().watchedScreenShare).toBeNull();
+  });
+
+  it("says what a sharer shares when their app says it", () => {
+    const room = connectedRoom();
+    share(room, "bob");
+    room.remoteParticipants.get("bob")!.attributes = { "flux.sharing": "Zed" };
+    syncScreenSharers(useVoiceStore);
+    expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "bob", identity: "bob", username: "bob", sharing: "Zed" }]);
   });
 
   it("lists only members of the call's group", () => {
@@ -129,10 +164,12 @@ describe("screen sharers", () => {
   it("leaves theatre mode once nobody shares", () => {
     const room = connectedRoom();
     share(room, "bob");
-    useVoiceStore.setState({ theatreMode: true });
+    useVoiceStore.getState().watchScreenShare("bob");
+    useVoiceStore.getState().toggleTheatreMode();
+    expect(useVoiceStore.getState().theatreMode).toBe(true);
     room.remoteParticipants.get("bob")!.videoTrackPublications.clear();
     syncScreenSharers(useVoiceStore);
 
-    expect(useVoiceStore.getState()).toMatchObject({ screenSharers: [], pinnedScreenShare: null, theatreMode: false });
+    expect(useVoiceStore.getState()).toMatchObject({ screenSharers: [], watchedScreenShare: null, theatreMode: false });
   });
 });

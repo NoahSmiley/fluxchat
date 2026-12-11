@@ -156,10 +156,13 @@ class FakeLocalParticipant {
   setAttributes = vi.fn(async (_attributes: Record<string, string>) => {});
 }
 
-/** A remote track publication, with the subscription switch the webview uses on our own stream. */
+/**
+ * A remote track publication, with its subscription switch. Not subscribed to at first, as in a
+ * room joined with `autoSubscribe` off (the screen room).
+ */
 export class FakeRemotePublication {
-  isSubscribed = true;
-  isDesired = true;
+  isSubscribed = false;
+  isDesired = false;
   setSubscribed = vi.fn((subscribed: boolean) => {
     this.isSubscribed = subscribed;
     this.isDesired = subscribed;
@@ -171,6 +174,8 @@ export class FakeRemoteParticipant {
   attributes: Record<string, string> = {};
   name: string | undefined;
   readonly videoTrackPublications = new Map<string, { source: string; isEncrypted?: boolean }>();
+  /** Every publication, video and audio, by track SID. */
+  readonly trackPublications = new Map<string, FakeRemotePublication>();
   constructor(public identity: string, name?: string) {
     this.name = name ?? identity;
   }
@@ -183,7 +188,7 @@ export class FakeRoom extends Emitter {
   readonly localParticipant = new FakeLocalParticipant();
   readonly remoteParticipants = new Map<string, FakeRemoteParticipant>();
   state = "connected";
-  connect = vi.fn(async (_url: string, _token: string) => {});
+  connect = vi.fn(async (_url: string, _token: string, _options?: { autoSubscribe?: boolean }) => {});
   disconnect = vi.fn(async () => {});
   setE2EEEnabled = vi.fn(async (_enabled: boolean) => {});
 
@@ -200,10 +205,23 @@ export class FakeRoom extends Emitter {
     return participant;
   }
 
-  /** A screen share audio track arriving. */
+  /**
+   * A screen share audio track arriving. Only a stream the webview watches is subscribed to:
+   * `participant` publishes a screen share too, so it is listed and can be watched.
+   */
   subscribe(participant: FakeRemoteParticipant, trackSid: string) {
+    let audio = participant.trackPublications.get(trackSid);
+    if (!audio) {
+      const video = new FakeRemotePublication("screen_share", `${trackSid}_video`);
+      audio = new FakeRemotePublication("screen_share_audio", trackSid);
+      participant.videoTrackPublications.set(video.trackSid, video);
+      participant.trackPublications.set(video.trackSid, video);
+      participant.trackPublications.set(audio.trackSid, audio);
+      this.emit("trackPublished", video, participant);
+      this.emit("trackPublished", audio, participant);
+    }
     const track = new FakeRemoteTrack("audio");
-    this.emit("trackSubscribed", track, { trackSid, source: "screen_share_audio", isEncrypted: true }, participant);
+    this.emit("trackSubscribed", track, audio, participant);
     return track;
   }
 }

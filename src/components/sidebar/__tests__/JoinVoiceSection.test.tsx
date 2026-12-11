@@ -18,7 +18,8 @@ import { useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { JoinVoiceSection } from "../JoinVoiceSection.js";
 import { ChannelSidebarMenus, type SidebarOverlay } from "../ChannelSidebarMenus.js";
 import { ProfileCardHost } from "@/components/profile/ProfileCardHost.js";
-import { closeProfileCard } from "@/components/profile/cardStore.js";
+import { HOVER_OPEN_MS, closeProfileCard, useProfileCard } from "@/components/profile/cardStore.js";
+import { VOLUME_CLOSE_MS, VOLUME_OPEN_MS } from "@/components/voice/HoverVolume.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -126,6 +127,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => closeProfileCard());
   act(() => root.unmount());
   container.remove();
@@ -232,5 +234,104 @@ describe("right-clicking someone in a room", () => {
     expect(actions).toContain("Server mute");
     expect(actions).toContain("Server deafen");
     expect(actions).toContain("Move to");
+  });
+});
+
+describe("a person in the room you're in", () => {
+  const row = (name: string) => person(name).closest<HTMLElement>(".voice-user")!;
+  const face = (name: string) => row(name).querySelector<HTMLElement>(".voice-user-face")!;
+  const volume = () => document.body.querySelector<HTMLElement>('[role="dialog"][aria-label^="Volume for"]');
+  /** Pointing, as React hears it: it makes pointer enter and leave from pointerover and pointerout. */
+  const point = (from: Element | null, to: Element | null) => act(() => {
+    if (from) from.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: to }));
+    if (to) to.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, relatedTarget: from }));
+  });
+
+  beforeEach(() => {
+    useVoiceStore.setState({
+      localIdentity: "me",
+      participants: [
+        { userId: "me", username: "Me", isMuted: false, isDeafened: false },
+        { userId: "trevor", username: "Trevor", isMuted: false, isDeafened: false },
+      ],
+    });
+  });
+
+  it("shows their name plain, with no percentage at any volume", async () => {
+    await render();
+    for (const volumes of [{ trevor: 0.5 }, { trevor: 0 }, { trevor: 2 }]) {
+      await act(async () => useVoiceStore.setState({ participantVolumes: volumes }));
+      expect(person("Trevor").textContent).toBe("Trevor");
+      expect(row("Trevor").textContent).not.toMatch(/%/);
+      expect(container.querySelector(".room-dock")!.textContent).not.toMatch(/%/);
+    }
+  });
+
+  it("opens their volume when pointed at, never their card, and keeps it while the pointer moves into it", async () => {
+    vi.useFakeTimers();
+    await render();
+    point(null, person("Trevor"));
+    act(() => vi.advanceTimersByTime(VOLUME_OPEN_MS + 10));
+    expect(volume()?.getAttribute("aria-label")).toBe("Volume for Trevor");
+    expect(volume()!.querySelector<HTMLInputElement>('input[type="range"]')!.value).toBe("50");
+    act(() => vi.advanceTimersByTime(HOVER_OPEN_MS * 2));
+    expect(useProfileCard.getState().open).toBeNull();
+
+    point(person("Trevor"), null);
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS / 2));
+    point(null, volume());
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS * 3));
+    expect(face("Trevor").getAttribute("aria-expanded")).toBe("true");
+    point(volume(), null);
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS + 20));
+    expect(face("Trevor").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens their volume from a click on the face, or from the keyboard, and their card from the name", async () => {
+    await render();
+    await act(async () => face("Trevor").click());
+    expect(volume()?.getAttribute("aria-label")).toBe("Volume for Trevor");
+    await act(async () => face("Trevor").click());
+    expect(face("Trevor").getAttribute("aria-expanded")).toBe("false");
+
+    act(() => face("Trevor").focus());
+    await act(async () => { face("Trevor").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Volume for Trevor");
+    expect((document.activeElement as HTMLElement).tagName).toBe("INPUT");
+
+    await act(async () => click(person("Trevor")));
+    expect(useProfileCard.getState()).toMatchObject({ open: { userId: "trevor" }, pinned: true });
+    expect(face("Trevor").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows nothing when pointing at yourself, someone connecting, or someone in another room", async () => {
+    vi.useFakeTimers();
+    useVoiceStore.setState({
+      channelParticipants: {
+        r1: [{ userId: "me", username: "Me" }, { userId: "trevor", username: "Trevor" }, { userId: "dave", username: "Dave" }],
+        r2: [{ userId: "carol", username: "Carol" }],
+      },
+    });
+    await render();
+    for (const name of ["Me", "Dave", "Carol"]) {
+      point(null, person(name));
+      act(() => vi.advanceTimersByTime(HOVER_OPEN_MS * 2));
+      point(person(name), null);
+      expect(row(name).querySelector("button.voice-user-face")).toBeNull();
+    }
+    expect(volume()).toBeNull();
+    expect(useProfileCard.getState().open).toBeNull();
+  });
+
+  it("makes a sharer's screen mark Watch: it watches and opens the call on Streams", async () => {
+    useVoiceStore.setState({ screenSharers: [{ participantId: "trevor", identity: "trevor-stream", username: "Trevor" }] });
+    useChatStore.setState({ activeServerId: "srv" });
+    await render();
+    const mark = row("Trevor").querySelector<HTMLButtonElement>("button.voice-user-watch")!;
+    expect(mark.getAttribute("aria-label")).toBe("Watch Trevor's screen");
+    await act(async () => click(mark));
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("trevor");
+    expect(useCallTabRequest.getState().tab).toBe("streams");
+    expect(selectChannel).toHaveBeenLastCalledWith("r1");
   });
 });

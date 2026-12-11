@@ -1,21 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AlertTriangle } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useCallTabRequest, type CallTab } from "@/stores/voice/call-tab.js";
+import { takeRequestedTab, useCallTabRequest, type CallTab } from "@/stores/voice/call-tab.js";
 import { SoundboardPanel } from "@/components/music/SoundboardPanel.js";
 import { MusicPanel } from "@/components/music/MusicPanel.js";
 import { CallHeader } from "./CallHeader.js";
 import { LobbyMusicBar } from "./LobbyMusicBar.js";
 import { NowPlayingBar } from "./NowPlayingBar.js";
-import { PinnedStreamFloating } from "./PinnedStreamFloating.js";
 import { StreamsTab } from "./StreamsTab.js";
 import { VoiceControlsBar } from "./VoiceControlsBar.js";
 import { GoLiveDialog } from "./GoLiveDialog.js";
 import { VoiceJoinPrompt } from "./VoiceJoinPrompt.js";
 import { VoiceStage, type CallParticipant } from "./VoiceStage.js";
 import { TabMotion } from "./callMotion.js";
+import { watchStream } from "./watchActions.js";
 
 /** Everyone in the channel: LiveKit participants plus users the gateway announced who are still connecting. */
 function useChannelUsers(): CallParticipant[] {
@@ -32,51 +32,58 @@ function useChannelUsers(): CallParticipant[] {
   }, [participants, announced]);
 }
 
+/**
+ * The call: its header with the tabs (Voice, Streams, Music, Sounds), the open tab, and the
+ * controls. A stream starting or stopping never changes the tab or the stage; watching is chosen
+ * (Watch) and happens on the Streams tab, and the watched stream floats over the other tabs
+ * (FloatingStream, in MainLayout).
+ */
 export function VoiceChannelView() {
   const { channel, activeServerId, members } = useChatStore(useShallow((s) => ({
     channel: s.channels.find((c) => c.id === s.activeChannelId),
     activeServerId: s.activeServerId,
     members: s.members,
   })));
-  const { connectedChannelId, connectionError, screenSharers, pinnedScreenShare, theatreMode, floatingDismissed } = useVoiceStore(useShallow((s) => ({
+  const { connectedChannelId, connectionError, screenSharers, watchedId, poppedOut, theatreMode } = useVoiceStore(useShallow((s) => ({
     connectedChannelId: s.connectedChannelId,
     connectionError: s.connectionError,
     screenSharers: s.screenSharers,
-    pinnedScreenShare: s.pinnedScreenShare,
+    watchedId: s.watchedScreenShare,
+    poppedOut: s.streamPoppedOut,
     theatreMode: s.theatreMode,
-    floatingDismissed: s.floatingDismissed,
   })));
   const requestedTab = useCallTabRequest((s) => s.tab);
   const users = useChannelUsers();
-  const [activeTab, setActiveTab] = useState<CallTab>("voice");
+  // What it opens on lands as it is: a Watch from elsewhere opens it on Streams.
+  const [activeTab, setActiveTab] = useState<CallTab>(() => takeRequestedTab() ?? "voice");
 
   const channelId = channel?.id;
   const isConnected = !!channelId && connectedChannelId === channelId;
   const screenSharerIds = useMemo(() => new Set(screenSharers.map((s) => s.participantId)), [screenSharers]);
-  // After an unpin the store holds no pin until the next sync; show the first sharer meanwhile.
-  const pinnedId = pinnedScreenShare ?? screenSharers[0]?.participantId;
-  const pinnedSharer = screenSharers.find((s) => s.participantId === pinnedId);
-  const otherSharers = screenSharers.filter((s) => s.participantId !== pinnedId);
-  // The pinned stream fills the call view, from the voice tab's stage or the streams tab.
-  const theatre = theatreMode && (activeTab === "voice" || activeTab === "streams") && !!pinnedSharer;
+  // The watched stream fills the call view, from the Streams tab.
+  const theatre = theatreMode && activeTab === "streams" && !!watchedId && !poppedOut;
 
-  // When the first share starts, bring it on stage: the voice tab shows it with everyone under it
-  // (the streams tab, if that's open, shows it too).
-  const previousSharerCount = useRef(0);
-  useEffect(() => {
-    if (screenSharers.length > 0 && previousSharerCount.current === 0) {
-      setActiveTab((tab) => (tab === "streams" ? tab : "voice"));
-      useVoiceStore.setState({ floatingDismissed: false });
-    }
-    previousSharerCount.current = screenSharers.length;
-  }, [screenSharers.length]);
+  // Which tab shows, for the floating player and the stream toasts; before paint, so the
+  // floating player never shows over the Streams tab for a frame.
+  useLayoutEffect(() => {
+    useCallTabRequest.setState({ shown: isConnected ? activeTab : null });
+  }, [isConnected, activeTab]);
+  useLayoutEffect(() => () => useCallTabRequest.setState({ shown: null }), []);
 
-  // A tab asked for from outside (clicking the room's card); after the jump above, so it wins.
+  // A tab asked for from outside (clicking the room's card, Watch).
   useEffect(() => {
     if (!requestedTab) return;
     setActiveTab(requestedTab);
     useCallTabRequest.setState({ tab: null });
   }, [requestedTab]);
+
+  // Theatre mode belongs to the Streams tab: leaving it, by any way, leaves theatre mode.
+  useEffect(() => {
+    if (theatreMode && activeTab !== "streams") useVoiceStore.setState({ theatreMode: false });
+  }, [theatreMode, activeTab]);
+  useEffect(() => () => {
+    if (useVoiceStore.getState().theatreMode) useVoiceStore.setState({ theatreMode: false });
+  }, []);
 
   // Escape leaves theatre mode.
   useEffect(() => {
@@ -87,14 +94,6 @@ export function VoiceChannelView() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [theatre]);
-
-  const showStreams = useCallback(() => {
-    setActiveTab("streams");
-    useVoiceStore.setState({ floatingDismissed: false });
-  }, []);
-  // A sharer's screen mark on the stage puts their stream there. The same function from render
-  // to render: the faces are memoized on it.
-  const watch = useCallback((participantId: string) => useVoiceStore.getState().pinScreenShare(participantId), []);
 
   if (!isConnected) {
     return (
@@ -128,14 +127,14 @@ export function VoiceChannelView() {
         <div key={activeTab} className="call-panel">
           {activeTab === "voice" && (
             <>
-              <VoiceStage participants={users} members={members} screenSharerIds={screenSharerIds} onWatch={watch} stream={pinnedSharer} />
+              <VoiceStage participants={users} members={members} screenSharerIds={screenSharerIds} onWatch={watchStream} watchedId={watchedId} />
               <div className="call-strips">
                 <LobbyMusicBar />
                 <NowPlayingBar onOpen={() => setActiveTab("music")} />
               </div>
             </>
           )}
-          {activeTab === "streams" && <StreamsTab pinned={pinnedSharer} others={otherSharers} audienceSize={users.length} />}
+          {activeTab === "streams" && <StreamsTab />}
           {activeTab === "music" && <MusicPanel />}
           {activeTab === "sounds" && activeServerId && <SoundboardPanel serverId={activeServerId} channelId={channelId} />}
         </div>
@@ -143,16 +142,6 @@ export function VoiceChannelView() {
 
       <VoiceControlsBar />
       <GoLiveDialog />
-
-      {/* Over the music and sounds tabs: the voice and streams tabs show the stream themselves. */}
-      {(activeTab === "music" || activeTab === "sounds") && !floatingDismissed && pinnedSharer && (
-        <PinnedStreamFloating
-          participantId={pinnedSharer.participantId}
-          identity={pinnedSharer.identity}
-          username={pinnedSharer.username}
-          onGoToStreams={() => showStreams()}
-        />
-      )}
     </div>
   );
 }

@@ -4,10 +4,10 @@ import { DURATION, EASE_ENTER, EASE_EXIT, exitMs, reducedMotion, SCALE, TRAVEL }
 /**
  * The call view's motion: nothing on the voice tab just fades. People slide and scale in at their
  * place on the stage while the others slide over to make room, and slide out while the rest close
- * the gap; faces resize smoothly when the headcount changes their size. When a stream starts the
- * faces travel down into the strip under it as it slides in from above, and back up onto the stage
- * as it slides away. Switching tabs slides the new one in from its side (a tab to the right comes
- * in from the right) as the old one slides out the other way.
+ * the gap; faces resize smoothly when the headcount changes their size. A stream starting changes
+ * nothing here: it is announced on its sharer's face and watched on the Streams tab. Switching
+ * tabs slides the new one in from its side (a tab to the right comes in from the right) as the old
+ * one slides out the other way.
  *
  * It works after the fact (FLIP), as Glide does (src/lib/glide.ts): React changes the DOM at once
  * to where things end up; just before, each wrapper reads where everything showed (a class
@@ -28,9 +28,6 @@ const EXIT: KeyframeAnimationOptions = { duration: exitMs(DURATION.enter), easin
 /** What a face rides in and out on: up from 12px below its place, from 0.6 of its size. */
 const FACE_RISE = TRAVEL.list;
 const FACE_SCALE = SCALE.pop;
-/** A stream slides down onto the stage from 24px above it, from 0.98 of its size. */
-const STREAM_DROP = 24;
-const STREAM_SCALE = SCALE.sheet;
 /** How far a tab slides in from its side, and the old one out the other way. */
 const TAB_TRAVEL = TRAVEL.tab;
 
@@ -76,17 +73,17 @@ function ghostOf(node: HTMLElement, root: HTMLElement, box: DOMRect): HTMLElemen
   return copy;
 }
 
-/* ── The stage: faces and the stream ── */
+/* ── The stage: faces ── */
 
 /** Where a piece showed: its box, and for a face its avatar's (faces scale by their avatars). */
-interface Shown { node: HTMLElement; kind: string; box: DOMRect; face: DOMRect | null }
+interface Shown { node: HTMLElement; box: DOMRect; face: DOMRect | null }
 
 const pieces = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("[data-motion]")].filter((el) => !el.closest(`[${GHOST}]`));
 const avatarOf = (el: HTMLElement) => el.querySelector(".ui-avatar")?.getBoundingClientRect() ?? null;
 
 function measure(root: HTMLElement): Map<string, Shown> {
-  return new Map(pieces(root).map((el) => [el.dataset.motionKey!, { node: el, kind: el.dataset.motion!, box: el.getBoundingClientRect(), face: avatarOf(el) }]));
+  return new Map(pieces(root).map((el) => [el.dataset.motionKey!, { node: el, box: el.getBoundingClientRect(), face: avatarOf(el) }]));
 }
 
 /** A face from where it showed to where it is: it moves and scales by its avatar, so it keeps its shape. */
@@ -109,11 +106,10 @@ function faceAway(el: HTMLElement, box: DOMRect, face: DOMRect | null): Keyframe
   const b = face ?? box;
   return { transform: `translate(0px, ${FACE_RISE}px) scale(${FACE_SCALE})`, transformOrigin: `${b.left + b.width / 2 - box.left}px ${b.top + b.height / 2 - box.top}px`, opacity: 0 };
 }
-const streamAway: Keyframe = { transform: `translate(0px, ${-STREAM_DROP}px) scale(${STREAM_SCALE})`, transformOrigin: "50% 0", opacity: 0 };
 
 /** Scrolling boxes would cut off what travels across them: they let it show while it moves. */
 function unclip(root: HTMLElement, until: Promise<unknown>) {
-  const boxes = [...root.querySelectorAll<HTMLElement>(".call-stage, .call-stage-strip")].filter((el) => el.scrollTop === 0 && el.scrollLeft === 0);
+  const boxes = [...root.querySelectorAll<HTMLElement>(".call-stage")].filter((el) => el.scrollTop === 0 && el.scrollLeft === 0);
   for (const el of boxes) el.setAttribute("data-moving", "");
   void until.finally(() => {
     for (const el of boxes) el.removeAttribute("data-moving");
@@ -130,10 +126,10 @@ function playStage(root: HTMLElement, before: Map<string, Shown>) {
     const face = avatarOf(el);
     const was = before.get(key);
     if (was) {
-      if (el.dataset.motion === "face") moveFace(el, was, box, face);
+      moveFace(el, was, box, face);
     } else {
       // Opacity rides along only for the first part: the rest of the way it is a slide.
-      const away = el.dataset.motion === "face" ? faceAway(el, box, face) : streamAway;
+      const away = faceAway(el, box, face);
       animate(el, [away, { opacity: 1, offset: 0.5 }, { transform: "translate(0px, 0px) scale(1)", transformOrigin: away.transformOrigin, opacity: 1 }], ENTER);
     }
     for (const a of el.getAnimations()) if (a.id === MOTION_ID) running.push(a.finished.catch(() => {}));
@@ -142,7 +138,7 @@ function playStage(root: HTMLElement, before: Map<string, Shown>) {
   for (const [key, was] of before) {
     if (present.has(key) || was.node.isConnected) continue;
     const ghost = ghostOf(was.node, root, was.box);
-    const away = was.kind === "face" ? faceAway(ghost, was.box, was.face) : streamAway;
+    const away = faceAway(ghost, was.box, was.face);
     const exit = animate(ghost, [{ transform: "translate(0px, 0px) scale(1)", transformOrigin: away.transformOrigin, opacity: 1 }, away], EXIT);
     exit.onfinish = () => ghost.remove();
     exit.oncancel = () => ghost.remove();
@@ -151,8 +147,8 @@ function playStage(root: HTMLElement, before: Map<string, Shown>) {
 }
 
 /**
- * Wraps the voice tab's stage. `layout` names what can move there (who is on it, in order, and
- * whose stream): when it changes, everything on the stage moves from where it showed.
+ * Wraps the voice tab's stage. `layout` names what can move there (who is on it, in order): when
+ * it changes, everything on the stage moves from where it showed.
  */
 export class StageMotion extends Component<{ layout: string; children: ReactNode }> {
   private root = createRef<HTMLDivElement>();
@@ -164,8 +160,8 @@ export class StageMotion extends Component<{ layout: string; children: ReactNode
 
   componentDidUpdate(_prev: unknown, _state: unknown, before: Map<string, Shown> | null) {
     if (!before) return;
-    // After the stage settles: a new stage or strip measures its space and takes its size in a
-    // render of its own, straight after this one and before anything paints.
+    // After the stage settles: faces take a new size in a render of their own, straight after
+    // this one and before anything paints.
     queueMicrotask(() => {
       const root = this.root.current;
       if (root?.isConnected) playStage(root, before);

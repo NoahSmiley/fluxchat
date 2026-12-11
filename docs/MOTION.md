@@ -221,7 +221,8 @@ they should become:
 
 The call view's stage was rebuilt at bda85691 and 853d5299 with its own motion
 (`src/components/voice/callMotion.tsx`): faces slide and scale in and out at their places while
-the others make room, a stream slides down onto the stage, and tabs slide in from their side. Its
+the others make room, and tabs slide in from their side; a stream no longer comes onto the stage
+(watching is chosen, on Streams: docs/DESIGN.md, "Watching"). Its
 actions, as inventoried before that rebuild, and what they should be:
 
 | Action | Before the rebuild | Should be |
@@ -231,8 +232,10 @@ actions, as inventoried before that rebuild, and what they should be:
 | Someone joins | tile faded in rising 8px | slides up 12px into place from 0.6 of their size while the others slide over (done) |
 | Someone leaves | tile faded out in place | slides down and shrinks where they were while the rest close the gap (done) |
 | Tiles resize as the headcount changes | slide and scale | smooth resize (done) |
-| A stream starts / stops | pinned tile at once | slides down onto the stage from 24px above / back up (done) |
-| Stream thumbnails come, go, swap on pin | flow "fade" (fade in rising, fade out) | drop in / slide out, like the sidebar's rows |
+| A stream starts / stops | pinned tile at once | nothing on the stage moves; its card drops in on Streams and slides back up out as it ends (done) |
+| Stream cards come, go, and leave for the player on Watch (they were thumbnails) | flow "fade" (fade in rising, fade out) | drop in / slide out, like the sidebar's rows (done) |
+| Stream toast (someone starts streaming, Watch) | none | slides in from the right edge through the shared `Toast` (done) |
+| A stream in its own window: the note where it played | none | rises 12px into place (done) |
 | Theatre mode | at once | the header slides up out, the stage grows by transform |
 | Join prompt, connection error, empty Streams, own-stream bar, stream notice | at once | rise into place, sink back |
 | Live badge, mute icons on a face, Streams count | at once | pop in and out; the count rolls (the Streams count now rolls through `Badge`) |

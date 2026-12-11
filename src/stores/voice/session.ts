@@ -57,6 +57,8 @@ class VoiceSession {
   readonly screenFrames = screenRoomFrames();
   /** The call's end-to-end encryption, from the gateway voice join on. */
   encryption: CallEncryption | null = null;
+  /** Stops the screen room following the store (what is watched, who watches). */
+  private unbindScreenRoom: (() => void) | null = null;
 
   constructor(readonly channelId: string, private readonly store: VoiceStore) {
     this.remoteAudio = new RemoteAudio(store.getState().audioSettings.speakerVolume, audioContext());
@@ -84,15 +86,16 @@ class VoiceSession {
     this.screenRoom = screenRoom;
     registerVerifiedFrames(screenRoom, this.screenFrames);
     const store = this.store;
-    bindScreenRoom(screenRoom, store, this.remoteAudio, this.screenFrames, () => {
+    this.unbindScreenRoom = bindScreenRoom(screenRoom, store, this.remoteAudio, this.screenFrames, () => {
       if (this.screenRoom !== screenRoom) return;
       this.screenRoom = null;
       this.screenReady = false;
-      store.setState({ screenRoom: null, isScreenSharing: false, screenSharers: [], pinnedScreenShare: null });
+      store.setState({ screenRoom: null, isScreenSharing: false, ...NO_STREAMS });
     });
     try {
       await screenRoom.setE2EEEnabled(true);
-      await screenRoom.connect(url, token);
+      // Nothing of a stream comes until it is watched (subscriptions.ts).
+      await screenRoom.connect(url, token, { autoSubscribe: false });
       if (this.disposed || this.screenRoom !== screenRoom) return;
       // Only ever as ourselves: another identity is disconnected (and so leaves the store).
       let mismatched = false;
@@ -109,6 +112,8 @@ class VoiceSession {
       if (this.disposed) return;
       dbg("voice", "Screen share room unavailable; voice continues without screen share", e);
       this.screenRoom = null;
+      this.unbindScreenRoom?.();
+      this.unbindScreenRoom = null;
       screenRoom.removeAllListeners();
     }
   }
@@ -142,6 +147,8 @@ class VoiceSession {
     // Leaving the call or switching rooms ends our stream with it.
     void stopNativeStream();
     nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
+    this.unbindScreenRoom?.();
+    this.unbindScreenRoom = null;
     this.screenRoom?.removeAllListeners();
     const closed = this.screenRoom?.disconnect().catch((e) => dbg("voice", "Room disconnect failed", e));
     void Promise.resolve(closed).then(() => this.workers.forEach((worker) => worker.terminate()));
@@ -176,6 +183,11 @@ export function reannounceVoiceState() {
   if (active?.channelId === announcedChannelId) void active.encryption?.start();
 }
 
+/** No streams, none watched: a call's screen room gone. */
+const NO_STREAMS = {
+  screenSharers: [], watchedScreenShare: null, streamPoppedOut: false, streamViewers: {}, streamStarts: {}, theatreMode: false,
+} satisfies Partial<VoiceState>;
+
 function disconnectedState(): Partial<VoiceState> {
   return {
     screenRoom: null,
@@ -190,8 +202,7 @@ function disconnectedState(): Partial<VoiceState> {
     participants: [],
     speakingUserIds: new Set<string>(),
     isScreenSharing: false,
-    screenSharers: [],
-    pinnedScreenShare: null,
+    ...NO_STREAMS,
     e2ee: null,
     e2eeNewKeys: [],
     e2eeFlags: [],

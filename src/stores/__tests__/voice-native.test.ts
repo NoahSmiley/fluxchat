@@ -137,7 +137,7 @@ describe("native voice in the desktop app", () => {
     // The webview carries no voice: its only room is the screen room.
     expect(FakeRoom.created).toHaveLength(1);
     const [screenRoom] = FakeRoom.created;
-    expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t");
+    expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t", { autoSubscribe: false });
     expect(useVoiceStore.getState()).toMatchObject({
       screenRoom,
       connectedChannelId: "ch1",
@@ -163,7 +163,7 @@ describe("native voice in the desktop app", () => {
     // The screen room starts while the engine is still joining.
     await vi.waitFor(() => expect(calls("voice_join")).toHaveLength(1));
     const [screenRoom] = FakeRoom.created;
-    expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t");
+    expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t", { autoSubscribe: false });
 
     // The engine is in: so is the call, the screen room still on its way.
     joined({ identity: "me", name: "Me" });
@@ -474,10 +474,13 @@ describe("deafen", () => {
   it("silences screen share audio, and follows speaker volume except while deafened", async () => {
     await join();
     const room = FakeRoom.created[0];
-    const track = room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
-    // bob is in the call's group, and his stream's audio decrypts.
+    // bob is in the call's group, streaming, and we watch: his stream's audio comes and decrypts.
     const frames = verifiedFramesOf(room)!;
     frames.setGroup({ epoch: 0, members: ["me", "bob"], liveEpochs: [0] });
+    const bob = room.addRemote("bob-stream");
+    room.subscribe(bob, "TR_bob_audio");
+    useVoiceStore.getState().watchScreenShare("bob");
+    const track = room.subscribe(bob, "TR_bob_audio");
     frames.noteDecrypted("bob-stream", track.mediaStreamID, 0);
     const gain = () => (track.plugins[0] as FakeGain).gain.value;
     const { updateAudioSetting, toggleDeafen } = useVoiceStore.getState();

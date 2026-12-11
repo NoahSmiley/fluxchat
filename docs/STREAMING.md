@@ -221,21 +221,27 @@ where it held none.
 
 ## Upload
 
-The server runs at home, and the stream leaves it once for every member of the call's screen room:
-every member's webview subscribes to every stream (it shows them as thumbnails too), and so does
-each pop-out; only native stream publishers subscribe to nothing. Remote members' copies all go
-out through the home's upload, which the publisher's own estimate never sees: its path to the
-server is the LAN. One stream at 1440p60 (20 Mbps) to two remote members is 40 Mbps, more than a
-37 to 40 Mbps upload has.
+The server runs at home, and the stream leaves it once for every member who watches it: after
+0.8.2 a member receives a stream only once they choose Watch ("Watching", below), one copy each
+(their window or, popped out, their pop-out; never both). Before that every member's webview
+subscribed to every stream (it showed them as thumbnails), and so did each pop-out, so a stream
+nobody looked at still cost a copy per member. Native stream publishers subscribe to nothing.
+Remote members' copies all go out through the home's upload, which the publisher's own estimate
+never sees: its path to the server is the LAN. One stream at 1440p60 (20 Mbps) to two remote
+members is 40 Mbps, more than a 37 to 40 Mbps upload has.
 
 So the server has a budget for streams, `STREAM_UPLOAD_KBPS` (24,000 by default, 0 for none; it
 comes with the stream token as `streamUploadKbps`), and the streamer's app holds each copy to it
 over the copies: `uploadCapKbps` in `src/stores/voice/native-stream.ts`, sent with `stream_start`
-and again through `stream_set_upload_cap` as members come and go (after 800 ms, with the codec
-check), never under 2 Mbps. The encoder takes it as the network's estimate within a frame, and the
+and again through `stream_set_upload_cap` as members come, go and start or stop watching (after
+800 ms, with the codec check), never under 2 Mbps. The copies are counted by `streamCopies`
+(`src/stores/voice/watching.ts`): one for each member whose `flux.watching` names us, among the
+clients that say they receive only what they watch (`flux.subscribes: watched`), and one for every
+client that doesn't say so (an older desktop, the iPhone today), which takes every stream. With
+nobody watching the next viewer gets the whole budget. The encoder takes it as the network's estimate within a frame, and the
 ladder gives way as for a low estimate (`Ladder::set_upload_cap`). With 24 Mbps:
 
-| Copies | Each | 1440p60 on a 32:9 display (3620 x 1018) |
+| Copies (members watching) | Each | 1440p60 on a 32:9 display (3620 x 1018) |
 | --- | --- | --- |
 | 1 | 24 Mbps, so the preset's 20 | 20 Mbps |
 | 2 | 12 Mbps | 12 Mbps |
@@ -350,29 +356,63 @@ for it are that member's `screen` keys (docs/E2EE.md).
 
 ## Watching
 
-A stream counts as watched while it is shown at full size: the pinned tile, the floating player
-or a pop-out, not a thumbnail. Each screen room member (the webview and each pop-out) tells the
-room which members' streams it watches in the participant attribute `flux.watching`
-(`"<userId>,<userId>"`, empty for none; `src/stores/voice/watching.ts`). What a window shows
-settles for 400 ms before it counts, so a tile moving from the Streams tab to the floating player
-is no change.
+Watching is chosen (docs/DESIGN.md, "Watching", the definition both apps follow): it starts with
+Watch and ends only with Stop watching, closing the floating player or the pop-out with its close
+button, watching another stream, leaving the call or the stream ending. Where the stream shows has
+no say. The voice store holds the choice (`watchedScreenShare`), one stream at a time.
 
-Cues, in a call and not while deafened: a stream starting and ending (ours included), us
-opening and closing someone's stream, and, while we stream, a member starting or stopping to
-watch ours (a member watching from the webview and a pop-out counts once). No cue for streams
-or viewers already there when we join.
+What a call member receives when someone streams and they haven't chosen to watch: nothing of the
+stream. The webview joins the screen room with `autoSubscribe: false`, so the server only says who
+publishes what (the track list, a few hundred bytes); the member lists the stream from that and
+from the sharer's attribute `flux.sharing` ("Zed", "Built-in Display": what their app shares; a
+window's application, never its title), and plays the stream-start sound. No video, no audio, no
+thumbnails (the old thumbnails were the live stream at full rate, scaled down, so they are gone
+rather than kept). `src/stores/voice/subscriptions.ts` subscribes to the watched stream's video
+and its audio and to nothing else, and unsubscribes on Stop (or on watching another, which moves the
+subscription); a track the server sends anyway (a race with Stop) is let go at once and never
+played. Popped out, the pop-out takes the video on its own connection (also `autoSubscribe:
+false`, subscribing only to that stream's video) and the main window keeps only the audio, which it
+plays as before. Our own stream is never received: watching it shows `stream_thumbnails` pictures
+of the target, every 2 seconds.
 
-The pinned tile's stats show size, frame rate and codec; hovering them shows how the stream
+Each screen room member (the webview and each pop-out) tells the room:
+
+- `flux.watching`: the member whose stream it watches (`"<userId>"`, empty for none;
+  `src/stores/voice/watching.ts`). The webview sets it from the store's choice, at once, and again
+  after a reconnect (a rejoin keeps no attributes); never for our own stream. The pop-out leaves it
+  to its window: one member, one copy.
+- `flux.subscribes: "watched"`: that it receives only the stream it watches (set with `flux.decode`
+  by `reportDecoders`). The streamer counts copies by it ("Upload").
+- `flux.sharing`: set by a streamer's webview while it streams (`sharingLabel` in `go-live.ts`),
+  removed when it stops.
+
+From everyone's `flux.watching` each client knows who watches each stream (`streamViewers`, the
+Streams tab's "2 watching"). Cues, in a call and not while deafened: a stream starting and ending
+(ours included); us starting and stopping to watch (switching plays one start, and a stream that
+ends plays its end cue rather than our stop); and, while we stream, a member starting or stopping to
+watch ours, once each by member (a member's webview and pop-out count once). A viewer who stops
+while still in the room is heard at once; one who leaves the room (a dropped connection, a
+reconnect, theirs or ours) is heard only if they aren't back watching within 3 s
+(`RECONNECT_GRACE_MS`). No cue for streams or viewers already there when we join.
+
+The watched stream's stats show size, frame rate and codec; hovering them shows how the stream
 arrives: receive delay, network jitter, packets lost, frames dropped before decoding, frames
-decoded but not shown, and freezes since the tile opened. Read them when a stream stutters.
+decoded but not shown, and freezes since it opened. Read them when a stream stutters.
+
+What still costs while nobody watches: the streamer's one copy up to the server (native publishers
+run with dynacast off, so they send whether or not anyone subscribes). For a member streaming at
+home that is the LAN; for a remote streamer it is their upload and the home's download. Pausing the
+encoder while `streamCopies` is 0 would save it, and is not done.
 
 The iPhone watches too (`ios/Flux/Call/ScreenRoom.swift`), as `<userId>` in the screen room. It
 reports `flux.decode` as `h264` (every iPhone decodes HEVC in hardware, but the native frame
 cryptor's HEVC path hasn't been run against the desktop's streams, so a phone in a call holds its
 streams to H.264), and `flux.watching` as the desktop does, so streamers hear it start and stop
 watching. It subscribes to a new stream only until a frame of it decrypts, and otherwise only to
-the one it shows, full screen; the streamer still counts it as a copy ("Upload"). It plays the same
-cues, but none for viewers: it never streams.
+the one it shows, full screen; without `flux.subscribes` the streamer counts it as a copy
+("Upload"). To match the desktop it would list streams without subscribing (the server's track list
+and group membership are enough), receive only the one chosen, say `flux.subscribes: watched`, and
+follow the definition above. It plays the same cues, but none for viewers: it never streams.
 
 ## In the desktop app
 
@@ -385,9 +425,9 @@ or Detail, and audio, and remembers them.
 
 - Going live: `POST /api/voice/token` with `stream: true`, our own `screen` key installed for
   `<userId>-stream` and its send index set (`CallKeys.syncNativeStreamKey`, again on every
-  `e2ee_execute`), then `stream_start` at the codec the viewers call for.
-- The webview never subscribes to our own `<userId>-stream` (nor plays its audio); our tile shows a
-  picture of the target, retaken every 2 seconds.
+  `e2ee_execute`), then `stream_start` at the codec the viewers call for, and `flux.sharing` said.
+- The webview never subscribes to our own `<userId>-stream` (nor plays its audio), nor to anyone's
+  stream before Watch; watching our own shows a picture of the target, retaken every 2 seconds.
 - Screen share video and its audio are received with `jitterBufferTarget = 0` where supported.
 - Stopping: the stop button, leaving the call, switching rooms, a webview reload (and any stream
   left over from one) and quitting the app (`RunEvent::Exit`) all stop the stream.

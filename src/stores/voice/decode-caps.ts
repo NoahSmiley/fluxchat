@@ -17,6 +17,7 @@ import type { Room } from "livekit-client";
 import { dbg } from "@/lib/debug.js";
 import type { NativeStreamCodec } from "./native.js";
 import { CODEC_PREFERENCE, DECODE_ATTRIBUTE, formatDecodeAttribute } from "./codec-choice.js";
+import { SUBSCRIBES_ATTRIBUTE, SUBSCRIBES_WATCHED } from "./watching.js";
 
 const RECEIVE_MIME: Record<NativeStreamCodec, string> = { av1: "video/av1", hevc: "video/h265", h264: "video/h264" };
 
@@ -74,11 +75,17 @@ function localDecoders(): Promise<NativeStreamCodec[]> {
   return local;
 }
 
-/** Tells a screen room what this client decodes, for the streamers' codec choice. */
+/**
+ * Tells a screen room what this client decodes, for the streamers' codec choice, and that it
+ * receives only the stream it watches, for their count of copies (watching.ts).
+ */
 export async function reportDecoders(room: Room): Promise<void> {
   try {
     const codecs = await localDecoders();
-    await room.localParticipant.setAttributes({ [DECODE_ATTRIBUTE]: formatDecodeAttribute(codecs) });
+    await room.localParticipant.setAttributes({
+      [DECODE_ATTRIBUTE]: formatDecodeAttribute(codecs),
+      [SUBSCRIBES_ATTRIBUTE]: SUBSCRIBES_WATCHED,
+    });
   } catch (e) {
     dbg("voice", "Reporting the video decoders failed; streamers will send H.264", e);
   }

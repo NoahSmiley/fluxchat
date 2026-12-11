@@ -115,6 +115,8 @@ function publisher(identity: string, name: string, encrypted = true) {
   const video = new FakeRemotePublication("screen_share", `TR_${identity}_v`, encrypted);
   const audio = new FakeRemotePublication("screen_share_audio", `TR_${identity}_a`, encrypted);
   p.videoTrackPublications.set(video.trackSid, video);
+  p.trackPublications.set(video.trackSid, video);
+  p.trackPublications.set(audio.trackSid, audio);
   room.emit("trackPublished", video, p);
   room.emit("trackPublished", audio, p);
   return { participant: p, video, audio };
@@ -171,8 +173,8 @@ describe("what the webview decodes", () => {
   it("tells the screen room, so streamers pick a codec it shows", async () => {
     await join();
     await flush();
-    // jsdom has no WebRTC: H.264, the floor every client decodes.
-    expect(screenRoom().localParticipant.setAttributes).toHaveBeenCalledWith({ "flux.decode": "h264" });
+    // jsdom has no WebRTC: H.264, the floor every client decodes. And it receives only what it watches.
+    expect(screenRoom().localParticipant.setAttributes).toHaveBeenCalledWith({ "flux.decode": "h264", "flux.subscribes": "watched" });
   });
 });
 
@@ -278,7 +280,7 @@ describe("going live", () => {
     expect(calls("stream_set_codec")).toHaveLength(2);
   });
 
-  it("shares the server's upload for streams out between the copies, as members come and go", async () => {
+  it("counts a copy for every older client, which takes every stream, as members come and go", async () => {
     mocks.getVoiceToken.mockImplementation(async (_channelId: string, options?: { stream?: boolean }) => ({
       token: "voice-t", url: "wss://lk", screenToken: "screen-t", screenUrl: "wss://lk",
       ...(options?.stream && { streamToken: "stream-t", streamUploadKbps: 24_000 }),
@@ -306,6 +308,45 @@ describe("going live", () => {
     screenRoom().emit("participantDisconnected", dave);
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls("stream_set_upload_cap")).toEqual([{ kbps: 8_000 }, { kbps: 12_000 }]);
+  });
+
+  it("counts a copy only for each member who watches, as they start and stop", async () => {
+    mocks.getVoiceToken.mockImplementation(async (_channelId: string, options?: { stream?: boolean }) => ({
+      token: "voice-t", url: "wss://lk", screenToken: "screen-t", screenUrl: "wss://lk",
+      ...(options?.stream && { streamToken: "stream-t", streamUploadKbps: 24_000 }),
+    }));
+    await join();
+    const watcher = (identity: string) => {
+      const p = viewer(identity, "h264");
+      p.attributes = { ...p.attributes, "flux.subscribes": "watched" };
+      return p;
+    };
+    const bob = watcher("bob");
+    const carol = watcher("carol");
+    const watches = (p: ReturnType<typeof watcher>, member: string) => {
+      p.attributes = { ...p.attributes, "flux.watching": member };
+      screenRoom().emit("participantAttributesChanged", { "flux.watching": member }, p);
+    };
+    await goLive();
+    // Nobody watches: the whole budget for the first who does.
+    expect(calls("stream_start")[0]).toMatchObject({ request: { uploadCapKbps: 24_000 } });
+    vi.useFakeTimers();
+
+    watches(bob, "me");
+    // Bob's pop-out takes the video from his window, never a second copy.
+    const popout = watcher("bob-viewer");
+    watches(popout, "me");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_upload_cap")).toEqual([]);
+
+    watches(carol, "me");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_upload_cap")).toEqual([{ kbps: 12_000 }]);
+
+    // Carol watches someone else: one copy again.
+    watches(carol, "dave");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_upload_cap")).toEqual([{ kbps: 12_000 }, { kbps: 24_000 }]);
   });
 
   it("holds a copy to no less than 2 Mbps, and to nothing without a budget", () => {
@@ -420,8 +461,11 @@ describe("streams in the screen room", () => {
     await join();
     await group(["me", "bob"]);
     const { participant, video, audio } = publisher("me-stream", "Me");
-    expect(video.setSubscribed).toHaveBeenCalledWith(false);
-    expect(audio.setSubscribed).toHaveBeenCalledWith(false);
+    // Watching our own shows a local picture: still nothing of the stream is received.
+    useVoiceStore.getState().watchScreenShare("me");
+    expect(video.setSubscribed).not.toHaveBeenCalledWith(true);
+    expect(audio.setSubscribed).not.toHaveBeenCalledWith(true);
+    expect([video.isDesired, audio.isDesired]).toEqual([false, false]);
 
     // Subscribed anyway (it raced the unsubscribe): not played.
     const track = new FakeRemoteTrack("audio");
@@ -432,12 +476,85 @@ describe("streams in the screen room", () => {
     expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "me", identity: "me-stream", username: "Me" }]);
   });
 
+  it("joins the screen room subscribing to nothing", async () => {
+    await join();
+    expect(screenRoom().connect).toHaveBeenCalledWith("wss://lk", "screen-t", { autoSubscribe: false });
+  });
+
+  it("receives nothing of a stream that starts until Watch, then its video and audio and nothing else", async () => {
+    await join();
+    await group(["me", "bob", "carol"]);
+    const bob = publisher("bob-stream", "Bob");
+    const carol = publisher("carol-stream", "Carol");
+    const subscribed = () => [bob.video, bob.audio, carol.video, carol.audio].map((p) => p.isDesired);
+    expect(useVoiceStore.getState().screenSharers.map((s) => s.participantId)).toEqual(["bob", "carol"]);
+    expect(subscribed()).toEqual([false, false, false, false]);
+    expect(bob.video.setSubscribed).not.toHaveBeenCalled();
+
+    useVoiceStore.getState().watchScreenShare("bob");
+    expect(subscribed()).toEqual([true, true, false, false]);
+
+    // Watching another stream ends the first.
+    useVoiceStore.getState().watchScreenShare("carol");
+    expect(subscribed()).toEqual([false, false, true, true]);
+
+    // In its own window: the pop-out takes the video, this window only the sound.
+    useVoiceStore.getState().setStreamPoppedOut(true);
+    expect(subscribed()).toEqual([false, false, false, true]);
+    useVoiceStore.getState().setStreamPoppedOut(false);
+    expect(subscribed()).toEqual([false, false, true, true]);
+
+    // Stop watching: nothing again.
+    useVoiceStore.getState().stopWatchingScreenShare();
+    expect(subscribed()).toEqual([false, false, false, false]);
+  });
+
+  it("lets go at once of a stream the server sends anyway, and picks up a watched stream's audio published later", async () => {
+    await join();
+    await group(["me", "bob"]);
+    const room = screenRoom();
+    const p = room.addRemote("bob-stream");
+    const video = new FakeRemotePublication("screen_share", "TR_v", true);
+    p.videoTrackPublications.set(video.trackSid, video);
+    p.trackPublications.set(video.trackSid, video);
+    room.emit("trackPublished", video, p);
+
+    const track = new FakeRemoteTrack("audio");
+    const stray = new FakeRemotePublication("screen_share_audio", "TR_a", true);
+    stray.isDesired = true;
+    room.emit("trackSubscribed", track, stray, p);
+    expect(stray.setSubscribed).toHaveBeenCalledWith(false);
+    expect(track.attach).not.toHaveBeenCalled();
+
+    useVoiceStore.getState().watchScreenShare("bob");
+    const audio = new FakeRemotePublication("screen_share_audio", "TR_a2", true);
+    p.trackPublications.set(audio.trackSid, audio);
+    room.emit("trackPublished", audio, p);
+    expect([video.isDesired, audio.isDesired]).toEqual([true, true]);
+  });
+
+  it("stops receiving when the watched stream ends, or the call does", async () => {
+    await join();
+    await group(["me", "bob"]);
+    const bob = publisher("bob-stream", "Bob");
+    useVoiceStore.getState().watchScreenShare("bob");
+    expect(bob.video.isDesired).toBe(true);
+    bob.participant.videoTrackPublications.clear();
+    screenRoom().emit("trackUnpublished", bob.video, bob.participant);
+    expect(useVoiceStore.getState().watchedScreenShare).toBeNull();
+    expect(bob.audio.isDesired).toBe(false);
+
+    useVoiceStore.getState().leaveVoiceChannel();
+    expect(useVoiceStore.getState()).toMatchObject({ watchedScreenShare: null, screenSharers: [], streamViewers: {} });
+  });
+
   it("lists another member's native stream as that member", async () => {
     await join();
     await group(["me", "bob"]);
     publisher("bob-stream", "Bob");
     expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "bob", identity: "bob-stream", username: "Bob" }]);
-    expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
+    // Announced, not watched.
+    expect(useVoiceStore.getState().watchedScreenShare).toBeNull();
   });
 
   it("neither lists nor plays a stream the server says is unencrypted", async () => {
@@ -454,6 +571,7 @@ describe("streams in the screen room", () => {
     await join();
     await group(["me", "bob"]);
     const { participant, video, audio } = publisher("bob-stream", "Bob");
+    useVoiceStore.getState().watchScreenShare("bob");
     const videoTrack = new FakeRemoteTrack("video");
     const audioTrack = new FakeRemoteTrack("audio");
     screenRoom().emit("trackSubscribed", videoTrack, video, participant);
@@ -471,6 +589,7 @@ describe("streams in the screen room", () => {
     // A change going round: 4 executed, 5 entered.
     await keys().setGroup({ epoch: 5, members: ["me", "bob"], liveEpochs: [4, 5] });
     const bob = publisher("bob-stream", "Bob");
+    useVoiceStore.getState().watchScreenShare("bob");
     const bobAudio = new FakeRemoteTrack("audio");
     screenRoom().emit("trackSubscribed", bobAudio, bob.audio, bob.participant);
     // Decrypted, but under a key that isn't live: not played.

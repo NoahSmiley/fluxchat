@@ -469,13 +469,18 @@
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
+/* Your own face, and someone connecting: nothing to open. */
+span.call-face-button {
+  cursor: default;
+}
 .call-face[data-connecting] .call-face-button {
   opacity: 0.4;
 }
 
 /* Mute, deafen and a stream: a small disc on the face's edge, cut out of the ground. Someone
    else's mute or deafen is a calm fact in gray, as in the room card; your own muted mic is the one
-   worth red, so you never talk into it unheard. The stream mark is the sidebar's, in the accent. */
+   worth red, so you never talk into it unheard. The stream mark is the sidebar's, in the accent: it
+   says they are live, and Watch under their name is what opens it. */
 .call-face-mark {
   position: absolute;
   right: calc(var(--face) * 0.02);
@@ -509,20 +514,7 @@
   width: 12px;
   height: 12px;
 }
-button.call-face-stream {
-  pointer-events: auto;
-  cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out);
-}
-button.call-face-stream:hover {
-  background: var(--bg-hover);
-}
-button.call-face-stream:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 1px;
-}
-
-/* The name under the face, cut at the column's width; a volume you changed stays beside it. */
+/* The name under the face, cut at the column's width, plain whatever their volume. */
 .call-face-caption {
   display: flex;
   align-items: baseline;
@@ -543,15 +535,7 @@ button.call-face-stream:focus-visible {
   text-overflow: ellipsis;
 }
 
-.call-face-volume {
-  flex-shrink: 0;
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Under the name, in the gap below it, so the rows don't move while someone connects. */
+/* Under the name, in the gap below it, so the rows don't move while someone connects or streams. */
 .call-face-note {
   position: absolute;
   top: 100%;
@@ -563,72 +547,33 @@ button.call-face-stream:focus-visible {
   text-align: center;
 }
 
-/* ── With a stream: it takes the stage, the faces a strip under it ── */
-.call-stage-with-stream {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  gap: var(--space-1);
-  padding-bottom: var(--space-2);
-}
-
-.call-stage-stream {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  padding: var(--space-4) var(--space-4) 0;
-}
-
-/* One row of 40px faces, sliding sideways past what fits with its end faded. The padding above
-   leaves room for a speaking ring, which a scrolling box would otherwise cut. */
-.call-stage-strip {
-  display: flex;
-  flex: none;
-  padding: var(--space-2) var(--space-4) var(--space-1);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.call-stage-strip::-webkit-scrollbar {
-  display: none;
-}
-.call-stage-strip[data-more] {
-  -webkit-mask-image: linear-gradient(to right, var(--text-primary) calc(100% - var(--space-12)), transparent);
-  mask-image: linear-gradient(to right, var(--text-primary) calc(100% - var(--space-12)), transparent);
-}
-/* As wide as its faces: centered while they fit, scrolling from the first when they don't. */
-.call-stage-strip .call-stage-faces {
-  flex-wrap: nowrap;
-  width: max-content;
-  margin: 0 auto;
-}
-.call-stage-strip .call-face {
-  gap: var(--space-1);
-}
-.call-stage-strip .call-face-name {
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-secondary);
-}
-/* On the small faces the discs sit just outside the face, so the initial stays readable. */
-.call-stage-strip .call-face-mark {
-  right: -5px;
-  bottom: -3px;
-  width: 18px;
-  height: 18px;
-}
-.call-stage-strip .call-face-stream {
+/* A live stream you don't watch: Watch, in the accent, where "Connecting" would be. */
+.call-face-watch {
+  left: 50%;
   right: auto;
-  left: -5px;
+  padding: 0 var(--space-1-5);
+  font-weight: var(--weight-medium);
+  color: var(--accent);
+  background: none;
+  border: none;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transform: translateX(-50%);
+  transition: color var(--dur-1) var(--ease-out);
 }
-/* A strip has no gap under its names; the dimmed face says it on its own. */
-.call-stage-strip .call-face-note {
-  display: none;
+.call-face-watch:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+.call-face-watch:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
 }
 
-/* What moves on the stage (callMotion.tsx): positioned, so a face or stream that left can slide
-   out where it was. While faces travel, their scrolling boxes let them show past their edges. */
+/* What moves on the stage (callMotion.tsx): positioned, so a face that left can slide out where
+   it was. While faces travel, the scrolling stage lets them show past its edges. */
 .call-stage-motion {
   position: relative;
   display: flex;
@@ -636,24 +581,10 @@ button.call-face-stream:focus-visible {
   flex: 1;
   min-height: 0;
 }
-.call-stage[data-moving],
-.call-stage-strip[data-moving] {
+.call-stage[data-moving] {
   overflow: visible;
   -webkit-mask-image: none;
   mask-image: none;
-}
-
-/* Theatre mode from the voice tab: the stream alone fills the call view, as on the streams tab. */
-.voice-channel-view.theatre .call-stage-with-stream {
-  gap: 0;
-  padding-bottom: 0;
-}
-.voice-channel-view.theatre .call-stage-stream {
-  padding: 0;
-}
-.voice-channel-view.theatre .call-stage-strip,
-.voice-channel-view.theatre .call-strips {
-  display: none;
 }
 
 .call-volume-popover {

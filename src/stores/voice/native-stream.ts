@@ -12,14 +12,16 @@ import { RoomEvent, type Room } from "livekit-client";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { CODEC_PREFERENCE, chooseStreamCodec, codecName, viewerDecoders } from "./codec-choice.js";
-import { loadGoLiveChoice, presetFor, resolveChoice, saveGoLiveChoice, type GoLiveChoice } from "./go-live.js";
+import { loadGoLiveChoice, presetFor, resolveChoice, saveGoLiveChoice, sharingLabel, type GoLiveChoice } from "./go-live.js";
 import {
   nativeStream,
   type NativeEncryptionState, type NativeStreamCaps, type NativeStreamCodec, type NativeStreamEvent,
   type NativeStreamState, type NativeStreamStats, type NativeStreamTarget,
 } from "./native.js";
+import { SHARING_ATTRIBUTE } from "./participants.js";
 import { streamIdentity } from "./stream-identity.js";
 import type { VoiceStore } from "./types.js";
+import { streamCopies } from "./watching.js";
 
 /** What a stream needs from the call it belongs to. */
 export interface StreamContext {
@@ -89,10 +91,10 @@ const MIN_UPLOAD_CAP_KBPS = 2_000;
 
 /**
  * The upload each copy of our stream may use (docs/STREAMING.md, "Upload"): the server's budget for
- * streams over the copies the server sends, one to everyone in the screen room who subscribes
- * (every member's webview and pop-out; native stream publishers subscribe to nothing). The
- * publisher's own estimate can't see this: its path to the server is the LAN, while each remote
- * copy goes out through the home's upload. 0: no limit.
+ * streams over the copies the server sends, one to each member who watches it (and one to every
+ * older client, which takes every stream; native stream publishers take nothing: `streamCopies`).
+ * The publisher's own estimate can't see this: its path to the server is the LAN, while each
+ * remote copy goes out through the home's upload. 0: no limit.
  */
 export function uploadCapKbps(budgetKbps: number | undefined, copies: number): number {
   if (!budgetKbps || budgetKbps <= 0) return 0;
@@ -139,10 +141,10 @@ class StreamRun {
 
   constructor(readonly ctx: StreamContext) {}
 
-  /** The upload each copy may use, for the screen room as it is now. */
+  /** The upload each copy may use, for who watches now. */
   wantedUploadCap(): number {
     const room = this.ctx.screenRoom;
-    return uploadCapKbps(this.uploadKbps, room ? viewerDecoders(room.remoteParticipants.values()).length : 0);
+    return uploadCapKbps(this.uploadKbps, room ? streamCopies(room.remoteParticipants.values(), this.ctx.selfId) : 0);
   }
 
   /** The codec the current viewers call for. */
@@ -151,7 +153,7 @@ class StreamRun {
     return chooseStreamCodec(this.encodable, room ? viewerDecoders(room.remoteParticipants.values()) : []);
   }
 
-  /** Follows viewers joining, leaving and saying what they decode. */
+  /** Follows viewers joining, leaving, watching and saying what they decode. */
   watch() {
     const room = this.ctx.screenRoom;
     if (!room) return;
@@ -319,6 +321,8 @@ async function goLive(): Promise<void> {
     run.watch();
     set({ starting: false, pickerOpen: false, live: { target }, codec: info.codec });
     voiceStore?.setState({ isScreenSharing: true });
+    // What we share, for the cards of those who haven't chosen to watch (no window titles).
+    tellSharing(ctx.screenRoom, sharingLabel(target));
   } catch (e) {
     dbg("voice", "Going live failed", e);
     if (current === run) current = null;
@@ -327,11 +331,18 @@ async function goLive(): Promise<void> {
   }
 }
 
+/** Tells the screen room what we share ("" when we stop: the attribute goes). */
+function tellSharing(room: Room | null, label: string) {
+  room?.localParticipant.setAttributes({ [SHARING_ATTRIBUTE]: label })
+    .catch((e: unknown) => dbg("voice", "Telling the room what we share failed", e));
+}
+
 /** Stops the native stream (the stop button, leaving the call, switching rooms). */
 export async function stopNativeStream(notice?: StreamNotice): Promise<void> {
   const run = current;
   current = null;
   run?.dispose();
+  if (run && useGoLiveStore.getState().live && run.ctx.isCurrent()) tellSharing(run.ctx.screenRoom, "");
   const { live, starting } = useGoLiveStore.getState();
   useGoLiveStore.setState({
     live: null, starting: false, engineState: null, stats: null, codec: null, encryption: null,

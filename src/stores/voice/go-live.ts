@@ -203,3 +203,13 @@ export function saveGoLiveChoice(choice: GoLiveChoice): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(choice));
   } catch { /* storage unavailable: the choice lasts this session only */ }
 }
+
+/**
+ * What a stream shares, as others read it before they choose to watch: a display's name, an
+ * application's, or for a window its application's. Never a window's title, which can say more
+ * than the sharer meant to before anyone watches.
+ */
+export function sharingLabel(target: Pick<NativeStreamTarget, "kind" | "name" | "appName">): string {
+  if (target.kind === "window") return target.appName ?? "A window";
+  return target.name;
+}

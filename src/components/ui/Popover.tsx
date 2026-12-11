@@ -1,6 +1,6 @@
 import {
   Children, cloneElement, useEffect, useId, useLayoutEffect, useRef, useState,
-  type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref, type RefObject,
+  type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from "react";
 import { LayerPortal, layerHolding } from "./internal/LayerPortal.js";
 import { pushLayer } from "./internal/layers.js";
@@ -43,6 +43,8 @@ export interface PopoverProps {
    */
   anchorLayer?: boolean;
   className?: string;
+  /** Pointer handlers on the panel, for a popover that opens and closes as it is pointed at. */
+  panelPointer?: Pick<HTMLAttributes<HTMLDivElement>, "onPointerEnter" | "onPointerLeave" | "onPointerDown">;
 }
 
 interface TriggerProps {
@@ -102,7 +104,7 @@ export function Popover({ open: openProp, onOpenChange, trigger, anchor, ...rest
 
 function PopoverPanel({
   id, anchor, trigger, closing, panelRef, onDismiss, side = "bottom", align = "start", offset = 6, children,
-  autoFocus = "panel", anchorInside = false, flush = false, anchorLayer = false, className, "aria-label": ariaLabel,
+  autoFocus = "panel", anchorInside = false, flush = false, anchorLayer = false, className, panelPointer, "aria-label": ariaLabel,
 }: Omit<PopoverProps, "open" | "onOpenChange" | "trigger" | "anchor"> & {
   id: string;
   anchor: HTMLElement | Rect;
@@ -168,6 +170,7 @@ function PopoverPanel({
         data-side={placement?.side ?? side}
         data-state={closing ? "closed" : "open"}
         data-flush={flush || undefined}
+        {...panelPointer}
         style={floatingStyle(placement)}
       >
         {shown.current}

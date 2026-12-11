@@ -145,10 +145,11 @@ kept equal by a test.
   after-the-fact FLIP, on the same tokens). Someone joining slides up 12px into their place from
   0.6 of their size while the others slide over; someone leaving slides down and shrinks out where
   they were while the rest close the gap; faces resize smoothly when the headcount changes their
-  size. A stream starting slides down onto the stage from 24px above as the faces travel down into
-  the strip, and stopping, slides back up as they travel back. A tab slides in 32px from its side (a
-  tab to the right from the right) as the last one slides out the other way. Arriving 200ms,
-  moving 240ms, leaving 140ms. What a call opens with lands as it is, and under reduced motion
+  size. A stream starting or stopping moves nothing on the stage (its sharer's screen mark and Watch
+  appear and go with their face). A tab slides in 32px from its side (a tab to the right from the
+  right) as the last one slides out the other way, Streams included when Watch opens it; a stream's
+  card on Streams drops into place as it starts and slides back up out as it ends or is chosen.
+  Arriving 200ms, moving 240ms, leaving 140ms. What a call opens with lands as it is, and under reduced motion
   every change lands at once.
 - Speaking is a ring around the face, on the moment someone speaks and off the moment they stop,
   with no fade in or out and never a canned pulse; the voice engine's hold keeps it steady between
@@ -386,9 +387,10 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   you first, then who is online, with the offline people together at its far end: the bottom of a
   column, the right end of a bar (they follow straight on once the list fills and scrolls).
 - **Profile card**: anyone's face, wherever it shows (the rail, a message's avatar and name, a mention,
-  a room's rows, a call's faces and their names, Members in settings, a DM's header), opens their
-  card: pointing at it for 450ms, or a click, which pins it (a second click closes it). On a call's
-  stage a click on someone else's face is their volume, so the click that pins is on their name.
+  Members in settings, a DM's header), opens their card: pointing at it for 450ms, or a click, which
+  pins it (a second click closes it). In a room (the call's stage and the people in the sidebar's
+  room cards) pointing at someone never opens their card: it opens their volume (Voice, below), and
+  the card opens only from a click on their name, or from a right-click menu that offers it.
   Pointing never moves focus; the
   pointer has 200ms to cross into the card, and pointing at the next face while one is open
   switches at once. It doesn't open over a menu or picker, scrolling closes one opened by pointing,
@@ -437,26 +439,99 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   tabular numbers, the full date on hover. Two Selects above narrow it (a kind of action, who
   acted); Load more ends the list; when there is nothing, one line says so and whether the
   filters are why; a footnote says how long entries are kept (90 days).
-- **Voice**: the Voice tab is a stage: faces on the page ground with no card, the name under each
-  (13px medium, cut at the face's column, 88px at least), and the speaking ring the strongest
+- **Voice**: the Voice tab is always a stage: faces on the page ground with no card, the name under
+  each (13px medium, cut at the face's column, 88px at least), and the speaking ring the strongest
   signal on screen. Faces take their size from the headcount, 112px alone, 96 up to four, 80 for
   six, 72 for nine, 64 for a dozen, stepping down to 48 while their rows don't fit (rows kept even:
   seven is four over three), so 1 to 12 people fit the smallest window; past that it scrolls. Mute
   and deafen are a small disc on the face's lower right, cut out of the ground: other people's
-  marks `--text-muted`, your own muted mic the one in danger. A click on someone's face opens
-  their volume under their name (a right-click, at the pointer, as in the sidebar); a volume other
-  than 100% stays beside the name in `--text-muted`. Someone still connecting is a dimmed face
-  with "Connecting" under the name. While someone streams, the stream takes the stage and the
-  faces become a strip of 40px faces under it (columns narrowing from 72 to 56px to keep a dozen in
-  sight, then sliding sideways); a sharer's face carries the sidebar's screen mark in the accent,
-  which puts their stream on the stage. Leaving is one control everywhere: a red
-  icon on the danger tint when pointed at, in the tray and the voice panel alike, never a slab.
+  marks `--text-muted`, your own muted mic the one in danger. Someone still connecting is a dimmed
+  face with "Connecting" under the name. A stream never takes the stage over, and nothing switches
+  tabs when a stream starts or stops: the faces stay where and as large as they are.
+  - **Someone's volume.** Pointing at someone (their face or their name) shows only how loud you
+    hear them, never their card: the volume (the slider, "Volume for maya", 0 to 200%) opens under
+    their name after 150ms, stays while the pointer travels from them into it, and closes 200ms
+    after the pointer has left both (pressed in, it stays until Escape or a press elsewhere). A click
+    on the face opens the same volume to stay (a second click closes it), so touch and trackpads
+    reach it, and so does the keyboard: the face is a button, and Enter or Space on it opens the
+    volume with focus on the slider. A right-click on the face opens it at the pointer. Your own face
+    and someone still connecting show nothing when pointed at. The name always shows plain: no
+    percentage beside it, whatever the volume. A click on the name opens their profile card beside
+    the face.
+  - **A live stream is announced, not played.** The sharer's face carries the sidebar's screen mark
+    in the accent (a disc on its lower left), and under their name, where "Connecting" would be, a
+    Watch in the accent (12px medium; "Watch maya's screen" to a screen reader), in the gap below
+    the name so no row moves. Your own face has the mark and no Watch; the stream you watch has no
+    Watch either. The stream-start sound plays as before. Watch opens Streams with that stream
+    playing (below).
+- **Streams** (the call's Streams tab, "Streams" with the live count as a badge) is where watching
+  happens.
+  - The stream you watch plays at the top, as large as the tab allows, on the graphite with a
+    hairline: Live and whose (top left), and on hover its figures (size, frame rate, codec; how it
+    arrives in their title), Theatre mode, Pop out (someone else's stream) and Stop watching (an X),
+    one click. A double click is theatre mode.
+  - Every other live stream is a card: 320px, `--bg-tertiary` with a hairline and `--radius`, the
+    sharer's 40px face with the screen mark on its lower left, their name (13px medium, "You" for
+    your own), under it what they share when their app says ("Zed", "Built-in Display"; a window's
+    application, never its title) and who watches ("No one watching", "2 watching") in 12px muted
+    tabular figures, what they share giving way first, and Watch (primary, small). No picture: nothing of a stream is received until it
+    is watched (STREAMING.md, "Watching"). With none watched the cards are all there is, centered and
+    wrapping; while one plays they are a row under it, sliding sideways past what fits.
+  - Watching your own stream shows a picture of what you share, retaken every 2 seconds from this
+    computer ("Preview, every 2 seconds. Viewers see you live."), never the stream itself.
+  - While the watched stream is in its own window, its place says "maya's screen is in its own
+    window." with Bring back (secondary) and Stop watching (ghost).
+  - Your own stream's bar sits at the foot while you stream: Live, "Streaming Built-in Display",
+    what it sends, its details and Stop streaming. With nobody streaming the tab says "No one is
+    sharing" with Share your screen.
+  - Theatre mode (from the watched stream, Escape to leave) fills the call view with it alone, the
+    header and cards gone; leaving Streams leaves theatre mode, never watching.
+- **Watching** is a choice, and one stream at a time. Exactly:
+  - **Starts:** the user chooses Watch (from Voice, the toast, the sidebar mark or Streams).
+  - **Continues while the stream is on screen anywhere in Flux:** the Streams tab, the floating player, theatre mode, a pop-out window. It also continues with Flux minimised or behind other windows. Switching tabs, channels, DMs or settings never ends it; if the stream would otherwise vanish from view, it moves to the floating player instead.
+  - **Ends only on:** Stop watching, closing the floating player or pop-out with its close button, watching a different stream (switching ends the first), leaving the call, or the stream ending.
+
+  The streamer hears "someone started watching" and "someone stopped watching" sounds only on those start and end transitions, once each, and never on tab switches, theatre toggles, pop-out moves or reconnects. Debounce the end sound across a quick reconnect (about 3 s) so a network blip doesn't play leave then join.
+
+  As built: the store holds the choice (`watchedScreenShare`), and only it changes what this window
+  tells the room (`flux.watching`), what it receives and the sounds (`stores/voice/watching.ts`).
+  Where the stream shows (the Streams tab, the floating player, theatre mode, the pop-out) is read
+  from that choice and never feeds it, so moving between them can't start or end watching. A viewer
+  who leaves the room (a dropped connection, a reconnect, theirs or the streamer's) has 3 s
+  (`RECONNECT_GRACE_MS`) to be back still watching before the streamer hears them stop; back in
+  time, nothing plays. A viewer who stops while still in the room (Stop watching, closing the
+  floating player or the pop-out, watching another stream) is heard at once. When the stream itself
+  ends the streamer hears its end sound and no viewer sounds, and the viewer no stop sound of their
+  own. Your own sounds as you start and stop are the watch cues, on the same transitions.
+  - Watch from anywhere (the stage, the toast, the sidebar mark, a card) opens the call's Streams
+    tab with the stream playing, from a channel or direct messages too. Watching another stream ends
+    the first.
+  - The floating player shows the watched stream wherever you look in the window but the Streams
+    tab: over the call's Voice, Music and Sounds tabs, a channel, direct messages, settings. Its
+    controls on hover: Open in call (back to Streams; a double click too) and Stop watching (an X).
+    It never shows a stream you haven't chosen.
+  - Pop out moves the stream to its own window ("maya's screen"); this window then shows it nowhere
+    but keeps its sound. Closing that window with its close button stops watching; Bring back
+    returns it, still watched.
+- **Stream toasts**: someone in your call starting a stream, while the call's Voice and Streams tabs
+  aren't on screen (they say it themselves), is a toast: the screen mark, "**maya** is streaming",
+  what they share under it, Dismiss and Watch. It slides in from the right edge like every toast,
+  goes after 10 seconds, on Dismiss or Watch, when the stream ends, or once Voice or Streams shows
+  it; never for your own stream or one already live when you join (as the start sound).
+- **The sidebar's people in a room** follow the stage: in the room you're in, pointing at someone
+  else opens their volume beside the row (after 150ms, staying while the pointer moves into it,
+  closing 200ms after it leaves both), a click on their face opens it too, and Enter or Space on the
+  face from the keyboard; the name opens their card on a click, never on hover; no percentage
+  beside a name. Yourself, someone still connecting and people in other rooms show nothing when
+  pointed at. A sharer's screen mark there is Watch.
+- Leaving is one control everywhere: a red icon on the danger tint when pointed at, in the tray and
+  the voice panel alike, never a slab.
 - **Connection**: one grade, the worse of the round trip to the voice server and how deep jitter
   pushes the engine's playout buffer, in one vocabulary (Good, Fair, Poor, Measuring,
   Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
   figures are in the details, in tabular numbers. Below about 1040px of window width the
   header's readouts keep their icons and drop their words (a problem keeps its words).
-- **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
+- **Toasts and the floating player** stay above the open view's bottom bar (the composer, or the
   call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
   Disconnect.
 - **Music** (a room's Music tab): what plays for everyone beside one search and Up next. The search
@@ -482,8 +557,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   only the buttons play, pause or skip.
 - **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
   the choices, so every choice shows without scrolling.
-- **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
-  title bar, with no strip of its own under it. Its bar (Live, the figures, full screen) shows
+- **The pop-out viewer** shows the watched stream, moved out of the main window, titled after whose
+  screen it shows ("maya's screen") in the system's title bar, with no strip of its own under it. Its bar (Live, the figures, full screen) shows
   only while there is a stream, and a failed or dropped connection offers Retry.
 - **Lists that scroll with a hidden scrollbar** (the call's stage, the rail, Go Live's targets) fade
   their end edge while more lies past it: a mask on the content, not a painted gradient.
@@ -508,7 +583,9 @@ only and portrait (a stream full screen alone turns). It differs only where touc
   screen mark. Faces take the desktop's sizes by headcount (112 alone, 96 up to four, 80 for six, 72
   for nine, 64 for a dozen, down to 48 where space needs it) inside a 16pt edge, three to a row,
   so 1 to 12 fit the smallest iPhone (375 x 667) without scrolling: a dozen are 64 there, or 56 with
-  the room's track under the stage. While someone streams, the stream takes the stage at its own
+  the room's track under the stage. (The desktop no longer does what follows about a stream on the
+  stage, a stream bringing the sheet to Voice, or receiving every stream: its stage keeps its faces
+  and watching is chosen, "Watching" above; the phone is to follow.) While someone streams, the stream takes the stage at its own
   shape, in the middle of its space (the phone is upright), and the faces are the strip of 40 under
   it, its columns narrowing from 72 to 56 to keep five in sight and then sliding sideways with its
   end faded. A tap on someone's face opens their volume under their name (the desktop's slider, 44
@@ -709,7 +786,7 @@ Rules for screens:
   `src/main.tsx`). macOS keeps its native overlay scrollbars, which take no room (in WebKit a styled
   scrollbar takes 8px from every list); Windows gets hairline thumbs that show while a list is
   hovered.
-- **The floating screen-share player** floats inside the main view, in its corners inset by
+- **The floating player** (the watched stream, picture in picture) floats inside the main view, in its corners inset by
   `--space-4`, below the 48px header and above the bottom bar, so it never covers the rail or the
   sidebar. It sits on `--z-rail`, under menus, popovers and dialogs. **The emoji picker** sits on
   `--z-dropdown`, so the menu it opens on right-click stays above it.

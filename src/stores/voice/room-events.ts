@@ -1,13 +1,14 @@
 import {
   ConnectionState, RoomEvent, Track,
-  type Participant, type RemoteTrack, type RemoteTrackPublication, type Room, type TrackPublication,
+  type Participant, type RemoteTrack, type RemoteTrackPublication, type Room,
 } from "livekit-client";
 import type { VerifiedFrames } from "@/lib/e2ee/verified-frames.js";
 import { playStreamEndSound, playStreamStartSound } from "@/lib/sounds.js";
-import { syncScreenSharers } from "./participants.js";
+import { SHARING_ATTRIBUTE, syncScreenSharers } from "./participants.js";
 import { playScreenShareAtOnce } from "./playout.js";
 import type { RemoteAudio } from "./remote-audio.js";
-import { streamIdentity } from "./stream-identity.js";
+import { memberOf } from "./stream-identity.js";
+import { applySubscription, bindSubscriptions } from "./subscriptions.js";
 import type { VoiceStore } from "./types.js";
 import { bindWatching, cuesAllowed } from "./watching.js";
 
@@ -31,24 +32,21 @@ function setUnreadable(store: VoiceStore, identity: string, unreadable: boolean,
   store.setState({ e2eeUnreadable: next });
 }
 
-/**
- * The webview never watches or plays our own native stream (`<userId>-stream`): it would take
- * the stream's whole bitrate to show us our own screen, and play our own app audio back to us.
- * The call shows a local preview instead. True when the publication is ours (now unsubscribed).
- */
-function declineOwnStream(room: Room, publication: TrackPublication, participant: Participant): boolean {
-  if (participant.identity !== streamIdentity(room.localParticipant.identity)) return false;
-  const remote = publication as RemoteTrackPublication;
-  if (remote.isDesired || remote.isSubscribed) remote.setSubscribed(false);
-  return true;
+/** A stream started while we are in the call (not one already live as we joined): its toast. */
+function noteStreamStart(store: VoiceStore, participant: Participant) {
+  const member = memberOf(participant.identity);
+  if (member === memberOf(store.getState().localIdentity ?? "")) return;
+  store.setState((s) => ({ streamStarts: { ...s.streamStarts, [member]: Date.now() } }));
 }
 
 /**
- * The screen room: who shares, their video and audio, and whose frames don't decrypt. Screen share
- * audio plays only while verified (`frames`: decrypted under a current group key, from a member),
- * whatever the server says about it; video is shown the same way (useScreenShareVideo).
+ * The screen room: who shares, their video and audio, and whose frames don't decrypt. Nothing of a
+ * stream is received until it is watched (subscriptions.ts). Screen share audio plays only while
+ * verified (`frames`: decrypted under a current group key, from a member), whatever the server
+ * says about it; video is shown the same way (useScreenShareVideo). Returns the function that
+ * stops following the store, for when the room goes.
  */
-export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: RemoteAudio, frames: VerifiedFrames, onDisconnected: () => void) {
+export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: RemoteAudio, frames: VerifiedFrames, onDisconnected: () => void): () => void {
   const sharersChanged = () => syncScreenSharers(store);
   /** A stream starting or ending, ours included; not while the room connects or leaves. */
   const cue = (play: () => void) => {
@@ -75,9 +73,16 @@ export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: Remot
     syncAudio();
     sharersChanged();
   });
+  const stopWatching = bindWatching(room, store);
+  const stopSubscriptions = bindSubscriptions(room, store);
+  const unbind = () => {
+    stopFrames();
+    stopWatching();
+    stopSubscriptions();
+  };
   room
     .on(RoomEvent.Disconnected, () => {
-      stopFrames();
+      unbind();
       onDisconnected();
     })
     .on(RoomEvent.EncryptionError, (_error, participant) => {
@@ -86,11 +91,15 @@ export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: Remot
     .on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
       if (participant && !participant.isLocal && encrypted) setUnreadable(store, participant.identity, false);
     })
-    .on(RoomEvent.ParticipantDisconnected, (participant) => setUnreadable(store, participant.identity, false));
-  bindWatching(room, store);
+    .on(RoomEvent.ParticipantDisconnected, (participant) => setUnreadable(store, participant.identity, false))
+    .on(RoomEvent.ParticipantAttributesChanged, (changed) => {
+      if (SHARING_ATTRIBUTE in changed) sharersChanged();
+    });
   room
     .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      if (declineOwnStream(room, publication, participant)) return;
+      // Only what is watched (a subscription the server made anyway, or one that raced Stop
+      // watching, is let go at once): never our own stream, never a stream nobody chose.
+      if (!applySubscription(store, room, publication, participant)) return;
       if (track.kind === Track.Kind.Video) {
         if (publication.source === Track.Source.ScreenShare) playScreenShareAtOnce(track);
         sharersChanged();
@@ -115,12 +124,15 @@ export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: Remot
     .on(RoomEvent.TrackPublished, (publication, participant) => {
       // Our own native stream is listed (with its local preview) but never subscribed to. Its
       // start cue plays all the same: it tells us we are live.
-      declineOwnStream(room, publication, participant);
-      if (publication.source === Track.Source.ScreenShare) cue(playStreamStartSound);
+      if (publication.source === Track.Source.ScreenShare && room.state === ConnectionState.Connected) {
+        cue(playStreamStartSound);
+        noteStreamStart(store, participant);
+      }
       sharersChanged();
     })
     .on(RoomEvent.TrackUnpublished, (publication) => {
       if (publication.source === Track.Source.ScreenShare) cue(playStreamEndSound);
       sharersChanged();
     });
+  return unbind;
 }

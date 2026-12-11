@@ -25,15 +25,20 @@ function hasScreenShare(participant: Participant): boolean {
   return false;
 }
 
+/** The participant attribute a streamer's webview says what it shares in ("Zed", "Built-in Display"). */
+export const SHARING_ATTRIBUTE = "flux.sharing";
+
 /**
- * Rebuilds `screenSharers` from the screen room, keeping the pin on a sharer that is still live,
- * otherwise pinning the first one. A native stream (`<userId>-stream`) is listed as its member;
- * a member who somehow shares both ways is listed once, by the native one. Only members of the
- * call's group are listed (the room's verified frames): anyone else in the LiveKit room, someone
- * who left back with an old token, is not, and what they publish is never shown either.
+ * Rebuilds `screenSharers` from the screen room. A native stream (`<userId>-stream`) is listed as
+ * its member; a member who somehow shares both ways is listed once, by the native one. Only
+ * members of the call's group are listed (the room's verified frames): anyone else in the LiveKit
+ * room, someone who left back with an old token, is not, and what they publish is never shown
+ * either. Listing needs nothing of the stream itself: the server says who publishes, and the
+ * sharer's webview what it shares. The watched stream stays watched while it is live; once it
+ * ends, nothing is watched (and nothing takes its place: watching is chosen).
  */
 export function syncScreenSharers(store: VoiceStore) {
-  const { screenRoom, pinnedScreenShare } = store.getState();
+  const { screenRoom, watchedScreenShare } = store.getState();
   if (!screenRoom) return;
   const frames = verifiedFramesOf(screenRoom);
   const byMember = new Map<string, ScreenShareInfo>();
@@ -41,13 +46,19 @@ export function syncScreenSharers(store: VoiceStore) {
     if (!hasScreenShare(p) || !frames?.isMember(p.identity)) continue;
     const member = memberOf(p.identity);
     if (byMember.has(member) && !isStreamIdentity(p.identity)) continue;
-    byMember.set(member, { participantId: member, identity: p.identity, username: displayName(p) });
+    const sharing = screenRoom.remoteParticipants.get(member)?.attributes?.[SHARING_ATTRIBUTE];
+    byMember.set(member, { participantId: member, identity: p.identity, username: displayName(p), ...(sharing && { sharing }) });
   }
   const sharers = [...byMember.values()];
-  const pinStillLive = sharers.some((s) => s.participantId === pinnedScreenShare);
+  const watchedLive = sharers.some((s) => s.participantId === watchedScreenShare);
+  const before = store.getState().screenSharers;
   store.setState({
-    screenSharers: sharers,
-    pinnedScreenShare: pinStillLive ? pinnedScreenShare : (sharers[0]?.participantId ?? null),
-    ...(sharers.length === 0 && { theatreMode: false }),
+    screenSharers: sameSharers(before, sharers) ? before : sharers,
+    ...(!watchedLive && { watchedScreenShare: null, streamPoppedOut: false, theatreMode: false }),
   });
+}
+
+function sameSharers(a: ScreenShareInfo[], b: ScreenShareInfo[]): boolean {
+  return a.length === b.length && a.every((s, i) =>
+    s.participantId === b[i].participantId && s.identity === b[i].identity && s.username === b[i].username && s.sharing === b[i].sharing);
 }

@@ -27,20 +27,6 @@
   text-overflow: ellipsis;
 }
 
-.stream-own-viewers {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.stream-own-viewers svg {
-  width: 14px;
-  height: 14px;
-}
-
 .stream-own-actions {
   display: flex;
   align-items: center;

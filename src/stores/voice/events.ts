@@ -46,8 +46,9 @@ function handleRename(store: VoiceStore, userId: string, username: string) {
   syncScreenSharers(store);
 }
 
-function broadcastVoiceState({ connectedChannelId, localIdentity, screenSharers, pinnedScreenShare }: VoiceState) {
-  const sharer = screenSharers.find((s) => s.participantId === pinnedScreenShare);
+function broadcastVoiceState({ connectedChannelId, localIdentity, screenSharers, watchedScreenShare }: VoiceState) {
+  // The pop-out shows the stream we watch.
+  const sharer = screenSharers.find((s) => s.participantId === watchedScreenShare);
   broadcastState({
     type: "voice-state",
     connectedChannelId,
@@ -81,7 +82,7 @@ export function initVoiceEvents(store: VoiceStore) {
     if (
       state.connectedChannelId !== prev.connectedChannelId ||
       state.screenSharers !== prev.screenSharers ||
-      state.pinnedScreenShare !== prev.pinnedScreenShare
+      state.watchedScreenShare !== prev.watchedScreenShare
     ) {
       broadcastVoiceState(state);
     }

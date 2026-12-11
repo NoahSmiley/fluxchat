@@ -1,36 +1,30 @@
 import { useRef, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { useVoiceStore, type ScreenShareInfo } from "@/stores/voice/index.js";
+import { useVoiceStore } from "@/stores/voice/index.js";
 import { useScrollMore } from "@/hooks/useScrollMore.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import { StageMotion } from "./callMotion.js";
 import { StageFace } from "./StageFace.js";
-import { StreamTile } from "./StreamTile.js";
-import { STAGE_COLUMN, STAGE_GAP, STRIP_FACE, STRIP_GAP, useStageFit, useStripColumn } from "./stageLayout.js";
+import { STAGE_COLUMN, STAGE_GAP, useStageFit } from "./stageLayout.js";
 
 export interface CallParticipant extends VoiceUser {
   /** Announced by the gateway, not yet in the room. */
   connecting?: boolean;
 }
 
-interface FacesProps {
+interface VoiceStageProps {
   participants: CallParticipant[];
   members: MemberWithUser[];
   screenSharerIds: Set<string>;
-  /** Shows a sharer's stream on the stage (their screen mark). */
+  /** Watches a sharer's stream (the Watch under their name). */
   onWatch: (participantId: string) => void;
-  /** Whose stream is on the stage. */
-  watchingId?: string;
-}
-
-interface VoiceStageProps extends FacesProps {
-  /** A stream to show: the faces become a strip under it. */
-  stream?: ScreenShareInfo;
+  /** Whose stream we watch, if anyone's. */
+  watchedId?: string | null;
 }
 
 /** Everyone's faces, at one size; the list they sit in is the caller's. */
-function Faces({ participants, members, screenSharerIds, onWatch, watchingId, size }: FacesProps & { size: number }) {
+function Faces({ participants, members, screenSharerIds, onWatch, watchedId, size }: VoiceStageProps & { size: number }) {
   const { localIdentity, participantVolumes, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
     localIdentity: s.localIdentity,
     participantVolumes: s.participantVolumes,
@@ -50,7 +44,7 @@ function Faces({ participants, members, screenSharerIds, onWatch, watchingId, si
           moderated={user.moderated}
           connecting={!!user.connecting}
           streaming={screenSharerIds.has(user.userId)}
-          watching={user.userId === watchingId}
+          watched={user.userId === watchedId}
           onWatch={onWatch}
           volume={isLocal || user.connecting ? undefined : (participantVolumes[user.userId] ?? 1)}
           onVolumeChange={setParticipantVolume}
@@ -62,63 +56,28 @@ function Faces({ participants, members, screenSharerIds, onWatch, watchingId, si
 }
 
 /**
- * The stage: everyone's face on the page ground, no cards, sized to the headcount (stageLayout.ts)
- * and centered in the space, so 1 to 12 people fit the smallest window. Past that it scrolls and
- * fades at its foot.
+ * The voice tab: always the stage of faces, on the page ground with no cards, sized to the
+ * headcount (stageLayout.ts) and centered in the space, so 1 to 12 people fit the smallest window.
+ * Past that it scrolls and fades at its foot. A stream never takes it over: a sharer's face carries
+ * the screen mark, with Watch under their name, and watching happens on the Streams tab. Faces move
+ * as people come and go (callMotion.tsx).
  */
-function StageFaces(props: FacesProps) {
+export function VoiceStage(props: VoiceStageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { size, perRow } = useStageFit(ref, props.participants.length);
   const column = Math.max(size, STAGE_COLUMN);
   useScrollMore(ref);
   return (
-    <div ref={ref} className="call-stage">
-      <ul
-        className="call-stage-faces"
-        aria-label="People in the call"
-        style={{ "--column": `${column}px`, maxWidth: perRow * column + (perRow - 1) * STAGE_GAP } as CSSProperties}
-      >
-        <Faces {...props} size={size} />
-      </ul>
-    </div>
-  );
-}
-
-/**
- * Under a stream: one row of small faces, their columns narrowing to keep everyone in sight, then
- * sliding sideways (its end faded) past what fits.
- */
-function StageStrip(props: FacesProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const column = useStripColumn(ref, props.participants.length);
-  useScrollMore(ref, "x");
-  return (
-    <div ref={ref} className="call-stage-strip">
-      <ul className="call-stage-faces" aria-label="People in the call" style={{ "--column": `${column}px`, gap: STRIP_GAP } as CSSProperties}>
-        <Faces {...props} size={STRIP_FACE} />
-      </ul>
-    </div>
-  );
-}
-
-/**
- * The voice tab's people. Alone on the tab they are the stage; while someone streams the stream
- * takes the stage, as large as it can be, and the faces become a strip under it, so everyone stays
- * in sight. Each face is a StageFace. Everything here moves as it changes (callMotion.tsx): people
- * slide in and out at their places, and the faces travel between the stage and the strip.
- */
-export function VoiceStage({ stream, ...props }: VoiceStageProps) {
-  const layout = `${props.participants.map((p) => p.userId).join(",")}|${stream?.participantId ?? ""}`;
-  return (
-    <StageMotion layout={layout}>
-      {stream ? (
-        <div className="call-stage-with-stream">
-          <div className="call-stage-stream" data-motion="stream" data-motion-key="stream">
-            <StreamTile key={stream.identity} participantId={stream.participantId} identity={stream.identity} username={stream.username} isPinned />
-          </div>
-          <StageStrip {...props} watchingId={stream.participantId} />
-        </div>
-      ) : <StageFaces {...props} />}
+    <StageMotion layout={props.participants.map((p) => p.userId).join(",")}>
+      <div ref={ref} className="call-stage">
+        <ul
+          className="call-stage-faces"
+          aria-label="People in the call"
+          style={{ "--column": `${column}px`, maxWidth: perRow * column + (perRow - 1) * STAGE_GAP } as CSSProperties}
+        >
+          <Faces {...props} size={size} />
+        </ul>
+      </div>
     </StageMotion>
   );
 }

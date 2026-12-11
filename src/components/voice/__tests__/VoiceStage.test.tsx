@@ -15,6 +15,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { ProfileCardHost } from "@/components/profile/ProfileCardHost.js";
 import { HOVER_OPEN_MS, closeProfileCard, useProfileCard } from "@/components/profile/cardStore.js";
+import { VOLUME_CLOSE_MS, VOLUME_OPEN_MS } from "../HoverVolume.js";
 import { container, render, setupRender } from "@/test/render.js";
 import { VoiceStage, type CallParticipant } from "../VoiceStage.js";
 
@@ -47,11 +48,10 @@ function point(from: Element | null, to: Element | null) {
   });
 }
 
-function stage(participants: CallParticipant[], { sharers = [] as string[], onWatch = vi.fn(), stream = undefined as string | undefined } = {}) {
-  const sharing = stream ? { participantId: stream, identity: stream, username: stream } : undefined;
+function stage(participants: CallParticipant[], { sharers = [] as string[], onWatch = vi.fn(), watched = null as string | null } = {}) {
   render(
     <>
-      <VoiceStage participants={participants} members={MEMBERS} screenSharerIds={new Set(sharers)} onWatch={onWatch} stream={sharing} />
+      <VoiceStage participants={participants} members={MEMBERS} screenSharerIds={new Set(sharers)} onWatch={onWatch} watchedId={watched} />
       <ProfileCardHost />
     </>,
   );
@@ -109,7 +109,7 @@ describe("the stage", () => {
     stage([person("me"), person("dan", { connecting: true })]);
     expect(face("dan").hasAttribute("data-connecting")).toBe(true);
     expect(face("dan").querySelector(".call-face-note")?.textContent).toBe("Connecting");
-    expect(faceButton("dan").getAttribute("aria-label")).toBe("dan's profile");
+    expect(face("dan").querySelector("button.call-face-button")).toBeNull();
   });
 });
 
@@ -141,85 +141,154 @@ describe("a face's volume (it was on the tile)", () => {
     expect(volumePanel()?.getAttribute("aria-label")).toBe("Volume for bob");
   });
 
-  it("keeps a changed volume in sight beside the name", () => {
-    useVoiceStore.setState({ participantVolumes: { bob: 0.6, cat: 1 } });
-    stage([person("me"), person("bob"), person("cat")]);
-    expect(face("bob").querySelector(".call-face-volume")?.textContent).toBe("60%");
-    expect(face("cat").querySelector(".call-face-volume")).toBeNull();
-    act(() => useVoiceStore.setState({ participantVolumes: { bob: 0 } }));
-    expect(face("bob").querySelector(".call-face-volume")?.textContent).toBe("0%");
+  it("never shows a percentage beside the name, at any volume", () => {
+    useVoiceStore.setState({ participantVolumes: { bob: 0.6, cat: 1, dan: 0 } });
+    stage([person("me"), person("bob"), person("cat"), person("dan")]);
+    const stageText = container.querySelector(".call-stage")!.textContent ?? "";
+    expect(stageText).not.toMatch(/%/);
+    act(() => useVoiceStore.setState({ participantVolumes: { bob: 2 } }));
+    expect(container.querySelector(".call-stage")!.textContent).not.toMatch(/%/);
+    expect(container.querySelector(".call-face-volume")).toBeNull();
+    expect(face("bob").querySelector(".call-face-name")?.textContent).toBe("bob");
   });
 
   it("is never offered for yourself", () => {
     stage([person("me"), person("bob")]);
-    expect(faceButton("me").getAttribute("aria-label")).toBe("noah's profile");
-    expect(faceButton("me").hasAttribute("aria-haspopup")).toBe(false);
+    // Your face is only your face; your name opens your card.
+    expect(face("me").querySelector("button.call-face-button")).toBeNull();
+    expect(nameButton("me").getAttribute("aria-label")).toBe("noah's profile");
   });
 });
 
-describe("a face's profile card (it was on the tile's avatar)", () => {
-  it("opens when you point at the face, beside it", () => {
+describe("pointing at someone opens their volume, never their card", () => {
+  it("opens the volume after a short rest on the face, and not the card", () => {
     vi.useFakeTimers();
     stage([person("me"), person("bob")]);
     point(null, faceButton("bob"));
-    act(() => vi.advanceTimersByTime(HOVER_OPEN_MS + 10));
-    expect(card()).not.toBeNull();
-    // Compared by hand: a failed match on a DOM element prints the element's whole React tree.
-    const { open, pinned } = useProfileCard.getState();
-    expect([open?.userId, open?.side, pinned]).toEqual(["bob", "right", false]);
-    expect(open?.anchor === faceButton("bob")).toBe(true);
+    act(() => vi.advanceTimersByTime(VOLUME_OPEN_MS - 10));
+    expect(volumePanel()).toBeNull();
+    act(() => vi.advanceTimersByTime(20));
+    expect(volumePanel()?.getAttribute("aria-label")).toBe("Volume for bob");
+    // It leaves focus where it was: pointing never moves it.
+    expect(document.activeElement === document.body).toBe(true);
+    act(() => vi.advanceTimersByTime(HOVER_OPEN_MS * 2));
+    expect(useProfileCard.getState().open).toBeNull();
+    expect(card()).toBeNull();
   });
 
-  it("pins from a click on the name, and a second click closes it", () => {
+  it("opens from the name too, and stays while the pointer travels into it", () => {
+    vi.useFakeTimers();
+    stage([person("me"), person("bob")]);
+    point(null, nameButton("bob"));
+    act(() => vi.advanceTimersByTime(VOLUME_OPEN_MS + 10));
+    const panel = volumePanel()!;
+    expect(panel).not.toBeNull();
+    // Off the person, across the gap, into the volume: it stays.
+    point(nameButton("bob"), null);
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS / 2));
+    point(null, panel);
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS * 3));
+    expect(volumePanel()).not.toBeNull();
+    // Out of both: it goes after a moment.
+    point(panel, null);
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS - 20));
+    expect(faceButton("bob").getAttribute("aria-expanded")).toBe("true");
+    act(() => vi.advanceTimersByTime(40));
+    expect(faceButton("bob").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("stays open once pressed in, so a slider being dragged out of it isn't lost", () => {
+    vi.useFakeTimers();
+    stage([person("me"), person("bob")]);
+    point(null, faceButton("bob"));
+    act(() => vi.advanceTimersByTime(VOLUME_OPEN_MS + 10));
+    const panel = volumePanel()!;
+    point(faceButton("bob"), panel);
+    act(() => { panel.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+    point(panel, null);
+    act(() => vi.advanceTimersByTime(VOLUME_CLOSE_MS * 3));
+    expect(faceButton("bob").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("shows nothing for your own face or someone still connecting", () => {
+    vi.useFakeTimers();
+    stage([person("me"), person("dan", { connecting: true })]);
+    for (const id of ["me", "dan"]) {
+      point(null, face(id).querySelector(".call-face-button"));
+      act(() => vi.advanceTimersByTime(HOVER_OPEN_MS * 2));
+      point(face(id).querySelector(".call-face-button"), null);
+    }
+    expect(volumePanel()).toBeNull();
+    expect(useProfileCard.getState().open).toBeNull();
+    expect(face("me").querySelector("button.call-face-button")).toBeNull();
+  });
+
+  it("opens from the keyboard: focus and Enter (a click) put focus on the slider", () => {
+    stage([person("me"), person("bob")]);
+    act(() => faceButton("bob").focus());
+    act(() => { faceButton("bob").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); });
+    expect(volumePanel()).not.toBeNull();
+    expect((document.activeElement as HTMLInputElement | null)?.getAttribute("aria-label")).toBe("Volume for bob");
+  });
+});
+
+describe("a face's profile card", () => {
+  it("opens from a click on the name, beside the face, and a second click closes it", () => {
     stage([person("me"), person("bob")]);
     act(() => nameButton("bob").click());
     const { open, pinned } = useProfileCard.getState();
     expect([open?.userId, pinned]).toEqual(["bob", true]);
-    // It hangs beside the face, as when the face opened it.
+    // It hangs beside the face.
     expect(open?.anchor === faceButton("bob")).toBe(true);
     expect(card()).not.toBeNull();
     act(() => nameButton("bob").click());
     expect(useProfileCard.getState().open).toBeNull();
   });
 
-  it("pins from a click on your own face, which has no volume", () => {
+  it("opens for yourself from your name too", () => {
     stage([person("me"), person("bob")]);
-    act(() => faceButton("me").click());
+    act(() => nameButton("me").click());
     expect(useProfileCard.getState()).toMatchObject({ open: { userId: "me" }, pinned: true });
   });
 
-  it("gives way to the volume when the face is clicked", () => {
-    vi.useFakeTimers();
+  it("gives way to the volume when the face is clicked, and the volume to the card when the name is", () => {
     stage([person("me"), person("bob")]);
-    point(null, faceButton("bob"));
-    act(() => vi.advanceTimersByTime(HOVER_OPEN_MS + 10));
+    act(() => nameButton("bob").click());
     expect(useProfileCard.getState().open?.userId).toBe("bob");
     act(() => faceButton("bob").click());
     expect(useProfileCard.getState().open).toBeNull();
     expect(volumePanel()).not.toBeNull();
+    act(() => nameButton("bob").click());
+    expect(useProfileCard.getState().open?.userId).toBe("bob");
+    expect(faceButton("bob").getAttribute("aria-expanded")).toBe("false");
   });
 });
 
 describe("streams on the stage", () => {
-  it("puts a sharer's stream on the stage from the screen mark on their face", () => {
+  it("announces a stream on its sharer's face, with Watch under their name", () => {
     const onWatch = stage([person("me"), person("bob"), person("cat")], { sharers: ["bob"] });
-    const mark = face("bob").querySelector<HTMLButtonElement>("button.call-face-stream")!;
-    expect(mark.getAttribute("aria-label")).toBe("Watch bob's screen");
-    act(() => mark.click());
+    expect(face("bob").querySelector(".call-face-stream")?.getAttribute("aria-label")).toBe("Sharing screen");
+    const watch = face("bob").querySelector<HTMLButtonElement>("button.call-face-watch")!;
+    expect([watch.textContent, watch.getAttribute("aria-label")]).toEqual(["Watch", "Watch bob's screen"]);
+    act(() => watch.click());
     expect(onWatch).toHaveBeenCalledWith("bob");
-    expect(face("cat").querySelector(".call-face-stream")).toBeNull();
+    expect(face("cat").querySelector(".call-face-stream, .call-face-watch")).toBeNull();
   });
 
-  it("shows the stream with the faces in a strip of 40px under it", () => {
-    stage([person("me"), person("bob"), person("cat"), person("dan")], { sharers: ["bob", "cat"], stream: "bob" });
-    expect(container.querySelector(".call-stage-stream .stream-tile.pinned")).not.toBeNull();
-    const strip = container.querySelector(".call-stage-strip")!;
-    expect(strip.querySelectorAll(".call-face")).toHaveLength(4);
-    expect(new Set(faceSizes())).toEqual(new Set(["40px"]));
-    expect(container.querySelector(".call-stage")).toBeNull();
-    // bob's stream is the one showing: his mark only says so; cat's shows hers.
-    expect(face("bob").querySelector(".call-face-stream")?.tagName).toBe("SPAN");
-    expect(face("bob").querySelector(".call-face-stream")?.getAttribute("aria-label")).toBe("Sharing screen");
-    expect(face("cat").querySelector(".call-face-stream")?.getAttribute("aria-label")).toBe("Watch cat's screen");
+  it("keeps every face on the stage at its size: a stream never takes it over", () => {
+    stage([person("me"), person("bob"), person("cat"), person("dan")], { sharers: ["bob", "cat"], watched: "bob" });
+    expect(container.querySelector(".call-stage")).not.toBeNull();
+    expect(container.querySelectorAll(".call-stage .call-face")).toHaveLength(4);
+    expect(new Set(faceSizes())).toEqual(new Set(["96px"]));
+    expect(container.querySelector(".stream-tile, video, .call-stage-strip")).toBeNull();
+    // bob's is watched: nothing to offer there; cat's has Watch.
+    expect(face("bob").querySelector(".call-face-watch")).toBeNull();
+    expect(face("cat").querySelector(".call-face-watch")?.getAttribute("aria-label")).toBe("Watch cat's screen");
+  });
+
+  it("offers no Watch on your own face", () => {
+    stage([person("me"), person("bob")], { sharers: ["me"] });
+    expect(face("me").querySelector(".call-face-stream")).not.toBeNull();
+    expect(face("me").querySelector(".call-face-watch")).toBeNull();
   });
 });

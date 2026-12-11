@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication } from "livekit-client";
+import {
+  Room, RoomEvent, Track, type Participant, type RemoteTrack, type RemoteTrackPublication, type TrackPublication,
+} from "livekit-client";
 import { Maximize, Minimize } from "lucide-react";
 import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
@@ -32,6 +34,22 @@ const PHASE_TEXT: Record<Exclude<ViewerPhase, "live">, string> = {
 /** Where the viewer can try again. */
 const RETRYABLE: ReadonlySet<ViewerPhase> = new Set(["failed", "disconnected"]);
 
+/**
+ * Subscribes `room` to the video `identity` publishes and to nothing else, now and as tracks are
+ * published (the room joins with `autoSubscribe` off).
+ */
+function receiveOnly(room: Room, identity: string) {
+  const apply = (publication: TrackPublication, participant: Participant) => {
+    const wanted = participant.identity === identity && publication.source === Track.Source.ScreenShare;
+    const remote = publication as RemoteTrackPublication;
+    if (remote.isDesired !== wanted) remote.setSubscribed(wanted);
+  };
+  for (const participant of room.remoteParticipants.values()) {
+    for (const publication of participant.trackPublications.values()) apply(publication, participant);
+  }
+  room.on(RoomEvent.TrackPublished, apply);
+}
+
 const currentWindow = () => import("@tauri-apps/api/window").then((m) => m.getCurrentWindow());
 
 function closeWindow() {
@@ -40,7 +58,7 @@ function closeWindow() {
 
 /**
  * The window's title: whose screen it shows, in the system's title bar and the taskbar. The main
- * window titles it on opening; this keeps it current as the pinned stream changes.
+ * window titles it on opening; this keeps it current as the watched stream changes.
  */
 function useWindowTitle(sharerName: string | null) {
   useEffect(() => {
@@ -72,7 +90,9 @@ function useFullscreen() {
 }
 
 /**
- * Pop-out window for the main window's pinned screen share. The window is titled after the sharer
+ * Pop-out window for the stream the main window watches, moved here: the main window shows its
+ * video nowhere else meanwhile (it keeps playing its audio), and closing this window with its
+ * close button stops watching (docs/DESIGN.md, "Watching"). The window is titled after the sharer
  * ("maya's screen"); under the system's title bar, while live, a bar with the live state, the
  * measured video and full screen; Retry when the connection fails or drops. It joins the room on
  * its own connection as a viewer, since joining as the user would kick the main window out. A
@@ -158,12 +178,14 @@ export function PopoutScreenShareView() {
             if (room === next) setPhase("disconnected");
           });
         await next.setE2EEEnabled(true);
-        // Hybrid deployments carry screen share on the self-hosted room.
-        await next.connect(screenUrl ?? url, screenToken ?? token);
+        // Hybrid deployments carry screen share on the self-hosted room. Only the video of the
+        // stream it shows comes: the main window keeps its audio, and nothing else is sent here.
+        await next.connect(screenUrl ?? url, screenToken ?? token, { autoSubscribe: false });
         // Only ever as our own viewer: another identity is disconnected (docs/E2EE.md).
         let mismatched = false;
         guardIdentity(next, viewerIdentity(selfId), () => (mismatched = true));
         if (mismatched) return;
+        receiveOnly(next, identity);
         // This window watches too: streamers pick a codec it decodes.
         void reportDecoders(next);
         hasWatched = true;

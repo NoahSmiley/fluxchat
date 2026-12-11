@@ -1,19 +1,14 @@
 import { useShallow } from "zustand/react/shallow";
-import { Activity, Eye, Info, MonitorOff, MonitorUp, TriangleAlert, X } from "lucide-react";
+import { Activity, ArrowUpRight, Info, MonitorOff, MonitorUp, ScreenShare, TriangleAlert, X } from "lucide-react";
+import { useChatStore, useDisplayName } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import type { ScreenShareInfo } from "@/stores/voice/index.js";
-import { Badge, Button, IconButton, Popover } from "@/components/ui/index.js";
+import { Avatar, Badge, Button, IconButton, Popover } from "@/components/ui/index.js";
 import { glideFlow } from "@/lib/glideFlow.js";
 import { nativeStreamDetails, nativeStreamSummary, PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { StreamTile } from "./StreamTile.js";
-
-interface StreamsTabProps {
-  pinned: ScreenShareInfo | undefined;
-  others: ScreenShareInfo[];
-  /** Everyone in the channel, sharers included. */
-  audienceSize: number;
-}
+import { bringBackStream, stopWatching, watchStream } from "./watchActions.js";
 
 /** Everything the engine measures about our stream. */
 function StreamDetails() {
@@ -35,8 +30,8 @@ function StreamDetails() {
   );
 }
 
-/** Our stream while live: its state, what it sends, who can watch, and stop. */
-function NativeStreamBar({ viewers }: { viewers: number }) {
+/** Our stream while live: its state, what it shares and sends, and stop. Who watches is on its card. */
+function NativeStreamBar() {
   const { live, engineState, encryption, stats, codec, stop } = useGoLiveStore(useShallow((s) => ({
     live: s.live,
     engineState: s.engineState,
@@ -53,10 +48,6 @@ function NativeStreamBar({ viewers }: { viewers: number }) {
       <div className="stream-own-status">
         <Badge tone={phase === "live" ? "accent" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
         <span className="stream-own-title" title={live.target.name}>Streaming {live.target.name}</span>
-        <span className="stream-own-viewers" title={`${viewers} can watch`}>
-          <Eye aria-hidden="true" />
-          <span>{viewers}</span>
-        </span>
       </div>
       <div className="stream-own-actions">
         {summary && <span className="stream-own-stats">{summary}</span>}
@@ -90,22 +81,88 @@ function StreamNotice() {
   );
 }
 
-/**
- * The thumbnails of the streams that aren't pinned come, go and trade places the way the sidebar's
- * rooms move (src/lib/glideFlow.ts): pinning one fades it out of the row while the one it replaces
- * fades in and the rest slide. The stream area carries it, since the row comes and goes with its
- * first and last thumbnail.
- */
-const glideThumbnails = (area: HTMLElement | null) => (area ? glideFlow(area) : undefined);
+/** "No one watching", "1 watching", "3 watching". */
+function watchingCount(viewers: number): string {
+  return viewers === 0 ? "No one watching" : `${viewers} watching`;
+}
 
-export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
-  const { sharerCount, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
-    sharerCount: s.screenSharers.length,
+/**
+ * A live stream you don't watch: whose it is, what it shares (when their app says), how many
+ * watch it, and Watch. No picture: nothing of a stream is received until it is watched.
+ */
+function StreamCard({ sharer, viewers, self }: { sharer: ScreenShareInfo; viewers: string[]; self: boolean }) {
+  const name = useDisplayName(sharer.participantId, sharer.username);
+  const image = useChatStore((s) => s.members.find((m) => m.userId === sharer.participantId)?.image);
+  const watching = viewers.filter((v) => v !== sharer.participantId).length;
+  const sharing = self ? undefined : sharer.sharing;
+  return (
+    <li className="stream-card" data-glide="">
+      <span className="stream-card-face">
+        <Avatar name={name} src={image} size={40} decorative />
+        <span className="stream-card-mark" aria-hidden="true"><ScreenShare /></span>
+      </span>
+      <span className="stream-card-text">
+        <span className="stream-card-name">{self ? "You" : name}</span>
+        {/* What they share gives way before who watches does. */}
+        <span className="stream-card-meta">
+          {sharing && <span className="stream-card-sharing" title={sharing}>{sharing}</span>}
+          {sharing && <span aria-hidden="true">·</span>}
+          <span className="stream-card-count">{watchingCount(watching)}</span>
+        </span>
+      </span>
+      <Button
+        size="sm"
+        variant="primary"
+        onClick={() => watchStream(sharer.participantId)}
+        aria-label={self ? "Watch your stream" : `Watch ${name}'s screen`}
+      >
+        Watch
+      </Button>
+    </li>
+  );
+}
+
+/** The watched stream while it is in its own window: where it is, Bring back, Stop watching. */
+function PoppedOut({ sharer }: { sharer: ScreenShareInfo }) {
+  const name = useDisplayName(sharer.participantId, sharer.username);
+  return (
+    <div className="stream-away" role="status">
+      <ArrowUpRight className="stream-away-icon" aria-hidden="true" />
+      <p className="stream-away-text">{name}'s screen is in its own window.</p>
+      <div className="stream-away-actions">
+        <Button variant="secondary" size="sm" onClick={bringBackStream}>Bring back</Button>
+        <Button variant="ghost" size="sm" onClick={stopWatching}>Stop watching</Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Cards come and go the way the sidebar's rows do (src/lib/glideFlow.ts): a stream starting drops
+ * its card in, one ending (or chosen, which moves it to the player) slides out under the rest
+ * closing over its place.
+ */
+const glideCards = (area: HTMLElement | null) => (area ? glideFlow(area, { motion: "drop" }) : undefined);
+
+/**
+ * The Streams tab, where watching happens. The stream you watch plays at the top (in theatre mode,
+ * alone across the call view); every other live stream is a card with Watch under it, or, with
+ * none watched, the cards are all there is. Your own stream's bar (its state, what it sends, Stop
+ * streaming) sits at the foot.
+ */
+export function StreamsTab() {
+  const { sharers, watchedId, poppedOut, streamViewers, localIdentity, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
+    sharers: s.screenSharers,
+    watchedId: s.watchedScreenShare,
+    poppedOut: s.streamPoppedOut,
+    streamViewers: s.streamViewers,
+    localIdentity: s.localIdentity,
     toggleScreenShare: s.toggleScreenShare,
   })));
-  const viewers = Math.max(0, audienceSize - 1);
+  const watched = sharers.find((s) => s.participantId === watchedId);
+  const others = sharers.filter((s) => s !== watched);
 
-  if (sharerCount === 0) {
+  if (sharers.length === 0) {
     return (
       <div className="streams-tab-view">
         <div className="call-empty">
@@ -122,18 +179,25 @@ export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
 
   return (
     <div className="streams-tab-view">
-      <div className="streams-area" ref={glideThumbnails}>
-        {pinned && <StreamTile key={pinned.identity} participantId={pinned.participantId} identity={pinned.identity} username={pinned.username} isPinned />}
+      <div className="streams-area" data-watching={watched ? "" : undefined} ref={glideCards}>
+        {watched && (poppedOut
+          ? <PoppedOut sharer={watched} />
+          : <StreamTile key={watched.identity} participantId={watched.participantId} identity={watched.identity} username={watched.username} />)}
         {others.length > 0 && (
-          <div className="streams-secondary" aria-label="Other streams">
+          <ul className="stream-cards" aria-label={watched ? "Other streams" : "Live streams"}>
             {others.map((sharer) => (
-              <StreamTile key={sharer.identity} participantId={sharer.participantId} identity={sharer.identity} username={sharer.username} isPinned={false} />
+              <StreamCard
+                key={sharer.participantId}
+                sharer={sharer}
+                viewers={streamViewers[sharer.participantId] ?? []}
+                self={sharer.participantId === localIdentity}
+              />
             ))}
-          </div>
+          </ul>
         )}
       </div>
       <StreamNotice />
-      <NativeStreamBar viewers={viewers} />
+      <NativeStreamBar />
     </div>
   );
 }

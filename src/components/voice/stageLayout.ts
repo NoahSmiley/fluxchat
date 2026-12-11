@@ -4,8 +4,7 @@ import { useLayoutEffect, useState, type RefObject } from "react";
  * Sizes the voice tab's stage: faces on the page ground, their size following the headcount
  * (112px alone, 96 for up to four, 80 for six, 72 for nine, 64 for a dozen) and stepping down to
  * 48 when their rows don't fit the space, so 1 to 12 people fit the smallest window (940 x 560)
- * without scrolling. Past what fits at 48 the stage scrolls. Under a stream they are a strip of
- * 40px faces, whose columns narrow to fit a dozen in the default window before it slides sideways.
+ * without scrolling. Past what fits at 48 the stage scrolls. A stream never changes it.
  */
 
 /** Between faces, across and down. */
@@ -18,13 +17,6 @@ const NAME_SPACE = 26;
 const SIZES = [112, 96, 80, 72, 64, 56, 48];
 /** Up to this many share one row, unless the room is small enough for one row. */
 const MAX_PER_ROW = 6;
-
-/** With a stream on the stage: a strip of small faces under it. */
-export const STRIP_FACE = 40;
-export const STRIP_GAP = 12;
-const STRIP_COLUMN = 72;
-/** The narrowest a strip's column gets before the strip slides sideways instead. */
-const STRIP_MIN_COLUMN = 56;
 
 export interface StageFit {
   /** The faces' diameter, px. */
@@ -57,13 +49,6 @@ export function stageFit(count: number, width: number, height: number): StageFit
   return { size, perRow: Math.min(n, Math.max(1, Math.floor((width + STAGE_GAP) / (STAGE_COLUMN + STAGE_GAP)))) };
 }
 
-/** A strip's column for `count` faces in `width`: 72px, narrowing to 56 to keep them all in sight. */
-export function stripColumn(count: number, width: number): number {
-  const n = Math.max(1, count);
-  const fit = Math.floor((width - (n - 1) * STRIP_GAP) / n);
-  return Math.min(STRIP_COLUMN, Math.max(STRIP_MIN_COLUMN, fit));
-}
-
 /** `ref`'s content box, kept current as it resizes; null until measured (and in jsdom, which lays nothing out). */
 function useContentBox(ref: RefObject<HTMLElement | null>): { width: number; height: number } | null {
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
@@ -92,10 +77,4 @@ function useContentBox(ref: RefObject<HTMLElement | null>): { width: number; hei
 export function useStageFit(ref: RefObject<HTMLElement | null>, count: number): StageFit {
   const box = useContentBox(ref);
   return box ? stageFit(count, box.width, box.height) : stageFit(count, Infinity, Infinity);
-}
-
-/** The column for `count` faces in the strip in `ref`; unmeasured, the full 72px. */
-export function useStripColumn(ref: RefObject<HTMLElement | null>, count: number): number {
-  const box = useContentBox(ref);
-  return box ? stripColumn(count, box.width) : STRIP_COLUMN;
 }

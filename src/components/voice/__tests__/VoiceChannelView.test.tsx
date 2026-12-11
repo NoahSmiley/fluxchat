@@ -11,6 +11,7 @@ vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { requestCallTab, useCallTabRequest } from "@/stores/voice/call-tab.js";
+import { FloatingStream } from "../FloatingStream.js";
 import { VoiceChannelView } from "../VoiceChannelView.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,8 +40,22 @@ function connect() {
   });
 }
 
+const BOB = { participantId: "bob", identity: "bob-stream", username: "Bob", sharing: "Zed" };
+const DAN = { participantId: "dan", identity: "dan-stream", username: "Dan" };
+/** The call view as MainLayout has it: the floating player beside it. */
+const app = () => (
+  <>
+    <VoiceChannelView />
+    <FloatingStream />
+  </>
+);
+const watchedTile = () => container.querySelector(".streams-area .stream-tile");
+const floating = () => container.querySelector(".floating-stream-pip");
+const cards = () => [...container.querySelectorAll(".stream-card")].map((c) => c.querySelector(".stream-card-name")?.textContent);
+
 beforeEach(() => {
   useVoiceStore.setState(voiceInitial, true);
+  useCallTabRequest.setState({ tab: null, shown: null });
   useChatStore.setState({ channels: [channel], activeChannelId: "vc", activeServerId: "srv", members: [] });
   container = document.createElement("div");
   root = createRoot(container);
@@ -91,8 +106,7 @@ describe("VoiceChannelView", () => {
     expect(container.querySelectorAll('.call-face-state[aria-label="Muted"]')).toHaveLength(1);
     expect(container.querySelectorAll(".call-face[data-connecting]")).toHaveLength(1);
     // Everyone else in the room gets a volume control on their face; people still connecting don't yet.
-    expect([...container.querySelectorAll(".call-face-button")].map((b) => b.getAttribute("aria-label")))
-      .toEqual(["Me's profile", "Volume for Bob", "Carol's profile"]);
+    expect([...container.querySelectorAll("button.call-face-button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Volume for Bob"]);
   });
 
   it("switches between the voice, streams, music and sounds tabs", async () => {
@@ -131,78 +145,155 @@ describe("VoiceChannelView", () => {
     }
   });
 
-  it("shows a stream on the voice tab, with everyone in a strip under it and no floating copy", async () => {
+  it("changes neither the tab nor the stage when a stream starts or stops, and plays nothing", async () => {
     connect();
-    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }] });
-    await act(async () => root.render(<VoiceChannelView />));
+    await act(async () => root.render(app()));
+    const sizes = () => [...container.querySelectorAll<HTMLElement>(".call-stage .ui-avatar")].map((a) => a.style.getPropertyValue("--avatar-size"));
+    const before = sizes();
 
+    await act(async () => useVoiceStore.setState({ screenSharers: [BOB] }));
     expect(tab()).toBe("voice");
-    expect(container.querySelector(".call-stage-stream .stream-tile.pinned .stream-tile-label")?.textContent).toBe("Bob");
-    expect([...container.querySelectorAll(".call-stage-strip .call-face-name")].map((el) => el.textContent)).toEqual(["Me", "Bob", "Carol"]);
-    expect(container.querySelector(".call-stage")).toBeNull();
-    expect(container.querySelector(".floating-stream-pip")).toBeNull();
-    // The music strip and the controls stay under it.
-    expect(container.querySelector(".call-body .call-strips")).not.toBeNull();
-    expect(button("Disconnect")).toBeTruthy();
+    expect(sizes()).toEqual(before);
+    expect([...container.querySelectorAll(".call-stage .call-face-name")].map((el) => el.textContent)).toEqual(["Me", "Bob", "Carol"]);
+    expect(container.querySelector("video, .stream-tile, .call-stage-strip, .floating-stream-pip")).toBeNull();
+    // Announced: his screen mark, and Watch under his name.
+    expect(button("Watch Bob's screen").textContent).toBe("Watch");
+    expect(useVoiceStore.getState().watchedScreenShare).toBeNull();
 
-    // Over the music tab it floats, as before.
+    // From Music, too: it stays.
     await act(async () => button("Music").click());
-    expect(container.querySelector(".floating-stream-pip")).not.toBeNull();
+    await act(async () => useVoiceStore.setState({ screenSharers: [] }));
+    await act(async () => useVoiceStore.setState({ screenSharers: [BOB] }));
+    expect(tab()).toBe("music");
+    expect(floating()).toBeNull();
   });
 
-  it("puts another sharer's stream on the stage from the screen mark on their face", async () => {
+  it("opens Streams with the stream playing when you choose Watch on the stage", async () => {
+    connect();
+    useVoiceStore.setState({ screenSharers: [BOB] });
+    await act(async () => root.render(app()));
+    await act(async () => button("Watch Bob's screen").click());
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("bob");
+    expect(tab()).toBe("streams");
+    expect(watchedTile()?.querySelector(".stream-tile-label")?.textContent).toBe("Bob");
+    expect(watchedTile()?.querySelector("video")).not.toBeNull();
+    // The Streams tab shows it itself: no floating copy.
+    expect(floating()).toBeNull();
+  });
+
+  it("lists live streams you don't watch as cards with Watch, and no video", async () => {
     connect();
     useVoiceStore.setState({
       participants: [...useVoiceStore.getState().participants, { userId: "dan", username: "Dan", isMuted: false, isDeafened: false }],
-      screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }, { participantId: "dan", identity: "dan", username: "Dan" }],
+      screenSharers: [BOB, DAN],
+      streamViewers: { bob: ["carol"], dan: [] },
     });
-    await act(async () => root.render(<VoiceChannelView />));
-    expect(container.querySelector(".stream-tile.pinned .stream-tile-label")?.textContent).toBe("Bob");
+    await act(async () => root.render(app()));
+    await act(async () => button("Streams, 2 live").click());
+    expect(cards()).toEqual(["Bob", "Dan"]);
+    expect([...container.querySelectorAll(".stream-card-meta")].map((el) => el.textContent)).toEqual(["Zed·1 watching", "No one watching"]);
+    expect(container.querySelector(".streams-tab-view video")).toBeNull();
 
     await act(async () => button("Watch Dan's screen").click());
-    expect(useVoiceStore.getState().pinnedScreenShare).toBe("dan");
-    expect(tab()).toBe("voice");
-    expect(container.querySelector(".stream-tile.pinned .stream-tile-label")?.textContent).toBe("Dan");
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("dan");
+    expect(watchedTile()?.querySelector(".stream-tile-label")?.textContent).toBe("Dan");
+    // The rest stay cards under it.
+    expect(cards()).toEqual(["Bob"]);
+
+    // Watching another ends the first.
+    await act(async () => button("Watch Bob's screen").click());
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("bob");
+    expect(cards()).toEqual(["Dan"]);
   });
 
-  it("brings the first stream to the voice tab, or leaves the streams tab open", async () => {
+  it("stops watching in one click, back to the cards", async () => {
     connect();
-    await act(async () => root.render(<VoiceChannelView />));
-    await act(async () => button("Music").click());
-    await act(async () => useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }] }));
-    expect(tab()).toBe("voice");
-
-    await act(async () => useVoiceStore.setState({ screenSharers: [] }));
-    await act(async () => button("Streams").click());
-    await act(async () => useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }] }));
+    useVoiceStore.setState({ screenSharers: [BOB], watchedScreenShare: "bob" });
+    requestCallTab("streams");
+    await act(async () => root.render(app()));
     expect(tab()).toBe("streams");
+    await act(async () => button("Stop watching").click());
+    expect(useVoiceStore.getState().watchedScreenShare).toBeNull();
+    expect(watchedTile()).toBeNull();
+    expect(cards()).toEqual(["Bob"]);
   });
 
-  it("fills the call view with the stream in theatre mode from the voice tab, and Escape leaves it", async () => {
+  it("floats the watched stream over Voice, Music and Sounds, and only a watched one", async () => {
     connect();
-    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }] });
-    await act(async () => root.render(<VoiceChannelView />));
+    useVoiceStore.setState({ screenSharers: [BOB] });
+    await act(async () => root.render(app()));
+    // Live but not chosen: nothing floats anywhere.
+    for (const t of ["Music", "Sounds", "Voice"]) {
+      await act(async () => button(t).click());
+      expect(floating()).toBeNull();
+    }
 
+    await act(async () => useVoiceStore.getState().watchScreenShare("bob"));
+    for (const t of ["Voice", "Music", "Sounds"]) {
+      await act(async () => button(t).click());
+      expect(floating()?.getAttribute("aria-label")).toBe("Bob's screen, picture in picture");
+    }
+    // Switching tabs never ended it.
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("bob");
+    await act(async () => button("Streams, 1 live").click());
+    expect(floating()).toBeNull();
+    expect(watchedTile()).not.toBeNull();
+  });
+
+  it("offers theatre mode only for the stream you chose, from Streams, and Escape leaves it", async () => {
+    connect();
+    useVoiceStore.setState({ screenSharers: [BOB] });
+    await act(async () => root.render(app()));
+    await act(async () => button("Streams, 1 live").click());
+    // Nothing chosen: no player, no theatre.
+    expect(container.querySelector('[aria-label="Theatre mode"]')).toBeNull();
+    await act(async () => useVoiceStore.getState().toggleTheatreMode());
+    expect(container.querySelector(".voice-channel-view")?.classList.contains("theatre")).toBe(false);
+
+    await act(async () => button("Watch Bob's screen").click());
     await act(async () => button("Theatre mode").click());
     expect(container.querySelector(".voice-channel-view")?.classList.contains("theatre")).toBe(true);
     expect(container.querySelector(".call-header")).toBeNull();
-    expect(tab()).toBe("voice");
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("bob");
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(useVoiceStore.getState().theatreMode).toBe(false);
     expect(container.querySelector(".call-header")).not.toBeNull();
+    expect(useVoiceStore.getState().watchedScreenShare).toBe("bob");
   });
 
-  it("goes to the tab the room's card asks for, over the jump to a new stream", async () => {
+  it("leaves theatre mode, but keeps watching, when you go to another tab", async () => {
     connect();
-    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }] });
+    useVoiceStore.setState({ screenSharers: [BOB], watchedScreenShare: "bob" });
+    requestCallTab("streams");
+    await act(async () => root.render(app()));
+    await act(async () => button("Theatre mode").click());
+    await act(async () => requestCallTab("voice"));
+    expect(useVoiceStore.getState()).toMatchObject({ theatreMode: false, watchedScreenShare: "bob" });
+    expect(floating()).not.toBeNull();
+  });
+
+  it("goes to the tab the room's card asks for", async () => {
+    connect();
+    useVoiceStore.setState({ screenSharers: [BOB] });
     requestCallTab("voice");
-    await act(async () => root.render(<VoiceChannelView />));
-    expect(container.querySelector(".voice-channel-view")?.getAttribute("data-tab")).toBe("voice");
+    await act(async () => root.render(app()));
+    expect(tab()).toBe("voice");
     expect(useCallTabRequest.getState().tab).toBeNull();
 
     await act(async () => button("Streams, 1 live").click());
-    expect(container.querySelector(".voice-channel-view")?.getAttribute("data-tab")).toBe("streams");
+    expect(tab()).toBe("streams");
     await act(async () => requestCallTab("voice"));
-    expect(container.querySelector(".voice-channel-view")?.getAttribute("data-tab")).toBe("voice");
+    expect(tab()).toBe("voice");
+  });
+
+  it("says which tab shows while it is open, for the floating player and the toasts", async () => {
+    connect();
+    await act(async () => root.render(app()));
+    expect(useCallTabRequest.getState().shown).toBe("voice");
+    await act(async () => button("Music").click());
+    expect(useCallTabRequest.getState().shown).toBe("music");
+    act(() => root.unmount());
+    expect(useCallTabRequest.getState().shown).toBeNull();
+    root = createRoot(container);
   });
 });

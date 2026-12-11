@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { NativeStats } from "@/stores/voice/native.js";
 import { gradeOf, qualityDetail, readRtt, voiceGrade, worseOf } from "../callQuality.js";
-import { STAGE_COLUMN, STAGE_GAP, STRIP_GAP, stageFit, stageSize, stripColumn } from "../stageLayout.js";
+import { STAGE_COLUMN, STAGE_GAP, stageFit, stageSize } from "../stageLayout.js";
 
 describe("readRtt", () => {
   it("takes the round trip from the selected candidate pair, and knows nothing from an empty report", () => {
@@ -99,16 +99,6 @@ describe("stageFit", () => {
     // Five columns fit across, so a dozen is three rows of four, at the largest size those fit.
     expect(stageFit(12, SMALL.w, SMALL.h)).toEqual({ size: 56, perRow: 4 });
     expect(stageFit(3, SMALL.w, SMALL.h)).toEqual({ size: 96, perRow: 3 });
-  });
-
-  it("narrows the strip under a stream to keep a dozen in sight in the default window, then slides", () => {
-    // The strip's content box: 944px wide in the default window, 604 in the smallest.
-    expect(stripColumn(6, 944)).toBe(72);
-    expect(stripColumn(12, 944)).toBe(67);
-    expect(12 * stripColumn(12, 944) + 11 * STRIP_GAP).toBeLessThanOrEqual(944);
-    expect(stripColumn(6, 604)).toBe(72);
-    // Too many to fit even at 56: it keeps 56 and slides sideways.
-    expect(stripColumn(12, 604)).toBe(56);
   });
 
   it("goes no smaller than 48: past that the stage scrolls", () => {

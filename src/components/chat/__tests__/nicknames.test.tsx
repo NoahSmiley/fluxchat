@@ -169,7 +169,7 @@ describe("calls and rooms", () => {
     expect(container.querySelector(".voice-user-name")?.textContent).toBe("Maya R.");
     act(() => container.querySelector<HTMLElement>(".call-face-name")!.click());
     expect(card()?.querySelector(".profile-card-name")?.textContent).toBe("Tim the Builder");
-    act(() => container.querySelector<HTMLElement>(".voice-user-main")!.click());
+    act(() => container.querySelector<HTMLElement>(".voice-user-name")!.click());
     expect(card()?.querySelector(".profile-card-name")?.textContent).toBe("Maya R.");
     // Someone the server doesn't list keeps the name the call gave.
     act(() => useChatStore.setState({ members: [] }));

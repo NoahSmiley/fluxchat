@@ -1,4 +1,5 @@
-/* ── Screen share: the streams tab, stream tiles, picture-in-picture and the pop-out viewer ──
+/* ── Screen share: the streams tab (the watched stream and the cards of the rest),
+   picture-in-picture and the pop-out viewer ──
    Chrome over video is small chips on a near-opaque graphite, shown on hover where it isn't
    needed all the time. No gradients over video. */
 
@@ -19,15 +20,20 @@
   padding: var(--space-4);
 }
 
-/* Theatre mode: the pinned stream fills the call view. */
+/* With none watched, the cards are all there is: centered, wrapping. */
+.streams-area:not([data-watching]) {
+  justify-content: center;
+}
+
+/* Theatre mode: the watched stream fills the call view. */
 .voice-channel-view.theatre .streams-area {
   padding: 0;
 }
-.voice-channel-view.theatre .stream-tile.pinned {
+.voice-channel-view.theatre .stream-tile {
   border: none;
   border-radius: 0;
 }
-.voice-channel-view.theatre .streams-secondary {
+.voice-channel-view.theatre .stream-cards {
   display: none;
 }
 
@@ -55,7 +61,7 @@
   border-radius: var(--radius);
 }
 
-.stream-tile.pinned {
+.streams-area > .stream-tile {
   flex: 1;
   min-height: 0;
 }
@@ -134,66 +140,143 @@ div.own-stream-empty {
   opacity: 1;
 }
 
-/* Thumbnails of the streams that aren't pinned: a click pins one. They come, go and trade places
-   through Glide's flow mode (StreamsTab.tsx); one leaving fades here, under the ones sliding over. */
-.streams-secondary {
+/* A live stream you don't watch: a card (its sharer's face with the screen mark, their name, what
+   they share and who watches) with Watch. No picture: nothing of a stream is received until it is
+   watched. Cards come and go through Glide's flow mode (StreamsTab.tsx); one leaving slides out
+   here, under the ones closing over its place. */
+.stream-cards {
   position: relative;
   isolation: isolate;
   display: flex;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
   flex-shrink: 0;
-  overflow-x: auto;
-}
-
-.stream-tile-thumb {
-  flex: none;
-  width: 192px;
-  aspect-ratio: 16 / 9;
+  margin: 0;
   padding: 0;
-  cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out);
+  list-style: none;
 }
-.stream-tile-thumb:hover {
-  border-color: var(--text-muted);
+/* Under the watched stream they are one row, sliding sideways past what fits. */
+.streams-area[data-watching] .stream-cards {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.stream-tile-thumb .stream-tile-label {
-  position: absolute;
-  left: var(--space-1-5);
-  bottom: var(--space-1-5);
-  max-width: calc(100% - var(--space-3));
-  min-height: 24px;
+.streams-area[data-watching] .stream-cards::-webkit-scrollbar {
+  display: none;
 }
 
-.stream-tile-pin {
+.stream-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+  width: 320px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.stream-card-face {
+  --avatar-cutout: var(--bg-tertiary);
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+/* The stage's screen mark, on the card's face. */
+.stream-card-mark {
   position: absolute;
-  top: var(--space-1-5);
-  right: var(--space-1-5);
+  left: -3px;
+  bottom: -3px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  background: var(--bg-hover);
+  border: 2px solid var(--bg-tertiary);
+  border-radius: var(--radius-pill);
+}
+.stream-card-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.stream-card-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.stream-card-name,
+.stream-card-sharing {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stream-card-name {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
-  border-radius: var(--radius-sm);
-  opacity: 0;
-  transition: opacity var(--dur-1) var(--ease-out);
 }
-.stream-tile-pin svg {
-  width: 14px;
-  height: 14px;
+.stream-card-meta {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
-.stream-tile-thumb:hover .stream-tile-pin,
-.stream-tile-thumb:focus-visible .stream-tile-pin {
-  opacity: 1;
+.stream-card-sharing {
+  min-width: 0;
+}
+.stream-card-count {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The watched stream while it is in its own window: where the player would be, said plainly. */
+.stream-away {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  animation: ui-in var(--dur-3) var(--ease-out);
+  --ui-y: var(--travel-md);
+}
+.stream-away-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--text-muted);
+}
+.stream-away-text {
+  margin: 0;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+.stream-away-actions {
+  display: flex;
+  gap: var(--space-2);
 }
 
 /* ── Picture-in-picture ──
    Floats inside the main view, under menus, popovers and dialogs: its corners are inset by the
    spacing step from the view's edges, below the 48px header and above the composer or the call's
    controls (--main-floor, from MainLayout), so it never covers the rail, the sidebar or Send.
-   Outside the call it floats on a stage that shares the main view's grid area; in the call, on
-   the call view itself. */
+   It floats on a stage that shares the main view's grid area, over whatever the main view shows
+   but the call's Streams tab. */
 .floating-stream-stage {
   grid-area: main;
   position: relative;
