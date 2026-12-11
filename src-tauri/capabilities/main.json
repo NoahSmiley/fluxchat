@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window's own pages, never remote ones: every command, and the plugin calls the client makes (events, its window controls and zoom, the system browser, relaunching, notifications). docs/ARCHITECTURE.md, \"Commands and permissions\".",
+  "description": "The main window's own pages, never remote ones: every command, and the plugin calls the client makes (events, its window controls and zoom, the system browser, notifications). docs/ARCHITECTURE.md, \"Commands and permissions\".",
   "local": true,
   "windows": [
     "main"
@@ -23,7 +23,6 @@
     "core:webview:allow-set-webview-zoom",
     "core:webview:allow-internal-toggle-devtools",
     "shell:allow-open",
-    "process:allow-restart",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",
     "notification:allow-notify",
@@ -32,8 +31,10 @@
     "allow-get-system-idle-ms",
     "allow-native-logs",
     "allow-open-popout-window",
-    "allow-check-for-update",
-    "allow-download-and-install-update",
+    "allow-update-check-now",
+    "allow-update-restart",
+    "allow-update-set-channel",
+    "allow-update-status",
     "allow-voice-clear-send-key",
     "allow-voice-configure",
     "allow-voice-devices",

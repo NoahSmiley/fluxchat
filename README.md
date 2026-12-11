@@ -112,6 +112,10 @@ devices, Chromium receivers) that were removed once the work was done;
 
 Installed apps check `releases/latest/download/latest.json` on launch, or the `latest-beta` copy when
 the beta channel is on in Settings, and verify downloads against the public key in `tauri.conf.json`.
+From the release after 0.8.3 they update themselves: an update found at launch installs behind a
+splash and Flux opens on it, and one found while Flux runs waits for the next launch or "Restart to
+update" (docs/ARCHITECTURE.md, "Updates"). Apps up to 0.8.3 offer that release through their old
+banner, once.
 Release builds take the server address from `.env.production`. macOS builds are not code-signed or
 notarized.
 

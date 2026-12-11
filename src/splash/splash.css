@@ -1,0 +1,73 @@
+/* The launch's splash (src/splash/Splash.tsx): a 300 x 320 window of its own, nothing on it but
+   the mark, one line and what moves. Tokens only (src/styles/base.css). */
+.splash {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  height: 100%;
+  padding: 0 var(--space-6) var(--space-6);
+  background: var(--bg-primary);
+  cursor: default;
+}
+
+/* macOS draws no edge around a window without a title bar; Windows 11 draws its own. */
+[data-platform="mac"] .splash {
+  border: 1px solid var(--border);
+}
+
+.splash-mark {
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+
+.splash-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.splash-line {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+/* The spinner, or the download's line: the same 16px either way, so nothing moves between them. */
+.splash-meter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  color: var(--text-muted);
+}
+
+.splash-track {
+  width: 160px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+
+.splash-fill {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--dur-2) var(--ease-out);
+}
+
+.splash-detail {
+  position: absolute;
+  bottom: var(--space-5);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}

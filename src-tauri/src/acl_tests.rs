@@ -184,10 +184,11 @@ fn the_main_window_gets_every_command_and_only_on_its_own_pages() {
     );
     for p in &granted {
         // Single permissions, never a plugin's whole default set; nothing for the plugins the
-        // webview never calls (the dialog and the updater are driven from Rust).
+        // webview never calls (the dialog and the updater are driven from Rust, and so is
+        // restarting to update: src/updater).
         assert!(!p.ends_with(":default") && !p.contains(":deny-"), "{p}");
         assert!(
-            !p.starts_with("dialog:") && !p.starts_with("updater:") && p != "process:allow-exit",
+            !p.starts_with("dialog:") && !p.starts_with("updater:") && !p.starts_with("process:"),
             "{p}"
         );
     }
@@ -339,6 +340,18 @@ fn ipc_refuses_pop_outs_and_remote_frames() {
         true
     )
     .is_err());
+}
+
+/// The launch's splash (src/updater/splash.rs) is told each step by the shell and asks for
+/// nothing: no capability names its window, so its page can't run a command.
+#[test]
+fn ipc_refuses_the_splash_every_command() {
+    let app = mock_app();
+    let splash = WebviewWindowBuilder::new(&app, "splash", WebviewUrl::default())
+        .build()
+        .unwrap();
+    assert!(ask(&splash, "device_name", APP_ORIGIN, true).is_err());
+    assert!(ask(&splash, "native_logs", APP_ORIGIN, false).is_err());
 }
 
 /// What the shell sends on a channel, as the page receives it.

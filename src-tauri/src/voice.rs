@@ -97,6 +97,12 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a call or a stream is on (updates never interrupt either: updater/flow.rs).
+pub fn busy(app: &AppHandle) -> bool {
+    app.try_state::<Voice>().is_some_and(|voice| voice.0.in_call())
+        || app.try_state::<Stream>().is_some_and(|stream| stream.0.is_streaming())
+}
+
 /// Push-to-talk and push-to-mute from the global input hook's worker (Windows) or the event tap
 /// (macOS), applied without a round trip through the webview. Only the key's own layer of the
 /// engine's gate moves: the gate decides from it, the mute, deafen and the input mode whether the

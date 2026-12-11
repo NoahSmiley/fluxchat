@@ -29,6 +29,7 @@ mod updater;
 mod voice;
 
 pub fn run() -> tauri::Result<()> {
+    updater::started();
     logs::install();
     let context = tauri::generate_context!();
 
@@ -41,7 +42,6 @@ pub fn run() -> tauri::Result<()> {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         // Each command needs its permission (build.rs, capabilities/main.json), and runs only for
         // the app's own pages (ipc_origin.rs). A command added here goes in src/commands.rs too.
@@ -51,8 +51,10 @@ pub fn run() -> tauri::Result<()> {
             idle::get_system_idle_ms,
             logs::native_logs,
             popout::open_popout_window,
-            updater::check_for_update,
-            updater::download_and_install_update,
+            updater::update_check_now,
+            updater::update_restart,
+            updater::update_set_channel,
+            updater::update_status,
             voice::voice_configure,
             voice::voice_devices,
             voice::voice_join,
@@ -97,6 +99,8 @@ pub fn run() -> tauri::Result<()> {
         ]));
 
     let builder = builder.setup(|app| {
+        // First: it makes the main window, or quits when another launch is installing.
+        updater::setup(app)?;
         voice::init(app.handle())?;
         // The webview's sound follows the output device chosen for voice (output_devices.rs).
         #[cfg(windows)]

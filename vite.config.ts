@@ -54,9 +54,9 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    // Scan only the app's own entry. By default Vite crawls every HTML file under the project,
+    // Scan only the app's own entries. By default Vite crawls every HTML file under the project,
     // including the git worktrees in .claude/, and re-optimizes whenever one of them changes.
-    entries: ["index.html"],
+    entries: ["index.html", "splash.html"],
   },
   // Keep Tauri's CLI output visible.
   clearScreen: false,
@@ -87,6 +87,11 @@ export default defineConfig({
     minify: process.env.TAURI_ENV_DEBUG ? false : "esbuild",
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     rollupOptions: {
+      // The app, and the splash a launch shows while it checks for an update (src-tauri/src/updater).
+      input: {
+        main: resolve(__dirname, "index.html"),
+        splash: resolve(__dirname, "splash.html"),
+      },
       output: {
         manualChunks: {
           livekit: ["livekit-client"],

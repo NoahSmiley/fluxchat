@@ -222,12 +222,12 @@ confirms a change, so one is never a sign-in.
 ## Desktop shell (`src-tauri/`)
 
 Tauri 2 loads the Vite dev server in debug builds and the bundled `dist/` in release builds, in a
-frameless window with the client's own title bar. The shell adds the shell (open URLs), updater,
-process (relaunch) and notification plugins, plus these commands:
+frameless window with the client's own title bar. The shell adds the shell (open URLs), updater
+and notification plugins, plus these commands:
 
 | Command | Purpose |
 | --- | --- |
-| `check_for_update`, `download_and_install_update` | Update against the endpoint the client passes, which is how the stable/beta toggle works: the stable channel's (the one in `tauri.conf.json`) or the beta channel's (the rolling `latest-beta` release), and no other; progress arrives as `update-progress` events |
+| `update_status`, `update_check_now`, `update_restart`, `update_set_channel` | Updates ("Updates", below): where they stand (also sent as `update-status` events), a check now, "Restart to update" (refused during a call), and the stable or beta channel, kept for the next launch |
 | `open_popout_window` | Opens or focuses the `popout-<kind>` window |
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
@@ -246,6 +246,46 @@ usage strings and allows plain-HTTP loads, which release builds need while the s
 the `devtools` feature (`npm run tauri build -- --features devtools`), and debug builds always have
 it.
 
+### Updates
+
+Flux updates itself the way Discord does (`src-tauri/src/updater/`). The main window is
+`create: false` in `tauri.conf.json`: the shell makes it, hidden, once it knows how the launch goes.
+
+- **At launch** a small window of Flux's own, the splash (`splash.html`, `src/splash/`, 300 x 320),
+  says "Checking for updates…" while the shell asks the channel's `latest.json`, for at most 3
+  seconds. Up to date, offline or slow, the main window shows as soon as its page has loaded and the
+  splash closes. An update found is downloaded with its progress on the splash ("Updating Flux…
+  42%"), installed, and Flux starts again on it, with nobody clicking anything. A download, signature
+  or install that fails is logged, Flux opens as it is, and the next launch tries again. A download
+  still going after two minutes, or with no bytes for 20 seconds, opens Flux and finishes in the
+  background. The splash has no IPC: no capability names its window, and the shell hands it each step
+  through the function its page defines.
+- **While Flux runs** it checks every hour (two minutes after a launch that couldn't check, or at once
+  from Settings, Updates, or when the channel changes), downloads what it finds and keeps it in the
+  app's local data (`updates/`). Nothing installs while Flux runs: the update goes in at the next
+  launch with no download, or when the titlebar's "Restart to update" is picked, which shows only
+  outside a call and which the shell refuses during one.
+- **Checks.** Only a newer version installs. Every package's minisign signature is checked against the
+  key in `tauri.conf.json` (key id 642DD0E4D5917DC4) by the plugin as it downloads, and a kept one
+  again before it installs. The stable channel is the endpoint in `tauri.conf.json`; the beta
+  channel is the rolling `latest-beta` release's `latest.json`.
+- **One installer at a time.** Every open Flux holds a lock in `updates/` shared, and a launch holds it
+  alone while it checks, downloads and installs. A launch that finds it held alone quits (the other
+  one opens Flux); one that finds it shared opens beside the open Flux without checking, since
+  installing would close it. On Windows the installer runs after Flux has quit, so an install leaves
+  a mark (`updates/installing.json`): for a minute another launch quits, and a launch after that on
+  the old version says the update didn't finish and opens it.
+- **Windows** installs in the updater's passive mode (`plugins.updater.windows.installMode`): the
+  installer shows only its own "Updating Flux" page (docs/DESIGN.md, "Installers"), with no buttons,
+  closes itself and opens Flux. Installs are per user (`installMode: currentUser`, the template's
+  `RequestExecutionLevel user`), so neither passive nor quiet asks for an administrator; passive is
+  chosen so the seconds between the splash closing and Flux opening show what is happening, and an
+  installer error can be seen. **macOS** replaces the app from the `.app.tar.gz` and starts it again.
+- **Debug builds** open at once and check only when asked, and never install (on macOS the plugin
+  would replace the build's folder); `FLUX_LAUNCH_UPDATE=1` runs one as a release build does.
+- Apps up to 0.8.3 have the old way: a banner offering the update ("Flux 0.8.x is available"), and a
+  restart. The release that ships this is the last one offered that way.
+
 ### Commands and permissions
 
 Every command needs a permission: `build.rs` gives each one in `src-tauri/src/commands.rs` its own
@@ -255,7 +295,7 @@ capabilities grant them, each permission by name (never a plugin's whole default
 - `capabilities/main.json`: the main window's own pages (`local`: no remote page gets anything) get
   every command, and the plugin calls the client makes: events (listen, unlisten, emit), its window
   controls (dragging, minimize, maximize, full screen, close, and titling the pop-out), zoom, the
-  inspector's shortcut in builds that have one, opening URLs in the system browser, relaunching, and
+  inspector's shortcut in builds that have one, opening URLs in the system browser, and
   notifications.
 - `capabilities/popout.json`: pop-outs (`popout-*`, the screen share viewer) get the events they trade
   with the main window, and closing, titling and filling their own window. No command.

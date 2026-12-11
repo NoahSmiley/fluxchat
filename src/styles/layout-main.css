@@ -95,6 +95,19 @@
   cursor: default;
 }
 
+/* Restart to update, once an update has downloaded: the one thing in the titlebar to act on, so
+   it is in the accent. It slides in 6px from the right, where the window's controls are. */
+.titlebar-update {
+  gap: var(--space-1);
+  margin-right: var(--space-2);
+  color: var(--accent);
+  --ui-x: var(--travel-sm);
+  animation: ui-in var(--dur-2) var(--ease-out);
+}
+.titlebar-update:hover:not(:disabled) {
+  color: var(--accent-hover);
+}
+
 /* Zoom: out, the level (resets), in. Out of the way until the titlebar is hovered or zoom is off
    100%: then they slide in 6px from the side they sit on, and back out as the pointer leaves. */
 .zoom-controls {

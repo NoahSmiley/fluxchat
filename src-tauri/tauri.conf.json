@@ -13,6 +13,8 @@
     "windows": [
       {
         "title": "Flux",
+        "create": false,
+        "visible": false,
         "width": 1280,
         "height": 800,
         "minWidth": 940,
@@ -181,7 +183,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY0MkREMEU0RDU5MTdEQzQKUldURWZaSFY1TkF0WkE2a0dDbWJnRlkrY1JobWxwM01oZWV1aUFvR1BVQkpGcmswZGFxR3UwU2EK",
       "endpoints": [
         "https://github.com/NoahSmiley/fluxchat/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

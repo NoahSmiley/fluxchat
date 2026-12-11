@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import type { Window as TauriWindow } from "@tauri-apps/api/window";
-import { Minus, Square, Copy, X, Plus } from "lucide-react";
+import { Minus, Square, Copy, X, Plus, RotateCw } from "lucide-react";
 import { dbg } from "@/lib/debug.js";
+import { useUpdatesStore } from "@/stores/updates.js";
+import { useVoiceStore } from "@/stores/voice/index.js";
 import { RollingCount, Tooltip, isMac } from "@/components/ui/index.js";
 
 const MIN_ZOOM = 0.8;
@@ -159,12 +161,35 @@ function ZoomControls() {
   );
 }
 
+/**
+ * Once an update has downloaded (the shell checks hourly, src/stores/updates.ts): one quiet button
+ * that installs it and starts Flux again on it. Never during a call: it shows once the call is
+ * over, and otherwise the update goes in at the next launch.
+ */
+function RestartToUpdate() {
+  const version = useUpdatesStore((s) => (s.status?.state === "ready" ? s.status.available : null));
+  const restarting = useUpdatesStore((s) => s.restarting);
+  const restartError = useUpdatesStore((s) => s.restartError);
+  const restart = useUpdatesStore((s) => s.restart);
+  const inCall = useVoiceStore((s) => s.connectedChannelId !== null);
+  if (!version || inCall) return null;
+  return (
+    <Tooltip content={restartError ?? `Flux ${version} is downloaded. Flux closes and opens again on it.`} side="bottom">
+      <button type="button" className="titlebar-btn titlebar-update" onClick={() => void restart()} disabled={restarting}>
+        <RotateCw aria-hidden="true" />
+        Restart to update
+      </button>
+    </Tooltip>
+  );
+}
+
 /** The app draws its own titlebar (the native one is hidden), with platform-styled window controls. */
 export function Titlebar() {
   return (
     <div className="titlebar" data-tauri-drag-region>
       {isMac && <MacWindowControls />}
       <div className="titlebar-drag" data-tauri-drag-region />
+      <RestartToUpdate />
       <ZoomControls />
       {!isMac && <WindowsWindowControls />}
     </div>

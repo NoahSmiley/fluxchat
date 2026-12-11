@@ -169,6 +169,19 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 
 ## Screens
 
+- **Splash** (desktop, at launch; docs/ARCHITECTURE.md, "Updates"): a 300 x 320 window, `--bg-primary`
+  with a hairline edge on macOS (Windows 11 draws its own), the mark at 56px, then one line in 14/20
+  medium: "Checking for updates…", "Updating Flux… 42%", "Installing the update…", "Starting Flux
+  0.9.0…", "Starting Flux…". Under it a 14px spinner, or while a download's size is known a 160 x 2px
+  line on `--border` filling in the accent. The versions sit at the foot in 12px muted ("Flux 0.8.4",
+  "0.8.4 to 0.9.0"). It takes the theme picked in Settings. Up to date it shows only while the check
+  and the app's page load, well under a second.
+- **Restart to update** (desktop): once an update has downloaded while Flux runs, one titlebar control
+  left of the zoom controls, "Restart to update" with a turning-arrow icon in the accent (12px type),
+  sliding in 6px from the right; its tooltip names the version. It never shows during a call, and
+  Settings, Updates says the same in its version row ("Flux 0.9.0 is ready. It goes in when Flux
+  restarts.", with the last check and any error under it). Nothing else announces an update: no
+  banner, no toast.
 - **Sign in**: the mark, "Sign in to Flux", then one field for the code someone was given ("Enter
   your code": 40px tall, digits in the mono face grouped in fours as they are typed, centered), with
   Continue (primary) under it and Sign in with Athion (secondary) right below for everyone else. The

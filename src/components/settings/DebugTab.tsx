@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { getDebugEnabled, setDebugEnabled } from "@/lib/debug.js";
 import { copyDiagnostics } from "@/lib/diagnostics.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { useUpdatesStore } from "@/stores/updates.js";
 import { useNativeVoiceStore, type NativeStats } from "@/stores/voice/native.js";
 import { Button } from "@/components/ui/index.js";
 import { ms } from "./NativeVoiceSettings.js";
@@ -56,6 +57,7 @@ export function DebugTab() {
   const [debugMode, setDebugMode] = useState(getDebugEnabled);
   const [logsCopied, setLogsCopied] = useState(false);
   const stats = useNativeVoiceStore((s) => s.stats);
+  const updates = useUpdatesStore((s) => s.status);
 
   async function copyLogs() {
     await copyDiagnostics();
@@ -86,6 +88,9 @@ export function DebugTab() {
           <Stat label="Shell">Desktop app</Stat>
           <Stat label="Voice">Native engine</Stat>
           <Stat label="Server">{API_BASE}</Stat>
+          <Stat label="Update state">{updates ? capitalize(updates.state.replace(/-/g, " ")) : DASH}{updates?.available ? `, ${updates.available}` : ""}</Stat>
+          <Stat label="Last update check">{updates?.lastCheck ? new Date(updates.lastCheck).toLocaleString() : DASH}</Stat>
+          <Stat label="Update error">{updates?.error ?? DASH}</Stat>
         </dl>
       </SettingsSection>
 

@@ -14,10 +14,6 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(async () => {}),
 }));
 
-vi.mock("@tauri-apps/plugin-process", () => ({
-  relaunch: vi.fn(),
-}));
-
 vi.mock("@tauri-apps/plugin-shell", () => ({
   open: vi.fn(),
 }));

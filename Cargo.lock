@@ -2147,8 +2147,10 @@ dependencies = [
  "flux-stream",
  "flux-voice",
  "log",
+ "minisign-verify",
  "objc2-app-kit",
  "objc2-foundation",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2156,9 +2158,10 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
- "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-updater",
+ "tempfile",
+ "tokio",
  "url",
  "uuid",
  "webview2-com",
@@ -8176,16 +8179,6 @@ dependencies = [
  "thiserror 2.0.18",
  "time",
  "url",
-]
-
-[[package]]
-name = "tauri-plugin-process"
-version = "2.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d55511a7bf6cd70c8767b02c97bf8134fa434daf3926cfc1be0a0f94132d165a"
-dependencies = [
- "tauri",
- "tauri-plugin",
 ]
 
 [[package]]
