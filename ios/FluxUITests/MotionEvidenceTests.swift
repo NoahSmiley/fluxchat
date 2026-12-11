@@ -145,7 +145,7 @@ extension VoiceCallTests {
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", setup.phoneServer,
                                 "-FluxDevToken", setup.phoneToken, "-FluxCallProbe", url.appending(path: "phone").absoluteString,
-                                "-FluxCallTone", "660", "-FluxRoom", setup.roomName]
+                                "-FluxCallTone", "660", "-FluxNoPush", "YES", "-FluxRoom", setup.roomName]
         app.launch()
         let join = app.buttons["join-\(setup.roomId)"]
         XCTAssertTrue(join.waitForExistence(timeout: 20))
