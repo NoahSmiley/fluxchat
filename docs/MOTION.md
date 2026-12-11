@@ -238,3 +238,199 @@ actions, as inventoried before that rebuild, and what they should be:
 | Live badge, mute icons on a face, Streams count | at once | pop in and out; the count rolls (the Streams count now rolls through `Badge`) |
 | Hover a face: its volume control; stream hover controls | opacity transition | slide 6px in from their edge |
 | Speaking ring | on and off at once, by design | kept |
+
+## iPhone
+
+### Where it lives
+
+- `ios/Flux/Design/Motion.swift`: the tokens and the transitions. Every animation in the app is one
+  of these; nothing else names a duration or a curve (Glide keeps the desktop's sidebar glide and
+  the call panel's handoff, `Design/Glide.swift`).
+- Timing, as springs equivalent to the desktop's: `enter` spring(response 0.32, damping 0.86)
+  (the desktop's 200 ms on its arriving curve), `enterSmall` 0.24 (150 ms), `enterPanel` 0.38
+  (260 ms; the channel menu, a channel's chat), `exit` 0.22 / `exitSmall` 0.17 / `exitPanel` 0.27,
+  critically damped (about 0.7 of the enter, no tail), `move` 0.32 / 0.9 (neighbours making room),
+  `push` 0.34 / 1.0 (search, archived threads), `pop` 0.3 / 0.55 (0.6, just past 1.05, back to 1).
+  The damping of 0.86 overshoots by half a percent: nothing bounces but a badge.
+- Opacity rides along: up over the first 70 ms of an arrival, down over the last 70 ms of a
+  departure (after 80 ms), whatever the slide's spring.
+- Distances, in points (the desktop's pixels): menus and cards 6 with scale 0.97 at the anchor;
+  new messages rise 10; a new row comes down 8; trays, lines and chips 8 (status lines 6); a
+  dialog rises 14 from 0.98; a channel's chat or a tab's content 24; faces scale up from 0.8 as
+  they rise 8.
+- Reduce Motion: every distance and scale is zero and every animation is one frame (`Motion.still`),
+  so what comes and goes crossfades in a frame and nothing travels.
+- Transitions carry their own animations (`MotionSlide`, `PaneSlide`): the slide runs on its
+  spring whatever the change's transaction says. A change made with SwiftUI's animations off
+  (a sheet's button as the sheet closes, a list row applied without UIKit's) skips transitions
+  altogether, so those changes are made in a transaction of their own (`say` in ChatScreen) or
+  applied with animations on (MessageList's in-row changes).
+- The chat list (UIKit) moves on the same springs (`UIView.animate(Motion.enter)`): a new message
+  rises, a deleted one slides out to the leading side while its neighbours close over it
+  (`ChatListLayout`), and a row whose content changed (a reaction, an edit, a pin, a thread's card)
+  takes its new height on `move` with what's inside it on its own transitions.
+
+### Lists that animate (the crash on leaving a call)
+
+SwiftUI (iOS 18 and 26) may make a list's items on its render thread
+(`com.apple.SwiftUI.AsyncRenderer`) while an animation runs. A `ForEach` closure written in a
+view's body is main-actor isolated, and Swift 6 checks that on entry, so made there it traps
+(`_dispatch_assert_queue_fail` in "closure #1 in closure #2 in ChannelList.body.getter",
+the four crash reports of 9 December from leaving a call with the channel menu open). A closure that
+reads the store is also made again whenever the store changes, which is how a call ending (the
+rooms and their people changing) reached it mid-animation. So every list that animates on Home,
+in the call bar and in the room's sheet is a `ForEach(items, content: Row.init)` of a row whose
+`init` is `nonisolated` and takes plain values, the row reading the store in its own body, which
+SwiftUI runs on the main thread: the channel menu's rooms, sections, channels and threads, the
+faces on Home, every face pile, the call's faces, reaction chips, the composer's suggestions, the
+room sheet's people and other live rooms, and the music queue. `CallLeavingTests` (voicetest.sh)
+leaves a call five times with the menu open, then with it closed, from a thread and from your notes.
+
+### Every action
+
+"Before" is the app at 31420f62; "Change" says what this pass did: **fade → slide**, **new** (it
+did nothing before), **kept** (already moving the right way, or rightly instant) or **system**
+(iOS draws it).
+
+#### Home: top row and faces
+
+| Action | Before | After | Change |
+|---|---|---|---|
+| ONLINE count changes | none | digits roll up or down | new |
+| Mentions badge (on @) appears, goes | none | pops in from 0.6 past 1.05; shrinks away | new |
+| Mentions count changes | none | digits roll | new |
+| @ opens Mentions | system push | system push | system |
+| Search opens | slide from the right (spring) | same | kept |
+| Search closes (back, edge swipe) | slide out to the right | same | kept |
+| Search closes because a result opened | none (gone at once) | slides out to the right | new |
+| Messages opens, avatar opens You | system push | system push | system |
+| DM unread badge appears, goes; its count | none | pops; digits roll | new |
+| Someone comes online, goes offline, joins a room (faces re-sort) | none | faces slide to their new slots, a new face rises and scales up into its slot, a leaving one sinks out | new |
+| In-room ring on a face | none | grows on, shrinks off | new |
+| Face opens a card; chevron opens People | system sheet | system sheet | system |
+
+#### Home: channel bar, live chip and channel menu
+
+| Action | Before | After | Change |
+|---|---|---|---|
+| Channel menu opens | fade with 8 pt drop, 160 ms ease-out | drops 6 pt from the bar and grows from 0.97 at the top, opacity over the first 70 ms (enterPanel) | fade → slide |
+| Channel menu closes | same fade, 160 ms | rises 6 pt and shrinks to 0.97, opacity over the last 70 ms (exitPanel) | fade → slide |
+| Scrim under the menu | fade | fade | kept (backdrop) |
+| Chevron turns | 160 ms ease-out | on the menu's spring | kept |
+| Switch channel from the menu | chats crossfade, 150 ms | new chat slides 24 pt in from the side the channel lies on (below: from below; above: from above), the old one slides the other way, clipped under the bar | fade → slide |
+| New elsewhere dot after the name | none | pops | new |
+| Threads count on the bar | none | pops in, digits roll | new |
+| Live room chip appears, goes | none | slides in from the screen edge while threads and pins slide aside on the same spring; back out to the edge | new |
+| Another room becomes the busiest | none | the new chip slides in for the old | new |
+| Faces in the chip (and every face pile) | none | a joiner scales up into place as the others slide over; a leaver sinks out | new |
+| A room opens or closes in the menu | none | the row slides down into place, rows under it make room; closing, it slides back up as they close over it | new |
+| Create room comes and goes | none (its fade was taken out for the crash) | slides down into place under the rooms, back up | new |
+| Unread pill on a row's edge | none | grows on | new |
+| Mention badge on a row | none | pops, digits roll | new |
+| Find field's clear button | none | pops | new |
+| Filtering as you type in the find field | at once | at once | kept (input stays live) |
+| Thread header's channel menu | fade with 8 pt drop | as Home's menu | fade → slide |
+
+#### Chat, messages and composer
+
+| Action | Before | After | Change |
+|---|---|---|---|
+| New message at the bottom | 6 pt rise with fade, 150 ms | rises 10 pt on enter, opacity over the first 70 ms | fade → slide |
+| Message deleted (one to three on screen) | none (gone at once) | slides 24 pt to the leading side as the rows around close over its place | new |
+| Message edited, or its content grows | none (rows jump) | the row takes its height on move, the rows around move | new |
+| First reaction on a message | none | the chip row pops from its leading edge | new |
+| Another reaction | none | its chip pops, the chips after it slide over | new |
+| Reaction count changes | none | digits roll | new |
+| Reaction taken back to none | none | chip shrinks away, the rest close up | new |
+| Reaction chip becomes yours or not | none | tint animates | new |
+| Pin mark, thread card, thread nudge appear | none | slide down into place | new |
+| Jump to present appears, goes | fade with 6 pt, 160 ms | slides up 10 pt from the composer, back down | fade → slide |
+| Toast (Copied, Link copied, Opening a file) | fade | slides down 24 pt from the top of the chat (clipped there), back up | fade → slide |
+| Jump target highlight | 400 ms ease | same | kept (tint, not content) |
+| Swipe to reply | follows the finger, eases back | same | kept |
+| Typing dots | the desktop's 1.2 s beat | same | kept |
+| Typing, Reconnecting, a refusal (line over the field) | none | rises 6 pt into its line, sinks out | new |
+| Reply bar, edit bar | none | slide up out of the field, back down | new |
+| Files tray | none | slides up out of the field, back down | new |
+| @ and : suggestions | none | rise 6 pt from the field and grow from 0.97 at its edge, back down | new |
+| Attach and emoji buttons leaving for an edit and returning | none | pop | new |
+| Reply's mention toggle | none | tint animates | new |
+| Send turning ready, field focus border | 90 ms ease | same | kept |
+| Attach menu | system menu | system menu | system |
+| Poll: voters under an answer | fade (default) | slide down from the answer, back up | fade → slide |
+| Poll: counts and percentages | none | roll | new |
+| Poll: result bars | 220 ms ease | on move | kept |
+| Poll: ticks and radio dots | none | pop | new |
+| Image viewer: Saved to Photos | fade | slides up 24 pt from the bottom, back down | fade → slide |
+| Message actions, emoji picker, forward, reactors, pins, threads, Create poll | system sheet | system sheet | system |
+| Alerts (delete message, remove embeds, rename or delete a thread, sign out, leave) | system alert | system alert | system |
+| Forward: a destination's dot | 90 ms scale | pops | kept (now the pop) |
+| Forward, Create poll: problem lines | none | slide down into place | new |
+| Create poll: answers added, removed | none | slide down into place, back up as the rest close | new |
+
+#### Threads, direct messages, search, people
+
+| Action | Before | After | Change |
+|---|---|---|---|
+| A thread or a conversation opens | system push | system push | system |
+| Follow a thread | none | bell turns into its other self | new |
+| Threads sheet to Archived threads and back | none | pushes in from the right, the active list stepping aside; back slides out right | new |
+| Thread header: mentions-elsewhere dot | none | pops | new |
+| Thread header: faces and count | none | faces slide and scale, count rolls | new |
+| DM search bar | none | drops from the header, back up | new |
+| DM error strip | none | slides up from the composer, back down | new |
+| DM key notices, locked panel, key change notice, composer | none | slide up from the foot, back down | new |
+| Conversations re-sorting in Messages | none | none | kept (lands as is) |
+| Search's clear button | none | pops | new |
+| Search and Mentions results arriving | none | none | kept (what loads lands as it is) |
+| People sheet sections re-sorting | none | none | not changed this pass |
+| Room sheet: someone joins, leaves | none | faces slide and scale in their grid | new |
+| Room sheet: another live room picked | crossfade, 150 ms | rises 24 pt into place as the last one leaves upward | fade → slide |
+| Room sheet: other live rooms come and go; its count | none | rows slide; count rolls | new |
+
+#### You, settings, admin, sign in
+
+| Action | Before | After | Change |
+|---|---|---|---|
+| You, Edit profile, settings and admin pages | system push | system push | system |
+| Status and other choice rows: the check | none | pops onto the chosen row, shrinks off the last | new |
+| Form errors | none | slide down into place, back up | new |
+| Search fields' clear buttons | none | pop | new |
+| Toggles, pickers, list editing | system | system | system |
+| Sign in: error or upgrade notice | none | slides down into place under the title | new |
+
+#### Calls, streams, music, sounds
+
+| Action | Before | After | Change |
+|---|---|---|---|
+| Join: call bar arrives | slides in from its edge, fading the whole way (240 ms handoff) | slides in from its edge on the handoff, opacity over the first 70 ms | fade → slide |
+| Leave: call bar goes | slides out fading the whole way | slides out, opacity over the last 70 ms | fade → slide |
+| Knocking card, a join's problem, new device keys | as the call bar | as the call bar | kept (slide) |
+| Mute, unmute; deafen, undeafen | none | the icon turns a quarter into its other self, the word rolls, the red tint animates | new |
+| Someone joins or leaves the call (faces on the bar, +N) | none | faces slide and scale in their slots; +N pops and rolls | new |
+| Someone talking (ring) | on and off at once | same | kept (docs/DESIGN.md: never a fade or pulse) |
+| Someone muted or deafened (corner mark) | none | pops on | new |
+| Notice line in the call bar | none | slides down into place | new |
+| Securing, the clock, Not encrypted | none | each word rises into the last one's place | new |
+| Status dot to lock | none | turns | new |
+| Someone starts streaming (line in the bar) | none | slides down into the card | new |
+| Room's track starts (strip in the bar) | none | slides down into the card | new |
+| Next track | none | slides in from the right, the last out to the left | new |
+| Play, pause | none | icon turns | new |
+| Streams count on its chip and tab | none | pops, rolls | new |
+| Room panel tabs | none | the chosen tint slides across; the content slides 24 pt in from the tab's side | new |
+| Music: nothing playing to a track | none | slides | new |
+| Music queue: added, played, removed | none | rows slide down into place, back up | new |
+| Soundboard favourite star | none | pops | new |
+| Stream viewer: controls show, hide | fade | top bar slides in from the top edge, bottom bar from the bottom | fade → slide |
+| Stream viewer: details | none | drop from the stats button, grow from 0.97 | new |
+| Stream viewer: waiting, ended | none | rise 14 pt from 0.98 | new |
+| Stream viewer: double-tap zoom | 320 ms ease-in-out | on move | kept |
+| Call details, room sheet, music and sounds panel, stream viewer | system sheet, full screen cover | same | system |
+
+### Evidence
+
+Frame strips before and after, from simulator recordings (silent: `-FluxSilent`, keyboard and lock
+sounds off), are made by `FluxUITests/MotionEvidenceTests.swift` (`TEST_RUNNER_FLUX_MOTION=1`; Home
+on the dev stack, and `testMotionInACall` on voicetest.sh's stack), each step printing
+`MOTION <step> <time>` for cutting the recording there.
