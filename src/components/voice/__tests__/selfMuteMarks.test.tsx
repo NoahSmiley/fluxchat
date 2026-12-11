@@ -56,14 +56,14 @@ function call(state: Partial<VoiceState>) {
 function marks() {
   const mic = [...container.querySelectorAll<HTMLElement>("[data-mic]")];
   const face = container.querySelector<HTMLElement>(".call-face[data-self] .call-face-state");
-  const row = [...container.querySelectorAll<HTMLElement>(".voice-user-main")]
-    .find((b) => b.querySelector(".voice-user-name")?.textContent === "Me");
+  const row = [...container.querySelectorAll<HTMLElement>(".voice-user")]
+    .find((r) => r.querySelector(".voice-user-name")?.textContent === "Me");
   return {
     // The call's controls bar and the sidebar's voice panel.
     micButtons: mic.map((b) => ({ look: b.dataset.mic, pressed: b.getAttribute("aria-pressed"), tone: b.dataset.pressedTone })),
     face: face?.getAttribute("aria-label") ?? null,
-    row: row?.getAttribute("aria-label"),
-    rowMark: !!row?.parentElement?.querySelector('[aria-label="Muted"], [title="Muted"]'),
+    row: row?.querySelector(".voice-user-name")?.getAttribute("aria-label"),
+    rowMark: !!row?.querySelector('[aria-label="Muted"], [title="Muted"]'),
   };
 }
 
