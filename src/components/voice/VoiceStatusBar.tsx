@@ -88,13 +88,17 @@ function LiveVoicePanel() {
     useChatStore.getState().selectChannel(connectedChannelId);
   };
 
+  const state = panelState(shownQuality, shownEncryption, connectedChannelId ? moderated : null);
+  // A moderator's word can be cut short in the panel; the tooltip says it whole.
+  const moderation = connectedChannelId && moderated ? state : null;
+
   return (
     <section className="voice-panel" aria-label="Voice connection">
       <div className="voice-panel-info">
-        <Tooltip content={shownEncryption === "encrypted" ? `${detail}. End-to-end encrypted` : detail} side="top" align="start">
+        <Tooltip content={[moderation, detail, shownEncryption === "encrypted" ? "End-to-end encrypted" : null].filter(Boolean).join(". ")} side="top" align="start">
           <span className="voice-panel-status" data-grade={shownQuality.grade} data-encryption={shownEncryption ?? undefined} tabIndex={0}>
             <SignalBars grade={shownQuality.grade} />
-            <span className="voice-panel-state">{panelState(shownQuality, shownEncryption, connectedChannelId ? moderated : null)}</span>
+            <span className="voice-panel-state">{state}</span>
             {shownEncryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
           </span>
         </Tooltip>
