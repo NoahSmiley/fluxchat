@@ -42,9 +42,11 @@
   gap: var(--space-1);
   padding: 0 var(--space-2);
 }
+/* The 28px buttons centred on the first line's 46px: 9px below and above, so they share the
+   voice panel's and the rail gear's centre line (footBand.test.ts). */
 .composer-row > .ui-icon-btn,
 .composer-actions {
-  margin-bottom: var(--space-2);
+  margin-bottom: 9px;
 }
 
 .composer-actions {
