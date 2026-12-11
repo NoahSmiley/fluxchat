@@ -133,23 +133,14 @@ describe("MusicPanel", () => {
     expect(container.querySelector(".music-track-source")!.getAttribute("title")).toBe("The file: FLAC · 16-bit · 44.1 kHz");
   });
 
-  it("waits for a YouTube track's audio and lets admins ask for its album", async () => {
+  it("waits for a YouTube track's audio, and never offers to ask for its album", async () => {
     const waiting = room({ current: { entry: video, startedAt: null, pausedAt: null, loading: true }, queue: [] });
+    useChatStore.setState({ members: [{ userId: "u1", role: "admin" } as never] });
     useMusicStore.setState({ room: waiting });
     await render();
     expect(text()).toContain("Getting it from YouTube");
     expect(text()).toContain("YouTube");
-    expect(button("Ask for this album")).toBeUndefined();
-
-    const requestAlbum = vi.fn(async () => {});
-    useChatStore.setState({ members: [{ userId: "u1", role: "admin" } as never] });
-    useMusicStore.setState({ requestAlbum });
-    await render();
-    await act(async () => button("Ask for this album")!.click());
-    expect(requestAlbum).toHaveBeenCalledWith("e2");
-    useMusicStore.setState({ requested: { e2: "Asked for Discovery. It arrives once approved in Volumes." } });
-    await render();
-    expect(text()).toContain("It arrives once approved in Volumes.");
+    expect(text()).not.toContain("Ask for this album");
   });
 
   it("shows what went wrong lately", async () => {

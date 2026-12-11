@@ -49,7 +49,6 @@ struct MusicNowPlaying: View {
     @Environment(Session.self) private var session
     @Environment(ChatStore.self) private var chat
     @State private var scrub: Double?
-    @State private var asking = false
 
     var body: some View {
         let entry = current.entry
@@ -86,7 +85,6 @@ struct MusicNowPlaying: View {
             }
             progress
             controls
-            if music.mayRequest, entry.isYouTube { askForAlbum(entry.id) }
             if let error = music.error {
                 Text(error).type(.sm).foregroundStyle(Theme.danger).accessibilityIdentifier("music-error")
             }
@@ -186,25 +184,6 @@ struct MusicNowPlaying: View {
             }
             .tint(Theme.accent)
             .accessibilityIdentifier("music-lossless")
-        }
-    }
-
-    private func askForAlbum(_ entryId: String) -> some View {
-        Group {
-            if let answer = music.requested[entryId] {
-                Text(answer).type(.sm).foregroundStyle(Theme.textSecondary)
-            } else {
-                Button {
-                    asking = true
-                    Task {
-                        await music.requestAlbum(entryId)
-                        asking = false
-                    }
-                } label: {
-                    if asking { ProgressView().controlSize(.small) } else { Text("Ask for this album") }
-                }
-                .buttonStyle(FluxButtonStyle(variant: .ghost, height: 32, fullWidth: false))
-            }
         }
     }
 }

@@ -59,8 +59,6 @@ final class RoomMusicController: ObservableObject {
     @Published private(set) var fromLink = false
     /// The last thing the server turned down, in its words.
     @Published var error: String?
-    /// Answers to an admin's album requests, by entry.
-    @Published private(set) var requested: [String: String] = [:]
 
     private(set) var clock = MusicClock()
     let me: User
@@ -138,7 +136,6 @@ final class RoomMusicController: ObservableObject {
         youtubeError = nil
         fromLink = false
         error = nil
-        requested = [:]
     }
 
     /// The room's music as the server last said it: an answer to a change, or `music_state`. Both
@@ -218,25 +215,6 @@ final class RoomMusicController: ObservableObject {
 
     func retryLossless() {
         player?.retryLossless()
-    }
-
-    /// An admin asks for a YouTube track's album in the library.
-    func requestAlbum(_ entryId: String) async {
-        guard let channelId else { return }
-        do {
-            let filed = try await api.requestAlbum(channelId: channelId, entryId: entryId)
-            requested[entryId] = filed.state == "pending"
-                ? "Asked for \(filed.album). It arrives once approved in Volumes."
-                : "Asked for \(filed.album). It is on its way to the library."
-        } catch {
-            requested[entryId] = error.localizedDescription
-        }
-    }
-
-    /// Whether this person may ask for missing albums: an owner or admin, where requests are set up.
-    var mayRequest: Bool {
-        let role = chat.members[me.id]?.role
-        return (role == "owner" || role == "admin") && room?.requests == true
     }
 
     // MARK: Search

@@ -39,8 +39,6 @@ export interface MusicState {
   fromLink: boolean;
   /** The last action the server turned down, in its words. */
   error: string | null;
-  /** Answers to admins' album requests, by entry. */
-  requested: Record<string, string>;
 
   attach: (channelId: string) => void;
   detach: () => void;
@@ -56,7 +54,6 @@ export interface MusicState {
   setVolume: (volume: number) => void;
   setLossless: (lossless: boolean) => void;
   retryLossless: () => void;
-  requestAlbum: (entryId: string) => Promise<void>;
   /** What the player plays now, for measurements. */
   probe: () => ReturnType<RoomPlayer["probe"]>;
 }
@@ -198,7 +195,6 @@ export const useMusicStore = create<MusicState>()((set, get) => {
     youtubeError: null,
     fromLink: false,
     error: null,
-    requested: {},
 
     attach: (channelId) => {
       if (get().channelId === channelId) return;
@@ -235,7 +231,7 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       if (lastActivity) reportActivity(null);
       set({
         channelId: null, room: null, playback: IDLE, query: "", library: [], youtube: [], youtubeSearching: false,
-        youtubeError: null, fromLink: false, error: null, requested: {},
+        youtubeError: null, fromLink: false, error: null,
       });
     },
 
@@ -310,20 +306,6 @@ export const useMusicStore = create<MusicState>()((set, get) => {
     },
 
     retryLossless: () => player?.retryLossless(),
-
-    requestAlbum: async (entryId) => {
-      const { channelId } = get();
-      if (!channelId) return;
-      const say = (text: string) => set((s) => ({ requested: { ...s.requested, [entryId]: text } }));
-      try {
-        const filed = await api.requestAlbum(channelId, entryId);
-        say(filed.state === "pending"
-          ? `Asked for ${filed.album}. It arrives once approved in Volumes.`
-          : `Asked for ${filed.album}. It is on its way to the library.`);
-      } catch (e) {
-        say(e instanceof Error ? e.message : String(e));
-      }
-    },
 
     probe: () => player?.probe() ?? null,
   };

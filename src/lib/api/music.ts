@@ -32,5 +32,3 @@ export const controlRoomMusic = (
 export const getStreamGrant = (channelId: string, entryId: string, quality: "opus" | "lossless", canOpus: boolean) =>
   post<StreamGrant>(`${room(channelId)}/stream`, { entryId, quality, canOpus });
 
-export const requestAlbum = (channelId: string, entryId: string) =>
-  post<{ album: string; artist: string; state: string }>(`${room(channelId)}/request`, { entryId });

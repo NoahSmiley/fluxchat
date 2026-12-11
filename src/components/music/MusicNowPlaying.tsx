@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useMusicStore } from "@/stores/music/index.js";
-import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { Appear, Button, IconButton, Slider, SlideSwap, Toggle, type Side } from "@/components/ui/index.js";
+import { Appear, IconButton, Slider, SlideSwap, Toggle, type Side } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
 import { artAt, fileQuality, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
@@ -34,35 +33,6 @@ function QualityLine({ current }: { current: MusicCurrent }) {
   );
 }
 
-/** An admin's way to have a YouTube song's album brought into the library. */
-function AskForAlbum({ entryId }: { entryId: string }) {
-  const { requested, requestAlbum } = useMusicStore(useShallow((s) => ({ requested: s.requested[entryId], requestAlbum: s.requestAlbum })));
-  const [asking, setAsking] = useState(false);
-  if (requested) return <p className="music-request-answer">{requested}</p>;
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="music-request"
-      loading={asking}
-      onClick={() => {
-        setAsking(true);
-        void requestAlbum(entryId).finally(() => setAsking(false));
-      }}
-    >
-      Ask for this album
-    </Button>
-  );
-}
-
-function useIsAdmin(): boolean {
-  return useChatStore((s) => {
-    const me = useAuthStore.getState().user?.id;
-    const role = s.members.find((m) => m.userId === me)?.role;
-    return role === "owner" || role === "admin";
-  });
-}
-
 /** The next track comes in from the right (forward) as the last one leaves to the left. */
 const FORWARD = (): Side => "right";
 
@@ -79,13 +49,12 @@ function usePreloadedCover(art: string | undefined) {
 }
 
 export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
-  const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, requests, upNext } = useMusicStore(useShallow((s) => ({
+  const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, upNext } = useMusicStore(useShallow((s) => ({
     volume: s.volume, setVolume: s.setVolume, lossless: s.lossless, setLossless: s.setLossless, seek: s.seek,
-    play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice, requests: s.room?.requests ?? false,
+    play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice,
     upNext: s.room?.queue[0]?.art,
   })));
   usePreloadedCover(upNext);
-  const admin = useIsAdmin();
   const me = useAuthStore((s) => s.user?.id);
   const { entry, loading } = current;
   const paused = current.startedAt === null;
@@ -147,7 +116,6 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
         </div>
       </div>
 
-      {admin && requests && entry.source === "youtube" && <AskForAlbum entryId={entry.id} />}
     </div>
   );
 }

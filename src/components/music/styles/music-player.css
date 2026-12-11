@@ -152,17 +152,6 @@
   color: var(--danger);
 }
 
-.music-request {
-  align-self: flex-start;
-}
-
-.music-request-answer {
-  margin: 0;
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-secondary);
-}
-
 .music-browse {
   display: flex;
   flex-direction: column;
