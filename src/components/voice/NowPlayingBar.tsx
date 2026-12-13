@@ -5,11 +5,13 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useNowPlaying } from "@/components/music/useNowPlaying.js";
 import { artAt, musicCredits, sentence } from "@/components/music/format.js";
 import { IconButton, Slider, Spinner } from "@/components/ui/index.js";
+import { ProgressLine, progressKey, TimeLeft } from "./NowPlayingProgress.js";
 
 /**
  * The room's current track under the call grid: whether it plays or is paused (the cover holds a
  * pause mark, and the button offers the other), who queued it and who last started, paused or
- * resumed it, play and pause, skip, and the music volume. The cover and title open the music tab.
+ * resumed it, how much is left (a line along its foot and a few words), play and pause, skip, and
+ * the music volume. The cover and title open the music tab.
  */
 export function NowPlayingBar({ onOpen }: { onOpen: () => void }) {
   const { nextTrack, volume, setVolume, play, pause, skip } = useMusicStore(useShallow((s) => ({
@@ -47,6 +49,7 @@ export function NowPlayingBar({ onOpen }: { onOpen: () => void }) {
       <span className="call-strip-credits" title={sentence(musicCredits(current, me))}>
         {credits.map((part) => <span key={part} className="call-strip-credit">{sentence([part])}</span>)}
       </span>
+      <TimeLeft current={current} />
       <div className="call-strip-controls">
         <IconButton
           size="sm"
@@ -76,6 +79,7 @@ export function NowPlayingBar({ onOpen }: { onOpen: () => void }) {
           formatValue={(v) => `${v}%`}
         />
       </div>
+      <ProgressLine key={progressKey(current)} current={current} />
     </section>
   );
 }

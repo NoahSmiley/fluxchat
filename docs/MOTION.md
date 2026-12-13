@@ -215,6 +215,8 @@ they should become:
 | Floating stream snaps to a corner | jumps (its top/left/right/bottom transition can't animate `auto`) | slides to the corner by transform |
 | Music strip under the stage appears / goes | at once | rises from the stage's foot, sinks back |
 | The strip's track changes | swapped | slides in from the right like the Music tab |
+| The strip's progress line (along its foot) | grows from the room's place to the end, linear, over the time left: one compositor animation of its scale, started afresh on a seek, a pause, a resume or a new track; paused, it holds still in a muted tone. Reduced motion: it steps every 5 s instead (no travel) | (done) |
+| The strip's time left ("3 min left", "Under a minute left", "Paused") | the words change in place, at most once a minute | (done) |
 | Go Live dialog | rises 14px from 0.98 through `Dialog` | (done) |
 
 ### The voice tab (handled separately)

@@ -56,6 +56,7 @@
 }
 
 .call-strip {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -66,6 +67,53 @@
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+/* Where the room is in its track: a slim line along the strip's foot, inside its rounded corners.
+   It runs from the room's place to the end as one animation of its scale over the time left (the
+   compositor's, nothing per frame), started afresh on a seek, a pause, a resume or a new track;
+   paused, it holds still and quiets. In reduced motion it moves in steps, five seconds apart. */
+.call-strip-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+  pointer-events: none;
+}
+.call-strip-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-line);
+  transform-origin: left center;
+}
+.call-strip-progress-fill[data-running] {
+  animation-name: call-strip-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+.call-strip[data-state="paused"] .call-strip-progress-fill {
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+@keyframes call-strip-progress {
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-strip-progress-fill[data-running] {
+    animation-timing-function: steps(var(--steps), end);
+  }
+}
+
+/* How much is left, in a few quiet words beside the credits. */
+.call-strip-left {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .call-strip-glyph,

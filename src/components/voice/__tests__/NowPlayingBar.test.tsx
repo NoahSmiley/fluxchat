@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: vi.fn() } }));
@@ -8,6 +8,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useMusicStore } from "@/stores/music/index.js";
 import { container, render, setupRender } from "@/test/render.js";
 import { NowPlayingBar } from "../NowPlayingBar.js";
+import { nextChangeMs, timeLeftText } from "../NowPlayingProgress.js";
 
 setupRender();
 
@@ -105,5 +106,105 @@ describe("the call's music strip", () => {
     act(() => container.querySelector<HTMLButtonElement>(".call-strip-open")!.click());
     expect(onOpen).toHaveBeenCalledOnce();
     expect(play).toHaveBeenCalledOnce();
+  });
+});
+
+describe("how much of the strip's track is left", () => {
+  // The room's clock is this computer's (no offset measured) and held still by fake timers.
+  const NOW = 1_800_000_000_000;
+  const fill = () => container.querySelector<HTMLElement>(".call-strip-progress-fill");
+  const left = () => container.querySelector(".call-strip-left")?.textContent;
+  const scale = (el: HTMLElement | null) => Number(/scaleX\(([\d.e-]+)\)/.exec(el?.style.transform ?? "")?.[1]);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("draws the line from where the room is and runs it to the end over the time left", () => {
+    playing({ startedAt: NOW - 10_000 });
+    render(<NowPlayingBar onOpen={() => {}} />);
+    expect(scale(fill())).toBeCloseTo(10 / 245, 5);
+    expect(fill()!.style.animationDuration).toBe("235000ms");
+    expect(fill()!.style.animationDelay).toBe("0ms");
+    expect(fill()!.dataset.running).toBe("true");
+    // In reduced motion it steps every five seconds instead.
+    expect(fill()!.style.getPropertyValue("--steps")).toBe("47");
+    expect(left()).toBe("4 min left");
+  });
+
+  it("holds the line still where the room paused, and says so", () => {
+    playing({ startedAt: null, pausedAt: 42_000, toggled: { paused: true, by: tim } });
+    render(<NowPlayingBar onOpen={() => {}} />);
+    expect(scale(fill())).toBeCloseTo(42 / 245, 5);
+    expect(fill()!.style.animationDuration).toBe("");
+    expect(fill()!.dataset.running).toBeUndefined();
+    expect(left()).toBe("Paused");
+  });
+
+  it("starts the line over on a seek, a resume and another track, and only then", () => {
+    playing({ startedAt: NOW - 10_000 });
+    render(<NowPlayingBar onOpen={() => {}} />);
+    const first = fill();
+    // Someone else resumes it elsewhere in the room's story: the same start, the same line.
+    vi.setSystemTime(NOW + 3_000);
+    playing({ startedAt: NOW - 10_000, toggled: { paused: false, by: tim } });
+    expect(fill()).toBe(first);
+    expect(fill()!.style.animationDuration).toBe("235000ms");
+    // A seek to 2:00.
+    playing({ startedAt: NOW + 3_000 - 120_000 });
+    expect(fill()).not.toBe(first);
+    expect(scale(fill())).toBeCloseTo(120 / 245, 5);
+    expect(fill()!.style.animationDuration).toBe("125000ms");
+    // Paused, then resumed where it paused.
+    playing({ startedAt: null, pausedAt: 120_000 });
+    expect(fill()!.dataset.running).toBeUndefined();
+    playing({ startedAt: NOW + 3_000 + 300 - 120_000 });
+    expect(fill()!.style.animationDuration).toBe("125300ms");
+    // The next track, scheduled a second ahead: the line waits at its start.
+    act(() => useMusicStore.setState({
+      room: { current: { entry: next, startedAt: NOW + 4_000, pausedAt: null, loading: false }, queue: [], serverTime: NOW, requests: false, library: true, share: false },
+    }));
+    expect(scale(fill())).toBe(0);
+    expect(fill()!.style.animationDelay).toBe("1000ms");
+    expect(fill()!.style.animationDuration).toBe("245000ms");
+  });
+
+  it("has no line or words while the track gets ready", () => {
+    playing({ startedAt: null, loading: true });
+    render(<NowPlayingBar onOpen={() => {}} />);
+    expect(fill()).toBeNull();
+    expect(left()).toBeUndefined();
+  });
+
+  it("says what's left in whole minutes, then under a minute, changing only as the words do", async () => {
+    playing({ startedAt: NOW - 10_000 });
+    render(<NowPlayingBar onOpen={() => {}} />);
+    expect(left()).toBe("4 min left");
+    // 3:31 left: still 4 by the minute; at 3:29, 3.
+    await act(() => vi.advanceTimersByTimeAsync(235_000 - 211_000));
+    expect(left()).toBe("4 min left");
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(left()).toBe("3 min left");
+    await act(() => vi.advanceTimersByTimeAsync(209_000 - 59_000));
+    expect(left()).toBe("Under a minute left");
+  });
+
+  it("words the time left plainly and knows when the words next change", () => {
+    expect(timeLeftText(245_000)).toBe("4 min left");
+    expect(timeLeftText(90_000)).toBe("2 min left");
+    expect(timeLeftText(89_999)).toBe("1 min left");
+    expect(timeLeftText(60_000)).toBe("1 min left");
+    expect(timeLeftText(59_999)).toBe("Under a minute left");
+    // 4:05 left reads 4 until 3:30; 1:29 reads 1 until a minute.
+    expect(nextChangeMs(245_000)).toBe(35_001);
+    expect(nextChangeMs(89_000)).toBe(29_001);
+    expect(timeLeftText(245_000 - nextChangeMs(245_000)!)).toBe("3 min left");
+    expect(timeLeftText(89_000 - nextChangeMs(89_000)!)).toBe("Under a minute left");
+    expect(nextChangeMs(30_000)).toBeNull();
   });
 });
