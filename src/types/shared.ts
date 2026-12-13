@@ -480,7 +480,11 @@ export interface MusicEntry {
   addedByName: string;
   /** The cover: a library image on the Flux server, or the video's thumbnail. */
   art?: string;
-  /** The gain that brings the track to -18 LUFS, in dB; and its album's, for album order. */
+  /**
+   * Volume matching's gain for the track, in dB, and its album's for album order, as the server
+   * measured it: to -14 LUFS, turned up no further than a true peak of -1 dBTP and never so it
+   * clips (`RoomMusic.peakSafeGains`).
+   */
   gain?: number;
   albumGain?: number;
   albumId?: string;
@@ -520,6 +524,11 @@ export interface RoomMusic {
   library: boolean;
   /** A screen share is live: lossless listeners get Opus meanwhile. */
   share: boolean;
+  /**
+   * The gains are volume matching's, safe to turn a track up by. Older servers sent gains to -18
+   * LUFS with no peak known: those only ever turn a track down.
+   */
+  peakSafeGains?: boolean;
 }
 
 export interface LibraryTrack {

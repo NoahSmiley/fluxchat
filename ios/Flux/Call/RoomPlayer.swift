@@ -43,7 +43,8 @@ final class RoomPlayer {
 
     /// One track's player and the stream it plays.
     @MainActor final class Slot {
-        let entry: MusicEntry
+        /// Its entry as the room last sent it (its gain may come once it is measured).
+        var entry: MusicEntry
         let player = AVPlayer()
         var grant: StreamGrant?
         var drifts: [Double] = []
@@ -130,6 +131,8 @@ final class RoomPlayer {
     private var wantsLossless = false
     private var fellBack = false
     private var share = false
+    /// The room's gains are volume matching's, safe to turn a track up by.
+    private var peakSafe = false
     private var before: MusicEntry?
     private var seekLeadMs = RoomPlayer.firstLeadMs
     private var lastStatus = RoomMusicController.Playback()
@@ -149,6 +152,7 @@ final class RoomPlayer {
         self.music = music
         let shareChanged = music.share != share
         share = music.share
+        peakSafe = music.peakSafeGains
         guard let current = music.current else {
             drop(\.current)
             drop(\.next)
@@ -183,6 +187,9 @@ final class RoomPlayer {
         } else {
             drop(\.next)
         }
+        // The room's latest word on the entries playing: a gain comes once a track is measured.
+        if let slot = self.current, slot.entry.id == current.entry.id { slot.entry = current.entry }
+        if let slot = next, let upcoming = music.queue.first, slot.entry.id == upcoming.id { slot.entry = upcoming }
         applyVolume()
         if shareChanged, wantsLossless, !fellBack {
             reload()
@@ -229,9 +236,11 @@ final class RoomPlayer {
             let isCurrent = slot === current
             let before = isCurrent ? self.before : current?.entry
             let after = isCurrent ? queue.first : (queue.count > 1 ? queue[1] : nil)
-            let gain = MusicSync.gainFactor(slot.entry, before: before, after: after)
+            let gain = MusicSync.gainFactor(slot.entry, before: before, after: after, peakSafe: peakSafe)
             // Tests and screenshots make no sound (`-FluxSilent`): the probe hears it all the same.
-            slot.player.volume = deafened || AppConfig.silent ? 0 : Float(volume * gain)
+            // A player's volume stops at 1: a track is turned up as far as the music volume leaves
+            // room for (6 dB at the volume it starts at).
+            slot.player.volume = deafened || AppConfig.silent ? 0 : Float(min(1, volume * gain))
         }
     }
 
@@ -346,7 +355,7 @@ final class RoomPlayer {
             if let upcoming = music.queue.first, let next, next.entry.id == upcoming.id, next.grant != nil, let startedAt = current.startedAt {
                 let handover = MusicCurrent(entry: upcoming, startedAt: startedAt + Int64(current.entry.durationMs), pausedAt: nil)
                 setState(RoomMusic(current: handover, queue: Array(music.queue.dropFirst()), notice: music.notice, serverTime: music.serverTime,
-                                   requests: music.requests, library: music.library, share: music.share))
+                                   requests: music.requests, library: music.library, share: music.share, peakSafeGains: music.peakSafeGains))
                 return
             }
             slot.player.pause()

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
+import { callOutputLevel } from "@/stores/voice/output-level.js";
 import type { LibraryTrack, RoomMusic, WSServerEvent, YouTubeVideo } from "@/types/shared.js";
 import { measureClock } from "./clock.js";
 import { RoomPlayer, type PlaybackStatus } from "./player.js";
@@ -9,6 +10,8 @@ import { RoomPlayer, type PlaybackStatus } from "./player.js";
 const VOLUME_KEY = "flux-music-volume";
 /** Whether this computer's listener chose lossless (Settings, and the switch in the player). */
 const LOSSLESS_KEY = "flux-music-lossless";
+/** Whether volume matching is off on this computer (Settings, Room music); on unless turned off. */
+const MATCHING_KEY = "flux-music-matching";
 /** Library results come as you type; YouTube's (seconds, and a process on the server) once you stop. */
 const LIBRARY_DELAY_MS = 120;
 const YOUTUBE_DELAY_MS = 700;
@@ -24,6 +27,8 @@ export interface MusicState {
   volume: number;
   /** CD-quality FLAC rather than Opus 256, while the room's upload allows it. */
   lossless: boolean;
+  /** Every track at the same loudness, as the server measured it (crate::music::loudness). */
+  matching: boolean;
 
   query: string;
   library: LibraryTrack[];
@@ -53,12 +58,21 @@ export interface MusicState {
   seek: (positionMs: number) => Promise<void>;
   setVolume: (volume: number) => void;
   setLossless: (lossless: boolean) => void;
+  setMatching: (matching: boolean) => void;
   retryLossless: () => void;
   /** What the player plays now, for measurements. */
   probe: () => ReturnType<RoomPlayer["probe"]>;
 }
 
-const IDLE: PlaybackStatus = { codec: null, lossless: false, bitrate: null, reason: null, buffering: false };
+const IDLE: PlaybackStatus = { codec: null, lossless: false, bitrate: null, reason: null, buffering: false, matchDb: null };
+
+function storedMatching(): boolean {
+  try {
+    return localStorage.getItem(MATCHING_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
 
 function storedLossless(): boolean {
   try {
@@ -78,7 +92,8 @@ function storedVolume(): number {
 }
 
 let player: RoomPlayer | null = null;
-let stopFollowingDeafen: (() => void) | null = null;
+/** Stops the player following the call's level (the output volume, a deafen). */
+let stopFollowingLevel: (() => void) | null = null;
 /** The clock is measured again every minute while in a room: clocks wander apart over hours. */
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 let libraryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -187,6 +202,7 @@ export const useMusicStore = create<MusicState>()((set, get) => {
     playback: IDLE,
     volume: storedVolume(),
     lossless: storedLossless(),
+    matching: storedMatching(),
     query: "",
     library: [],
     libraryStatus: "ok",
@@ -207,10 +223,13 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       player = new RoomPlayer(channelId, (playback) => set({ playback }));
       player.setVolume(get().volume);
       player.setLossless(get().lossless);
+      player.setMatching(get().matching);
+      // The call's output volume is the master over the music; deafened, it is silent.
       void import("@/stores/voice/store.js").then(({ useVoiceStore }) => {
         if (get().channelId !== channelId) return;
-        player?.setDeafened(useVoiceStore.getState().isDeafened);
-        stopFollowingDeafen = useVoiceStore.subscribe((s) => player?.setDeafened(s.isDeafened));
+        const follow = () => player?.setMaster(callOutputLevel(useVoiceStore.getState()));
+        follow();
+        stopFollowingLevel = useVoiceStore.subscribe(follow);
       });
       // The server sends the room's music with the join; this covers a join it saw earlier.
       void measureClock(true).then(() => api.getRoomMusic(channelId)).then((room) => {
@@ -224,8 +243,8 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       player = null;
       if (clockTimer) clearInterval(clockTimer);
       clockTimer = null;
-      stopFollowingDeafen?.();
-      stopFollowingDeafen = null;
+      stopFollowingLevel?.();
+      stopFollowingLevel = null;
       clearSearchTimers();
       searchSeq++;
       if (lastActivity) reportActivity(null);
@@ -300,6 +319,16 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       player?.setLossless(lossless);
       try {
         localStorage.setItem(LOSSLESS_KEY, String(lossless));
+      } catch {
+        // Kept for this session only.
+      }
+    },
+
+    setMatching: (matching) => {
+      set({ matching });
+      player?.setMatching(matching);
+      try {
+        localStorage.setItem(MATCHING_KEY, String(matching));
       } catch {
         // Kept for this session only.
       }

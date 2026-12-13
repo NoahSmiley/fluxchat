@@ -462,15 +462,26 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   chimes, the lobby music, the sound previews in settings and screen share audio all play through
   it. The screen room gets it as `webAudioMix`, so livekit-client makes no context of its own and
   plays each screen share audio track through it, by way of a gain of the webview's that carries
-  that person's volume times the speaker volume (0 while deafened). Whatever plays holds the
-  context; with nothing held it is suspended, and its audio thread sleeps. Room music plays
-  through its own elements.
+  that person's volume times the call's level. Room music, soundboard clips and intro and exit
+  sounds play their elements through it too (`src/lib/elementGain.ts`: fetched with CORS, which the
+  server allows the app's origins, so Web Audio may hear them), each through a gain of its own that
+  can go above 1. Whatever plays holds the context; with nothing held it is suspended, and its
+  audio thread sleeps.
+- **The call's level** (`src/stores/voice/output-level.ts`). Voice & Audio's output Volume (0 to
+  200%) is the master over everything the call plays, 0 while deafened by yourself or a moderator:
+  the engine's voices (it takes the volume and the deafen itself, ramped across each block), the
+  room's music (times the music volume, times its volume matching gain), soundboard clips and
+  intro and exit sounds (times their own volumes, the ones playing included), screen share audio
+  and the waiting-room loop. Every change glides there on the audio thread (a 25 ms time constant),
+  so a slider, a deafen or a new value never clicks. Flux's own interface tones (chimes, ticks) keep
+  their fixed quiet levels.
 - **Sound on the chosen device** (`src/lib/audioOutput.ts`, `src/stores/voice/output.ts`). The
   engine plays voice on the output device chosen in settings; it plays nothing else (screen share
   audio is the webview's, on both platforms). Everything the webview plays follows the same device:
-  the AudioContext above (stream audio, interface sounds and chimes, lobby music, previews) through
-  `AudioContext.setSinkId`, and media elements (intro and exit sounds, the soundboard, room music,
-  media in the chat) through `HTMLMediaElement.setSinkId` as they play. The device is the chosen
+  the AudioContext above (stream audio, room music, the soundboard, intro and exit sounds,
+  interface sounds and chimes, lobby music, previews) through `AudioContext.setSinkId`, and media
+  elements (media in the chat, and the context's elements wherever there is no Web Audio) through
+  `HTMLMediaElement.setSinkId` as they play. The device is the chosen
   one while the engine lists it, the system default otherwise (the engine's own fallback), found
   among the webview's outputs by its name; it follows a new choice, the engine's device changes and
   the webview's `devicechange` at once. WebView2 lists output devices with their names only to a
@@ -979,7 +990,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
     copy. The next two YouTube entries are fetched ahead. The server updates `yt-dlp` daily.
   - *The timeline.* The server owns each room's queue and timeline (`music_rooms`, one row per channel,
     going with it): the server time at which the current track's position 0 plays, or the position
-    while paused. A library track starts once its Opus copy is made, YouTube's once it is fetched; new
+    while paused. A library track starts once its Opus copy is made and it is measured (volume
+    matching, below), YouTube's once it is fetched and measured; new
     tracks start a second ahead, so every listener buffers and starts together, and a track that ends
     hands over to the next at that instant. The current track carries who started it (`startedBy`:
     played it now, added it to a quiet room, or skipped to it; absent when it came up in turn) and its
@@ -1025,11 +1037,26 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
     counted; standing still with nothing coming is the server or the connection gone, which no
     lower quality mends). A player that can't play Ogg Opus (WebKit before Safari 18.4) gets
     lossless. YouTube is whatever YouTube gives.
-  - *Loudness.* Each track plays at the gain that brings it to -18 LUFS (Jellyfin's for the library,
-    the track's or, beside a track of its album, the album's; the server measures YouTube audio with
-    ffmpeg's EBU R128 meter), as one multiplier on the element's volume, never above the track's own
-    level, with no limiter or compressor. Music plays through the webview, so the native voice
-    engine's echo canceller doesn't hear it, and deafening silences it.
+  - *Volume matching* (`crates/server/src/music/loudness.rs`). The server measures every track once
+    with ffmpeg's EBU R128 meter, its true-peak meter on (`ebur128=peak=true`): a library track from
+    its original as Jellyfin sends it, alongside its Opus copy; a YouTube video from the file it
+    fetched. The integrated loudness and true peak are kept in `music_loudness` for good, and a track
+    waits for its measurement (about a second) so it plays at one level from its first moment.
+    Entries go out with the gain that brings them to -14 LUFS (Spotify's level; beside a track of its
+    album, the album's, Jellyfin's album loudness brought there): a quiet track turned up only while
+    its true peak stays under -1 dBTP, and by 12 dB at most; a loud one turned down further only
+    where its peak would still be over full scale, so nothing clips. A track that couldn't be measured
+    keeps Jellyfin's figure moved to -14, turned down only. The room says so (`peakSafeGains`); an
+    older server's gains (to -18 LUFS, no peak known) are only ever used to turn a track down. Each
+    listener applies the same gain as one multiplier in Web Audio, on top of the call's level and the
+    music volume, unless they turned volume matching off (Settings, Voice & Audio, Room music): the
+    stream itself is untouched, so a lossless one is still the file's own samples, only scaled, and the
+    player's readout says so. A gain that comes after a track is loaded (it was measured meanwhile)
+    reaches it as the server sends the room's state again. Until 2026-12-12 the server measured
+    YouTube with `framelog=quiet`, which ffmpeg 5.1 (the Docker image's) refuses: the meter failed,
+    its summary of nothing read 0 LUFS, and every YouTube track played 18 dB down. Music plays
+    through the webview, so the native voice engine's echo canceller doesn't hear it, and deafening
+    silences it.
   - *Missing songs.* An admin can ask for a YouTube track's album (`ATHION_BOOKS_URL`): MusicBrainz
     names the album, and athion-books files it as `mb:<release-group>` under the Jellyfin user Flux uses,
     pending the owner's approval in Volumes.

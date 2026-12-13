@@ -61,7 +61,7 @@ describe("MusicPanel", () => {
   });
 
   it("shows the track everyone hears, what plays, and who queued what", async () => {
-    useMusicStore.setState({ room: room(), playback: { codec: "opus", lossless: false, bitrate: 256_000, reason: null, buffering: false } });
+    useMusicStore.setState({ room: room(), playback: { codec: "opus", lossless: false, bitrate: 256_000, reason: null, buffering: false, matchDb: null } });
     await render();
     expect(text()).toContain("Harder, Better, Faster, Stronger");
     expect(text()).toContain("Daft Punk · Discovery");
@@ -106,7 +106,7 @@ describe("MusicPanel", () => {
   it("says what plays, why Opus when lossless was chosen, and switches lossless", async () => {
     const retryLossless = vi.fn();
     const setLossless = vi.fn();
-    const opus = { codec: "opus", lossless: false, bitrate: 256_000, buffering: false };
+    const opus = { codec: "opus", lossless: false, bitrate: 256_000, buffering: false, matchDb: null };
     useMusicStore.setState({ room: room(), retryLossless, setLossless, lossless: false, playback: { ...opus, reason: null } });
     await render();
     expect(text()).toContain("Opus 256");
@@ -127,10 +127,23 @@ describe("MusicPanel", () => {
     expect(text()).toContain("Opus 256 · screen share on");
     expect(button("Try lossless")).toBeUndefined();
 
-    useMusicStore.setState({ playback: { codec: "flac", lossless: true, bitrate: 900_000, reason: null, buffering: false } });
+    useMusicStore.setState({ playback: { codec: "flac", lossless: true, bitrate: 900_000, reason: null, buffering: false, matchDb: null } });
     await render();
     expect(text()).toContain("Lossless");
     expect(container.querySelector(".music-track-source")!.getAttribute("title")).toBe("The file: FLAC · 16-bit · 44.1 kHz");
+
+    // Volume matching is one gain as it plays: the lossless stream is still the file's own audio.
+    useMusicStore.setState({ playback: { codec: "flac", lossless: true, bitrate: 900_000, reason: null, buffering: false, matchDb: -4.2 } });
+    await render();
+    expect(text()).toContain("Lossless");
+    expect(container.querySelector(".music-track-source")!.getAttribute("title")).toBe(
+      "The file: FLAC · 16-bit · 44.1 kHz\nVolume matching turns it down 4.2 dB as it plays; the stream is the file's own audio, bit for bit",
+    );
+    useMusicStore.setState({ playback: { ...opus, reason: null, matchDb: 3 } });
+    await render();
+    expect(container.querySelector(".music-track-source")!.getAttribute("title")).toBe(
+      "The file: FLAC · 16-bit · 44.1 kHz\nVolume matching turns it up 3.0 dB as it plays",
+    );
   });
 
   it("waits for a YouTube track's audio, and never offers to ask for its album", async () => {

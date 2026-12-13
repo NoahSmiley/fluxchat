@@ -103,11 +103,11 @@ describe("the server's clock", () => {
 describe("what a listener is told about the audio", () => {
   it("says what plays in a word or two, and why Opus when lossless was chosen", () => {
     const playing = (codec: string, lossless: boolean, bitrate: number, reason: "connection" | "budget" | "share" | null = null) =>
-      ({ codec, lossless, bitrate, reason, buffering: false });
+      ({ codec, lossless, bitrate, reason, buffering: false, matchDb: null });
     expect(streamLabel(playing("opus", false, 256_000))).toBe("Opus 256");
     expect(streamLabel(playing("flac", true, 900_000))).toBe("Lossless");
     expect(streamLabel(playing("mp3", false, 320_000))).toBe("MP3 320");
-    expect(streamLabel({ codec: null, lossless: false, bitrate: null, reason: null, buffering: false })).toBeNull();
+    expect(streamLabel({ codec: null, lossless: false, bitrate: null, reason: null, buffering: false, matchDb: null })).toBeNull();
     expect(opusReason(playing("opus", false, 256_000, "budget"))).toBe("upload full");
     expect(opusReason(playing("opus", false, 256_000, "share"))).toBe("screen share on");
     expect(opusReason(playing("opus", false, 256_000, "connection"))).toBe("your connection");

@@ -133,13 +133,25 @@ import Testing
         #expect(!MusicSync.cantKeepUp(Array(starved.prefix(40)), perSecond: 5))
     }
 
-    @Test func gainsNeverPushAbove() {
+    @Test func volumeMatchingGainsAsTheServerSendsThem() {
         let a = MusicEntry(id: "a", title: "t", artist: "x", durationMs: 1, addedBy: "u", addedByName: "n", gain: -6, albumGain: -3, albumId: "al")
         let b = MusicEntry(id: "b", title: "t", artist: "x", durationMs: 1, addedBy: "u", addedByName: "n", gain: 4, albumId: "al")
-        #expect(abs(MusicSync.gainFactor(a, before: nil, after: nil) - pow(10, -6.0 / 20)) < 1e-9)
+        let loud = MusicEntry(id: "c", title: "t", artist: "x", durationMs: 1, addedBy: "u", addedByName: "n", gain: 52)
+        #expect(abs(MusicSync.gainFactor(a, before: nil, after: nil, peakSafe: true) - pow(10, -6.0 / 20)) < 1e-9)
         // Beside a track of its album, the album's gain.
-        #expect(abs(MusicSync.gainFactor(a, before: b, after: nil) - pow(10, -3.0 / 20)) < 1e-9)
-        #expect(MusicSync.gainFactor(b, before: nil, after: nil) == 1)
+        #expect(abs(MusicSync.gainFactor(a, before: b, after: nil, peakSafe: true) - pow(10, -3.0 / 20)) < 1e-9)
+        // Turned up as far as the server found its peak allows, never past +12 dB.
+        #expect(abs(MusicSync.gainFactor(b, before: nil, after: nil, peakSafe: true) - pow(10, 4.0 / 20)) < 1e-9)
+        #expect(abs(MusicSync.gainFactor(loud, before: nil, after: nil, peakSafe: true) - pow(10, 12.0 / 20)) < 1e-9)
+        // An older server's gains only ever turn a track down.
+        #expect(MusicSync.gainFactor(b, before: nil, after: nil, peakSafe: false) == 1)
+    }
+
+    @Test func aRoomSaysItsGainsArePeakSafe() throws {
+        let decoder = JSONDecoder()
+        let now = try decoder.decode(RoomMusic.self, from: Data(#"{"current":null,"queue":[],"serverTime":5,"requests":false,"library":true,"share":false,"peakSafeGains":true}"#.utf8))
+        let before = try decoder.decode(RoomMusic.self, from: Data(#"{"current":null,"queue":[],"serverTime":5,"requests":false,"library":true,"share":false}"#.utf8))
+        #expect(now.peakSafeGains && !before.peakSafeGains)
     }
 
     @Test func theClockKeepsTheQuickestSample() {

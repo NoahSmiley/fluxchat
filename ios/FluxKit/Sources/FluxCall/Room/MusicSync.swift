@@ -75,13 +75,18 @@ public enum MusicSync {
         return Double(starved) / Double(checks.count) > 0.15
     }
 
-    /// The linear gain for a track: its own normalization gain, or its album's when it plays among
-    /// its album's tracks (the one before or after it). Never above 1: nothing is pushed into
-    /// clipping, and nothing limits or compresses (src/stores/music/player.ts, `gainFactor`).
-    public static func gainFactor(_ entry: MusicEntry, before: MusicEntry?, after: MusicEntry?) -> Double {
+    /// The most volume matching turns a track up, in dB (the server's limit too).
+    public static let maxBoostDb = 12.0
+
+    /// Volume matching's linear gain for a track: its own, or its album's when it plays among its
+    /// album's tracks (the one before or after it), as the server sends them, the same for everyone
+    /// in the room (src/stores/music/player.ts, `matchDb`). The server's (`peakSafe`) bring every
+    /// track to -14 LUFS, turned up only under a true peak of -1 dBTP and 12 dB at most, never so it
+    /// clips; an older server's (to -18 LUFS, no peak known) only ever turn a track down.
+    public static func gainFactor(_ entry: MusicEntry, before: MusicEntry?, after: MusicEntry?, peakSafe: Bool) -> Double {
         let inAlbum = entry.albumId != nil && (before?.albumId == entry.albumId || after?.albumId == entry.albumId)
         let db = (inAlbum ? entry.albumGain ?? entry.gain : entry.gain) ?? 0
-        return pow(10, min(0, db) / 20)
+        return pow(10, min(peakSafe ? maxBoostDb : 0, db) / 20)
     }
 }
 

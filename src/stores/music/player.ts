@@ -1,6 +1,8 @@
 import * as api from "@/lib/api/index.js";
+import { holdAudio } from "@/lib/audioContext.js";
 import { playsOnOutput } from "@/lib/audioOutput.js";
 import { dbg } from "@/lib/debug.js";
+import { ElementGain } from "@/lib/elementGain.js";
 import type { MusicCurrent, MusicEntry, RoomMusic, StreamGrant } from "@/types/shared.js";
 import { serverNow } from "./clock.js";
 import { cantKeepUp, correction, median, roomPosition, type Check } from "./sync.js";
@@ -15,17 +17,24 @@ export interface PlaybackStatus {
   reason: "connection" | "budget" | "share" | null;
   /** Waiting for audio that should be playing. */
   buffering: boolean;
+  /** The gain volume matching plays the track at, in dB; null while it is off or unknown. */
+  matchDb: number | null;
 }
 
+/** The most volume matching turns a track up (the server's limit too, crate::music::loudness). */
+const MAX_BOOST_DB = 12;
+
 /**
- * The linear gain for a track: its own normalization gain, or its album's when it plays among its
- * album's tracks (the one before or after it). Never above 1: a quiet track plays as it is rather
- * than being pushed into clipping, and nothing ever limits or compresses.
+ * Volume matching's gain for a track, in dB: its own, or its album's when it plays among its
+ * album's tracks (the one before or after it), as the server sends them, the same for everyone in
+ * the room. The server's (`peakSafe`) bring every track to -14 LUFS, turned up only while its true
+ * peak stays under -1 dBTP and 12 dB at most, never so it clips; an older server's (to -18 LUFS, no
+ * peak known) only ever turn a track down. Nothing ever limits or compresses: it is one multiplier.
  */
-export function gainFactor(entry: MusicEntry, before: MusicEntry | null, after: MusicEntry | null): number {
+export function matchDb(entry: MusicEntry, before: MusicEntry | null, after: MusicEntry | null, peakSafe: boolean): number | null {
   const inAlbum = !!entry.albumId && (before?.albumId === entry.albumId || after?.albumId === entry.albumId);
-  const db = (inAlbum ? entry.albumGain ?? entry.gain : entry.gain) ?? 0;
-  return 10 ** (Math.min(0, db) / 20);
+  const db = inAlbum ? entry.albumGain ?? entry.gain : entry.gain;
+  return db == null ? null : Math.min(peakSafe ? MAX_BOOST_DB : 0, db);
 }
 
 const TICK_MS = 200;
@@ -76,9 +85,11 @@ function canPlayOpus(audio: HTMLAudioElement): boolean {
   return audio.canPlayType('audio/ogg; codecs="opus"') !== "";
 }
 
-/** One track's audio element and the stream it plays. */
+/** One track's audio element, the stream it plays, and the gain it plays at. */
 class Slot {
   readonly audio = new Audio();
+  /** Through Web Audio: one multiplier, the listener's volumes times the track's gain. */
+  readonly out = new ElementGain(this.audio, 0);
   grant: StreamGrant | null = null;
   drifts: number[] = [];
   correcting = false;
@@ -103,7 +114,8 @@ class Slot {
   disposed = false;
   startTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(readonly entry: MusicEntry) {
+  /** Its entry as the room last sent it (its gain may come once it is measured). */
+  constructor(public entry: MusicEntry) {
     this.audio.preload = "auto";
   }
 
@@ -133,6 +145,7 @@ class Slot {
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();
+    this.out.dispose();
   }
 }
 
@@ -142,14 +155,26 @@ class Slot {
  * player compares its element with that and seeks or nudges its rate (`sync.ts`). The next track
  * waits preloaded, so a hand-over is gapless. A lossless stream that can't keep up on this
  * connection drops to Opus for this listener only.
+ *
+ * Each track plays at the call's level (the output volume, 0 while deafened) times the music
+ * volume times its volume matching gain: one multiplier on the decoded stream, applied in Web Audio
+ * (`ElementGain`), so a lossless stream stays the file's own samples, scaled.
  */
 export class RoomPlayer {
   private music: RoomMusic | null = null;
   private current: Slot | null = null;
   private next: Slot | null = null;
   private readonly timer: ReturnType<typeof setInterval>;
+  /** The music volume (0 to 1). */
   private volume = 0.5;
-  private deafened = false;
+  /** The call's level (voice/output-level.ts): the output volume, 0 while deafened. */
+  private master = 1;
+  /** Volume matching (Settings, Room music): on unless this listener turned it off. */
+  private matching = true;
+  /** The room's gains are volume matching's, safe to turn a track up by (RoomMusic.peakSafeGains). */
+  private peakSafe = false;
+  /** Holds the AudioContext awake while the room's music plays or is about to start. */
+  private awake: (() => void) | null = null;
   /** This listener chose lossless (the Lossless switch). */
   private wantsLossless = false;
   /** Their connection couldn't carry lossless: Opus until they try again. */
@@ -180,6 +205,7 @@ export class RoomPlayer {
     const current = music.current;
     const shareChanged = !!music.share !== this.share;
     this.share = !!music.share;
+    this.peakSafe = !!music.peakSafeGains;
     if (!current) {
       this.drop("current");
       this.drop("next");
@@ -204,6 +230,9 @@ export class RoomPlayer {
       this.drop("next");
       this.next = this.load(upcoming);
     }
+    // The room's latest word on the entries playing: a gain comes once a track is measured.
+    if (this.current?.entry.id === current.entry.id) this.current.entry = current.entry;
+    if (upcoming && this.next?.entry.id === upcoming.id) this.next.entry = upcoming;
     this.applyVolume();
     // A share that started or ended changes what a lossless listener is given.
     if (shareChanged && this.wantsLossless && !this.fellBack) {
@@ -221,14 +250,25 @@ export class RoomPlayer {
     this.reload();
   }
 
+  /** The music volume, on top of the call's level. */
   setVolume(volume: number) {
     this.volume = volume;
     this.applyVolume();
   }
 
-  setDeafened(deafened: boolean) {
-    this.deafened = deafened;
+  /** The call's level: the output volume (0 to 2), or 0 while deafened. */
+  setMaster(level: number) {
+    // The voice store changes often (who speaks); only a new level moves anything.
+    if (level === this.master) return;
+    this.master = level;
     this.applyVolume();
+  }
+
+  /** Volume matching on or off: each track at its gain, or as it is. */
+  setMatching(on: boolean) {
+    this.matching = on;
+    this.applyVolume();
+    this.status();
   }
 
   /** Tries lossless again after this connection couldn't carry it. */
@@ -242,16 +282,35 @@ export class RoomPlayer {
     clearInterval(this.timer);
     this.drop("current");
     this.drop("next");
+    this.keepAwake(false);
   }
 
-  /** The listener's volume, times each track's gain. */
-  private applyVolume() {
+  /** The gain volume matching gives `slot`'s track, in dB (null: none). */
+  private matchDb(slot: Slot): number | null {
+    if (!this.matching) return null;
     const queue = this.music?.queue ?? [];
+    const before = slot === this.current ? this.before : this.current?.entry ?? null;
+    const after = slot === this.current ? queue[0] ?? null : queue[1] ?? null;
+    return matchDb(slot.entry, before, after, this.peakSafe);
+  }
+
+  /** The call's level times the music volume, times each track's volume matching gain. */
+  private applyVolume() {
     for (const slot of [this.current, this.next]) {
       if (!slot) continue;
-      const before = slot === this.current ? this.before : this.current?.entry ?? null;
-      const after = slot === this.current ? queue[0] ?? null : queue[1] ?? null;
-      slot.audio.volume = this.deafened ? 0 : this.volume * gainFactor(slot.entry, before, after);
+      slot.out.set(this.master * this.volume * 10 ** ((this.matchDb(slot) ?? 0) / 20));
+    }
+  }
+
+  /**
+   * While the room's music plays or is about to start, the AudioContext is kept awake, so a start
+   * at its instant never waits for the context to wake.
+   */
+  private keepAwake(on: boolean) {
+    if (on) this.awake ??= holdAudio();
+    else {
+      this.awake?.();
+      this.awake = null;
     }
   }
 
@@ -263,7 +322,6 @@ export class RoomPlayer {
   /** A slot for `entry`, asking the server for its stream. */
   private load(entry: MusicEntry): Slot {
     const slot = new Slot(entry);
-    slot.audio.volume = 0;
     slot.audio.addEventListener("playing", () => {
       slot.retries = 0;
     });
@@ -318,6 +376,7 @@ export class RoomPlayer {
   private tick(timer = false) {
     const music = this.music;
     const slot = this.current;
+    this.keepAwake(!!music?.current && roomPosition(music.current, serverNow()) !== null);
     if (!music?.current || !slot || slot.disposed) return;
     const position = roomPosition(music.current, serverNow());
     // The track is over: the next one starts at its end. The server says so within a quarter
@@ -489,6 +548,7 @@ export class RoomPlayer {
       bitrate: grant?.bitrate ?? null,
       reason: grant?.quality === "opus" && this.wantsLossless ? (grant.reason ?? (this.fellBack ? "connection" : null)) : null,
       buffering: !!this.current && !this.current.audio.paused && this.current.audio.readyState < 3,
+      matchDb: this.current ? this.matchDb(this.current) : null,
     };
     const key = JSON.stringify(status);
     if (key === this.lastStatus) return;

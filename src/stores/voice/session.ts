@@ -3,6 +3,7 @@ import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { audioContext } from "@/lib/audioContext.js";
+import { setCallLevel } from "@/lib/elementGain.js";
 import { playPresenceSound } from "@/lib/sounds.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { pushToTalkKey, useKeybindsStore } from "@/stores/keybinds.js";
@@ -18,6 +19,7 @@ import {
 import { reportDecoders } from "./decode-caps.js";
 import { initNativeStream, stopNativeStream, type StreamContext } from "./native-stream.js";
 import { followChosenOutput } from "./output.js";
+import { callOutputLevel } from "./output-level.js";
 import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom, streamAudioKey } from "./room-events.js";
@@ -62,7 +64,7 @@ class VoiceSession {
   private unbindScreenRoom: (() => void) | null = null;
 
   constructor(readonly channelId: string, private readonly store: VoiceStore) {
-    this.remoteAudio = new RemoteAudio(store.getState().audioSettings.speakerVolume, audioContext());
+    this.remoteAudio = new RemoteAudio(callOutputLevel(store.getState()), audioContext());
   }
 
   /** Joins the call's encryption group; the gateway must already have heard the voice join. */
@@ -128,9 +130,11 @@ class VoiceSession {
     nativeVoice.setHold(key, down).catch((e) => dbg("keys", `Native ${key} key ${down ? "down" : "up"} failed`, e));
   }
 
-  /** Silences everything we hear and tells the others. */
-  setDeafened(deafened: boolean, speakerVolume: number) {
-    this.remoteAudio.setMasterVolume(deafened ? 0 : speakerVolume);
+  /**
+   * Silences the voices we hear and tells the others. Everything the webview plays for the call
+   * goes silent with the store's deafen (followCallLevel).
+   */
+  setDeafened(deafened: boolean) {
     nativeVoice.setDeafened(deafened).catch((e) => dbg("voice", "Native deafen failed", e));
   }
 
@@ -431,15 +435,11 @@ const NATIVE_SETTING: Partial<Record<keyof AudioSettings, (s: NativeSettings) =>
 
 /**
  * Applies a changed audio setting: the engine takes everything live, in a call or not (DTX from
- * the next join), the speaker volume also sets screen share audio and the lobby music, and the
- * output device also takes the webview's sound with it.
+ * the next join), the speaker volume also sets everything the webview plays for the call
+ * (followCallLevel), and the output device also takes the webview's sound with it.
  */
 export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
-  const { audioSettings, isDeafened } = store.getState();
-  if (key === "speakerVolume") {
-    active?.remoteAudio.setMasterVolume(isDeafened ? 0 : audioSettings.speakerVolume);
-    rampLobbyMusic(store);
-  }
+  const { audioSettings } = store.getState();
   if (key === "audioOutputDeviceId") void followChosenOutput(store);
   const patch = NATIVE_SETTING[key]?.(nativeSettings(audioSettings));
   if (!patch) return;
@@ -564,5 +564,25 @@ export function initNativeVoice(store: VoiceStore) {
   });
   store.subscribe((state, prev) => {
     if (state.audioSettings !== prev.audioSettings) mode = inputMode(state.audioSettings);
+  });
+  followCallLevel(store);
+}
+
+/**
+ * The call's level (output-level.ts) on everything the webview plays for the call, at once and on
+ * every change: screen share audio, the waiting-room loop, soundboard clips and intro and exit
+ * sounds (the room's music follows it from the music store). The engine takes the speaker volume
+ * and the deafen for voice itself.
+ */
+function followCallLevel(store: VoiceStore) {
+  let level = callOutputLevel(store.getState());
+  setCallLevel(level);
+  store.subscribe((state) => {
+    const next = callOutputLevel(state);
+    if (next === level) return;
+    level = next;
+    active?.remoteAudio.setMasterVolume(next);
+    rampLobbyMusic(store);
+    setCallLevel(next);
   });
 }

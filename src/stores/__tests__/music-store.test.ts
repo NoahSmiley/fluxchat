@@ -13,13 +13,33 @@ vi.mock("@/lib/api/index.js", () => ({
   getStreamGrant: vi.fn(async () => ({ url: "x", quality: "original", startMs: 0, bitrate: 1 })),
   addToRoomQueue: vi.fn(),
 }));
-vi.mock("@/stores/voice/store.js", () => ({
-  useVoiceStore: { getState: () => ({ isDeafened: false }), subscribe: () => () => {} },
-}));
+/** The voice store as far as the music follows it: the call's output volume and deafen. */
+const voice = vi.hoisted(() => {
+  type Voice = { audioSettings: { speakerVolume: number }; isDeafened: boolean; serverDeafened: boolean };
+  const fresh = (): Voice => ({ audioSettings: { speakerVolume: 0.5 }, isDeafened: false, serverDeafened: false });
+  let state = fresh();
+  const listeners = new Set<(s: Voice) => void>();
+  return {
+    getState: () => state,
+    subscribe: (fn: (s: Voice) => void) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    set(patch: Partial<Voice>) {
+      state = { ...state, ...patch };
+      listeners.forEach((fn) => fn(state));
+    },
+    reset() {
+      state = fresh();
+    },
+  };
+});
+vi.mock("@/stores/voice/store.js", () => ({ useVoiceStore: voice }));
 
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { useMusicStore } from "@/stores/music/index.js";
+import { RoomPlayer } from "@/stores/music/player.js";
 
 const track = (id: string) => ({ id, title: id, artist: "A", quality: { lossless: true } });
 const playing: RoomMusic = {
@@ -34,6 +54,7 @@ const emit = (event: WSServerEvent) => handlers.forEach((fn) => fn(event));
 beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(gateway.send).mockClear();
+  voice.reset();
 });
 
 afterEach(() => {
@@ -147,5 +168,39 @@ describe("the music store", () => {
     await useMusicStore.getState().add("library", "t1", true);
     expect(api.addToRoomQueue).toHaveBeenLastCalledWith("vc", { source: "library", id: "t1", playNow: true });
     expect(useMusicStore.getState().error).toBeNull();
+  });
+
+  it("plays the music under the call's output volume, silent while deafened by anyone", async () => {
+    const master = vi.spyOn(RoomPlayer.prototype, "setMaster");
+    useMusicStore.getState().attach("vc");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(master).toHaveBeenLastCalledWith(0.5);
+    voice.set({ audioSettings: { speakerVolume: 1.4 } });
+    expect(master).toHaveBeenLastCalledWith(1.4);
+    voice.set({ isDeafened: true });
+    expect(master).toHaveBeenLastCalledWith(0);
+    voice.set({ isDeafened: false, serverDeafened: true });
+    expect(master).toHaveBeenLastCalledWith(0);
+    voice.set({ serverDeafened: false });
+    expect(master).toHaveBeenLastCalledWith(1.4);
+    // Out of the room, nothing follows.
+    useMusicStore.getState().detach();
+    const calls = master.mock.calls.length;
+    voice.set({ audioSettings: { speakerVolume: 0.2 } });
+    expect(master.mock.calls.length).toBe(calls);
+    master.mockRestore();
+  });
+
+  it("keeps volume matching on unless turned off on this computer, and tells the player", () => {
+    expect(useMusicStore.getState().matching).toBe(true);
+    const matching = vi.spyOn(RoomPlayer.prototype, "setMatching");
+    useMusicStore.getState().attach("vc");
+    expect(matching).toHaveBeenLastCalledWith(true);
+    useMusicStore.getState().setMatching(false);
+    expect(matching).toHaveBeenLastCalledWith(false);
+    expect(localStorage.getItem("flux-music-matching")).toBe("false");
+    useMusicStore.getState().setMatching(true);
+    expect(localStorage.getItem("flux-music-matching")).toBe("true");
+    matching.mockRestore();
   });
 });

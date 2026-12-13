@@ -54,6 +54,8 @@ describe("RemoteAudio", () => {
     expect(gainOf(track).gain.value).toBe(0);
     audio.setMasterVolume(1.4);
     expect(gainOf(track).gain.value).toBeCloseTo(2.1);
+    // Each change glides there on the audio thread: a deafen or a volume change never clicks.
+    expect(gainOf(track).gain.glides.map((v) => +v.toFixed(2))).toEqual([0, 2.1]);
   });
 
   it("drives element volume when there is no Web Audio", () => {

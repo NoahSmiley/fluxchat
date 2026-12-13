@@ -12,10 +12,15 @@ import { IntroExitSounds } from "./IntroExitSounds.js";
 import { MicTest, NoiseSuppressionRow, ms, useNativeDevices } from "./NativeVoiceSettings.js";
 import { SettingsError, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
 
-function VolumeRow({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function VolumeRow({ label, description, value, onChange }: {
+  label: string;
+  description?: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
   const id = useId();
   return (
-    <SettingsRow label={label} htmlFor={id}>
+    <SettingsRow label={label} description={description} htmlFor={id}>
       <Slider
         id={id}
         className="settings-slider"
@@ -231,7 +236,12 @@ export function VoiceTab() {
           value={audioSettings.audioOutputDeviceId}
           onChange={(id) => updateAudioSetting("audioOutputDeviceId", id)}
         />
-        <VolumeRow label="Volume" value={audioSettings.speakerVolume ?? 1} onChange={(v) => updateAudioSetting("speakerVolume", v)} />
+        <VolumeRow
+          label="Volume"
+          description="Everything the call plays: voices, room music, sounds and streams"
+          value={audioSettings.speakerVolume ?? 1}
+          onChange={(v) => updateAudioSetting("speakerVolume", v)}
+        />
       </SettingsSection>
 
       <SettingsSection label="Processing">
@@ -270,6 +280,7 @@ export function VoiceTab() {
 
       <SettingsSection label="Room music">
         <LosslessRow />
+        <MatchingRow />
       </SettingsSection>
 
       <SettingsSection label="Push to talk sounds">
@@ -301,6 +312,19 @@ function LosslessRow() {
       description="CD-quality FLAC instead of Opus 256 kbps, while the room's upload allows it"
       checked={lossless}
       onChange={setLossless}
+    />
+  );
+}
+
+/** Every track at the same loudness: the gains the server measured, for everyone in the room. */
+function MatchingRow() {
+  const { matching, setMatching } = useMusicStore(useShallow((s) => ({ matching: s.matching, setMatching: s.setMatching })));
+  return (
+    <ToggleRow
+      label="Volume matching"
+      description="Plays every track at the same loudness, from the library or YouTube"
+      checked={matching}
+      onChange={setMatching}
     />
   );
 }

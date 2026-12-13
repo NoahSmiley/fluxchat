@@ -63,7 +63,7 @@ export function globalHold(store: VoiceStore, key: HoldKey, down: boolean) {
 export function toggleDeafen(store: VoiceStore) {
   const session = connectedSession(store);
   if (!session) return;
-  const { isMuted, isDeafened, audioSettings } = store.getState();
+  const { isMuted, isDeafened } = store.getState();
 
   const deafened = !isDeafened;
   let muted = isMuted;
@@ -75,7 +75,7 @@ export function toggleDeafen(store: VoiceStore) {
   }
   if (muted !== isMuted) session.setMicrophoneMuted(muted);
   store.setState({ isDeafened: deafened, isMuted: muted });
-  session.setDeafened(deafened, audioSettings.speakerVolume);
+  session.setDeafened(deafened);
   refreshParticipants(store);
   if (deafened) playDeafenSound();
   else playUndeafenSound();

@@ -55,6 +55,19 @@ export function streamLabel(playback: PlaybackStatus): string | null {
   return playback.codec === "opus" ? `Opus${kbps}` : `${playback.codec.toUpperCase()}${kbps}`;
 }
 
+/**
+ * What volume matching does to the track playing, for the readout's title: one gain as it plays,
+ * so a lossless stream is still the file's own audio, only louder or quieter. Null while it is off
+ * or the track has no gain.
+ */
+export function matchingNote(playback: PlaybackStatus): string | null {
+  const db = playback.matchDb;
+  if (db == null) return null;
+  const by = Math.abs(db) < 0.05 ? "plays it as it is" : `turns it ${db < 0 ? "down" : "up"} ${Math.abs(db).toFixed(1)} dB as it plays`;
+  const stream = playback.lossless ? "; the stream is the file's own audio, bit for bit" : "";
+  return `Volume matching ${by}${stream}`;
+}
+
 /** Why a listener who chose lossless hears Opus, in a few words. */
 export function opusReason(playback: PlaybackStatus): string | null {
   switch (playback.reason) {

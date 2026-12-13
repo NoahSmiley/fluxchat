@@ -2,6 +2,7 @@ import { dbg } from "@/lib/debug.js";
 import { audioContext, holdAudio } from "@/lib/audioContext.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { useMusicStore } from "@/stores/music/store.js";
+import { callOutputLevel } from "./output-level.js";
 import type { VoiceStore } from "./types.js";
 
 export const LOBBY_DEFAULT_VOLUME = 0.15;
@@ -35,10 +36,8 @@ let player: Player | null = null;
 /** The recording being fetched for a start, until it plays or the start is called off. */
 let starting: object | null = null;
 
-const lobbyGain = (store: VoiceStore) => {
-  const { lobbyMusicVolume, audioSettings } = store.getState();
-  return lobbyMusicVolume * audioSettings.speakerVolume;
-};
+/** The loop's own volume times the call's level (silent while deafened). */
+const lobbyGain = (store: VoiceStore) => store.getState().lobbyMusicVolume * callOutputLevel(store.getState());
 
 /** The recording: kept from before, or fetched now and kept. */
 export async function lobbyMusic(): Promise<Blob> {
@@ -79,7 +78,7 @@ export function stopLobbyMusic(store: VoiceStore) {
   store.setState({ lobbyMusicPlaying: false });
 }
 
-/** Follows changes to the lobby volume or the speaker volume. */
+/** Follows changes to the lobby volume or the call's level (the speaker volume, a deafen). */
 export function rampLobbyMusic(store: VoiceStore) {
   if (!player) return;
   const { gain, ctx } = player;

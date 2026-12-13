@@ -33,10 +33,21 @@ export class Emitter {
 
 // ── Web Audio ──
 
-class FakeParam {
+export class FakeParam {
+  /** Each value a glide (setTargetAtTime) headed for, to tell a glide from a jump. */
+  readonly glides: number[] = [];
   constructor(public value = 1) {}
   setValueAtTime(value: number) {
     this.value = value;
+    return this;
+  }
+  /** A glide arrives at once here: `value` is where the real one is headed. */
+  setTargetAtTime(value: number) {
+    this.value = value;
+    this.glides.push(value);
+    return this;
+  }
+  cancelScheduledValues() {
     return this;
   }
   linearRampToValueAtTime(value: number) {

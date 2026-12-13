@@ -1,6 +1,6 @@
 import { API_BASE } from "@/lib/serverUrl.js";
 import { audioContextFor } from "@/lib/audioContext.js";
-import { playsOnOutput } from "@/lib/audioOutput.js";
+import { playClip } from "@/lib/elementGain.js";
 
 /** Interface sounds, synthesized with Web Audio (the app's one context) so no files ship for them. */
 
@@ -30,7 +30,10 @@ function play(...tones: Tone[]) {
   }
 }
 
-/** Fetched as a blob so the element never streams from the API. */
+/**
+ * Fetched as a blob so the element never streams from the API; played at half volume times the
+ * call's output volume, like every sound a person brings to the call.
+ */
 function playCustomSound(url: string) {
   fetch(url)
     .then((res) => {
@@ -39,18 +42,15 @@ function playCustomSound(url: string) {
     })
     .then((blob) => {
       const blobUrl = URL.createObjectURL(blob);
-      const audio = playsOnOutput(new Audio(blobUrl));
-      audio.volume = 0.5;
-      audio.onended = () => URL.revokeObjectURL(blobUrl);
-      audio.onerror = () => URL.revokeObjectURL(blobUrl);
-      return audio.play();
+      playClip(blobUrl, 0.5, () => URL.revokeObjectURL(blobUrl));
     })
     .catch(() => {});
 }
 
 /**
  * Someone (or we) joined or left a voice channel: a short beep followed by their custom sound,
- * or the default two-tone chime when they have none.
+ * or the default two-tone chime when they have none. The beeps and chimes are Flux's own, at their
+ * fixed quiet levels; the custom sound follows the call's output volume.
  */
 export function playPresenceSound(action: "join" | "leave", customSoundPath?: string | null) {
   if (!customSoundPath) {

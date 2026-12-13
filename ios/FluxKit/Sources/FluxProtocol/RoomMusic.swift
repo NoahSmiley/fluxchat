@@ -141,6 +141,9 @@ public struct RoomMusic: Codable, Sendable, Equatable {
     public let library: Bool
     /// A screen share is live: lossless listeners get Opus meanwhile.
     public let share: Bool
+    /// The entries' gains are volume matching's: to -14 LUFS, turned up only under a true peak of
+    /// -1 dBTP, safe to turn a track up by. Older servers sent gains to -18 LUFS with no peak known.
+    public let peakSafeGains: Bool
 
     public struct Notice: Codable, Sendable, Equatable {
         public let text: String
@@ -148,7 +151,7 @@ public struct RoomMusic: Codable, Sendable, Equatable {
     }
 
     public init(current: MusicCurrent?, queue: [MusicEntry], notice: Notice? = nil, serverTime: Int64 = 0,
-                requests: Bool = false, library: Bool = true, share: Bool = false) {
+                requests: Bool = false, library: Bool = true, share: Bool = false, peakSafeGains: Bool = false) {
         self.current = current
         self.queue = queue
         self.notice = notice
@@ -156,9 +159,10 @@ public struct RoomMusic: Codable, Sendable, Equatable {
         self.requests = requests
         self.library = library
         self.share = share
+        self.peakSafeGains = peakSafeGains
     }
 
-    private enum CodingKeys: String, CodingKey { case current, queue, notice, serverTime, requests, library, share }
+    private enum CodingKeys: String, CodingKey { case current, queue, notice, serverTime, requests, library, share, peakSafeGains }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -169,6 +173,7 @@ public struct RoomMusic: Codable, Sendable, Equatable {
         requests = try c.decodeIfPresent(Bool.self, forKey: .requests) ?? false
         library = try c.decodeIfPresent(Bool.self, forKey: .library) ?? false
         share = try c.decodeIfPresent(Bool.self, forKey: .share) ?? false
+        peakSafeGains = try c.decodeIfPresent(Bool.self, forKey: .peakSafeGains) ?? false
     }
 }
 

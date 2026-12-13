@@ -1,6 +1,7 @@
 import type { RemoteAudioTrack, RemoteTrack } from "livekit-client";
 import { holdAudio } from "@/lib/audioContext.js";
 import { playsOnOutput } from "@/lib/audioOutput.js";
+import { glide } from "@/lib/elementGain.js";
 
 interface PlayingTrack {
   identity: string;
@@ -23,8 +24,8 @@ const clampUnit = (value: number) => Math.min(Math.max(value, 0), 1);
  *
  *   track → MediaStreamSource → this track's gain → livekit-client's gain (1) → output device
  *
- * The track's gain carries that user's volume (0–2) times the speaker volume, or 0 while deafened,
- * set straight on the node. Without Web Audio (no context), livekit-client plays the element and
+ * The track's gain carries that user's volume (0–2) times the call's level (voice/output-level.ts:
+ * the speaker volume, 0 while deafened), gliding to each new value so a change never clicks. Without Web Audio (no context), livekit-client plays the element and
  * its volume carries the product, clamped to 0–1. A track holds the context awake while it plays.
  */
 export class RemoteAudio {
@@ -66,14 +67,14 @@ export class RemoteAudio {
     }
   }
 
-  /** Speaker volume, or 0 to deafen. */
+  /** The call's level: the speaker volume, or 0 while deafened. */
   setMasterVolume(volume: number) {
     this.masterVolume = volume;
     for (const playing of this.tracks.values()) this.apply(playing);
   }
 
   private apply(playing: PlayingTrack) {
-    if (playing.gain) playing.gain.gain.value = playing.volume * this.masterVolume;
+    if (playing.gain && this.ctx) glide(playing.gain.gain, playing.volume * this.masterVolume, this.ctx);
     else playing.element.volume = clampUnit(playing.volume * this.masterVolume);
   }
 

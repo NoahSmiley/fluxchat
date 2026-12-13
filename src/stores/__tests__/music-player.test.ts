@@ -12,7 +12,8 @@ vi.mock("@/lib/api/index.js", () => ({
 vi.mock("@/stores/music/clock.js", () => ({ serverNow: () => Date.now() }));
 
 import * as api from "@/lib/api/index.js";
-import { RoomPlayer, gainFactor, type PlaybackStatus } from "@/stores/music/player.js";
+import { RoomPlayer, matchDb, type PlaybackStatus } from "@/stores/music/player.js";
+import { FakeAudioContext, FakeGain, installMediaFakes, routesTo } from "./voice-fakes.js";
 
 /** An audio element as far as the player uses one: it plays exactly as told, on the (fake) clock. */
 class FakeAudio {
@@ -368,19 +369,58 @@ describe("RoomPlayer", () => {
     expect(lastGrant()[2]).toBe("lossless");
   });
 
-  it("plays each track at its gain, its album's in album order, and never above its own level", async () => {
+  it("plays each track at its volume matching gain, its album's in album order, as the server sends them", async () => {
     const song = (id: string, gain?: number, albumId?: string, albumGain?: number) => ({ ...entry(id), gain, albumId, albumGain });
-    expect(gainFactor(song("a", -6), null, null)).toBeCloseTo(0.501, 3);
-    expect(gainFactor(song("a", -6, "al", -9), null, song("b", -3, "al", -9))).toBeCloseTo(0.355, 3);
-    expect(gainFactor(song("a", -6, "al", -9), song("z", -1, "other"), song("b", -3, "elsewhere"))).toBeCloseTo(0.501, 3);
-    expect(gainFactor(song("a", 4), null, null)).toBe(1);
-    expect(gainFactor(song("a"), null, null)).toBe(1);
+    expect(matchDb(song("a", -6), null, null, true)).toBe(-6);
+    expect(matchDb(song("a", -6, "al", -9), null, song("b", -3, "al", -9), true)).toBe(-9);
+    expect(matchDb(song("a", -6, "al", -9), song("z", -1, "other"), song("b", -3, "elsewhere"), true)).toBe(-6);
+    // Turned up, as far as the server found its peak allows; never past +12 dB whatever comes.
+    expect(matchDb(song("a", 4), null, null, true)).toBe(4);
+    expect(matchDb(song("a", 52), null, null, true)).toBe(12);
+    expect(matchDb(song("a"), null, null, true)).toBeNull();
+    // An older server's gains (to -18 LUFS, no peak known) only ever turn a track down.
+    expect(matchDb(song("a", 4), null, null, false)).toBe(0);
+    expect(matchDb(song("a", -6), null, null, false)).toBe(-6);
     player.setVolume(0.5);
-    player.setState(room(Date.now() - 1_000, [song("b", -3, "al", -9)], song("a", -6, "al", -9)));
+    player.setState({ ...room(Date.now() - 1_000, [song("b", -3, "al", -9)], song("a", -6, "al", -9)), peakSafeGains: true });
     await settle();
     const [current, next] = FakeAudio.all;
     expect(current.volume).toBeCloseTo(0.5 * 0.355, 3);
     expect(next.volume).toBeCloseTo(0.5 * 0.355, 3);
+    expect(statuses[statuses.length - 1]?.matchDb).toBe(-9);
+    // Off, every track plays as it is.
+    player.setMatching(false);
+    expect(current.volume).toBe(0.5);
+    expect(statuses[statuses.length - 1]?.matchDb).toBeNull();
+  });
+
+  it("takes a gain that comes once the track is measured, on the track already loaded", async () => {
+    const song = { ...entry("a"), gain: undefined };
+    player.setVolume(0.5);
+    player.setState({ ...room(Date.now() - 1_000, [], song), peakSafeGains: true });
+    await settle();
+    const [audio] = FakeAudio.all;
+    expect(audio.volume).toBe(0.5);
+    player.setState({ ...room(Date.now() - 1_000, [], { ...song, gain: -6 }), peakSafeGains: true });
+    expect(FakeAudio.all).toHaveLength(1);
+    expect(audio.volume).toBeCloseTo(0.5 * 0.501, 3);
+  });
+
+  it("plays under the call's output volume, the music volume a mix on top, silent while deafened", async () => {
+    player.setVolume(0.8);
+    player.setMaster(0.5);
+    player.setState({ ...room(Date.now() - 1_000, [], { ...entry("a"), gain: -6 }), peakSafeGains: true });
+    await settle();
+    const [audio] = FakeAudio.all;
+    expect(audio.volume).toBeCloseTo(0.5 * 0.8 * 0.501, 3);
+    // The output volume moves the music with it; the music volume still moves it alone.
+    player.setMaster(1);
+    expect(audio.volume).toBeCloseTo(0.8 * 0.501, 3);
+    player.setVolume(0.4);
+    expect(audio.volume).toBeCloseTo(0.4 * 0.501, 3);
+    // Deafened, the call's level is 0.
+    player.setMaster(0);
+    expect(audio.volume).toBe(0);
   });
 
   it("keeps the original on a player that can't play Opus", async () => {
@@ -441,11 +481,66 @@ describe("RoomPlayer", () => {
     await settle();
     const [audio] = FakeAudio.all;
     expect(audio.volume).toBe(0.4);
-    player.setDeafened(true);
+    player.setMaster(0);
     expect(audio.volume).toBe(0);
     player.setState(room(null));
     await settle(200);
     expect(audio.paused).toBe(true);
     expect(audio.currentTime).toBe(5);
+  });
+});
+
+describe("RoomPlayer through Web Audio", () => {
+  let ctx: FakeAudioContext;
+  /** Each element's gain node, the one its source feeds on the way to the output. */
+  const gainOf = (audio: FakeAudio) => {
+    const source = ctx.sources.find((node) => (node as unknown as { mediaElement: unknown }).mediaElement === audio)!;
+    return [...source.outputs][0] as FakeGain;
+  };
+
+  beforeEach(() => {
+    player.dispose();
+    // The app's AudioContext is made on first use, from these fakes.
+    installMediaFakes();
+    player = new RoomPlayer("vc", (s) => statuses.push(s));
+  });
+
+  it("turns a quiet track up and plays the output volume past 100%, which an element's volume can't", async () => {
+    player.setVolume(1);
+    player.setMaster(1.5);
+    player.setState({ ...room(Date.now() - 1_000, [], { ...entry("a"), gain: 6 }), peakSafeGains: true });
+    await settle();
+    const [audio] = FakeAudio.all;
+    ctx = FakeAudioContext.created[0];
+    // Fetched with CORS, so Web Audio may hear it; the element itself stays at full volume.
+    expect((audio as unknown as { crossOrigin: string }).crossOrigin).toBe("anonymous");
+    expect(routesTo(ctx.sources[0], ctx.destination)).toBe(true);
+    expect(gainOf(audio).gain.value).toBeCloseTo(1.5 * 1.995, 2);
+    expect(audio.volume).toBe(1);
+  });
+
+  it("glides to a new level while the music plays, so a change never clicks", async () => {
+    player.setVolume(0.5);
+    player.setState({ ...room(Date.now() - 1_000), peakSafeGains: true });
+    await settle();
+    const [audio] = FakeAudio.all;
+    ctx = FakeAudioContext.created[0];
+    const gain = gainOf(audio).gain;
+    expect(audio.paused).toBe(false);
+    player.setMaster(0.25);
+    player.setMaster(0);
+    expect(gain.glides).toEqual([0.125, 0]);
+    expect(gain.value).toBe(0);
+  });
+
+  it("keeps the audio awake while the room plays or is about to, and lets it sleep once paused", async () => {
+    player.setState(room(Date.now() + 800));
+    await settle();
+    const app = FakeAudioContext.created[0];
+    expect(app.resume).toHaveBeenCalled();
+    expect(app.state).toBe("running");
+    player.setState(room(null));
+    await settle(2_500);
+    expect(app.state).toBe("suspended");
   });
 });

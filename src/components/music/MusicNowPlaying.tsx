@@ -6,25 +6,28 @@ import { useAuthStore } from "@/stores/auth.js";
 import { Appear, IconButton, Slider, SlideSwap, Toggle, type Side } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
-import { artAt, fileQuality, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
+import { artAt, fileQuality, matchingNote, musicCredits, opusReason, sentence, streamLabel } from "./format.js";
 import { MusicScrubber } from "./MusicScrubber.js";
 
 /**
  * What you hear, quietly: "Opus 256", "Lossless", a lossy original's "MP3 320", or YouTube. When you
- * chose lossless and hear Opus, a few words say why. The original file's own figures are its title.
+ * chose lossless and hear Opus, a few words say why. The original file's own figures are its title,
+ * with what volume matching does to it.
  */
 function QualityLine({ current }: { current: MusicCurrent }) {
   const { playback, retryLossless } = useMusicStore(useShallow((s) => ({ playback: s.playback, retryLossless: s.retryLossless })));
   const { entry } = current;
+  const matching = matchingNote(playback);
   if (entry.source === "youtube") {
-    return <span className="music-track-source"><YouTubeIcon size={12} />YouTube</span>;
+    return <span className="music-track-source" title={matching ?? undefined}><YouTubeIcon size={12} />YouTube</span>;
   }
   const label = streamLabel(playback);
   if (!label) return null;
   const why = opusReason(playback);
   const file = fileQuality(entry.quality);
+  const title = [file && `The file: ${file}`, matching].filter(Boolean).join("\n");
   return (
-    <span className="music-track-source" title={file ? `The file: ${file}` : undefined}>
+    <span className="music-track-source" title={title || undefined}>
       {why ? `${label} · ${why}` : label}
       {playback.reason === "connection" && (
         <button type="button" className="music-track-action" onClick={retryLossless}>Try lossless</button>

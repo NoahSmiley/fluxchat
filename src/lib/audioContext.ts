@@ -1,8 +1,9 @@
 /**
  * The webview's one AudioContext, for everything it plays through Web Audio: interface sounds and
  * chimes (sounds.ts, notifications.ts), the lobby music, screen share audio (the screen room hands
- * it to LiveKit, voice/session.ts) and the sound previews in settings. (Voice itself plays in the
- * native engine; room music plays through its own elements.)
+ * it to LiveKit, voice/session.ts), the sound previews in settings, and the elements of room music,
+ * soundboard clips and intro and exit sounds, each at a gain of its own (elementGain.ts). (Voice
+ * itself plays in the native engine.)
  *
  * Making a context costs the main thread about 100 ms in Chromium, and a running one keeps an
  * audio thread waking every few milliseconds even in silence. So there is one, made when the app
