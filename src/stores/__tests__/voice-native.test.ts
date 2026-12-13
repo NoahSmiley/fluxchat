@@ -602,7 +602,7 @@ describe("push to talk", () => {
     expect(mode()).toBe("pushToTalk");
     expect(calls("voice_join")[0]).toMatchObject({ request: { muted: false } });
     // The gate itself is the engine's; voice gating is sent as set, the engine stands it down.
-    expect(calls("voice_configure").slice(-1)[0]).toMatchObject({ settings: { voiceGating: true, inputMode: "pushToTalk" } });
+    expect(calls("voice_configure").slice(-1)[0]).toMatchObject({ settings: { voiceGating: false, inputMode: "pushToTalk" } });
     expect(useVoiceStore.getState()).toMatchObject({ isMuted: false, transmitting: false });
   });
 

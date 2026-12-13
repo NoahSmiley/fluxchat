@@ -55,6 +55,18 @@ describe("saved voice settings", () => {
     }
   });
 
+  it("start with voice gating off, and turn it off once where it was saved on", () => {
+    expect(DEFAULT_SETTINGS.voiceGating).toBe(false);
+    expect(loadAudioSettings().voiceGating).toBe(false);
+    localStorage.clear();
+    // Saved by an older app, which had it on by default.
+    save({ voiceGating: true, pushToTalk: false, micVolume: 0.5 });
+    expect(loadAudioSettings()).toMatchObject({ voiceGating: false, micVolume: 0.5 });
+    // Switched on again after that, it stays on.
+    saveAudioSettings({ ...loadAudioSettings(), voiceGating: true });
+    expect(loadAudioSettings().voiceGating).toBe(true);
+  });
+
   it("read back what was saved", () => {
     saveAudioSettings({ ...DEFAULT_SETTINGS, noiseSuppression: false });
     expect(loadAudioSettings().noiseSuppression).toBe(false);

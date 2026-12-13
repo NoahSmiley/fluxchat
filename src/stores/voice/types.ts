@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS: AudioSettings = {
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
-  voiceGating: true,
+  voiceGating: false,
   sensitivity: 0.5,
   micVolume: 1.0,
   speakerVolume: 1.0,

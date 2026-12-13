@@ -46,15 +46,36 @@ function pushToTalkKeyWasBound(): boolean {
   }
 }
 
+/** Set once voice gating has been turned off on this computer for the change of default (0.8.5). */
+const GATING_OFF_ONCE_KEY = "flux-voice-gating-off-once";
+
+/**
+ * Voice gating is off by default from 0.8.5. Settings saved before then carry the old default
+ * (on) whether or not anyone chose it, so it goes off once here; switched on again after that, it
+ * stays on.
+ */
+function gatingOffOnce(settings: AudioSettings): AudioSettings {
+  try {
+    if (localStorage.getItem(GATING_OFF_ONCE_KEY)) return settings;
+    localStorage.setItem(GATING_OFF_ONCE_KEY, "1");
+  } catch {
+    return settings;
+  }
+  if (!settings.voiceGating) return settings;
+  const off = { ...settings, voiceGating: false };
+  saveAudioSettings(off);
+  return off;
+}
+
 export function loadAudioSettings(): AudioSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const saved = raw ? withSavedTypes(fromModelChoice(JSON.parse(raw))) : {};
-    if (saved.pushToTalk !== undefined) return { ...DEFAULT_SETTINGS, ...saved };
+    if (saved.pushToTalk !== undefined) return gatingOffOnce({ ...DEFAULT_SETTINGS, ...saved });
     // Settings from before the switch: decided once from the key, and kept from then on.
     const settings = { ...DEFAULT_SETTINGS, ...saved, pushToTalk: pushToTalkKeyWasBound() };
     saveAudioSettings(settings);
-    return settings;
+    return gatingOffOnce(settings);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
