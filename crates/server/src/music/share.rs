@@ -30,7 +30,7 @@ pub struct Share {
 impl Share {
     pub fn new(http: reqwest::Client, config: &Config) -> Self {
         let url = (!config.livekit_api_key.is_empty() && !config.livekit_api_secret.is_empty())
-            .then(|| http_url(&config.livekit_url))
+            .then(|| http_url(config.livekit_api()))
             .flatten();
         Self {
             http,

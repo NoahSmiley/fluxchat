@@ -278,7 +278,7 @@ pub fn room_client(config: &Config) -> Option<RoomClient> {
         return None;
     }
     Some(RoomClient::with_api_key(
-        &http_url(&config.livekit_url),
+        &http_url(config.livekit_api()),
         &config.livekit_api_key,
         &config.livekit_api_secret,
     ))

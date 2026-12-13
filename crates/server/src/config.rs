@@ -17,6 +17,11 @@ pub struct Config {
     pub livekit_api_key: String,
     pub livekit_api_secret: String,
     pub livekit_url: String,
+    /// Where this server itself reaches LiveKit's API (RoomService, the music share): behind a
+    /// proxy, the address inside (e.g. http://livekit:7880), since the public one (LIVEKIT_URL,
+    /// handed to clients) may carry only the media and signalling paths. `LIVEKIT_API_URL`;
+    /// empty means `livekit_url` (see [`Config::livekit_api`]).
+    pub livekit_api_url: String,
     pub upload_dir: String,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
@@ -168,6 +173,7 @@ impl Default for Config {
             livekit_api_key: String::new(),
             livekit_api_secret: String::new(),
             livekit_url: "ws://localhost:7880".into(),
+            livekit_api_url: String::new(),
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
@@ -231,6 +237,7 @@ impl Config {
             livekit_api_key: string("LIVEKIT_API_KEY", defaults.livekit_api_key),
             livekit_api_secret: string("LIVEKIT_API_SECRET", defaults.livekit_api_secret),
             livekit_url: string("LIVEKIT_URL", defaults.livekit_url),
+            livekit_api_url: string("LIVEKIT_API_URL", defaults.livekit_api_url),
             upload_dir: string("UPLOAD_DIR", defaults.upload_dir),
             max_upload_bytes: parsed("MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
             room_cleanup_delay_secs: parsed(
@@ -307,4 +314,16 @@ fn parsed<T: FromStr>(name: &str, default: T) -> T {
 
 fn non_empty(name: &str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+impl Config {
+    /// The address this server calls LiveKit's API at: `livekit_api_url`, or `livekit_url` when
+    /// that is empty.
+    pub fn livekit_api(&self) -> &str {
+        if self.livekit_api_url.trim().is_empty() {
+            &self.livekit_url
+        } else {
+            &self.livekit_api_url
+        }
+    }
 }
