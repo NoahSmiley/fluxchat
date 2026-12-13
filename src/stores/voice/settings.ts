@@ -67,15 +67,35 @@ function gatingOffOnce(settings: AudioSettings): AudioSettings {
   return off;
 }
 
+/** Set once the call volume has gone to the new default on this computer (0.8.5). */
+const VOLUME_HALF_ONCE_KEY = "flux-speaker-volume-half-once";
+
+/**
+ * The call volume starts at 50% from 0.8.5 (100% was too loud). Settings saved before then that
+ * still hold the old default, 100%, go to 50% once; any other volume someone chose stays.
+ */
+function volumeHalfOnce(settings: AudioSettings): AudioSettings {
+  try {
+    if (localStorage.getItem(VOLUME_HALF_ONCE_KEY)) return settings;
+    localStorage.setItem(VOLUME_HALF_ONCE_KEY, "1");
+  } catch {
+    return settings;
+  }
+  if (settings.speakerVolume !== 1) return settings;
+  const half = { ...settings, speakerVolume: DEFAULT_SETTINGS.speakerVolume };
+  saveAudioSettings(half);
+  return half;
+}
+
 export function loadAudioSettings(): AudioSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const saved = raw ? withSavedTypes(fromModelChoice(JSON.parse(raw))) : {};
-    if (saved.pushToTalk !== undefined) return gatingOffOnce({ ...DEFAULT_SETTINGS, ...saved });
+    if (saved.pushToTalk !== undefined) return volumeHalfOnce(gatingOffOnce({ ...DEFAULT_SETTINGS, ...saved }));
     // Settings from before the switch: decided once from the key, and kept from then on.
     const settings = { ...DEFAULT_SETTINGS, ...saved, pushToTalk: pushToTalkKeyWasBound() };
     saveAudioSettings(settings);
-    return gatingOffOnce(settings);
+    return volumeHalfOnce(gatingOffOnce(settings));
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

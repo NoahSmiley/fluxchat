@@ -50,7 +50,7 @@ export const DEFAULT_SETTINGS: AudioSettings = {
   voiceGating: false,
   sensitivity: 0.5,
   micVolume: 1.0,
-  speakerVolume: 1.0,
+  speakerVolume: 0.5,
   pushToTalk: false,
   pushToTalkOnSound: true,
   pushToTalkOffSound: true,

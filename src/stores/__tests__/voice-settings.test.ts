@@ -67,6 +67,21 @@ describe("saved voice settings", () => {
     expect(loadAudioSettings().voiceGating).toBe(true);
   });
 
+  it("start the call volume at 50%, and move a saved 100% there once", () => {
+    expect(DEFAULT_SETTINGS.speakerVolume).toBe(0.5);
+    expect(loadAudioSettings().speakerVolume).toBe(0.5);
+    localStorage.clear();
+    save({ speakerVolume: 1, pushToTalk: false });
+    expect(loadAudioSettings().speakerVolume).toBe(0.5);
+    // Turned back up after that, it stays.
+    saveAudioSettings({ ...loadAudioSettings(), speakerVolume: 1 });
+    expect(loadAudioSettings().speakerVolume).toBe(1);
+    // A volume someone chose before is kept.
+    localStorage.clear();
+    save({ speakerVolume: 0.8, pushToTalk: false });
+    expect(loadAudioSettings().speakerVolume).toBe(0.8);
+  });
+
   it("read back what was saved", () => {
     saveAudioSettings({ ...DEFAULT_SETTINGS, noiseSuppression: false });
     expect(loadAudioSettings().noiseSuppression).toBe(false);
