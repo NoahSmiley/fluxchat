@@ -358,6 +358,18 @@ CREATE TABLE IF NOT EXISTS "music_rooms" (
     updated_at TEXT NOT NULL
 );
 
+-- Each track's loudness as the server measured it for volume matching (crate::music::loudness):
+-- EBU R128 integrated loudness (LUFS) and true peak (dBTP), once per library item ('library', its
+-- Jellyfin id) or YouTube video ('youtube', its video id).
+CREATE TABLE IF NOT EXISTS "music_loudness" (
+    source TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    integrated REAL NOT NULL,
+    true_peak REAL NOT NULL,
+    measured_at TEXT NOT NULL,
+    PRIMARY KEY (source, source_id)
+);
+
 -- Polls (crate::polls), in channels only: the message's content is the question. answers is a
 -- JSON array of the answer texts, multi allows more than one answer each. ends_at is when it
 -- closes on its own, ended_at when it closed (on time, or ended early by its author or an admin).

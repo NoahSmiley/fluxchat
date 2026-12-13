@@ -2,12 +2,14 @@
 //! rest, everyone in the room hearing the same track at the same moment: Opus 256 kbps by default,
 //! CD-quality FLAC for listeners who choose lossless while the upload allows it. The server owns
 //! each room's queue and timeline (`room`), reads the library (`library`) and YouTube
-//! (`youtube`), makes the copies it streams (`copies`, with `ffmpeg`), watches for screen shares
-//! (`share`), and streams the audio to listeners (`stream`). docs/ARCHITECTURE.md, "Room music".
+//! (`youtube`), makes the copies it streams (`copies`, with `ffmpeg`), measures how loud each
+//! track is for volume matching (`loudness`), watches for screen shares (`share`), and streams the
+//! audio to listeners (`stream`). docs/ARCHITECTURE.md, "Room music".
 
 pub mod copies;
 pub mod ffmpeg;
 pub mod library;
+pub mod loudness;
 pub mod matching;
 pub mod requests;
 pub mod room;
@@ -26,6 +28,7 @@ use crate::config::Config;
 use copies::{Copies, Kind};
 use ffmpeg::Ffmpeg;
 use library::Library;
+use loudness::{Input, Level, Loudness};
 use requests::Requests;
 use share::Share;
 use room::{Current, Entry, Readiness, RoomState, Rooms, Source};
@@ -39,6 +42,8 @@ pub struct Music {
     pub ffmpeg: Arc<Ffmpeg>,
     /// The Opus and CD-quality copies of library tracks.
     pub copies: Arc<Copies>,
+    /// How loud each track is, for volume matching.
+    pub loudness: Arc<Loudness>,
     /// Whether a screen share is live, which puts lossless listeners on Opus meanwhile.
     pub share: Share,
     /// Rooms with a lossless listener, whose coming tracks get their CD-quality copy ahead.
@@ -92,6 +97,10 @@ pub struct RoomView {
     pub library: bool,
     /// A screen share is live: lossless listeners get Opus meanwhile.
     pub share: bool,
+    /// Entries' gains are volume matching's (crate::music::loudness): to -14 LUFS, turned up only
+    /// under a true peak of -1 dBTP and by +12 dB at most, never so a track clips. Older servers
+    /// sent gains to -18 LUFS with no peak known, which players only ever turned down.
+    pub peak_safe_gains: bool,
 }
 
 /// Where a library entry's audio comes from: its original file, or a copy the server made.
@@ -138,9 +147,9 @@ impl Music {
             youtube: Arc::new(YouTube::new(
                 config.yt_dlp.clone().map_or_else(|| youtube::YT_DLP.clone(), Into::into),
                 cache.join("youtube"),
-                ffmpeg.clone(),
             )),
             copies: Arc::new(Copies::new(cache.join("copies"), ffmpeg.clone())),
+            loudness: Arc::new(Loudness::new(db.clone(), ffmpeg.clone())),
             ffmpeg,
             share: Share::new(http.clone(), config),
             lossless_rooms: std::sync::Mutex::default(),
@@ -161,16 +170,24 @@ impl Music {
         format!("{}/api/music/stream/{token}", self.public_url)
     }
 
+    /// An entry as clients get it: its cover, and in place of the library's own gains the ones it
+    /// plays at (crate::music::loudness), the same for every listener.
     pub fn entry_view(&self, entry: &Entry) -> EntryView {
         let mut entry = entry.clone();
         let art = match entry.source {
             Source::Library => entry.image.as_deref().map(|image| self.art_url(image)),
-            Source::Youtube => {
-                // Measured once the server has the audio.
-                entry.gain = entry.gain.or_else(|| self.youtube.gain(&entry.source_id));
-                Some(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", entry.source_id))
-            }
+            Source::Youtube => Some(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", entry.source_id)),
         };
+        match self.loudness.known(entry.source, &entry.source_id) {
+            Some(measured) => {
+                entry.gain = Some(loudness::gain(measured));
+                entry.album_gain = entry.album_gain.map(|album| loudness::album_gain(album, measured));
+            }
+            None => {
+                entry.gain = entry.gain.map(loudness::from_jellyfin);
+                entry.album_gain = entry.album_gain.map(loudness::from_jellyfin);
+            }
+        }
         EntryView { entry, art }
     }
 
@@ -190,6 +207,7 @@ impl Music {
             requests: self.requests.is_some(),
             library: self.library.is_some(),
             share: self.share.live(),
+            peak_safe_gains: true,
         }
     }
 
@@ -213,10 +231,33 @@ impl Music {
         Some(self.copies.get(self.library.as_ref()?, &entry.source_id, kind))
     }
 
+    /// Whether an entry can be played: its audio is there (`audio_readiness`) and its loudness is
+    /// known (or can't be), so it plays at its gain from its first moment. Asking starts what it
+    /// waits for: a library track is measured alongside its Opus copy, a YouTube video once the
+    /// server has it.
+    pub fn readiness(&self, entry: &Entry) -> Readiness {
+        let audio = self.audio_readiness(entry);
+        let level = match entry.source {
+            Source::Library => self.loudness.level(Source::Library, &entry.source_id, || self.library.clone().map(Input::Library)),
+            Source::Youtube if audio == Readiness::Ready => {
+                let path = match &*self.youtube.fetch(&entry.source_id).borrow() {
+                    FetchState::Ready { path, .. } => Some(path.clone()),
+                    _ => None,
+                };
+                self.loudness.level(Source::Youtube, &entry.source_id, || path.map(Input::File))
+            }
+            Source::Youtube => return audio,
+        };
+        match (audio, level) {
+            (Readiness::Ready, Level::Measuring) => Readiness::Waiting,
+            (audio, _) => audio,
+        }
+    }
+
     /// Whether an entry's audio is there to play: a library track once its Opus copy is made (or
     /// failed to be: then everyone gets the lossless feed); a YouTube video once the server has
     /// fetched it. Asking starts either.
-    pub fn readiness(&self, entry: &Entry) -> Readiness {
+    fn audio_readiness(&self, entry: &Entry) -> Readiness {
         match entry.source {
             Source::Library => match self.plan(entry).opus {
                 Feed::Copy(kind) => match self.copy(entry, kind).map(|rx| rx.borrow().clone()) {
@@ -234,19 +275,12 @@ impl Music {
     }
 
     /// Gets the entries about to play ready (the current one and the next two): YouTube's fetched,
-    /// the library's Opus copies made and, in a room with a lossless listener, the CD-quality
-    /// copies of its current and next tracks.
+    /// the library's Opus copies made, every one measured and, in a room with a lossless
+    /// listener, the CD-quality copies of its current and next tracks.
     fn prefetch(&self, channel_id: &str, state: &RoomState) {
         let soon: Vec<&Entry> = state.current.iter().map(|c| &c.entry).chain(state.queue.iter().take(2)).collect();
         for entry in &soon {
-            match entry.source {
-                Source::Youtube => drop(self.youtube.fetch(&entry.source_id)),
-                Source::Library => {
-                    if let Feed::Copy(kind) = self.plan(entry).opus {
-                        drop(self.copy(entry, kind));
-                    }
-                }
-            }
+            drop(self.readiness(entry));
         }
         if !self.lossless_rooms.lock().unwrap().contains(channel_id) {
             return;
@@ -291,6 +325,7 @@ pub fn start(app: Arc<crate::AppState>) {
     tokio::spawn(async move {
         let mut every = tokio::time::interval(Duration::from_millis(250));
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut measured = 0;
         loop {
             every.tick().await;
             let music = &ticking.music;
@@ -308,8 +343,16 @@ pub fn start(app: Arc<crate::AppState>) {
                 broadcast(&ticking, channel_id, state).await;
             }
             let playing = music.rooms.playing().await;
+            // A measurement ended: rooms playing get the gains of what they play next (a track that
+            // waits for its own goes out as it starts).
+            let ended = music.loudness.ended();
+            let remeasured = ended != measured;
+            measured = ended;
             for channel_id in &playing {
                 let state = music.rooms.get(channel_id).await;
+                if remeasured && !changed.iter().any(|(changed, _)| changed == channel_id) {
+                    broadcast(&ticking, channel_id, &state).await;
+                }
                 live.extend(state.current.iter().map(|c| c.entry.id.clone()));
                 live.extend(state.next().map(|e| e.id.clone()));
             }

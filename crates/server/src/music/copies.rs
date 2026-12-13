@@ -13,20 +13,18 @@
 //!   (96, 192), from hi-res, multichannel, ALAC or WAV originals. Resampled with soxr where ffmpeg
 //!   has it, the step to 16 bits dithered (high-passed triangular).
 //!
-//! Neither is ever loudness-processed: gain is the player's, one clean multiplier per track.
+//! Neither is ever loudness-processed: the server measures how loud each track is
+//! (crate::music::loudness) and the player applies the gain, one clean multiplier per track.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::StreamExt;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{watch, Semaphore};
 
-use super::ffmpeg::Ffmpeg;
+use super::ffmpeg::{run_fed, Ffmpeg};
 use super::library::Library;
 use super::youtube::{on_disk, still_good, FetchState};
 
@@ -132,41 +130,10 @@ impl Copies {
         let path = self.dir.join(format!("{id}.{}", kind.ext()));
         let part = self.dir.join(format!("{id}.{}.part", kind.ext()));
         let original = library.original(item, None).await.map_err(|e| format!("Jellyfin: {e}"))?;
-        let mut child = Command::new(&self.ffmpeg.binary)
-            .args(self.args(kind, &part))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("ffmpeg not available: {e}"))?;
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        let mut stderr = child.stderr.take().ok_or("no stderr")?;
-        let errors = tokio::spawn(async move {
-            let mut text = Vec::new();
-            let _ = stderr.read_to_end(&mut text).await;
-            text
-        });
-        // The original goes in as it arrives; ffmpeg may stop reading early on an error.
-        let mut body = original.bytes_stream();
-        let mut fed = Ok(());
-        while let Some(chunk) = body.next().await {
-            match chunk {
-                Ok(bytes) => {
-                    if stdin.write_all(&bytes).await.is_err() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    fed = Err(format!("Jellyfin: {e}"));
-                    break;
-                }
-            }
-        }
-        drop(stdin);
-        let status = child.wait().await.map_err(|e| e.to_string())?;
-        let errors = errors.await.unwrap_or_default();
-        fed?;
+        let mut command = Command::new(&self.ffmpeg.binary);
+        command.args(self.args(kind, &part));
+        // The original goes in as it arrives.
+        let (status, errors) = run_fed(command, Some(original)).await?;
         if !status.success() {
             let _ = tokio::fs::remove_file(&part).await;
             return Err(format!("ffmpeg: {}", super::youtube::tail(&errors)));

@@ -2,7 +2,8 @@
 //! fields Flux reads, as Jellyfin's AudioController and items API give them and Volumes reads
 //! them on the owner's server), MusicBrainz, athion-books (`POST /v1/music/requests`), LiveKit's
 //! room list, a yt-dlp script with canned searches and downloads, and an ffmpeg script that
-//! "makes" copies by writing out what it is fed (and says what it was asked).
+//! "makes" copies by writing out what it is fed (and says what it was asked) and measures tracks
+//! as ebur128 would.
 
 mod common;
 
@@ -237,9 +238,11 @@ async fn livekit_rooms(State(seen): State<Shared>, headers: HeaderMap) -> Respon
     Json(json!({ "rooms": rooms })).into_response()
 }
 
-/// ffmpeg's stand-in: `-version` answers; a loudness pass ("-" as output) reports -12 LUFS; a copy
-/// is what it is fed, written to its output (the last argument). Each copy's arguments go to
-/// ffmpeg.log; while `ffmpeg-fails` exists, copies fail.
+/// ffmpeg's stand-in: `-version` answers; a loudness pass ("-" as output) reports a library
+/// original (fed on its input) at -10 LUFS peaking at +0.5 dBTP and a YouTube video (a file) at
+/// -20 LUFS peaking at -5, in ebur128's words, its arguments to measured.log (it takes a second
+/// while `measure-slow` exists); a copy is what it is fed, written to its output (the last
+/// argument). Each copy's arguments go to ffmpeg.log; while `ffmpeg-fails` exists, copies fail.
 const FAKE_FFMPEG: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 last=""
@@ -248,11 +251,21 @@ for arg in "$@"; do
   last="$arg"
 done
 if [ "$last" = "-" ]; then
-  printf 'Summary:
+  case "$*" in
+    *pipe:0*) cat > /dev/null; i="-10.0"; peak="0.5" ;;
+    *) i="-20.0"; peak="-5.0" ;;
+  esac
+  if [ -e "$here/measure-slow" ]; then sleep 1; fi
+  echo "$@" >> "$here/measured.log"
+  printf '[Parsed_ebur128_0 @ 0x1] Summary:
 
   Integrated loudness:
-    I:         -12.0 LUFS
-' >&2
+    I:         %s LUFS
+    Threshold: -20.0 LUFS
+
+  True peak:
+    Peak:       %s dBFS
+' "$i" "$peak" >&2
   exit 0
 fi
 echo "$@" >> "$here/ffmpeg.log"
@@ -922,30 +935,92 @@ async fn a_track_whose_copy_cant_be_made_plays_from_its_original() {
 async fn lossy_originals_go_out_as_they_are_and_gains_come_with_entries() {
     let w = world_with_copies(10_000).await;
     let _maya = w.join("maya").await;
-    let (_, state) = w.add("maya", "library", "t4", false).await;
-    assert!(state["current"]["startedAt"].is_i64(), "an MP3 needs no copy");
+    w.add("maya", "library", "t4", false).await;
+    // An MP3 needs no copy: it starts once it is measured.
+    let state = w.started("maya").await;
     let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
     for quality in ["opus", "lossless"] {
         let (_, given) = w.stream_url("maya", &current, quality).await;
         assert_eq!((given["codec"].as_str(), given["lossless"].as_bool(), given["bitrate"].as_u64()), (Some("mp3"), Some(false), Some(320_000)));
     }
     assert!(!w.ffmpeg_log().contains("libopus"), "{}", w.ffmpeg_log());
-    // Gains: the track's and its album's from Jellyfin, YouTube's measured once it is fetched.
-    let (_, state) = w.add("maya", "library", "t1", false).await;
-    let queued = &state["queue"][0];
-    assert_eq!((queued["gain"].as_f64(), queued["albumGain"].as_f64(), queued["albumId"].as_str()), (Some(-9.5), Some(-7.0), Some("al1")));
-    w.get("maya", &format!("/music/rooms/{}/youtube?q=someone", w.voice)).await;
-    w.add("maya", "youtube", "okokokokoko", false).await;
-    let mut measured = None;
-    for _ in 0..60 {
-        let (_, room) = w.get("maya", &format!("/music/rooms/{}", w.voice)).await;
-        measured = room["queue"].as_array().unwrap().iter().find(|e| e["sourceId"] == "okokokokoko").and_then(|e| e["gain"].as_f64());
-        if measured.is_some() {
-            break;
+}
+
+/// A queued entry of the room once `ready` says it is, as `name` reads the room.
+async fn queued_until(w: &World, name: &str, source_id: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..100 {
+        let (_, room) = w.get(name, &format!("/music/rooms/{}", w.voice)).await;
+        if let Some(entry) = room["queue"].as_array().unwrap().iter().find(|e| e["sourceId"] == source_id && ready(e)) {
+            return entry.clone();
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(measured, Some(-6.0), "-12 LUFS measured: 6 dB down to -18");
+    panic!("{source_id} never came ready")
+}
+
+#[tokio::test]
+async fn every_track_is_measured_once_and_brought_to_minus_14_lufs() {
+    let w = world_with_copies(10_000).await;
+    let _maya = w.join("maya").await;
+    let mut tim = w.join("tim").await;
+    let (_, state) = w.add("maya", "library", "t2", false).await;
+    assert!(state["peakSafeGains"].as_bool().unwrap(), "gains are volume matching's");
+    w.started("maya").await;
+    // Until it is measured, a library track has Jellyfin's gain moved to -14 LUFS, turned down only.
+    let (_, state) = w.add("maya", "library", "t1", false).await;
+    assert_eq!(state["queue"][0]["gain"].as_f64(), Some(-5.5));
+    // Its original, measured as Jellyfin sends it: -10 LUFS peaking at +0.5 comes down 4 dB; in
+    // album order, the album's -11 LUFS (Jellyfin's -7 to -18) comes down 3.
+    let library = queued_until(&w, "maya", "t1", |e| e["gain"].as_f64() == Some(-4.0)).await;
+    assert_eq!((library["albumGain"].as_f64(), library["albumId"].as_str()), (Some(-3.0), Some("al1")));
+    // YouTube's audio, measured once the server has it: -20 LUFS peaking at -5 comes up 4, not 6.
+    w.get("maya", &format!("/music/rooms/{}/youtube?q=someone", w.voice)).await;
+    drain_messages(&mut tim).await;
+    let (_, state) = w.add("maya", "youtube", "okokokokoko", false).await;
+    assert!(state["queue"][1]["gain"].is_null(), "not measured before the server has it");
+    // A measurement that ends goes to everyone in the room, with the same gain for each.
+    let mut sent = None;
+    for _ in 0..10 {
+        let state = next_state(&mut tim).await;
+        sent = state["queue"].as_array().unwrap().iter().find(|e| e["sourceId"] == "okokokokoko").and_then(|e| e["gain"].as_f64());
+        if sent.is_some() {
+            break;
+        }
+    }
+    assert_eq!(sent, Some(4.0));
+    let video = queued_until(&w, "maya", "okokokokoko", |e| e["gain"].is_f64()).await;
+    assert_eq!(video["gain"].as_f64(), Some(4.0));
+    let measured = std::fs::read_to_string(w.dir.join("measured.log")).unwrap();
+    assert_eq!(measured.matches("pipe:0").count(), 2, "each library track once, from its original: {measured}");
+    assert_eq!(measured.matches("okokokokoko").count(), 1, "the video once, from the server's file: {measured}");
+    assert!(measured.contains("ebur128=peak=true:framelog=verbose"), "{measured}");
+
+    // Measured once for good: a server started again reads it back rather than measuring again.
+    let again = std::sync::Arc::new(flux_server::music::loudness::Loudness::new(w.pool.clone(), w.state.music.ffmpeg.clone()));
+    let level = again.level(flux_server::music::room::Source::Youtube, "okokokokoko", || {
+        Some(flux_server::music::loudness::Input::File("/nowhere".into()))
+    });
+    assert_eq!(level, flux_server::music::loudness::Level::Measuring);
+    for _ in 0..50 {
+        if again.known(flux_server::music::room::Source::Youtube, "okokokokoko").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let kept = again.known(flux_server::music::room::Source::Youtube, "okokokokoko").unwrap();
+    assert_eq!((kept.integrated, kept.true_peak), (-20.0, -5.0));
+    assert_eq!(std::fs::read_to_string(w.dir.join("measured.log")).unwrap(), measured, "nothing measured again");
+}
+
+#[tokio::test]
+async fn a_track_waits_for_its_measurement_so_it_plays_at_its_level_from_the_start() {
+    let w = world_with_copies(10_000).await;
+    let _maya = w.join("maya").await;
+    std::fs::write(w.dir.join("measure-slow"), b"").unwrap();
+    let (_, state) = w.add("maya", "library", "t4", false).await;
+    assert_eq!(state["current"]["loading"], true, "an MP3 needs no copy, but it is measured first");
+    let state = w.started("maya").await;
+    assert_eq!(state["current"]["entry"]["gain"].as_f64(), Some(-4.0));
 }
 
 #[tokio::test]

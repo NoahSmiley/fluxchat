@@ -26,11 +26,20 @@ pub const MAX_PER_PERSON: usize = 50;
 /// How long a notice ("Skipped ...") stays shown.
 pub const NOTICE_MS: i64 = 8000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Library,
     Youtube,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Library => "library",
+            Source::Youtube => "youtube",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,11 +63,11 @@ pub struct Entry {
     /// Bytes of the original file, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
-    /// The gain that brings the track to -18 LUFS, in dB: Jellyfin's for the library, measured by
-    /// the server for YouTube.
+    /// Jellyfin's gain for a library track, in dB to -18 LUFS, as the room keeps it. Clients are
+    /// sent the playback gain in its place (crate::music::loudness, `Music::entry_view`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gain: Option<f32>,
-    /// The same for the whole album, for tracks played in album order.
+    /// The same for the track's whole album, for tracks played in album order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album_gain: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

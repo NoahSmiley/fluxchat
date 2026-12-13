@@ -145,33 +145,17 @@ pub struct YouTube {
     dir: PathBuf,
     remembered: Mutex<HashMap<String, (Video, Instant)>>,
     fetches: Mutex<HashMap<String, watch::Receiver<FetchState>>>,
-    ffmpeg: Arc<super::ffmpeg::Ffmpeg>,
-    /// Measured gains by video id (None: not measurable).
-    gains: Mutex<HashMap<String, Option<f32>>>,
 }
 
 impl YouTube {
-    pub fn new(binary: PathBuf, cache_dir: PathBuf, ffmpeg: Arc<super::ffmpeg::Ffmpeg>) -> Self {
+    pub fn new(binary: PathBuf, cache_dir: PathBuf) -> Self {
         Self {
             binary,
             slots: Arc::new(Semaphore::new(AT_ONCE)),
             dir: cache_dir,
             remembered: Mutex::default(),
             fetches: Mutex::default(),
-            ffmpeg,
-            gains: Mutex::default(),
         }
-    }
-
-    /// The gain that brings a fetched video's audio to -18 LUFS, in dB, once it is measured.
-    pub fn gain(&self, id: &str) -> Option<f32> {
-        if let Some(gain) = self.gains.lock().unwrap().get(id) {
-            return *gain;
-        }
-        let done: Value = serde_json::from_slice(&std::fs::read(self.dir.join(format!("{id}.done"))).ok()?).ok()?;
-        let gain = done["gain"].as_f64().map(|g| g as f32);
-        self.gains.lock().unwrap().insert(id.to_string(), gain);
-        gain
     }
 
     /// Runs yt-dlp with `args` and `target` after `--`, so a target starting with "-" is never
@@ -355,10 +339,9 @@ impl YouTube {
         if expected.is_some_and(|expected| expected != size) || size == 0 {
             return Err(format!("got {size} bytes of {expected:?}"));
         }
-        // How loud it is, so it plays as loud as the library (whose gains Jellyfin measures).
-        let gain = self.ffmpeg.loudness(&path).await.map(|lufs| super::ffmpeg::TARGET_LUFS - lufs);
-        self.gains.lock().unwrap().insert(id.to_string(), gain);
-        let done = serde_json::json!({ "ext": ext, "size": size, "gain": gain });
+        // Its loudness is measured once it is here (crate::music::loudness). Markers from before
+        // carry a "gain" that is never read: ffmpeg 5.1 measured every video as 0 LUFS.
+        let done = serde_json::json!({ "ext": ext, "size": size });
         tokio::fs::write(self.dir.join(format!("{id}.done")), done.to_string())
             .await
             .map_err(|e| e.to_string())?;
