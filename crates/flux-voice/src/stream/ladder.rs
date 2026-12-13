@@ -92,6 +92,77 @@ pub fn rungs(width: u32, height: u32) -> Vec<(u32, u32)> {
     out
 }
 
+/// What holds the stream under its preset (its size, frame rate and bitrate), for the stream's
+/// stats: the readout says why, not just what.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Held {
+    /// Nothing: the preset's size, frame rate and bitrate.
+    #[default]
+    No,
+    /// The network's estimate (the streamer's own upload to the server).
+    Bandwidth,
+    /// The server's stream upload budget over the copies it sends (`set_upload_cap`).
+    UploadCap,
+    /// The hardware encoder could not keep up with a bigger size.
+    EncoderSpeed,
+    /// The hardware encoder dropped frames to hold the bitrate.
+    EncoderDrops,
+    /// No encoder session opens at the bigger sizes (NVENC's H.264 stops at 4096 wide).
+    NoEncoder,
+}
+
+impl Held {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Held::No => "",
+            Held::Bandwidth => "bandwidth",
+            Held::UploadCap => "upload",
+            Held::EncoderSpeed => "encoder",
+            Held::EncoderDrops => "drops",
+            Held::NoEncoder => "noEncoder",
+        }
+    }
+}
+
+/// The lower simulcast layer below a stream of `size` at `fps` (docs/STREAMING.md, "Layers"):
+/// its size and bitrate, or none for a stream of 540 lines or fewer. The largest rung of at most
+/// 720 lines (360 below a 720p stream) whose floor ([`floor_bps`]) fits 1.75 times over in
+/// [`LOW_LAYER_MAX_BPS`] and a third of the stream's own bitrate, at twice its floor or that room.
+///
+/// It is what a viewer whose connection can't carry the stream gets instead: with one layer the
+/// server can only keep sending it, and a viewer held to 12 Mbit/s by its downlink (or the
+/// streamer's home upload) froze for the whole of a 30 s run at 1080p60 and 12 Mbps (0.2 frames
+/// a second shown, 27% of packets lost, 33 keyframe requests that every other viewer paid for
+/// too), one at 6 Mbit/s never showed a frame.
+pub fn low_layer(
+    codec: Codec,
+    size: (u32, u32),
+    fps: u32,
+    stream_bps: u64,
+) -> Option<((u32, u32), u64)> {
+    let short = size.0.min(size.1);
+    if short <= 540 {
+        return None;
+    }
+    let lines = if short > 720 { 720 } else { 360 };
+    let room = LOW_LAYER_MAX_BPS.min(stream_bps / 3);
+    let fits: Vec<(u32, u32)> = rungs(size.0, size.1)
+        .into_iter()
+        .filter(|&(w, h)| w.min(h) <= lines)
+        .collect();
+    let floor = |&(w, h): &(u32, u32)| floor_bps(codec, w, h, fps);
+    let pick = fits
+        .iter()
+        .find(|r| floor(r) * 7 / 4 <= room)
+        .or(fits.last())
+        .copied()?;
+    Some((pick, (2 * floor(&pick)).min(room).max(LOW_LAYER_MIN_BPS)))
+}
+
+/// The most the lower simulcast layer spends: what a viewer on a slow connection still carries.
+pub const LOW_LAYER_MAX_BPS: u64 = 4_500_000;
+const LOW_LAYER_MIN_BPS: u64 = 600_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     None,
@@ -134,6 +205,13 @@ pub struct Ladder {
     last_key: Instant,
     /// Seconds in a row with encoder drops outside the grace.
     drop_seconds: u32,
+    /// Why the stream is below its first rung or frame rate (the last step down's reason).
+    stepped: Held,
+    /// Sizes no encoder opened at were given up (the first rung is then smaller than the
+    /// capture).
+    gave_up: bool,
+    /// The frame rate the stream started at (the preset's).
+    target_fps: u32,
 }
 
 impl Ladder {
@@ -166,6 +244,41 @@ impl Ladder {
             started: Instant::now(),
             last_key: Instant::now(),
             drop_seconds: 0,
+            stepped: if rung > 0 {
+                Held::EncoderSpeed
+            } else {
+                Held::No
+            },
+            gave_up: false,
+            target_fps: fps.max(1),
+        }
+    }
+
+    /// What holds the stream under its preset now.
+    pub fn held(&self) -> Held {
+        if self.rung > 0 || self.fps < self.target_fps {
+            return self.stepped;
+        }
+        if self.gave_up {
+            return Held::NoEncoder;
+        }
+        // Within 3% of the preset's bitrate counts as at it (WebRTC's share for the top layer
+        // comes out a little under the publication's ceiling).
+        if self.bps() * 100 < self.cap_bps * 97 {
+            if self.upload_cap_bps != 0 && self.upload_cap_bps <= self.target_bps {
+                return Held::UploadCap;
+            }
+            return Held::Bandwidth;
+        }
+        Held::No
+    }
+
+    /// The reason a step down for the network's estimate (or the upload cap) has.
+    fn network_reason(&self) -> Held {
+        if self.upload_cap_bps != 0 && self.upload_cap_bps <= self.target_bps {
+            Held::UploadCap
+        } else {
+            Held::Bandwidth
         }
     }
 
@@ -259,6 +372,34 @@ impl Ladder {
         matches!(self.speed_floor, Some((floor, until)) if rung < floor && now < until)
     }
 
+    /// The target changed size (a window resized): rungs for its new shape, so every size keeps
+    /// it. A stream at its first rung stays there (the new size), one stepped down goes to the
+    /// rung nearest the lines it had. A new session (a keyframe).
+    pub fn set_source(&mut self, size: (u32, u32), now: Instant) -> Change {
+        let lines = {
+            let (w, h) = self.size();
+            w.min(h)
+        };
+        let was_first = self.rung == 0;
+        self.rungs = rungs(size.0, size.1);
+        let rung = if was_first {
+            0
+        } else {
+            self.rungs
+                .iter()
+                .position(|&(w, h)| w.min(h) <= lines)
+                .unwrap_or(self.rungs.len() - 1)
+        };
+        self.speed_floor = None;
+        self.gave_up = false;
+        self.resize(rung, now)
+    }
+
+    /// The preset's bitrate.
+    pub fn preset_bps(&self) -> u64 {
+        self.cap_bps
+    }
+
     /// No encoder session opens at the current size (a hardware limit: most H.264 encoders,
     /// NVENC's included, stop at 4096 pixels wide, short of a 5120x1440 display). Drops this
     /// rung and every larger one for the rest of the stream and moves to the next one down.
@@ -269,6 +410,7 @@ impl Ladder {
         }
         self.rungs.drain(..=self.rung);
         self.rung = 0;
+        self.gave_up = true;
         self.below_since = None;
         self.above_since = None;
         self.slow_since = None;
@@ -294,6 +436,7 @@ impl Ladder {
                     let since = *self.below_since.get_or_insert(now);
                     let far = (bps as f64) < floor as f64 * FAR_BELOW;
                     if self.sustained(since, far, now) {
+                        self.stepped = self.network_reason();
                         return self.resize(self.rung + 1, now);
                     }
                 } else {
@@ -318,6 +461,7 @@ impl Ladder {
                 if fits < MIN_DETAIL_FPS && self.rung < last && constrained {
                     let since = *self.below_since.get_or_insert(now);
                     if self.sustained(since, false, now) {
+                        self.stepped = self.network_reason();
                         return self.resize(self.rung + 1, now);
                     }
                 } else {
@@ -331,6 +475,7 @@ impl Ladder {
                 if want < self.fps {
                     self.fps = want;
                     self.above_since = None;
+                    self.stepped = self.network_reason();
                 } else if want > self.fps {
                     let since = *self.above_since.get_or_insert(now);
                     if now.duration_since(since) >= UP_AFTER / 2 {
@@ -371,6 +516,7 @@ impl Ladder {
         }
         self.drop_seconds = 0;
         self.below_since = None;
+        self.stepped = Held::EncoderDrops;
         match self.mode {
             ContentMode::Motion if self.rung + 1 < self.rungs.len() => {
                 // Not straight back up while the estimate stays where it is.
@@ -419,6 +565,7 @@ impl Ladder {
             return Change::None;
         }
         self.slow_since = None;
+        self.stepped = Held::EncoderSpeed;
         match self.mode {
             ContentMode::Motion if self.rung + 1 < self.rungs.len() => {
                 self.speed_floor = Some((self.rung + 1, now + SPEED_HOLD));
@@ -822,6 +969,130 @@ mod tests {
                 Change::Rate { .. }
             ));
         }
+    }
+
+    #[test]
+    fn the_readout_says_what_holds_the_stream() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (1920, 1080),
+            60,
+            12_000_000,
+            0,
+        );
+        assert_eq!(l.held(), Held::No);
+        let _ = l.on_target(50_000_000, t(base, 0));
+        assert_eq!(l.held(), Held::No);
+        // Two copies of a 12 Mbps budget: 6 each.
+        let _ = l.set_upload_cap(6_000_000, t(base, 100));
+        assert_eq!(l.held(), Held::UploadCap);
+        let _ = l.set_upload_cap(0, t(base, 200));
+        // The streamer's own upload, then a step down for it.
+        l.set_output(1_900_000);
+        let _ = l.on_target(2_000_000, t(base, 300));
+        assert_eq!(l.held(), Held::Bandwidth);
+        assert!(matches!(
+            l.on_target(2_000_000, t(base, 4_500)),
+            Change::Resize { .. }
+        ));
+        assert_eq!(l.held(), Held::Bandwidth);
+        // A slow encoder at the start, and a size no encoder opens at.
+        let s = Ladder::new(
+            ContentMode::Motion,
+            Codec::Hevc,
+            (3456, 2234),
+            120,
+            40_000_000,
+            1,
+        );
+        assert_eq!(s.held(), Held::EncoderSpeed);
+        let mut g = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (5120, 1440),
+            144,
+            40_000_000,
+            0,
+        );
+        assert!(g.give_up_size());
+        assert_eq!(g.held(), Held::NoEncoder);
+    }
+
+    /// A window resized while it streams: every rung follows its new shape.
+    #[test]
+    fn a_resized_target_keeps_its_shape_at_every_rung() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (1080, 1080),
+            60,
+            12_000_000,
+            0,
+        );
+        assert_eq!(l.size(), (1080, 1080));
+        // Made 16:9: the new size, not the square it started at.
+        assert_eq!(
+            l.set_source((1920, 1080), t(base, 100)),
+            Change::Resize {
+                width: 1920,
+                height: 1080,
+                bps: 12_000_000,
+                fps: 60
+            }
+        );
+        assert_eq!(l.size(), (1920, 1080));
+        // A step down, then 21:9: the rung of the same lines at the new shape.
+        l.set_output(2_000_000);
+        let _ = l.on_target(2_000_000, t(base, 200));
+        assert!(matches!(
+            l.on_target(2_000_000, t(base, 4_500)),
+            Change::Resize { .. }
+        ));
+        assert_eq!(l.size(), (1280, 720));
+        assert!(matches!(
+            l.set_source((2520, 1080), t(base, 5_000)),
+            Change::Resize {
+                width: 1680,
+                height: 720,
+                ..
+            }
+        ));
+        // A tall window.
+        let _ = l.set_source((1080, 1920), t(base, 6_000));
+        let (w, h) = l.size();
+        assert_eq!(w.min(h), 720);
+        assert!(h > w);
+    }
+
+    #[test]
+    fn the_lower_layer_fits_a_slow_connection() {
+        // 1080p60 at 12 Mbps: 1280x720 at about 3.9 Mbps (H.264), 2.7 (HEVC).
+        let (size, bps) = low_layer(Codec::H264, (1920, 1080), 60, 12_000_000).unwrap();
+        assert_eq!(size, (1280, 720));
+        assert!((3_800_000..=3_950_000).contains(&bps), "{bps}");
+        let (_, hevc) = low_layer(Codec::Hevc, (1920, 1080), 60, 12_000_000).unwrap();
+        assert!(hevc < 2_800_000, "{hevc}");
+        // Never more than a third of a stream held low (four copies of a 24 Mbps budget).
+        let (_, bps) = low_layer(Codec::H264, (1920, 1080), 60, 6_000_000).unwrap();
+        assert_eq!(bps, 2_000_000);
+        // 32:9 at 1440p: 720 lines would need 7.7 Mbps, so 540.
+        let (size, bps) = low_layer(Codec::H264, (3620, 1018), 60, 20_000_000).unwrap();
+        assert_eq!(size.1, 540);
+        assert!(bps <= LOW_LAYER_MAX_BPS);
+        // 720p: a 360-line layer; 540 lines and under: none.
+        assert_eq!(
+            low_layer(Codec::H264, (1280, 720), 60, 6_000_000)
+                .unwrap()
+                .0,
+            (640, 360)
+        );
+        assert_eq!(low_layer(Codec::H264, (960, 540), 60, 3_000_000), None);
+        // Source at 144 fps: a smaller layer rather than a costlier one.
+        let (size, bps) = low_layer(Codec::H264, (5120, 1440), 144, 50_000_000).unwrap();
+        assert!(size.1 <= 540 && bps <= LOW_LAYER_MAX_BPS, "{size:?} {bps}");
     }
 
     #[test]

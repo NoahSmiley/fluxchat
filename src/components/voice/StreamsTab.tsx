@@ -6,20 +6,29 @@ import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import type { ScreenShareInfo } from "@/stores/voice/index.js";
 import { Avatar, Badge, Button, IconButton, Popover } from "@/components/ui/index.js";
 import { glideFlow } from "@/lib/glideFlow.js";
+import { viewersReceived } from "@/stores/voice/stream-report.js";
 import { nativeStreamDetails, nativeStreamSummary, PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { StreamTile } from "./StreamTile.js";
 import { bringBackStream, stopWatching, watchStream } from "./watchActions.js";
 
-/** Everything the engine measures about our stream. */
+/** Everything the engine measures about our stream, and what each viewer says they get of it. */
 function StreamDetails() {
   const { stats, codec, caps } = useGoLiveStore(useShallow((s) => ({ stats: s.stats, codec: s.codec, caps: s.caps })));
+  const { room, self, people } = useVoiceStore(useShallow((s) => ({ room: s.screenRoom, self: s.localIdentity, people: s.participants })));
   if (!stats || stats.width === 0) return <p className="stream-details-empty">Measuring the first second.</p>;
   const encoder = caps?.find((c) => c.codec === (codec ?? stats.codec))?.name ?? null;
+  // Read as the stats come, once a second: the viewers' reports are room attributes.
+  const viewers = room && self
+    ? [...viewersReceived(room.remoteParticipants.values(), self)].map(([member, received]) => ({
+      name: people.find((p) => p.userId === member)?.username ?? "A viewer",
+      received,
+    }))
+    : [];
   return (
     <div className="stream-details">
       <span className="type-2xs stream-details-title">Your stream</span>
       <dl className="stream-details-rows">
-        {nativeStreamDetails(stats, encoder).map((row) => (
+        {nativeStreamDetails(stats, encoder, viewers).map((row) => (
           <div key={row.label} className="stream-details-row">
             <dt>{row.label}</dt>
             <dd>{row.value}</dd>

@@ -156,6 +156,19 @@ pub unsafe fn get_i64(v: CFTypeRef) -> Option<i64> {
         .then_some(out)
 }
 
+/// Reads a CFNumber as a double (`None` for anything else).
+///
+/// # Safety
+/// `v` must be a live CF object or null.
+pub unsafe fn get_f64(v: CFTypeRef) -> Option<f64> {
+    if v.is_null() || CFGetTypeID(v) != CFNumberGetTypeID() {
+        return None;
+    }
+    let mut out = 0f64;
+    (CFNumberGetValue(v, kCFNumberFloat64Type, &mut out as *mut f64 as *mut c_void) != 0)
+        .then_some(out)
+}
+
 /// Reads a CFBoolean (`None` for anything else).
 ///
 /// # Safety

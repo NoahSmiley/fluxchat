@@ -21,17 +21,19 @@ use objc2_core_media::{CMSampleBuffer, CMTime as ObjcCMTime, CMTimeFlags};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCFrameStatus, SCRunningApplication, SCShareableContent, SCStream,
-    SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoDisplayTime, SCStreamFrameInfoStatus,
-    SCStreamOutput, SCStreamOutputType, SCWindow,
+    SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoContentRect,
+    SCStreamFrameInfoContentScale, SCStreamFrameInfoDisplayTime, SCStreamFrameInfoScaleFactor,
+    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 
 use super::cf;
 use super::ffi::*;
 use super::surface::Surface;
 use crate::clock::host_ticks_to_now_us;
+use crate::pacer::Pacer;
 use crate::{
-    AudioChunk, AudioSink, CaptureConfig, CaptureTarget, Capturer, Frame, FrameSink, Result,
-    StreamError, TargetKind,
+    fit_within, AudioChunk, AudioSink, CaptureConfig, CaptureTarget, Capturer, Frame, FrameSink,
+    Result, SizeBudget, StreamError, TargetKind,
 };
 
 /// How often a still screen's last frame is sent again.
@@ -227,21 +229,81 @@ pub fn list_targets() -> Result<Vec<CaptureTarget>> {
     Ok(out)
 }
 
-/// Fits `(w, h)` inside `max` keeping the aspect ratio; even dimensions (4:2:0).
-pub(crate) fn fit(w: u32, h: u32, max: Option<(u32, u32)>) -> (u32, u32) {
-    let Some((mw, mh)) = max else {
-        return ((w & !1).max(2), (h & !1).max(2));
-    };
-    let s = (mw as f64 / w as f64).min(mh as f64 / h as f64).min(1.0);
-    (even(w as f64 * s), even(h as f64 * s))
+/// Frames below the display's rate: the pacer, and a frame that came too early for it (its
+/// surface, timestamp, and when it goes if nothing newer replaces it).
+struct Pacing {
+    pacer: Pacer,
+    pending: Option<(Surface, i64, i64)>,
+}
+
+/// Following the target's size (a window resized): ScreenCaptureKit scales a resized window into
+/// the frame size it was started with, keeping its shape, so a window that changes shape came out
+/// with bars at the old size (a window made 16:9 after it started square stayed a square). The
+/// stream is reconfigured to the budget's size for the new shape instead.
+struct Resize {
+    budget: Option<SizeBudget>,
+    /// The size frames come at, and the one asked for (until frames come at it).
+    size: (u32, u32),
+    asked: Option<(u32, u32)>,
+    /// A new size seen, and since when (on `now_us`): followed once it has held
+    /// [`crate::RESIZE_SETTLE`].
+    seen: Option<((u32, u32), i64)>,
+    /// The running stream (cleared at stop: it holds the output that holds this).
+    stream: Option<SendBox<Retained<SCStream>>>,
+    settings: StreamSettings,
+}
+
+/// The stream configuration's settings other than its size.
+#[derive(Clone, Copy)]
+struct StreamSettings {
+    interval_rate: u32,
+    cursor: bool,
+    audio: bool,
+}
+
+/// A configuration for frames of `width` x `height`.
+fn stream_config(width: u32, height: u32, s: StreamSettings) -> Retained<SCStreamConfiguration> {
+    // SAFETY: setters on a fresh configuration object.
+    unsafe {
+        let c = SCStreamConfiguration::new();
+        c.setWidth(width as usize);
+        c.setHeight(height as usize);
+        c.setMinimumFrameInterval(ObjcCMTime {
+            value: 1,
+            timescale: s.interval_rate as i32,
+            flags: CMTimeFlags::Valid,
+            epoch: 0,
+        });
+        c.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+        c.setShowsCursor(s.cursor);
+        // Frames held by the encoder and the zero-hertz repeat come out of this pool.
+        c.setQueueDepth(8);
+        c.setScalesToFit(true);
+        c.setPreservesAspectRatio(true);
+        if s.audio {
+            c.setCapturesAudio(true);
+            c.setSampleRate(48_000);
+            c.setChannelCount(2);
+            c.setExcludesCurrentProcessAudio(true);
+        }
+        c
+    }
+}
+
+/// Whether two frame sizes are the same but for rounding.
+fn same_size(a: (u32, u32), b: (u32, u32)) -> bool {
+    a.0.abs_diff(b.0) <= 4 && a.1.abs_diff(b.1) <= 4
 }
 
 /// What the capture callbacks share with the repeat thread and the capturer.
 struct Shared {
+    resize: Mutex<Resize>,
     frames: Mutex<FrameSink>,
     audio: Mutex<Option<AudioSink>>,
     /// The last new frame, for zero-hertz repeats.
     last: Mutex<Option<Surface>>,
+    /// Set when the stream's frame rate is below the display's (`crate::pacer`).
+    pacing: Option<Mutex<Pacing>>,
     /// When a frame (new or repeated) was last delivered, on `now_us`.
     last_delivery_us: AtomicI64,
     repeat: Mutex<bool>,
@@ -294,8 +356,136 @@ impl Shared {
                 _ => crate::now_us(),
             };
             let surface = Surface::retain(pb);
+            self.follow_size(info, (surface.width(), surface.height()));
+            if let Some(pacing) = &self.pacing {
+                // Below the display's rate: as it comes, or held for the pacer (a newer frame
+                // replaces it; the repeat thread sends it when its time is up). The pacer goes by
+                // when the frame was on screen, on whole refreshes, not by when this callback
+                // ran: its jitter at an even 2:1 (120 changes a second into 60) picked frames 8,
+                // 17 and 25 ms apart.
+                let now = crate::now_us();
+                let shown = ts.min(now);
+                let mut p = pacing.lock().unwrap();
+                if !p.pacer.ready(shown) {
+                    let until = p.pacer.held_until(now);
+                    p.pending = Some((surface, ts, until));
+                    drop(p);
+                    self.wake.notify_all();
+                    return;
+                }
+                p.pacer.sent(shown);
+                p.pending = None;
+            }
             *self.last.lock().unwrap() = Some(surface.clone());
             self.deliver(surface, ts, false);
+        }
+    }
+
+    /// Reconfigures the stream when the target changed shape: its size in pixels is the frame's
+    /// content rectangle (points) at the display's scale over the scale the content was fitted
+    /// at.
+    ///
+    /// # Safety
+    /// `info` must be a frame's live attachment dictionary.
+    unsafe fn follow_size(&self, info: CFTypeRef, frame: (u32, u32)) {
+        let key = |k: &objc2_foundation::NSString| k as *const _ as CFTypeRef;
+        let mut z = self.resize.lock().unwrap();
+        if z.asked.is_some_and(|a| same_size(a, frame)) {
+            z.size = frame;
+            z.asked = None;
+        }
+        let rect = CFDictionaryGetValue(info, key(SCStreamFrameInfoContentRect));
+        let mut r = CGRectRaw::default();
+        if rect.is_null() || !CGRectMakeWithDictionaryRepresentation(rect, &mut r) {
+            return;
+        }
+        let scale = cf::get_f64(CFDictionaryGetValue(
+            info,
+            key(SCStreamFrameInfoContentScale),
+        ))
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+        let factor = cf::get_f64(CFDictionaryGetValue(
+            info,
+            key(SCStreamFrameInfoScaleFactor),
+        ))
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+        if r.width < 2.0 || r.height < 2.0 {
+            return;
+        }
+        let native = (
+            (r.width * factor / scale).round() as u32,
+            (r.height * factor / scale).round() as u32,
+        );
+        let want = fit_within(native, z.budget);
+        if same_size(want, z.size) || z.asked.is_some_and(|a| same_size(a, want)) {
+            z.seen = None;
+            return;
+        }
+        // Followed once it holds (the repeat thread follows a size that held on a screen gone
+        // still).
+        if !z.seen.is_some_and(|(s, _)| same_size(s, want)) {
+            z.seen = Some((want, crate::now_us()));
+        }
+        Self::follow_if_settled(&mut z, crate::now_us());
+    }
+
+    /// Reconfigures the stream for a new size that has held [`crate::RESIZE_SETTLE`].
+    fn follow_if_settled(z: &mut Resize, now: i64) {
+        let Some((want, since)) = z.seen else {
+            return;
+        };
+        if now - since < crate::RESIZE_SETTLE.as_micros() as i64 {
+            return;
+        }
+        z.seen = None;
+        log::info!(
+            "screen capture: the target changed shape; frames at {}x{} (were {}x{})",
+            want.0,
+            want.1,
+            z.size.0,
+            z.size.1
+        );
+        z.asked = Some(want);
+        let config = stream_config(want.0, want.1, z.settings);
+        if let Some(stream) = &z.stream {
+            let done = RcBlock::new(|error: *mut NSError| {
+                // SAFETY: a valid NSError or null.
+                if let Some(e) = unsafe { error.as_ref() } {
+                    log::warn!(
+                        "screen capture: resizing failed: {}",
+                        e.localizedDescription()
+                    );
+                }
+            });
+            // SAFETY: reconfiguring a started stream with a fresh configuration; ScreenCaptureKit
+            // copies the block.
+            unsafe {
+                stream
+                    .0
+                    .updateConfiguration_completionHandler(&config, Some(&done));
+            }
+        }
+    }
+
+    /// A held frame whose time has come (`Pacing::pending`), taken and counted as sent; else how
+    /// long until one is due.
+    fn due_frame(&self, now: i64) -> (Option<(Surface, i64)>, Option<i64>) {
+        let Some(pacing) = &self.pacing else {
+            return (None, None);
+        };
+        let mut p = pacing.lock().unwrap();
+        match p.pending.take() {
+            Some((surface, ts, until)) if now >= until => {
+                p.pacer.sent(now);
+                (Some((surface, ts)), None)
+            }
+            held => {
+                let wait = held.as_ref().map(|(_, _, until)| until - now);
+                p.pending = held;
+                (None, wait)
+            }
         }
     }
 
@@ -476,6 +666,7 @@ impl Capturer for ScCapturer {
         }
         self.stopped = true;
         self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.resize.lock().unwrap().stream = None;
         self.shared.wake.notify_all();
         let stream = &self.stream.0;
         // SAFETY: stopping a started stream.
@@ -508,8 +699,19 @@ fn repeat_loop(shared: Arc<Shared>) {
         if shared.stopped.load(Ordering::Relaxed) {
             return;
         }
-        let idle = crate::now_us() - shared.last_delivery_us.load(Ordering::Relaxed);
-        if *asked || idle >= interval_us {
+        // A frame the pacer held, now due: the last change before the screen went still.
+        let now = crate::now_us();
+        Shared::follow_if_settled(&mut shared.resize.lock().unwrap(), now);
+        let (due, held_for) = shared.due_frame(now);
+        if let Some((surface, ts)) = due {
+            drop(asked);
+            *shared.last.lock().unwrap() = Some(surface.clone());
+            shared.deliver(surface, ts, false);
+            asked = shared.repeat.lock().unwrap();
+            continue;
+        }
+        let idle = now - shared.last_delivery_us.load(Ordering::Relaxed);
+        if held_for.is_none() && (*asked || idle >= interval_us) {
             *asked = false;
             let last = shared.last.lock().unwrap().clone();
             if let Some(s) = last {
@@ -519,8 +721,15 @@ fn repeat_loop(shared: Arc<Shared>) {
                 continue;
             }
         }
-        let wait = Duration::from_micros((interval_us - idle).clamp(1_000, interval_us) as u64);
-        asked = shared.wake.wait_timeout(asked, wait).unwrap().0;
+        let mut wait_us = (interval_us - idle).clamp(1_000, interval_us);
+        if let Some(held) = held_for {
+            wait_us = wait_us.min(held.max(500));
+        }
+        asked = shared
+            .wake
+            .wait_timeout(asked, Duration::from_micros(wait_us as u64))
+            .unwrap()
+            .0;
     }
 }
 
@@ -615,40 +824,41 @@ pub fn start_capture(
         }
     };
     let filter = target.filter();
-    let (width, height) = fit(native.0, native.1, config.max_size);
+    let (width, height) = fit_within(native, config.budget);
     let fps = config.fps.unwrap_or(refresh).clamp(1, 240);
+    // Below the display's rate ScreenCaptureKit is asked for every refresh and the pacer picks
+    // frames on the stream's rate: asked for 1/fps it skips every change that comes a little
+    // early and never sends it (57.4 of 60 frames a second captured from a 60 fps pattern on a
+    // 120 Hz panel; crate::pacer).
+    let thin = fps < refresh;
+    let interval_rate = if thin { refresh } else { fps };
     let want_audio = config.audio && audio.is_some();
 
-    // SAFETY: setters on a fresh configuration object.
-    let sc_config = unsafe {
-        let c = SCStreamConfiguration::new();
-        c.setWidth(width as usize);
-        c.setHeight(height as usize);
-        c.setMinimumFrameInterval(ObjcCMTime {
-            value: 1,
-            timescale: fps as i32,
-            flags: CMTimeFlags::Valid,
-            epoch: 0,
-        });
-        c.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
-        c.setShowsCursor(config.cursor);
-        // Frames held by the encoder and the zero-hertz repeat come out of this pool.
-        c.setQueueDepth(8);
-        c.setScalesToFit(true);
-        c.setPreservesAspectRatio(true);
-        if want_audio {
-            c.setCapturesAudio(true);
-            c.setSampleRate(48_000);
-            c.setChannelCount(2);
-            c.setExcludesCurrentProcessAudio(true);
-        }
-        c
+    let settings = StreamSettings {
+        interval_rate,
+        cursor: config.cursor,
+        audio: want_audio,
     };
+    let sc_config = stream_config(width, height, settings);
 
     let shared = Arc::new(Shared {
+        resize: Mutex::new(Resize {
+            budget: config.budget,
+            size: (width, height),
+            asked: None,
+            seen: None,
+            stream: None,
+            settings,
+        }),
         frames: Mutex::new(frames),
         audio: Mutex::new(if want_audio { audio } else { None }),
         last: Mutex::new(None),
+        pacing: thin.then(|| {
+            Mutex::new(Pacing {
+                pacer: Pacer::new(fps),
+                pending: None,
+            })
+        }),
         last_delivery_us: AtomicI64::new(crate::now_us()),
         repeat: Mutex::new(false),
         wake: Condvar::new(),
@@ -695,6 +905,7 @@ pub fn start_capture(
     wait_completion("starting capture", |b| unsafe {
         stream.startCaptureWithCompletionHandler(Some(b))
     })?;
+    shared.resize.lock().unwrap().stream = Some(SendBox(stream.clone()));
     let repeat_shared = shared.clone();
     let repeater = std::thread::Builder::new()
         .name("flux-stream-zero-hz".into())
@@ -712,13 +923,12 @@ pub fn start_capture(
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::same_size;
 
     #[test]
-    fn fits_inside_the_limit_with_even_sizes() {
-        assert_eq!(fit(3456, 2234, None), (3456, 2234));
-        assert_eq!(fit(3456, 2234, Some((2560, 1440))), (2228, 1440));
-        assert_eq!(fit(1920, 1080, Some((2560, 1440))), (1920, 1080));
-        assert_eq!(fit(1001, 777, None), (1000, 776));
+    fn sizes_within_rounding_are_the_same() {
+        assert!(same_size((1920, 1080), (1918, 1080)));
+        assert!(!same_size((1920, 1080), (1440, 1080)));
+        assert!(!same_size((1080, 1080), (1920, 1080)));
     }
 }

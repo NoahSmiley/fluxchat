@@ -195,18 +195,34 @@ export interface NativeStreamRequest {
 
 export type NativeStreamState = "starting" | "live" | "reconnecting" | "stopped";
 
-/** The stream pipeline once a second, as far as the stream's details show it. */
+/**
+ * The stream pipeline once a second, as far as the stream's details show it. Every rate is
+ * measured over the last second; `targetFps` and `fps` are settings (the preset's, the encoder's).
+ */
 export interface NativeStreamStats {
   codec: string;
   mode: string;
+  /** The size frames are captured at now (a window resized changes it): the preset's target. */
   captureWidth: number;
   captureHeight: number;
-  /** What the encoder runs at now (the resolution rung and frame rate). */
+  /** The preset's frame rate. */
+  targetFps: number;
+  /** What the encoder runs at now (the resolution rung and its frame rate setting). */
   width: number;
   height: number;
   fps: number;
+  /**
+   * What holds the stream under its preset: "" nothing, "bandwidth" our upload to the server,
+   * "upload" the server's budget over the copies it sends, "encoder" too slow for a bigger size,
+   * "drops" the encoder dropped frames, "noEncoder" no session opens at the bigger sizes.
+   */
+  heldBy: string;
   captureFps: number;
   encodedFps: number;
+  /** Frames WebRTC sent, and what went out for them (headers and retransmissions in). */
+  sentFps: number;
+  sentKbps: number;
+  keyframes: number;
   encodeMs: number;
   encodeMaxMs: number;
   /** Encoded over the last second, and the network's target. */
@@ -221,6 +237,13 @@ export interface NativeStreamStats {
   rttMs: number;
   fractionLost: number;
   qualityLimitation: string;
+  /** The lower simulcast layer for slow connections (0 wide without one): frames and kbps sent. */
+  lowWidth: number;
+  lowHeight: number;
+  lowFps: number;
+  lowKbps: number;
+  lowTargetKbps: number;
+  lowLost: number;
 }
 
 /**

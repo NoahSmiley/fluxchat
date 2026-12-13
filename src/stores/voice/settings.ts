@@ -127,6 +127,47 @@ export function loadParticipantVolumes(): Record<string, number> {
   }
 }
 
+/** How loud a streamer's stream plays here, and whether it is muted (their voice has its own volume). */
+export interface StreamVolume {
+  /** 0 to 2; 1 is as it comes. */
+  volume: number;
+  muted: boolean;
+}
+
+export const STREAM_VOLUME_DEFAULT: StreamVolume = { volume: 1, muted: false };
+
+const STREAM_VOLUMES_KEY = "flux-stream-volumes";
+
+/** Each streamer's stream volume, by user id, kept across launches (100% and unmuted isn't stored). */
+export function loadStreamVolumes(): Record<string, StreamVolume> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STREAM_VOLUMES_KEY) ?? "{}") as unknown;
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    const out: Record<string, StreamVolume> = {};
+    for (const [userId, value] of Object.entries(saved as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue;
+      const { volume, muted } = value as Partial<StreamVolume>;
+      if (typeof volume !== "number" || !Number.isFinite(volume) || volume < 0 || volume > 2) continue;
+      out[userId] = { volume, muted: muted === true };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveStreamVolumes(volumes: Record<string, StreamVolume>) {
+  const kept = Object.fromEntries(Object.entries(volumes).filter(([, v]) => v.volume !== 1 || v.muted));
+  try {
+    localStorage.setItem(STREAM_VOLUMES_KEY, JSON.stringify(kept));
+  } catch { /* storage full or unavailable: the volume still applies for this run */ }
+}
+
+/** What a stream's audio plays at, before the call's own volume: its volume, or 0 muted. */
+export function streamLevel(v: StreamVolume | undefined): number {
+  return v ? (v.muted ? 0 : v.volume) : 1;
+}
+
 export function saveParticipantVolumes(volumes: Record<string, number>) {
   const kept = Object.fromEntries(Object.entries(volumes).filter(([, v]) => v !== 1));
   try {

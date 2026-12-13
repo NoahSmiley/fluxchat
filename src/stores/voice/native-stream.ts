@@ -12,14 +12,16 @@ import { RoomEvent, type Room } from "livekit-client";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { CODEC_PREFERENCE, chooseStreamCodec, codecName, viewerDecoders } from "./codec-choice.js";
-import { loadGoLiveChoice, presetFor, resolveChoice, saveGoLiveChoice, sharingLabel, type GoLiveChoice } from "./go-live.js";
+import { loadGoLiveChoice, presetFor, resolveChoice, saveGoLiveChoice, sharingLabel, streamSize, type GoLiveChoice } from "./go-live.js";
 import {
   nativeStream,
   type NativeEncryptionState, type NativeStreamCaps, type NativeStreamCodec, type NativeStreamEvent,
   type NativeStreamState, type NativeStreamStats, type NativeStreamTarget,
 } from "./native.js";
 import { SHARING_ATTRIBUTE } from "./participants.js";
+import { noteStreamSample } from "./stream-diagnostics.js";
 import { streamIdentity } from "./stream-identity.js";
+import { formatTarget, TARGET_ATTRIBUTE, type StreamTarget } from "./stream-report.js";
 import type { VoiceStore } from "./types.js";
 import { streamCopies } from "./watching.js";
 
@@ -322,7 +324,9 @@ async function goLive(): Promise<void> {
     set({ starting: false, pickerOpen: false, live: { target }, codec: info.codec });
     voiceStore?.setState({ isScreenSharing: true });
     // What we share, for the cards of those who haven't chosen to watch (no window titles).
-    tellSharing(ctx.screenRoom, sharingLabel(target));
+    const size = streamSize(target, choice.resolution);
+    const fps = choice.resolution === "source" ? Math.min(target.refreshHz || 60, 144) : Math.min(choice.fps, target.refreshHz || choice.fps);
+    tellSharing(ctx.screenRoom, sharingLabel(target), { width: size.width, height: size.height, fps });
   } catch (e) {
     dbg("voice", "Going live failed", e);
     if (current === run) current = null;
@@ -331,10 +335,25 @@ async function goLive(): Promise<void> {
   }
 }
 
-/** Tells the screen room what we share ("" when we stop: the attribute goes). */
-function tellSharing(room: Room | null, label: string) {
-  room?.localParticipant.setAttributes({ [SHARING_ATTRIBUTE]: label })
+/**
+ * Tells the screen room what we share and what the stream is asked to be, its target (both "" when
+ * we stop: the attributes go). Viewers show the target beside what they measure.
+ */
+function tellSharing(room: Room | null, label: string, target: StreamTarget | null = null) {
+  room?.localParticipant.setAttributes({ [SHARING_ATTRIBUTE]: label, [TARGET_ATTRIBUTE]: target ? formatTarget(target) : "" })
     .catch((e: unknown) => dbg("voice", "Telling the room what we share failed", e));
+}
+
+/** One second of our stream, for "Copy diagnostics". */
+function streamingSample(s: NativeStreamStats): Record<string, number | string> {
+  return {
+    captureFps: s.captureFps, encodedFps: s.encodedFps, sentFps: s.sentFps, targetFps: s.targetFps,
+    size: `${s.width}x${s.height}`, captureSize: `${s.captureWidth}x${s.captureHeight}`,
+    sentKbps: s.sentKbps, encodedKbps: s.bitrateKbps, targetKbps: s.targetKbps, encodeMs: s.encodeMs, encodeMaxMs: s.encodeMaxMs,
+    heldBy: s.heldBy || "nothing", limitation: s.qualityLimitation, keyframes: s.keyframes,
+    lost: s.droppedQueue + s.droppedEncoder + s.droppedSend + s.droppedWebrtc, rttMs: s.rttMs, lossPercent: s.fractionLost * 100,
+    lowLayer: s.lowWidth ? `${s.lowWidth}x${s.lowHeight}` : "none", lowFps: s.lowWidth ? s.lowFps : -1, lowKbps: s.lowWidth ? s.lowKbps : -1,
+  };
 }
 
 /** Stops the native stream (the stop button, leaving the call, switching rooms). */
@@ -376,6 +395,7 @@ function onEngineEvent(event: NativeStreamEvent) {
       const codec = CODEC_PREFERENCE.find((c) => c === event.stats.codec);
       if (codec) current.observed(codec);
       set({ stats: event.stats, ...(codec && { codec }) });
+      noteStreamSample("streaming", streamingSample(event.stats));
       return;
     }
     case "streamEncryption":

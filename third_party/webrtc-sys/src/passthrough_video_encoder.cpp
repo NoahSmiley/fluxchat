@@ -198,6 +198,36 @@ class PassthroughVideoEncoder final : public VideoEncoder {
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
     codec_ = *codec_settings;
+    // Flux: simulcast streams, each sent from its own access units (the top one
+    // from the frame's payload, the one below from its lower layer).
+    // Streams come in the order of the publication's encodings (LiveKit's SDK
+    // lists the full size first), so the top and lower layers are found by
+    // size: the largest stream carries the frame's payload, the next one its
+    // lower layer.
+    streams_ = std::clamp<int>(codec_.numberOfSimulcastStreams, 1, kMaxStreams);
+    top_stream_ = 0;
+    lower_stream_ = -1;
+    if (streams_ > 1) {
+      auto pixels = [&](int i) {
+        return static_cast<int64_t>(codec_.simulcastStream[i].width) *
+               codec_.simulcastStream[i].height;
+      };
+      for (int i = 1; i < streams_; ++i) {
+        if (pixels(i) > pixels(top_stream_)) {
+          top_stream_ = i;
+        }
+      }
+      for (int i = 0; i < streams_; ++i) {
+        if (i != top_stream_ &&
+            (lower_stream_ < 0 || pixels(i) > pixels(lower_stream_))) {
+          lower_stream_ = i;
+        }
+      }
+    }
+    flux::NoteLayers(streams_);
+    for (Chain& chain : chains_) {
+      chain = Chain();
+    }
     cached_sequence_header_obu_.clear();
     av1_svc_controller_ = ScalableVideoControllerNoLayering();
     if (IsAv1Codec(codec_type_) && !codec_.GetScalabilityMode().has_value()) {
@@ -248,53 +278,90 @@ class PassthroughVideoEncoder final : public VideoEncoder {
     // keyframe.
     if (encoded_buffer->payload_size() == 0) {
       flux::NotePrimed(rate_bps_ > 0);
-      has_previous_frame_ = true;
-      previous_stream_id_ = encoded_buffer->stream_id();
-      previous_sequence_number_ = encoded_buffer->sequence_number();
-      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
-                                              /*spatial_id=*/0,
-                                              /*is_end_of_temporal_unit=*/true);
+      for (int i = 0; i < streams_; ++i) {
+        chains_[i].has_previous = true;
+        chains_[i].stream_id = encoded_buffer->stream_id();
+        chains_[i].sequence_number = encoded_buffer->sequence_number();
+        encoded_image_callback_->OnFrameDropped(
+            frame.rtp_timestamp(), i, /*is_end_of_temporal_unit=*/true);
+      }
       return WEBRTC_VIDEO_CODEC_OK;
     }
 
-    const bool is_keyframe = IsKeyframe(encoded_buffer->frame_type());
+    int32_t result = WEBRTC_VIDEO_CODEC_OK;
+    for (int stream = 0; stream < streams_; ++stream) {
+      const int32_t sent = EncodeStream(frame, *encoded_buffer, frame_types, stream);
+      if (sent != WEBRTC_VIDEO_CODEC_OK) {
+        result = sent;
+      }
+    }
+    return result;
+  }
+
+  // One simulcast stream's access unit for `frame`: the top stream sends the
+  // frame's payload, the one below it the frame's lower layer.
+  int32_t EncodeStream(const VideoFrame& frame,
+                       const EncodedVideoFrameBuffer& buffer,
+                       const std::vector<VideoFrameType>* frame_types,
+                       int stream) {
+    const bool top = stream == top_stream_;
+    const VideoFrameType wanted =
+        frame_types != nullptr && stream < static_cast<int>(frame_types->size())
+            ? (*frame_types)[stream]
+            : VideoFrameType::kVideoFrameDelta;
+    const bool has_payload =
+        top || (stream == lower_stream_ && buffer.has_lower_layer());
+    const bool is_keyframe =
+        top ? IsKeyframe(buffer.frame_type())
+            : has_payload && IsKeyframe(buffer.lower_frame_type());
+    auto ask_keyframe = [&](bool urgent) {
+      if (top) {
+        buffer.request_keyframe();
+        if (urgent) {
+          flux::RequestUrgentKeyframe();
+        }
+      } else {
+        flux::RequestLayerKeyframe(flux::kLowerLayer, urgent);
+      }
+    };
 
     // A pass-through cannot synthesize the keyframe the RTP layer wants
     // (PLI/FIR, late subscriber, reconfiguration); forward the request to
     // the capture source so the upstream encoder can produce an IDR.
-    const bool keyframe_requested =
-        frame_types != nullptr &&
-        std::any_of(frame_types->begin(), frame_types->end(),
-                    [](VideoFrameType type) {
-                      return type == VideoFrameType::kVideoFrameKey;
-                    });
-    if (keyframe_requested && !is_keyframe) {
-      encoded_buffer->request_keyframe();
+    if (wanted == VideoFrameType::kVideoFrameKey && !is_keyframe) {
+      ask_keyframe(false);
     }
-
-    if (!ContinuesChain(*encoded_buffer, is_keyframe)) {
-      encoded_buffer->request_keyframe();
-      flux::RequestUrgentKeyframe();
-      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
-                                              /*spatial_id=*/0,
+    // WebRTC leaves this stream out (no bitrate for it): nothing sent, and
+    // its chain is broken until a keyframe (asked for as it comes back).
+    if (wanted == VideoFrameType::kEmptyFrame || !has_payload) {
+      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(), stream,
                                               /*is_end_of_temporal_unit=*/true);
       return WEBRTC_VIDEO_CODEC_OK;
     }
 
-    if (encoded_buffer->payload_size() == 0) {
+    if (!ContinuesChain(chains_[stream], buffer, is_keyframe)) {
+      ask_keyframe(true);
+      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(), stream,
+                                              /*is_end_of_temporal_unit=*/true);
+      return WEBRTC_VIDEO_CODEC_OK;
+    }
+
+    webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> encoded_data =
+        top ? buffer.encoded_data() : buffer.lower_data();
+    const int width = top ? buffer.width() : buffer.lower_width();
+    const int height = top ? buffer.height() : buffer.lower_height();
+    if (!encoded_data || encoded_data->size() == 0) {
       RTC_LOG(LS_ERROR) << "PassthroughVideoEncoder received an empty frame";
-      chain_intact_ = false;
+      chains_[stream].intact = false;
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
 
     // Non-AV1 payloads are forwarded without copying: the buffer already
     // owns a webrtc::EncodedImageBuffer. AV1 needs RTP normalization, which
-    // may rewrite the bytes, so it works on a copy.
-    webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> encoded_data;
+    // may rewrite the bytes, so it works on a copy (one stream only).
     if (IsAv1Codec(codec_type_)) {
-      std::vector<uint8_t> payload(
-          encoded_buffer->payload_data(),
-          encoded_buffer->payload_data() + encoded_buffer->payload_size());
+      std::vector<uint8_t> payload(encoded_data->data(),
+                                   encoded_data->data() + encoded_data->size());
       livekit::av1::NormalizeForRtp(&payload);
 
       std::vector<uint8_t> sequence_header;
@@ -310,26 +377,25 @@ class PassthroughVideoEncoder final : public VideoEncoder {
         RTC_LOG(LS_ERROR)
             << "PassthroughVideoEncoder received an AV1 frame that WebRTC "
                "cannot packetize";
-        chain_intact_ = false;
+        chains_[stream].intact = false;
         return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
       }
       encoded_data = EncodedImageBuffer::Create(payload.data(), payload.size());
-    } else {
-      encoded_data = encoded_buffer->encoded_data();
     }
 
     EncodedImage encoded_image;
-    encoded_image._encodedWidth = encoded_buffer->width();
-    encoded_image._encodedHeight = encoded_buffer->height();
+    encoded_image._encodedWidth = width;
+    encoded_image._encodedHeight = height;
     encoded_image.SetRtpTimestamp(frame.rtp_timestamp());
     encoded_image.SetPresentationTimestamp(frame.presentation_timestamp());
-    encoded_image.SetSimulcastIndex(0);
+    encoded_image.SetSimulcastIndex(stream);
     encoded_image.ntp_time_ms_ = frame.ntp_time_ms();
     encoded_image.capture_time_ms_ = frame.render_time_ms();
     encoded_image.rotation_ = frame.rotation();
     encoded_image.content_type_ = webrtc::VideoContentType::UNSPECIFIED;
     encoded_image.timing_.flags = webrtc::VideoSendTiming::kInvalid;
-    encoded_image._frameType = FrameTypeFromBuffer(encoded_buffer->frame_type());
+    encoded_image._frameType = is_keyframe ? VideoFrameType::kVideoFrameKey
+                                           : VideoFrameType::kVideoFrameDelta;
     encoded_image.SetColorSpace(frame.color_space());
     const size_t encoded_size = encoded_data->size();
     encoded_image.SetEncodedData(std::move(encoded_data));
@@ -338,16 +404,15 @@ class PassthroughVideoEncoder final : public VideoEncoder {
 
     CodecSpecificInfo codec_info;
     codec_info.codecSpecific = {};
-    FillSingleLayerCodecSpecific(&codec_info, codec_type_, encoded_buffer->width(),
-                                 encoded_buffer->height(), is_keyframe,
-                                 &av1_svc_controller_);
+    FillSingleLayerCodecSpecific(&codec_info, codec_type_, width, height,
+                                 is_keyframe, &av1_svc_controller_);
 
     const auto result =
         encoded_image_callback_->OnEncodedImage(encoded_image, &codec_info);
     if (result.error != EncodedImageCallback::Result::OK) {
       RTC_LOG(LS_ERROR) << "PassthroughVideoEncoder callback failed "
                         << result.error;
-      chain_intact_ = false;
+      chains_[stream].intact = false;
       return WEBRTC_VIDEO_CODEC_ERROR;
     }
     return WEBRTC_VIDEO_CODEC_OK;
@@ -360,6 +425,14 @@ class PassthroughVideoEncoder final : public VideoEncoder {
           true, parameters.bitrate.get_sum_bps(), parameters.framerate_fps};
     }
     rate_bps_ = parameters.bitrate.get_sum_bps();
+    flux::NoteLayerRate(flux::kTopLayer,
+                        streams_ == 1
+                            ? parameters.bitrate.get_sum_bps()
+                            : parameters.bitrate.GetSpatialLayerSum(top_stream_));
+    flux::NoteLayerRate(flux::kLowerLayer,
+                        lower_stream_ < 0
+                            ? 0
+                            : parameters.bitrate.GetSpatialLayerSum(lower_stream_));
   }
 
   EncoderInfo GetEncoderInfo() const override {
@@ -371,7 +444,9 @@ class PassthroughVideoEncoder final : public VideoEncoder {
     // The upstream encoder owns the bitrate. WebRTC's frame dropper would
     // otherwise drop access units and break the reference chain.
     info.has_trusted_rate_controller = true;
-    info.supports_simulcast = false;
+    // Flux: the capture side encodes the lower simulcast layer itself and
+    // hands it in with the top one (flux.h, "Simulcast").
+    info.supports_simulcast = true;
     info.preferred_pixel_formats = {VideoFrameBuffer::Type::kNative};
     return info;
   }
@@ -380,22 +455,34 @@ class PassthroughVideoEncoder final : public VideoEncoder {
   // A delta frame decodes only if every frame since the last keyframe reached
   // the receiver. WebRTC can drop frames before Encode() (congestion window,
   // paused encoder, newer frame queued) and the receiver cannot see that gap,
-  // so after a gap hold delta frames until the next keyframe.
-  bool ContinuesChain(const EncodedVideoFrameBuffer& buffer, bool is_keyframe) {
-    const bool follows_previous =
-        has_previous_frame_ && buffer.stream_id() == previous_stream_id_ &&
-        buffer.sequence_number() == previous_sequence_number_ + 1;
-    has_previous_frame_ = true;
-    previous_stream_id_ = buffer.stream_id();
-    previous_sequence_number_ = buffer.sequence_number();
+  // so after a gap hold delta frames until the next keyframe. Kept per
+  // simulcast stream: a stream left out of a frame (no lower layer for it, or
+  // no bitrate) has a gap of its own.
+  struct Chain {
+    // Starts broken so the first frame sent is a keyframe.
+    bool intact = false;
+    bool has_previous = false;
+    const void* stream_id = nullptr;
+    uint64_t sequence_number = 0;
+  };
 
-    const bool was_intact = chain_intact_;
-    chain_intact_ = is_keyframe || (chain_intact_ && follows_previous);
-    if (was_intact && !chain_intact_) {
+  static bool ContinuesChain(Chain& chain,
+                             const EncodedVideoFrameBuffer& buffer,
+                             bool is_keyframe) {
+    const bool follows_previous =
+        chain.has_previous && buffer.stream_id() == chain.stream_id &&
+        buffer.sequence_number() == chain.sequence_number + 1;
+    chain.has_previous = true;
+    chain.stream_id = buffer.stream_id();
+    chain.sequence_number = buffer.sequence_number();
+
+    const bool was_intact = chain.intact;
+    chain.intact = is_keyframe || (chain.intact && follows_previous);
+    if (was_intact && !chain.intact) {
       RTC_LOG(LS_INFO) << "PassthroughVideoEncoder: frame gap before encoder; "
                           "holding delta frames until the next keyframe";
     }
-    return chain_intact_;
+    return chain.intact;
   }
 
   void ForwardPendingRateControl(
@@ -423,12 +510,15 @@ class PassthroughVideoEncoder final : public VideoEncoder {
   std::optional<livekit::EncodedRateControlRequest> latest_rate_control_request_;
   // The latest rate WebRTC gave (bits/s), for NotePrimed.
   std::atomic<uint32_t> rate_bps_{0};
-  // Reference-chain state, see ContinuesChain(). Starts broken so the first
-  // frame sent is a keyframe.
-  bool chain_intact_ = false;
-  bool has_previous_frame_ = false;
-  const void* previous_stream_id_ = nullptr;
-  uint64_t previous_sequence_number_ = 0;
+  // Simulcast streams (1 without simulcast) and each one's reference chain,
+  // see ContinuesChain().
+  static constexpr int kMaxStreams = 3;
+  int streams_ = 1;
+  // The stream that sends the frame's payload, and the one that sends its
+  // lower layer (-1: none).
+  int top_stream_ = 0;
+  int lower_stream_ = -1;
+  Chain chains_[kMaxStreams];
 };
 
 }  // namespace

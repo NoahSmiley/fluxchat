@@ -16,6 +16,8 @@ use std::time::Duration;
 mod caps;
 mod clock;
 #[cfg(any(target_os = "macos", windows))]
+mod pacer;
+#[cfg(any(target_os = "macos", windows))]
 mod stats;
 #[cfg(target_os = "macos")]
 mod synthetic;
@@ -31,12 +33,107 @@ pub const MAX_CAPTURE_PIXELS: u64 = 3840 * 2160;
 /// asks for: its own, scaled down to at most [`MAX_CAPTURE_PIXELS`] keeping its shape (even
 /// sides). The encoder probe goes no larger than the attached displays' Source sizes.
 pub fn source_size(width: u32, height: u32) -> (u32, u32) {
-    let (w, h) = (f64::from(width), f64::from(height));
-    let s = (MAX_CAPTURE_PIXELS as f64 / (w * h)).sqrt().min(1.0);
+    fit_within((width, height), Some(SizeBudget::SOURCE))
+}
+
+/// How big a capture may be: at most `pixels` pixels and `lines` lines on its short side, its
+/// aspect ratio kept, never scaled up ([`fit_within`]). A preset is a budget, not a box, so a
+/// target of any shape keeps its shape: a 32:9 display at 1440p gets 3620 x 1018, the 16:9 box
+/// would give 2560 x 720. A target that changes shape while it is captured (a window resized)
+/// is captured at what the budget gives for its new shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizeBudget {
+    pub pixels: u64,
+    pub lines: u32,
+}
+
+impl SizeBudget {
+    /// The Source preset's: the target's own size, up to [`MAX_CAPTURE_PIXELS`].
+    pub const SOURCE: SizeBudget = SizeBudget {
+        pixels: MAX_CAPTURE_PIXELS,
+        lines: u32::MAX,
+    };
+
+    /// A named preset's: the pixels of its 16:9 size and its lines.
+    pub const fn of_16_9(width: u32, height: u32) -> SizeBudget {
+        SizeBudget {
+            pixels: width as u64 * height as u64,
+            lines: height,
+        }
+    }
+}
+
+/// How long a target's new size must hold before the stream follows it: a window dragged to a new
+/// size passes through many, and each one followed is a new encoder session and a keyframe.
+pub const RESIZE_SETTLE: Duration = Duration::from_millis(300);
+
+/// The size a `native` target is captured at within `budget` (`None`: its own): scaled down,
+/// never up, its aspect ratio kept, both sides even (NV12 and every hardware encoder need even
+/// sides).
+pub fn fit_within(native: (u32, u32), budget: Option<SizeBudget>) -> (u32, u32) {
+    let (w, h) = (f64::from(native.0.max(2)), f64::from(native.1.max(2)));
+    let s = budget.map_or(1.0, |b| {
+        (b.pixels as f64 / (w * h))
+            .sqrt()
+            .min(f64::from(b.lines) / w.min(h))
+            .min(1.0)
+    });
     (
         ((w * s).round() as u32 & !1).max(2),
         ((h * s).round() as u32 & !1).max(2),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every shape keeps its shape: 16:9, 21:9, 32:9, a tall window and an odd-sized one, at a
+    /// named preset's budget and at Source.
+    #[test]
+    fn captures_keep_the_targets_shape() {
+        let p1080 = Some(SizeBudget::of_16_9(1920, 1080));
+        let p1440 = Some(SizeBudget::of_16_9(2560, 1440));
+        assert_eq!(fit_within((1920, 1080), p1080), (1920, 1080));
+        assert_eq!(fit_within((2560, 1440), p1080), (1920, 1080));
+        assert_eq!(fit_within((3840, 2160), p1440), (2560, 1440));
+        // 21:9 and 32:9: the preset's pixels, at the target's shape.
+        assert_eq!(fit_within((3440, 1440), p1440), (2968, 1242));
+        assert_eq!(fit_within((5120, 1440), p1440), (3620, 1018));
+        // A tall window, and a window of odd size: never up, even sides.
+        assert_eq!(fit_within((1080, 1920), p1440), (1080, 1920));
+        assert_eq!(fit_within((1200, 2400), p1080), (1018, 2036));
+        assert_eq!(fit_within((1001, 777), p1080), (1000, 776));
+        assert_eq!(fit_within((1001, 777), None), (1000, 776));
+        assert_eq!(
+            fit_within((1919, 1081), Some(SizeBudget::SOURCE)),
+            (1918, 1080)
+        );
+        // Whatever the shape, the result's aspect ratio is the target's (to within the rounding
+        // to even sides), and within the budget.
+        for native in [
+            (1920, 1080),
+            (2560, 1080),
+            (1080, 1080),
+            (720, 1280),
+            (3001, 1999),
+            (640, 360),
+        ] {
+            for budget in [p1080, p1440, Some(SizeBudget::SOURCE), None] {
+                let (w, h) = fit_within(native, budget);
+                let aspect = |(a, b): (u32, u32)| f64::from(a) / f64::from(b);
+                assert!(
+                    (aspect((w, h)) / aspect(native) - 1.0).abs() < 0.01,
+                    "{native:?} {w}x{h}"
+                );
+                assert!(w <= native.0.max(2) && h <= native.1.max(2));
+                if let Some(b) = budget {
+                    assert!(u64::from(w) * u64::from(h) <= b.pixels + u64::from(w + h));
+                    assert!(w.min(h) <= b.lines);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -97,8 +194,9 @@ pub struct CaptureTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaptureConfig {
     pub target_id: String,
-    /// `None` keeps the native size. Scaling happens on the GPU.
-    pub max_size: Option<(u32, u32)>,
+    /// `None` keeps the native size. Scaling happens on the GPU, and follows the target when it
+    /// changes size (a window resized): frames then come at the budget's size for its new shape.
+    pub budget: Option<SizeBudget>,
     /// `None` follows the display's refresh rate.
     pub fps: Option<u32>,
     pub cursor: bool,

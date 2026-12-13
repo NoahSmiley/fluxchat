@@ -28,6 +28,7 @@
 #include "audio/remix_resample.h"
 #include "common_audio/include/audio_util.h"
 #include "livekit/encoded_video_frame_buffer.h"
+#include "livekit/flux.h"
 #include "livekit/media_stream.h"
 #include "livekit/packet_trailer.h"
 #include "livekit/video_track.h"
@@ -291,6 +292,14 @@ bool VideoTrackSource::capture_encoded_frame(
       ToNativeEncodedFrameType(encoded_frame.frame_type),
       webrtc::EncodedImageBuffer::Create(payload.data(), payload.size()),
       source_->keyframe_request_flag(), source_->rate_control_state());
+  // Flux: the lower simulcast layer of the same picture, set on this thread
+  // just before (flux_set_lower_layer).
+  if (auto lower = livekit_ffi::flux::TakeLowerLayer()) {
+    buffer->set_lower_layer(std::move(lower->payload),
+                            lower->keyframe ? livekit::EncodedFrameType::kKey
+                                            : livekit::EncodedFrameType::kDelta,
+                            lower->width, lower->height);
+  }
 
   auto frame = webrtc::VideoFrame::Builder()
                    .set_video_frame_buffer(std::move(buffer))

@@ -6,6 +6,7 @@ import type { VerifiedFrames } from "@/lib/e2ee/verified-frames.js";
 import { playStreamEndSound, playStreamStartSound } from "@/lib/sounds.js";
 import { SHARING_ATTRIBUTE, syncScreenSharers } from "./participants.js";
 import { playScreenShareAtOnce } from "./playout.js";
+import { streamLevel } from "./settings.js";
 import type { RemoteAudio } from "./remote-audio.js";
 import { memberOf } from "./stream-identity.js";
 import { applySubscription, bindSubscriptions } from "./subscriptions.js";
@@ -46,6 +47,11 @@ function noteStreamStart(store: VoiceStore, participant: Participant) {
  * says about it; video is shown the same way (useScreenShareVideo). Returns the function that
  * stops following the store, for when the room goes.
  */
+/** What a streamer's stream audio is known by in RemoteAudio, apart from anything of theirs that isn't the stream. */
+export function streamAudioKey(userId: string): string {
+  return `stream:${userId}`;
+}
+
 export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: RemoteAudio, frames: VerifiedFrames, onDisconnected: () => void): () => void {
   const sharersChanged = () => syncScreenSharers(store);
   /** A stream starting or ending, ours included; not while the room connects or leaves. */
@@ -63,7 +69,13 @@ export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: Remot
         remoteAudio.remove(trackSid);
         continue;
       }
-      if (entry.publication.source === Track.Source.ScreenShareAudio) playScreenShareAtOnce(entry.track);
+      if (entry.publication.source === Track.Source.ScreenShareAudio) {
+        // A stream's audio has its own volume, apart from its streamer's voice.
+        playScreenShareAtOnce(entry.track);
+        const member = memberOf(entry.identity);
+        remoteAudio.add(trackSid, entry.track, streamAudioKey(member), streamLevel(store.getState().streamVolumes[member]));
+        continue;
+      }
       const volume = store.getState().participantVolumes[entry.identity] ?? 1;
       remoteAudio.add(trackSid, entry.track, entry.identity, volume);
     }

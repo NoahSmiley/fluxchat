@@ -346,10 +346,37 @@ div.own-stream-empty {
   padding: var(--space-0-5);
   cursor: default;
 }
+/* What the floating player really shows, measured (as on the Streams tab), across from its name. */
+.floating-stream-stats {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  max-width: calc(100% - 88px);
+  overflow: hidden;
+  padding: 0 var(--space-1-5);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
 .floating-stream-pip:hover .floating-stream-label,
 .floating-stream-pip:hover .floating-stream-actions,
+.floating-stream-pip:hover .floating-stream-stats,
 .floating-stream-actions:focus-within {
   opacity: 1;
+}
+
+/* The watched stream's volume: the person volume's slider, with Mute under it. */
+.stream-volume {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.stream-volume > .ui-btn {
+  align-self: flex-start;
 }
 
 /* The resize grip sits on the inner corner, the one facing away from the snapped corner. */

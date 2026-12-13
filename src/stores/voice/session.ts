@@ -20,7 +20,7 @@ import { initNativeStream, stopNativeStream, type StreamContext } from "./native
 import { followChosenOutput } from "./output.js";
 import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
-import { bindScreenRoom } from "./room-events.js";
+import { bindScreenRoom, streamAudioKey } from "./room-events.js";
 import { guardIdentity } from "./room-identity.js";
 import { selfMuted } from "./self-mute.js";
 import type { AudioSettings, HoldKey, InputMode, VoiceState, VoiceStore, VoiceUser } from "./types.js";
@@ -132,6 +132,11 @@ class VoiceSession {
   setDeafened(deafened: boolean, speakerVolume: number) {
     this.remoteAudio.setMasterVolume(deafened ? 0 : speakerVolume);
     nativeVoice.setDeafened(deafened).catch((e) => dbg("voice", "Native deafen failed", e));
+  }
+
+  /** A streamer's stream audio, at `level` (their stream volume, or 0 muted) under the call's volume. */
+  setStreamVolume(userId: string, level: number) {
+    this.remoteAudio.setParticipantVolume(streamAudioKey(userId), level);
   }
 
   setParticipantVolume(identity: string, volume: number) {

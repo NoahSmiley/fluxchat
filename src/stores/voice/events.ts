@@ -1,3 +1,4 @@
+import { STREAM_VOLUME_DEFAULT } from "./settings.js";
 import type { E2EEServerEvent, WSServerEvent } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
@@ -46,7 +47,7 @@ function handleRename(store: VoiceStore, userId: string, username: string) {
   syncScreenSharers(store);
 }
 
-function broadcastVoiceState({ connectedChannelId, localIdentity, screenSharers, watchedScreenShare }: VoiceState) {
+function broadcastVoiceState({ connectedChannelId, localIdentity, screenSharers, watchedScreenShare, streamVolumes }: VoiceState) {
   // The pop-out shows the stream we watch.
   const sharer = screenSharers.find((s) => s.participantId === watchedScreenShare);
   broadcastState({
@@ -56,6 +57,7 @@ function broadcastVoiceState({ connectedChannelId, localIdentity, screenSharers,
     screenSharerParticipantId: sharer?.participantId ?? null,
     screenSharerIdentity: sharer?.identity ?? null,
     screenSharerUsername: sharer?.username ?? null,
+    screenSharerStreamVolume: sharer ? (streamVolumes[sharer.participantId] ?? STREAM_VOLUME_DEFAULT) : null,
   });
 }
 
@@ -82,12 +84,19 @@ export function initVoiceEvents(store: VoiceStore) {
     if (
       state.connectedChannelId !== prev.connectedChannelId ||
       state.screenSharers !== prev.screenSharers ||
-      state.watchedScreenShare !== prev.watchedScreenShare
+      state.watchedScreenShare !== prev.watchedScreenShare ||
+      state.streamVolumes !== prev.streamVolumes
     ) {
       broadcastVoiceState(state);
     }
   });
   onCommand((command) => {
+    if (command.type === "stream-volume") {
+      // The pop-out's volume: its stream's audio plays here.
+      if (command.volume !== undefined) store.getState().setStreamVolume(command.userId, command.volume);
+      if (command.muted !== undefined) store.getState().setStreamMuted(command.userId, command.muted);
+      return;
+    }
     if (command.type !== "request-state") return;
     broadcastVoiceState(store.getState());
     activeSession()?.encryption?.keys.broadcastScreenKeys();

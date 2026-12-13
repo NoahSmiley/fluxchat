@@ -355,8 +355,22 @@ extern "C" {
     ) -> OSStatus;
 }
 
+/// CoreGraphics' CGRect, as its C functions take it.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CGRectRaw {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    pub fn CGRectMakeWithDictionaryRepresentation(
+        dict: CFDictionaryRef,
+        rect: *mut CGRectRaw,
+    ) -> bool;
     pub fn CGDisplayCopyDisplayMode(display: u32) -> *mut c_void;
     pub fn CGDisplayModeGetPixelWidth(mode: *mut c_void) -> usize;
     pub fn CGDisplayModeGetPixelHeight(mode: *mut c_void) -> usize;

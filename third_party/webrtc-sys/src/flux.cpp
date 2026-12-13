@@ -180,6 +180,15 @@ std::atomic<bool> g_urgent_keyframe{false};
 // latest (NotePrimed): count << 1 | sending.
 std::atomic<uint32_t> g_primed_state{0};
 
+// Simulcast (TakeLowerLayer and the rest): the lower layer set on this thread
+// for its next frame, keyframes asked for per stream (bit 0 asked, bit 1
+// urgent), the streams the pass-through sends and their bitrates.
+constexpr int kMaxLayers = 3;
+thread_local std::optional<livekit_ffi::flux::LowerLayer> t_lower_layer;
+std::atomic<uint32_t> g_layer_keyframe[kMaxLayers] = {};
+std::atomic<uint32_t> g_layer_count{0};
+std::atomic<uint32_t> g_layer_rate_bps[kMaxLayers] = {};
+
 // Field trials set from Rust at run time (flux_set_field_trial).
 std::mutex g_trials_mu;
 std::map<std::string, std::string, std::less<>> g_trials;
@@ -430,6 +439,28 @@ void RequestUrgentKeyframe() {
   g_urgent_keyframe.store(true);
 }
 
+std::optional<LowerLayer> TakeLowerLayer() {
+  std::optional<LowerLayer> layer = std::move(t_lower_layer);
+  t_lower_layer.reset();
+  return layer;
+}
+
+void RequestLayerKeyframe(int layer, bool urgent) {
+  if (layer >= 0 && layer < kMaxLayers) {
+    g_layer_keyframe[layer].fetch_or(urgent ? 3u : 1u);
+  }
+}
+
+void NoteLayers(int count) {
+  g_layer_count.store(static_cast<uint32_t>(std::max(0, count)));
+}
+
+void NoteLayerRate(int layer, uint32_t bps) {
+  if (layer >= 0 && layer < kMaxLayers) {
+    g_layer_rate_bps[layer].store(bps);
+  }
+}
+
 void NotePrimed(bool sending) {
   uint32_t old = g_primed_state.load();
   while (!g_primed_state.compare_exchange_weak(
@@ -533,6 +564,37 @@ bool flux_take_urgent_keyframe() {
 
 uint32_t flux_primed_state() {
   return g_primed_state.load();
+}
+
+void flux_set_lower_layer(const uint8_t* data,
+                          size_t len,
+                          bool keyframe,
+                          uint32_t width,
+                          uint32_t height) {
+  if (data == nullptr || len == 0) {
+    t_lower_layer.reset();
+    return;
+  }
+  t_lower_layer = livekit_ffi::flux::LowerLayer{webrtc::EncodedImageBuffer::Create(data, len), keyframe,
+                 static_cast<int>(width), static_cast<int>(height)};
+}
+
+uint32_t flux_take_layer_keyframe(uint32_t layer) {
+  if (layer >= static_cast<uint32_t>(kMaxLayers)) {
+    return 0;
+  }
+  return g_layer_keyframe[layer].exchange(0);
+}
+
+uint32_t flux_layer_count() {
+  return g_layer_count.load();
+}
+
+uint32_t flux_layer_rate_bps(uint32_t layer) {
+  if (layer >= static_cast<uint32_t>(kMaxLayers)) {
+    return 0;
+  }
+  return g_layer_rate_bps[layer].load();
 }
 
 void flux_set_field_trial(const char* key, const char* value) {

@@ -3,7 +3,10 @@ import { globalHold, holdKey, setPushToTalk, toggleDeafen, toggleMute, toggleScr
 import { initVoiceEvents } from "./events.js";
 import { LOBBY_DEFAULT_VOLUME, rampLobbyMusic, stopLobbyMusic } from "./lobby.js";
 import { activeSession, applyAudioSetting, applyBitrate, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
-import { loadAudioSettings, loadParticipantVolumes, saveAudioSettings, saveParticipantVolumes } from "./settings.js";
+import {
+  loadAudioSettings, loadParticipantVolumes, loadStreamVolumes, saveAudioSettings, saveParticipantVolumes, saveStreamVolumes,
+  STREAM_VOLUME_DEFAULT, streamLevel, type StreamVolume,
+} from "./settings.js";
 import type { VoiceState } from "./types.js";
 
 const LOBBY_VOLUME_KEY = "flux-lobby-music-volume";
@@ -11,6 +14,16 @@ const LOBBY_VOLUME_KEY = "flux-lobby-music-volume";
 function loadLobbyVolume(): number {
   const stored = parseFloat(localStorage.getItem(LOBBY_VOLUME_KEY) ?? "");
   return Number.isFinite(stored) ? stored : LOBBY_DEFAULT_VOLUME;
+}
+
+/** A streamer's stream volume changed: kept, and applied where their stream's audio plays. */
+function changeStreamVolume(userId: string, change: Partial<StreamVolume>) {
+  const { streamVolumes } = useVoiceStore.getState();
+  const next = { ...STREAM_VOLUME_DEFAULT, ...streamVolumes[userId], ...change };
+  const all = { ...streamVolumes, [userId]: next };
+  useVoiceStore.setState({ streamVolumes: all });
+  saveStreamVolumes(all);
+  activeSession()?.setStreamVolume(userId, streamLevel(next));
 }
 
 export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
@@ -27,6 +40,7 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   serverDeafened: false,
   audioSettings: loadAudioSettings(),
   participantVolumes: loadParticipantVolumes(),
+  streamVolumes: loadStreamVolumes(),
   speakingUserIds: new Set<string>(),
   lastSpokeAt: 0,
   participants: [],
@@ -61,6 +75,9 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
     saveParticipantVolumes(participantVolumes);
     activeSession()?.setParticipantVolume(participantId, volume);
   },
+
+  setStreamVolume: (userId, volume) => changeStreamVolume(userId, { volume: Math.min(Math.max(volume, 0), 2) }),
+  setStreamMuted: (userId, muted) => changeStreamVolume(userId, { muted }),
 
   updateAudioSetting: (key, value) => {
     const audioSettings = { ...get().audioSettings, [key]: value };

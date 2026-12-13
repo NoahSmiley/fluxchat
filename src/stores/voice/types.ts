@@ -2,6 +2,7 @@ import type { Room } from "livekit-client";
 import type { StoreApi } from "zustand";
 import type { VoiceParticipant } from "@/types/shared.js";
 import type { E2EEStatus } from "@/lib/e2ee/call.js";
+import type { StreamVolume } from "./settings.js";
 import type { HolderFlag } from "@/lib/e2ee/hidden-holders.js";
 import type { NewDeviceKey } from "@/lib/e2ee/known-keys.js";
 
@@ -113,6 +114,8 @@ export interface VoiceState {
   serverDeafened: boolean;
   audioSettings: AudioSettings;
   participantVolumes: Record<string, number>;
+  /** Each streamer's stream audio, by user id: its own level and mute, apart from their voice. */
+  streamVolumes: Record<string, StreamVolume>;
   speakingUserIds: Set<string>;
   /** Last time the local user started speaking (idle detection). */
   lastSpokeAt: number;
@@ -171,6 +174,9 @@ export interface VoiceState {
   /** Turns push to talk on or off, in a call or not; on with no key bound starts recording one. */
   setPushToTalk: (on: boolean) => void;
   setParticipantVolume: (participantId: string, volume: number) => void;
+  /** A streamer's stream volume (0..2) and mute, kept per streamer across launches. */
+  setStreamVolume: (userId: string, volume: number) => void;
+  setStreamMuted: (userId: string, muted: boolean) => void;
   updateAudioSetting: <K extends keyof AudioSettings>(key: K, value: AudioSettings[K]) => void;
   /** Applies a new channel bitrate to the live connection. */
   applyBitrate: (bitrate: number) => void;

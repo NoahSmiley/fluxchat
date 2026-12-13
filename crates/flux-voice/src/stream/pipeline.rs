@@ -7,6 +7,8 @@
 //! encode thread (real-time priority): rate and keyframe requests from WebRTC, the ladder,
 //!     one frame in the hardware encoder at a time
 //! encoder callback thread (VideoToolbox's): access unit -> NativeVideoSource::capture_encoded_frame
+//! lower layer's encoder (the same frames, a smaller size): its access unit goes in with the
+//!     top one's for the same picture, on the simulcast stream below it
 //! audio (ScreenCaptureKit's audio queue): 10 ms stereo chunks -> NativeAudioSource
 //! ```
 //!
@@ -30,7 +32,7 @@ use livekit::webrtc::video_frame::{EncodedFrameType, EncodedVideoCodec, EncodedV
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::VideoResolution;
 
-use super::ladder::{Change, Ladder};
+use super::ladder::{low_layer, rungs, Change, Held, Ladder};
 
 /// Safety keyframe interval; keyframes otherwise come when a viewer asks.
 pub const KEYFRAME_INTERVAL: Duration = Duration::from_secs(20);
@@ -49,6 +51,27 @@ const KEY_SPACING: Duration = Duration::from_millis(250);
 /// How long the stream waits for the pass-through (see [`StartGate`]) before its first keyframe
 /// goes in regardless; if that one is dropped, the pass-through asks for another.
 const START_WAIT: Duration = Duration::from_secs(2);
+
+/// How much shorter than a frame interval two frames' timestamps may be ([`even_timestamp`]).
+const EVEN_SLACK_US: i64 = 1_000;
+
+/// The timestamp a frame goes out with: its own, or no less than a frame interval (less
+/// [`EVEN_SLACK_US`]) after the one before, and at most half an interval later than its own.
+///
+/// Frames carry the time they were on screen, which is on the display's refreshes: content at 60
+/// fps on a 120 Hz panel lands 8, 17 or 25 ms apart (a 144 Hz game sampled at 60 on 240 Hz, 13,
+/// 17 or 21). A viewer's video renders frames at their timestamps and shows at most one per
+/// refresh of its own display, so two frames stamped 8 ms apart fall in one 60 Hz refresh and
+/// one of them is never shown. Measured (a 60 fps pattern on a 120 Hz panel, a Chromium viewer):
+/// 60 decoded a second, 56.1 shown, 140 gaps of two refreshes in 30 s. Each frame is content
+/// drawn a frame apart, so on an even clock each gets a refresh of its own.
+pub(crate) fn even_timestamp(own_us: i64, previous_us: Option<i64>, interval_us: i64) -> i64 {
+    let Some(previous) = previous_us else {
+        return own_us;
+    };
+    let even = (previous + interval_us - EVEN_SLACK_US).min(own_us + interval_us / 2);
+    own_us.max(even).max(previous + 1)
+}
 
 /// The stream's first keyframe goes in once WebRTC can send it (docs/STREAMING.md, "Start of
 /// stream"). A pre-encoded sender starts on a real encoder, which drops what it is given, and
@@ -143,6 +166,9 @@ pub struct Counters {
     /// The network's latest target (bits/s) and the first one it gave.
     pub target_bps: AtomicU64,
     pub first_target_bps: AtomicU64,
+    /// The size frames are captured at now (a window resized changes it).
+    pub capture_width: AtomicU32,
+    pub capture_height: AtomicU32,
     /// What the encoder runs at now.
     pub width: AtomicU32,
     pub height: AtomicU32,
@@ -153,6 +179,20 @@ pub struct Counters {
     /// Frames the hardware encoder dropped: in earlier sessions, and in the current one.
     pub encoder_dropped: AtomicU64,
     pub encoder_dropped_session: AtomicU64,
+    /// Keyframes out of the encoder.
+    pub keyframes: AtomicU64,
+    /// What holds the stream under its preset (the ladder's word for it).
+    pub held: Mutex<Held>,
+    /// The lower simulcast layer (docs/STREAMING.md, "Layers"): its size (0 without one), access
+    /// units out of its encoder and sent with the picture above them, their bytes, WebRTC's
+    /// bitrate for it, and its access units lost (dropped by its encoder, or out too late).
+    pub low_width: AtomicU32,
+    pub low_height: AtomicU32,
+    pub low_encoded: AtomicU64,
+    pub low_sent: AtomicU64,
+    pub low_bytes: AtomicU64,
+    pub low_target_bps: AtomicU64,
+    pub low_lost: AtomicU64,
 }
 
 /// One slot between capture and encode: the encode thread always takes the newest frame.
@@ -169,6 +209,8 @@ pub struct PipelineConfig {
     pub fps: u32,
     pub cap_bps: u64,
     pub start_rung: usize,
+    /// The lower simulcast layer's size and bitrate, when the publication has one.
+    pub low: Option<((u32, u32), u64)>,
 }
 
 /// Everything the threads share.
@@ -181,9 +223,26 @@ struct Shared {
     counters: Arc<Counters>,
     video: NativeVideoSource,
     codec: Codec,
-    /// Signalled by the encoder callback: a frame came out.
+    /// Signalled by the encoder callbacks: a frame came out.
     done: (Mutex<u64>, Condvar),
+    /// With a lower layer: pictures whose access units are on their way, in order.
+    pairs: Option<Mutex<VecDeque<Pair>>>,
 }
+
+/// A picture's access units on their way out: the top layer's and the lower layer's go to WebRTC
+/// together (`webrtc_sys::flux::set_lower_layer`), whichever encoder finishes second sending both.
+struct Pair {
+    timestamp_us: i64,
+    top: Option<EncodedFrame>,
+    low: Option<EncodedFrame>,
+    /// Whether each encoder took the frame, so an access unit is coming.
+    top_coming: bool,
+    low_coming: bool,
+    since: Instant,
+}
+
+/// How long a picture waits for its other layer before it goes without it.
+const PAIR_WAIT: Duration = Duration::from_millis(100);
 
 impl Shared {
     /// The newest capture, waiting up to 10 ms for one; the older ones the encoder never saw
@@ -207,11 +266,19 @@ impl Shared {
         newest
     }
 
-    /// The network's target bitrate when WebRTC set a new one. The first one ends the stream's
-    /// start bitrate (set around its publication), which has done its job.
+    /// The network's target bitrate when WebRTC set a new one (with a lower layer, the top
+    /// layer's share of it). The first one ends the stream's start bitrate (set around its
+    /// publication), which has done its job.
     fn take_target(&self) -> Option<u64> {
         let rc = self.video.take_rate_control_request()?;
-        let bps = rc.target_bitrate_bps;
+        let layers = webrtc_sys::flux::layer_count();
+        let bps = if self.pairs.is_some() && layers >= 2 {
+            u64::from(webrtc_sys::flux::layer_rate_bps(
+                webrtc_sys::flux::TOP_LAYER,
+            ))
+        } else {
+            rc.target_bitrate_bps
+        };
         let c = &self.counters;
         if c.first_target_bps.load(Ordering::Relaxed) == 0 && bps > 0 {
             webrtc_sys::flux::set_video_start_bitrate(0);
@@ -332,8 +399,16 @@ impl Pipeline {
             video,
             codec: config.codec,
             done: (Mutex::new(0), Condvar::new()),
+            pairs: config.low.map(|_| Mutex::new(VecDeque::new())),
         });
         *slot.inner.lock().unwrap() = Some(shared.clone());
+        let counters = &shared.counters;
+        counters
+            .capture_width
+            .store(config.size.0, Ordering::Relaxed);
+        counters
+            .capture_height
+            .store(config.size.1, Ordering::Relaxed);
         let capturer = Arc::new(Mutex::new(capturer));
         let mut ladder = Ladder::new(
             config.mode,
@@ -344,12 +419,32 @@ impl Pipeline {
             config.start_rung,
         );
         let encoder = open_encoder(&shared, &mut ladder, config.mode)?;
+        let low = config.low.and_then(|(size, bps)| {
+            match new_low_encoder(&shared, size, bps, config.fps, config.mode) {
+                Ok(encoder) => Some(LowLayer {
+                    encoder,
+                    cap_bps: bps,
+                    rate_bps: 0,
+                    must_key: true,
+                    want_key: false,
+                    last_key_at: None,
+                }),
+                Err(e) => {
+                    log::warn!(
+                        "stream: no encoder for the lower layer at {}x{} ({e}); one layer",
+                        size.0,
+                        size.1
+                    );
+                    None
+                }
+            }
+        });
         let s2 = shared.clone();
         let c2 = capturer.clone();
         let mode = config.mode;
         let encode_thread = std::thread::Builder::new()
             .name("flux-stream-encode".into())
-            .spawn(move || encode_loop(s2, c2, ladder, encoder, mode))
+            .spawn(move || encode_loop(s2, c2, ladder, encoder, low, mode, config.size))
             .map_err(|e| e.to_string())?;
         Ok(Pipeline {
             shared,
@@ -399,6 +494,49 @@ fn new_encoder(
         .map_err(|e| e.to_string())
 }
 
+/// The lower layer's encoder session: the same frames, scaled to `size` by the encoder.
+fn new_low_encoder(
+    shared: &Arc<Shared>,
+    size: (u32, u32),
+    bps: u64,
+    fps: u32,
+    mode: ContentMode,
+) -> Result<Box<dyn Encoder>, String> {
+    let c = &shared.counters;
+    c.low_width.store(size.0, Ordering::Relaxed);
+    c.low_height.store(size.1, Ordering::Relaxed);
+    let config = EncoderConfig {
+        codec: shared.codec,
+        width: size.0,
+        height: size.1,
+        fps,
+        bitrate_bps: bps,
+        mode,
+        keyframe_interval: KEYFRAME_INTERVAL,
+    };
+    let s2 = shared.clone();
+    flux_stream::platform::create_encoder(&config, Box::new(move |f| on_encoded_low(&s2, f)))
+        .map_err(|e| e.to_string())
+}
+
+/// The lower simulcast layer's encoder on the encode thread: its bitrate (WebRTC's share for it,
+/// within `cap_bps`; 0 while WebRTC leaves the layer out) and its keyframes.
+struct LowLayer {
+    encoder: Box<dyn Encoder>,
+    cap_bps: u64,
+    rate_bps: u64,
+    must_key: bool,
+    want_key: bool,
+    last_key_at: Option<Instant>,
+}
+
+/// Frames in an encoder now (taken and not yet out or dropped).
+fn in_flight(encoder: &dyn Encoder) -> u64 {
+    let st = encoder.stats();
+    st.frames_in
+        .saturating_sub(st.frames_out + st.frames_dropped)
+}
+
 /// A session at the ladder's size or, where none opens there, at the largest smaller rung that
 /// does; the sizes that failed are given up for the rest of the stream.
 fn open_encoder(
@@ -421,12 +559,14 @@ fn open_encoder(
     }
 }
 
-/// The encoder's callback thread: hand the access unit to LiveKit.
+/// The encoder's callback thread: hand the access unit to LiveKit (with a lower layer, once the
+/// lower layer's for the same picture is out too).
 fn on_encoded(shared: &Shared, f: EncodedFrame) {
     let c = &shared.counters;
     c.encoded.fetch_add(1, Ordering::Relaxed);
     c.bytes.fetch_add(f.data.len() as u64, Ordering::Relaxed);
     if f.keyframe {
+        c.keyframes.fetch_add(1, Ordering::Relaxed);
         log::info!(
             "stream: keyframe {}x{}, {} KB",
             f.width,
@@ -434,26 +574,19 @@ fn on_encoded(shared: &Shared, f: EncodedFrame) {
             f.data.len() / 1024
         );
     }
-    if shared.secure.load(Ordering::Relaxed) {
-        let ok = shared.video.capture_encoded_frame(&EncodedVideoFrame {
-            codec: encoded_codec(f.codec),
-            payload: &f.data,
-            timestamp_us: f.timestamp_us,
-            frame_type: if f.keyframe {
-                EncodedFrameType::Key
-            } else {
-                EncodedFrameType::Delta
-            },
-            resolution: VideoResolution {
-                width: f.width,
-                height: f.height,
-            },
-            frame_metadata: None,
-        });
-        if ok {
-            c.sent.fetch_add(1, Ordering::Relaxed);
-        } else {
-            c.dropped_send.fetch_add(1, Ordering::Relaxed);
+    match &shared.pairs {
+        None => send(shared, &f, None),
+        Some(pairs) => {
+            let mut q = pairs.lock().unwrap();
+            match q
+                .iter_mut()
+                .find(|p| p.timestamp_us == f.timestamp_us && p.top.is_none())
+            {
+                Some(p) => p.top = Some(f),
+                // Not a frame the encode thread handed in (it always registers one first).
+                None => send(shared, &f, None),
+            }
+            flush_pairs(shared, &mut q);
         }
     }
     let (lock, cv) = &shared.done;
@@ -461,12 +594,124 @@ fn on_encoded(shared: &Shared, f: EncodedFrame) {
     cv.notify_all();
 }
 
+/// The lower layer's encoder callback: its access unit waits for the top one's.
+fn on_encoded_low(shared: &Shared, f: EncodedFrame) {
+    let c = &shared.counters;
+    c.low_encoded.fetch_add(1, Ordering::Relaxed);
+    c.low_bytes
+        .fetch_add(f.data.len() as u64, Ordering::Relaxed);
+    if let Some(pairs) = &shared.pairs {
+        let mut q = pairs.lock().unwrap();
+        match q
+            .iter_mut()
+            .find(|p| p.timestamp_us == f.timestamp_us && p.low.is_none())
+        {
+            Some(p) => p.low = Some(f),
+            None => {
+                c.low_lost.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        flush_pairs(shared, &mut q);
+    }
+    let (lock, cv) = &shared.done;
+    *lock.lock().unwrap() += 1;
+    cv.notify_all();
+}
+
+/// Sends every picture at the front whose access units are all out, or no longer coming: each
+/// encoder hands its access units out in order, so one out for a later picture means this
+/// picture's from that encoder was dropped; and none waits longer than [`PAIR_WAIT`].
+fn flush_pairs(shared: &Shared, q: &mut VecDeque<Pair>) {
+    loop {
+        let ready = match q.front() {
+            None => return,
+            Some(front) => {
+                let stale = front.since.elapsed() > PAIR_WAIT;
+                let later_top = q.iter().skip(1).any(|p| p.top.is_some());
+                let later_low = q.iter().skip(1).any(|p| p.low.is_some());
+                (front.top.is_some() || !front.top_coming || later_top || stale)
+                    && (front.low.is_some() || !front.low_coming || later_low || stale)
+            }
+        };
+        if !ready {
+            return;
+        }
+        let Some(pair) = q.pop_front() else {
+            return;
+        };
+        let c = &shared.counters;
+        if pair.low_coming && pair.low.is_none() {
+            c.low_lost.fetch_add(1, Ordering::Relaxed);
+        }
+        match pair.top {
+            Some(top) => send(shared, &top, pair.low.as_ref()),
+            None => {
+                if pair.low.is_some() {
+                    c.low_lost.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
+
+/// Hands a picture's access unit (and its lower layer's) to LiveKit, while the stream is known to
+/// be end-to-end encrypted.
+fn send(shared: &Shared, f: &EncodedFrame, low: Option<&EncodedFrame>) {
+    if !shared.secure.load(Ordering::Relaxed) {
+        return;
+    }
+    let c = &shared.counters;
+    if let Some(l) = low {
+        webrtc_sys::flux::set_lower_layer(&l.data, l.keyframe, l.width, l.height);
+    }
+    let ok = shared.video.capture_encoded_frame(&EncodedVideoFrame {
+        codec: encoded_codec(f.codec),
+        payload: &f.data,
+        timestamp_us: f.timestamp_us,
+        frame_type: if f.keyframe {
+            EncodedFrameType::Key
+        } else {
+            EncodedFrameType::Delta
+        },
+        resolution: VideoResolution {
+            width: f.width,
+            height: f.height,
+        },
+        frame_metadata: None,
+    });
+    if low.is_some() {
+        // Taken by the frame above; cleared in case it never got that far.
+        webrtc_sys::flux::set_lower_layer(&[], false, 0, 0);
+        if ok {
+            c.low_sent.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    if ok {
+        c.sent.fetch_add(1, Ordering::Relaxed);
+    } else {
+        c.dropped_send.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// An encoder refused the frame at `timestamp_us`: its access unit is not coming.
+fn not_coming(shared: &Shared, timestamp_us: i64, mark: impl Fn(&mut Pair)) {
+    if let Some(pairs) = &shared.pairs {
+        let mut q = pairs.lock().unwrap();
+        if let Some(p) = q.iter_mut().find(|p| p.timestamp_us == timestamp_us) {
+            mark(p);
+        }
+        flush_pairs(shared, &mut q);
+    }
+}
+
 fn encode_loop(
     shared: Arc<Shared>,
     capturer: Arc<Mutex<Box<dyn Capturer>>>,
     mut ladder: Ladder,
     mut encoder: Box<dyn Encoder>,
+    mut low: Option<LowLayer>,
     mode: ContentMode,
+    mut source_size: (u32, u32),
 ) {
     let period = Duration::from_secs_f64(1.0 / ladder.fps().max(1) as f64);
     let rt = crate::rt::promote_current_thread(crate::rt::RtParams {
@@ -497,16 +742,24 @@ fn encode_loop(
     let mut gate = StartGate::new();
     // The upload cap the ladder has.
     let mut upload_cap = 0u64;
+    // The timestamp the last frame went into the encoder with (`even_timestamp`).
+    let mut last_out_us: Option<i64> = None;
+    // The target changed size: the new size, for the ladder and the encoders (both layers).
+    let mut new_source: Option<(u32, u32)> = None;
+    let mut low_follows = false;
     loop {
         if shared.stop.load(Ordering::Relaxed) {
             break;
         }
-        // 1. At most MAX_IN_FLIGHT frames in the encoder.
-        let st = encoder.stats();
-        let in_flight = st
-            .frames_in
-            .saturating_sub(st.frames_out + st.frames_dropped);
-        if in_flight >= MAX_IN_FLIGHT {
+        // 1. At most MAX_IN_FLIGHT frames in each encoder.
+        let busy = in_flight(encoder.as_ref()) >= MAX_IN_FLIGHT
+            || low
+                .as_ref()
+                .is_some_and(|l| in_flight(l.encoder.as_ref()) >= MAX_IN_FLIGHT);
+        if busy {
+            if let Some(pairs) = &shared.pairs {
+                flush_pairs(&shared, &mut pairs.lock().unwrap());
+            }
             let (lock, cv) = &shared.done;
             let mut n = lock.lock().unwrap();
             if *n == done_seen {
@@ -524,6 +777,10 @@ fn encode_loop(
         if cap != upload_cap {
             upload_cap = cap;
             change = ladder.set_upload_cap(cap, now);
+        }
+        if let Some(size) = new_source.take() {
+            change = ladder.set_source(size, now);
+            low_follows = true;
         }
         // A new rung is applied before anything else changes (the estimate waits its turn).
         if !matches!(change, Change::Resize { .. }) {
@@ -543,12 +800,35 @@ fn encode_loop(
             must_key = true;
             key_asked_at = Some(now);
         }
+        // The lower layer: WebRTC's bitrate for it (0 while it leaves the layer out) and its
+        // keyframes, asked for by the server on its own stream.
+        if let Some(l) = low.as_mut() {
+            if webrtc_sys::flux::layer_count() >= 2 {
+                let rate = u64::from(webrtc_sys::flux::layer_rate_bps(
+                    webrtc_sys::flux::LOWER_LAYER,
+                ));
+                if rate != l.rate_bps {
+                    l.rate_bps = rate;
+                    c.low_target_bps.store(rate, Ordering::Relaxed);
+                    if rate > 0 {
+                        if let Err(e) = l.encoder.set_rate(rate.min(l.cap_bps), ladder.fps()) {
+                            log::warn!("stream: lower layer rate change failed: {e}");
+                        }
+                    }
+                }
+                let (asked, urgent) =
+                    webrtc_sys::flux::take_layer_keyframe(webrtc_sys::flux::LOWER_LAYER);
+                l.must_key |= urgent;
+                l.want_key |= asked;
+            }
+        }
         if last_stats.elapsed() >= Duration::from_secs(1) {
             let secs = last_stats.elapsed().as_secs_f64();
             last_stats = Instant::now();
             let bytes = c.bytes.load(Ordering::Relaxed);
             ladder.set_output(((bytes - last_bytes) as f64 * 8.0 / secs) as u64);
             last_bytes = bytes;
+            *c.held.lock().unwrap() = ladder.held();
             let st = encoder.stats();
             c.encode_us_mean.store(st.encode_us_mean, Ordering::Relaxed);
             c.encode_us_max.store(st.encode_us_max, Ordering::Relaxed);
@@ -617,6 +897,37 @@ fn encode_loop(
                 session_started = Instant::now();
                 must_key = true;
                 key_asked_at = Some(now);
+                // The lower layer follows a target of a new shape too.
+                if std::mem::take(&mut low_follows) {
+                    if let Some(l) = low.as_mut() {
+                        let size =
+                            low_layer(shared.codec, source_size, ladder.fps(), ladder.preset_bps())
+                                .map(|(size, _)| size)
+                                .unwrap_or_else(|| {
+                                    *rungs(source_size.0, source_size.1)
+                                        .last()
+                                        .unwrap_or(&source_size)
+                                });
+                        let rate = if l.rate_bps > 0 {
+                            l.rate_bps.min(l.cap_bps)
+                        } else {
+                            l.cap_bps
+                        };
+                        match new_low_encoder(&shared, size, rate, ladder.fps(), mode) {
+                            Ok(e) => {
+                                c.low_lost
+                                    .fetch_add(l.encoder.stats().frames_dropped, Ordering::Relaxed);
+                                l.encoder = e;
+                                l.must_key = true;
+                            }
+                            Err(e) => log::warn!(
+                                "stream: no encoder for the lower layer at {}x{}: {e}",
+                                size.0,
+                                size.1
+                            ),
+                        }
+                    }
+                }
                 done_seen = *shared.done.0.lock().unwrap();
             }
         }
@@ -633,6 +944,22 @@ fn encode_loop(
             }
             continue;
         };
+        // The target changed size (a window resized, frames now at the size for its new shape):
+        // the frame waits for encoder sessions of that shape. Encoding it in the old session would
+        // stretch it to the old shape.
+        if (frame.width, frame.height) != source_size && !frame.repeated {
+            source_size = (frame.width, frame.height);
+            c.capture_width.store(frame.width, Ordering::Relaxed);
+            c.capture_height.store(frame.height, Ordering::Relaxed);
+            log::info!("stream: the target is {}x{} now", frame.width, frame.height);
+            new_source = Some(source_size);
+            shared.slot.frames.lock().unwrap().push_front(frame);
+            continue;
+        }
+        if (frame.width, frame.height) != source_size {
+            // A repeat of a frame from before the change.
+            continue;
+        }
 
         // 4. A frame rate below the source's (Detail mode, or an encoder too slow for it):
         //    frames on a fixed schedule, never a keyframe skipped.
@@ -656,12 +983,51 @@ fn encode_loop(
             continue;
         }
 
-        // 5. Encode.
+        // 5. Encode, on an even clock; the lower layer from the same frame, while WebRTC sends it.
+        let mut frame = frame;
+        frame.timestamp_us = even_timestamp(frame.timestamp_us, last_out_us, interval_us);
         done_seen = *shared.done.0.lock().unwrap();
         let key = must_key
             || (want_key && last_key_at.is_none_or(|t| now.duration_since(t) >= KEY_SPACING));
-        match encoder.encode(&frame, key) {
+        let low_now = low.as_ref().is_some_and(|l| l.rate_bps > 0);
+        if let Some(pairs) = &shared.pairs {
+            pairs.lock().unwrap().push_back(Pair {
+                timestamp_us: frame.timestamp_us,
+                top: None,
+                low: None,
+                top_coming: true,
+                low_coming: low_now,
+                since: Instant::now(),
+            });
+        }
+        let top_result = encoder.encode(&frame, key);
+        if low_now {
+            if let Some(l) = low.as_mut() {
+                let lkey = l.must_key
+                    || (l.want_key
+                        && l.last_key_at
+                            .is_none_or(|t| now.duration_since(t) >= KEY_SPACING));
+                match l.encoder.encode(&frame, lkey) {
+                    Ok(()) => {
+                        if lkey {
+                            l.must_key = false;
+                            l.want_key = false;
+                            l.last_key_at = Some(now);
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("stream: lower layer encode failed: {e}");
+                        not_coming(&shared, frame.timestamp_us, |p| p.low_coming = false);
+                    }
+                }
+            }
+        }
+        if top_result.is_err() {
+            not_coming(&shared, frame.timestamp_us, |p| p.top_coming = false);
+        }
+        match top_result {
             Ok(()) => {
+                last_out_us = Some(frame.timestamp_us);
                 if key {
                     if !must_key {
                         ladder.on_keyframe(now);
@@ -684,6 +1050,40 @@ fn encode_loop(
     drop(capturer);
     let dropped = encoder.stats().frames_dropped;
     drop(encoder);
+    if let Some(l) = low.take() {
+        c.low_lost
+            .fetch_add(l.encoder.stats().frames_dropped, Ordering::Relaxed);
+    }
     c.encoder_dropped.fetch_add(dropped, Ordering::Relaxed);
     c.encoder_dropped_session.store(0, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::even_timestamp;
+
+    #[test]
+    fn frames_go_out_on_an_even_clock() {
+        let i = 16_667;
+        // 60 fps content on a 120 Hz panel: 8, 25, 17, 8 ms apart on screen.
+        let shown = [0, 8_333, 33_333, 50_000, 58_333, 75_000];
+        let mut previous = None;
+        let out: Vec<i64> = shown
+            .iter()
+            .map(|&t| {
+                let e = even_timestamp(t, previous, i);
+                previous = Some(e);
+                e
+            })
+            .collect();
+        assert_eq!(out, vec![0, 15_667, 33_333, 50_000, 65_667, 81_334]);
+        // Never more than half a frame later than the frame's own time, and always after the one
+        // before (a burst after a still spell).
+        assert_eq!(even_timestamp(100_000, Some(99_000), i), 108_333);
+        assert_eq!(even_timestamp(100_000, Some(100_000), i), 108_333);
+        assert_eq!(even_timestamp(100_000, Some(120_000), i), 120_001);
+        // Frames already a frame apart keep their own times.
+        assert_eq!(even_timestamp(200_000, Some(183_333), i), 200_000);
+        assert_eq!(even_timestamp(200_000, None, i), 200_000);
+    }
 }

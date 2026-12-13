@@ -9,6 +9,8 @@ export interface VoiceStateMessage {
   /** Who publishes it in the screen room: the member, or `<userId>-stream` (docs/STREAMING.md). */
   screenSharerIdentity: string | null;
   screenSharerUsername: string | null;
+  /** That stream's own volume here (the main window plays its audio). */
+  screenSharerStreamVolume?: { volume: number; muted: boolean } | null;
 }
 
 /** The screen room's frame keys (docs/E2EE.md), so a pop-out can decrypt the stream it shows. */
@@ -26,8 +28,10 @@ export interface ScreenKeysMessage {
 
 export type StateMessage = VoiceStateMessage | ScreenKeysMessage;
 
-/** Pop-outs → main window. */
-type CommandMessage = { type: "request-state" };
+/** Pop-outs → main window: send the state again; the watched stream's volume or mute changed there. */
+type CommandMessage =
+  | { type: "request-state" }
+  | { type: "stream-volume"; userId: string; volume?: number; muted?: boolean };
 
 /**
  * Pop-outs are separate webviews. Every message goes out as a Tauri event, which reaches across

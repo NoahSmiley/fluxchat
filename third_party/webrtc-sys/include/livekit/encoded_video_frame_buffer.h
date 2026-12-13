@@ -108,6 +108,28 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
     sequence_number_ = sequence_number;
   }
 
+  // Flux: the access unit of the stream's lower simulcast layer for the same
+  // picture, when the capture side encodes one (flux.h, flux_set_lower_layer).
+  // The payload above is the top layer's.
+  void set_lower_layer(webrtc::scoped_refptr<webrtc::EncodedImageBuffer> payload,
+                       EncodedFrameType frame_type,
+                       int width,
+                       int height) {
+    lower_payload_ = std::move(payload);
+    lower_frame_type_ = frame_type;
+    lower_width_ = width;
+    lower_height_ = height;
+  }
+  bool has_lower_layer() const {
+    return lower_payload_ != nullptr && lower_payload_->size() > 0;
+  }
+  webrtc::scoped_refptr<webrtc::EncodedImageBuffer> lower_data() const {
+    return lower_payload_;
+  }
+  EncodedFrameType lower_frame_type() const { return lower_frame_type_; }
+  int lower_width() const { return lower_width_; }
+  int lower_height() const { return lower_height_; }
+
   // Asks the capture side to produce a keyframe (e.g. on PLI/FIR).
   void request_keyframe() const;
 
@@ -118,6 +140,10 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
   static EncodedVideoFrameBuffer* FromNative(webrtc::VideoFrameBuffer* buffer);
 
  private:
+  webrtc::scoped_refptr<webrtc::EncodedImageBuffer> lower_payload_;
+  EncodedFrameType lower_frame_type_ = EncodedFrameType::kDelta;
+  int lower_width_ = 0;
+  int lower_height_ = 0;
   int width_;
   int height_;
   EncodedVideoCodec codec_;

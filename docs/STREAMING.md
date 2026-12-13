@@ -39,6 +39,48 @@ Capture runs on its own high-priority thread. A still screen produces no new fra
 only delivers changes); the pipeline then repeats the last frame at a low rate so viewers who
 join get a picture ("zero hertz").
 
+### Frame pacing
+
+Below the display's rate the system is asked for every change on screen (ScreenCaptureKit's
+minimum frame interval at one refresh; Windows.Graphics.Capture's at three quarters of one) and
+the capture side picks frames on the stream's rate from them (`Pacer` in
+`crates/flux-stream/src/pacer.rs`, shared by both backends). Asking the system for the stream's own
+rate lost frames: both skip a change that comes even slightly before their interval is up and
+never send it later, and content on its own clock (a game, a video) changes on the display's
+refreshes with jitter.
+
+- Measured on a Mac (a 60 fps pattern window on a 120 Hz panel, interval 1/60 s): 57.4 frames a
+  second of 60 captured, the rest lost before the encoder. Asked for every refresh: 60.0.
+- Simulated on Windows from the code (interval at whole refreshes less a quarter, 15.6 ms for 60
+  fps on 240 Hz): a game at 144 fps came out at 48, at 100 fps 50, at 165 fps 55, at 60 fps with
+  1.5 ms of frame-time jitter 56.6, and with G-SYNC worse (75 fps: 37.5, 200 fps: 50). Asked for
+  every refresh, each gives 60.
+- The pacer's budget holds a frame and a quarter (it held exactly one, which threw away the time a
+  held and replaced frame had waited: 72 changes a second, a 144 Hz display's every other refresh,
+  gave 57.6 fps, 82.5 gave 55). It decides on the time a frame was on screen (the system's
+  presentation time, on whole refreshes) rather than when the capture thread got it: arrival
+  jitter at an even 2:1 picked frames 8, 17 and 25 ms apart.
+
+Frames then go to the encoder on an even clock (`even_timestamp` in `stream/pipeline.rs`): a frame
+is stamped no less than a frame interval (less 1 ms) after the one before, and at most half an
+interval after its own time. Content drawn a frame apart lands on a 120 Hz panel 8, 17 or 25 ms
+apart, and a viewer renders frames at their timestamps, one per refresh of its own display, so two
+frames stamped 8 ms apart fall in one 60 Hz refresh and one is never shown.
+
+### A target that changes size
+
+A window resized while it streams is followed: frames come at the budget's size for its new
+shape (`flux_stream::fit_within`, a preset's pixels and lines, `SizeBudget`), and the encode
+thread opens encoder sessions of that shape (both layers, a keyframe) before the first frame of it.
+Both systems used to keep the size the stream started at and fit the new shape inside it, so a
+window made 16:9 after it started square stayed a square with bars above and below. Measured on a
+Mac (a 1080 x 1080 window made 1920 x 1080 mid-stream): before, the viewers decoded 1080 x 1080
+with a black bar at the bottom for the rest of the stream; after, 1920 x 1080 within a second, no
+bars. ScreenCaptureKit is reconfigured (`updateConfiguration`) from the frames' content rectangle;
+Windows.Graphics.Capture's buffers already follow the window, and the NV12 pool is remade at the
+new size. A new size is followed once it has held for 300 ms (`RESIZE_SETTLE`): a window being
+dragged passes through many, and each followed would be new encoder sessions and keyframes.
+
 ## Encoding
 
 | | macOS | Windows |
@@ -259,6 +301,79 @@ with or without the playout delay, each viewer lost about 21,000 packets, asked 
 keyframes and decoded 7 to 15 frames a second; held to 8 Mbps a copy, nothing was lost, nothing
 froze and each decoded 54 frames a second.
 
+## Layers
+
+A stream is published with two simulcast layers: the hardware encoder's stream, and below it a
+second encoder's smaller one from the same frames (`low_layer` in `stream/ladder.rs`: the largest
+rung of at most 720 lines, 360 below a 720p stream, whose floor fits 1.75 times over in 4.5 Mbps and
+a third of the stream's bitrate, at twice its floor; none for a stream of 540 lines or fewer).
+1080p60 at 12 Mbps gets 1280 x 720 at 60 fps and 3.9 Mbps (H.264; 2.7 in HEVC), a 32:9 1440p
+stream 1920 x 540. The server sends each viewer the layer its connection holds, switching on a
+keyframe of the layer it moves to; a viewer who holds the full stream gets it as before.
+
+With one layer the server could only keep sending it to a viewer whose connection can't carry it,
+however congested. Measured (1080p60 H.264 at 12 Mbps, two viewers, one of them held to a rate by a
+relay with a 200 ms queue in front of its downlink, as the streamer's shared home upload or a
+viewer's own connection holds it; LiveKit 1.9.11, Chromium viewers):
+
+| Viewer held to | before: frames shown a second, frozen, lost | after |
+| --- | --- | --- |
+| nothing | 55.0 (57.2 decoded) | 59.1 (60 decoded), 1920 x 1080 |
+| 12 Mbit/s | 2.6, frozen 21 s of 30, 27% of packets lost, 30 keyframe requests | 58.5, 1280 x 720, none frozen, nothing lost |
+| 6 Mbit/s | 0, 54% lost | 58.3, 1280 x 720, none frozen, nothing lost |
+
+The held viewer's keyframe requests went to every viewer: the other one decoded 21 keyframes in
+those 30 s (each a burst on the link, and at a low bitrate a blurred picture) against one after.
+A viewer moved to the lower layer in the middle of a stream freezes for the few seconds the
+server takes to see the congestion (two freezes, 3.2 s in all, when 6 Mbit/s came on).
+
+How (`webrtc-sys`, Flux's additions in `flux.h` and the pass-through encoder): the lower layer's
+access unit is handed in with the top one's for the same picture (`flux_set_lower_layer`, then the
+frame itself on the same thread; the encode thread pairs the two encoders' output by timestamp and
+sends whichever finishes second with both). The pass-through says it does simulcast, finds the top
+and lower streams by size (LiveKit's SDK lists the full size first), sends each from its own
+access units with its own reference chain, and reports per layer the keyframes asked for and
+WebRTC's bitrate for it (`flux_take_layer_keyframe`, `flux_layer_rate_bps`). The top layer's
+encoder follows its own share of the bitrate; the lower one is held to its own, and is not encoded
+while WebRTC leaves it out. Not for AV1 (its pass-through keeps one stream's dependency structure).
+
+What it costs: the lower layer's encoder (a quarter of 1080p's pixels) and its bits on the
+streamer's own upload to the server, 3.9 Mbps beside 12 at 1080p60 (+32%), on the LAN for a
+streamer at home and on their upload for a remote one. What leaves the server is one layer per
+viewer, as before, so the home's upload is never more than with one layer, and less for every
+viewer on the lower one.
+
+## Readouts
+
+What the app shows about a stream is measured, never a setting, and a target is shown only as one,
+beside the measurement ("57 fps, target 60"). Each number is the last second's.
+
+- Watching (the Streams tab, theatre mode, the floating player, the pop-out): the size decoded
+  (the layer received, whatever was chosen), frames shown a second (each new picture the video
+  element puts on screen, counted by `requestVideoFrameCallback`; it was the frames handed to the
+  element, shown or not), the codec and the bitrate received. Hovering it: frames decoded, the
+  streamer's target size and frame rate (`flux.stream`, said by the streamer's window), the jitter
+  buffer and decode, network jitter, the last second's packet loss, frames dropped and not shown,
+  freezes (`useVideoStats.ts`, `useStreamReadout.ts`).
+- Each viewer tells the room what it gets every 4 s (`flux.received`: frames shown, the size,
+  loss, freezes; `stores/voice/stream-report.ts`), and the streamer's stream details list it by
+  viewer: the stream as it is where it is watched.
+- Streaming (the stream bar and its details): frames captured, encoded and sent (WebRTC's count),
+  each against the preset's rate; the size captured and encoded; time in the encoder; the bitrate
+  sent (headers and retransmissions in) against the network's; what holds the stream under its
+  preset (`heldBy`: the streamer's upload, the server's budget over its copies, the encoder's
+  speed, its dropped frames, or no encoder at the bigger sizes); the lower layer; frames lost by
+  stage.
+- "Copy logs" and "Copy diagnostics" carry the same numbers, once a second for the last two
+  minutes, summarised (mean, least and most of each, the sizes seen) with the last 10 seconds
+  listed (`stores/voice/stream-diagnostics.ts`): from the streamer's app while it streams and the
+  viewer's window while it watches there.
+
+Before, the streamer's summary was the encoder's output rate, upstream of everything a viewer
+loses: it read 60 while a viewer behind a congested link was shown 2.6 frames a second. The
+viewer's readout counted frames handed to the video element, shown or not, and its packet loss
+was since the stream opened.
+
 ## Loss
 
 - Retransmission on its own stream (RTX), negotiated both ways: the server lists `video/rtx`
@@ -348,6 +463,27 @@ two to five runs):
 | Stream start, 1440p60 HEVC | three keyframes (207 KB encoded and dropped), two frames dropped in WebRTC | two keyframes (first 105 KB), none dropped |
 | Encrypted AV1 (software, 640x360@30) | nothing forwarded | forwarded with the dependency descriptor; neither viewer can decrypt it |
 
+### Frames as viewers see them
+
+The harness behind the "Layers" and "Frame pacing" numbers (kept out of the repository): a window
+drawing a game-like grey pattern (a texture panning 14 px a frame, a box crossing it, a square of
+fresh noise each frame, a frame counter in blocks along the top), streamed through the real native
+publisher (ScreenCaptureKit, VideoToolbox, the pass-through, frame encryption) into a local
+LiveKit, and watched in the real app by two muted Chromium viewers, each behind a UDP relay that
+can hold what the server sends it to a rate. Each viewer reads the counter off every frame its
+video presents (`requestVideoFrameCallback`), so frames shown, missing and repeated, the gaps
+between them and the judder of the motion are counted exactly, and scores presented frames
+against the pattern (PSNR and SSIM; the pattern is integer arithmetic both sides repeat).
+
+Where frames went, 1080p60 H.264 at 12 Mbps on an M4 Pro, unconstrained: drawn 60.5 a second;
+captured 57.2 before the pacing work, 60.0 after; encoded, sent, received and decoded the same as
+captured; shown 55.0 to 55.3 before (198 gaps of two refreshes or more in 30 s, judder 6.7 ms), 58.3
+to 59.1 after (65 to 103, 4.0 to 5.2 ms). What is still lost after decoding is the source's own
+cadence on the Mac's 120 Hz compositor, which a 60 Hz viewer can't show (runs with an even source
+showed 60.0 of 60). Picture quality at 12 Mbps on this content: PSNR 28.2 dB, SSIM 0.60 at 1080p
+(the square of noise holds the encoder at QP 36; without it 43.7 dB, SSIM 0.988); the lower layer
+24.2 dB, SSIM 0.56, scaled up for scoring.
+
 ## Rooms and identities
 
 The native publisher joins the screen room as `<userId>-stream` (the webview stays in it as
@@ -395,9 +531,8 @@ while still in the room is heard at once; one who leaves the room (a dropped con
 reconnect, theirs or ours) is heard only if they aren't back watching within 3 s
 (`RECONNECT_GRACE_MS`). No cue for streams or viewers already there when we join.
 
-The watched stream's stats show size, frame rate and codec; hovering them shows how the stream
-arrives: receive delay, network jitter, packets lost, frames dropped before decoding, frames
-decoded but not shown, and freezes since it opened. Read them when a stream stutters.
+The watched stream's readout ("Readouts", below) shows what is really shown there; hovering it
+shows how the stream arrives. Read it when a stream stutters.
 
 What still costs while nobody watches: the streamer's one copy up to the server (native publishers
 run with dynacast off, so they send whether or not anyone subscribes). For a member streaming at
@@ -429,6 +564,13 @@ or Detail, and audio, and remembers them.
 - The webview never subscribes to our own `<userId>-stream` (nor plays its audio), nor to anyone's
   stream before Watch; watching our own shows a picture of the target, retaken every 2 seconds.
 - Screen share video and its audio are received with `jitterBufferTarget = 0` where supported.
+- The watched stream has its own volume (0 to 200%) and mute, by the stream's controls on the
+  Streams tab, in theatre mode, on the floating player and in the pop-out (`StreamVolume.tsx`).
+  It is kept per streamer across launches (`flux-stream-volumes`, `loadStreamVolumes`), apart
+  from that person's voice volume, and plays under the call's own volume: the stream's audio
+  plays in the window's screen room through its own gain (`RemoteAudio`, keyed `stream:<userId>`),
+  at the call's volume times the stream's. The pop-out's control changes the window's (it sends
+  `stream-volume`, as its audio plays there).
 - Stopping: the stop button, leaving the call, switching rooms, a webview reload (and any stream
   left over from one) and quitting the app (`RunEvent::Exit`) all stop the stream.
 
@@ -447,12 +589,13 @@ default adapter (the one driving the primary display).
 | GPU vendor's driver | Media Foundation hardware MFTs: NVIDIA, AMD (AMF; AV1 on RX 7000), Intel (Quick Sync; AV1 on Arc and Core Ultra) |
 
 - Capture: frames land in WGC's pool and are drawn by the D3D11 video processor into pooled NV12
-  textures (BT.709 limited range, signalled in the VUI) at `max_size`, letterboxed if the aspect
-  differs. Desktop Duplication can only capture monitors on the shared device's GPU, draws the
-  cursor in with GDI on a GPU texture, and turns rotated monitors upright. A window that resizes
-  keeps the stream's size; its content is fitted in. Below the display's rate a frame goes out as
-  it comes unless it is too early for the frame rate (a budget of one frame interval, spent per
-  frame, and a frame may go with half of it in hand: `Pacer` in `geometry.rs`); one too early is
+  textures (BT.709 limited range, signalled in the VUI) at the preset's budget for the target's
+  shape (`fit_within`). Desktop Duplication can only capture monitors on the shared device's GPU,
+  draws the cursor in with GDI on a GPU texture, and turns rotated monitors upright. A window that
+  resizes is followed ("A target that changes size"). WGC is asked for every refresh and below the
+  display's rate a frame goes out as it comes unless it is too early for the frame rate (a budget
+  of a frame and a quarter, spent a frame interval per frame, and a frame may go with half an
+  interval in hand, judged by its presentation time: `Pacer`, "Frame pacing"); one too early is
   held a little over a frame and replaced if a newer one comes first, so the last change on
   screen always goes out. Frames the system already delivers at the frame rate never wait on a
   timer: Windows ends a timed wait on the process's timer tick (15.6 ms, as Flux never raises its

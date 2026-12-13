@@ -15,12 +15,16 @@ use super::audio::{self, AudioCapture};
 use super::convert::{Converter, Rotation};
 use super::dda::DdaSource;
 use super::device::{gpu, Gpu};
-use super::geometry::{output_size, system_interval, Pacer};
+use super::geometry::system_interval;
 use super::targets::{self, Resolved};
 use super::texture::{texture_desc, Surface, SurfaceFormat, TexturePool};
 use super::thread::{start_thread, Signal, WAKE_STOP};
 use super::wgc::{self, WgcSource};
-use crate::{now_us, AudioSink, CaptureConfig, Capturer, Frame, FrameSink, Result, StreamError};
+use crate::pacer::Pacer;
+use crate::{
+    fit_within, now_us, AudioSink, CaptureConfig, Capturer, Frame, FrameSink, Result, SizeBudget,
+    StreamError, RESIZE_SETTLE,
+};
 
 /// While nothing on screen changes, the last frame is sent again this often ("zero hertz") so
 /// viewers who join, or lose packets, get a picture.
@@ -136,6 +140,10 @@ struct Session {
     converter: Option<Converter>,
     pool: Arc<TexturePool>,
     out_size: (u32, u32),
+    /// What the stream may be, for the source's shape now (`fit_within`).
+    budget: Option<SizeBudget>,
+    /// A new size seen, and since when: followed once it has held `RESIZE_SETTLE`.
+    resize_to: Option<((u32, u32), Instant)>,
     fps: u32,
     /// The display's rate is the most the source produces; below it frames are thinned out.
     thin: bool,
@@ -151,7 +159,7 @@ impl Session {
         let refresh = target.info().refresh_hz.max(1);
         let fps = config.fps.unwrap_or(refresh).clamp(1, refresh);
         let thin = fps < refresh;
-        let min_interval = Some(system_interval(fps, refresh));
+        let min_interval = Some(system_interval(refresh));
 
         // Windows.Graphics.Capture; for a monitor where it's missing or fails (not refused: so
         // would Desktop Duplication be), Desktop Duplication.
@@ -178,7 +186,7 @@ impl Session {
             (None, Resolved::Window { .. }) => unreachable!("WGC is tried for every window"),
         };
 
-        let out_size = output_size(source.native_size(), config.max_size);
+        let out_size = fit_within(source.native_size(), config.budget);
         let pool = TexturePool::new(gpu, out_size, POOL_SIZE)?;
         Ok(Self {
             shared,
@@ -187,6 +195,8 @@ impl Session {
             converter: None,
             pool,
             out_size,
+            budget: config.budget,
+            resize_to: None,
             fps,
             thin,
         })
@@ -207,7 +217,6 @@ impl Session {
         // Timestamps handed to the sink only ever increase (a repeat is stamped with the time it
         // is sent; a late-delivered frame may carry an earlier presentation time).
         let mut last_ts = i64::MIN;
-        let (width, height) = self.out_size;
 
         while !self.shared.stop.load(Ordering::SeqCst) {
             let mut wait = if last.is_some() {
@@ -251,28 +260,73 @@ impl Session {
                     continue;
                 }
             }
+            // A window that changed size (the source's buffers follow it): frames from now on at
+            // the budget's size for its new shape. Fitting the new shape into the size the stream
+            // started at gave bars (a window made 16:9 after it started square stayed a square).
+            // A window being dragged passes through many sizes: each followed would be a new
+            // encoder session and a keyframe, so a size is followed once it holds.
+            let want = fit_within(self.source.native_size(), self.budget);
+            let settled = match self.resize_to {
+                _ if want == self.out_size => {
+                    self.resize_to = None;
+                    false
+                }
+                Some((seen, since)) if seen == want => since.elapsed() >= RESIZE_SETTLE,
+                _ => {
+                    self.resize_to = Some((want, Instant::now()));
+                    false
+                }
+            };
+            if settled {
+                self.resize_to = None;
+                match TexturePool::new(&self.gpu, want, POOL_SIZE) {
+                    Ok(pool) => {
+                        log::info!(
+                            "screen capture: the target changed size; frames at {}x{} (were {}x{})",
+                            want.0,
+                            want.1,
+                            self.out_size.0,
+                            self.out_size.1
+                        );
+                        self.pool = pool;
+                        self.out_size = want;
+                        self.converter = None;
+                        // Held and repeated frames are of the old size.
+                        pending = None;
+                        last = None;
+                        converted = None;
+                    }
+                    Err(e) => {
+                        log::warn!("screen capture: no textures at {}x{}: {e}", want.0, want.1)
+                    }
+                }
+            }
+            let (width, height) = self.out_size;
             let now = now_us();
-            // A newer frame replaces a held one (which is left out to hold the frame rate).
+            // A newer frame replaces a held one (which is left out to hold the frame rate). The
+            // pacer goes by when frames were on screen (the system's presentation time, on whole
+            // refreshes), not by when this thread got them: arrival jitter at an even 2:1 (120
+            // changes a second into 60) picked frames 8, 17 and 25 ms apart.
             let out = match converted {
-                Some((surface, ts)) if !self.thin || pacer.ready(now) => {
+                Some((surface, ts)) if !self.thin || pacer.ready(ts.min(now)) => {
                     pending = None;
-                    Some((surface, ts))
+                    Some((surface, ts, ts.min(now)))
                 }
                 Some((surface, ts)) => {
                     pending = Some((surface, ts, pacer.held_until(now)));
                     None
                 }
                 None => match pending.take() {
-                    Some((surface, ts, until)) if now >= until => Some((surface, ts)),
+                    Some((surface, ts, until)) if now >= until => Some((surface, ts, now)),
                     held => {
                         pending = held;
                         None
                     }
                 },
             };
-            if let Some((surface, ts)) = out {
+            if let Some((surface, ts, paced_at)) = out {
                 if self.thin {
-                    pacer.sent(now);
+                    pacer.sent(paced_at);
                 }
                 let ts = ts.max(last_ts.saturating_add(1));
                 last_ts = ts;

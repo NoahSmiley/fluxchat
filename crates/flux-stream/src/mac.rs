@@ -404,7 +404,7 @@ mod tests {
         let mut cap = start_capture(
             &crate::CaptureConfig {
                 target_id: display.id.clone(),
-                max_size: None,
+                budget: None,
                 fps: None,
                 cursor: true,
                 audio: true,

@@ -7,7 +7,10 @@ import { useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { IconButton } from "@/components/ui/index.js";
 import type { FloatingCorner } from "@/stores/voice/types.js";
 import { OwnStreamPreview } from "./OwnStreamPreview.js";
+import { WatchedStreamVolume } from "./StreamTile.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
+import { useStreamReadout } from "./useStreamReadout.js";
+import { formatVideoStats, useVideoStats, videoStatsDetail } from "./useVideoStats.js";
 import { openCall, stopWatching } from "./watchActions.js";
 
 const MIN_WIDTH = 200;
@@ -55,7 +58,10 @@ function FloatingPlayer({ sharer }: { sharer: ScreenShareInfo }) {
     floatingSize: s.floatingSize,
     setFloatingSize: s.setFloatingSize,
   })));
-  useScreenShareVideo(videoRef, ownNative ? null : room, identity);
+  const publication = useScreenShareVideo(videoRef, ownNative ? null : room, identity);
+  // What it really is, as on the Streams tab (measured here, the streamer's target beside it).
+  const stats = useVideoStats(videoRef, !ownNative, publication?.track ?? null);
+  const target = useStreamReadout(ownNative ? null : room, participantId, stats);
   const openInCall = () => void openCall("streams");
 
   // In the corner the toasts stack from, the toasts stand on it rather than over it.
@@ -141,7 +147,13 @@ function FloatingPlayer({ sharer }: { sharer: ScreenShareInfo }) {
         ? <OwnStreamPreview className="floating-stream-video" size={640} />
         : <video ref={videoRef} autoPlay playsInline muted className="floating-stream-video" />}
       <span className="stream-chip floating-stream-label">{ownNative ? "You" : username}</span>
+      {stats && (
+        <span className="stream-chip floating-stream-stats" title={videoStatsDetail(stats, target)}>
+          {formatVideoStats(stats, target)}
+        </span>
+      )}
       <div className="stream-chip floating-stream-actions" onMouseDown={stopDrag} onDoubleClick={stopDrag}>
+        {!ownNative && <WatchedStreamVolume participantId={participantId} name={username} />}
         <IconButton size="sm" label="Open in call" icon={<Maximize2 />} tooltipSide="bottom" onClick={openInCall} />
         <IconButton size="sm" label="Stop watching" icon={<X />} tooltipSide="bottom" onClick={stopWatching} />
       </div>

@@ -12,6 +12,10 @@ extern "C" {
     fn flux_set_video_max_bitrate(kbps: u32);
     fn flux_take_urgent_keyframe() -> bool;
     fn flux_primed_state() -> u32;
+    fn flux_set_lower_layer(data: *const u8, len: usize, keyframe: bool, width: u32, height: u32);
+    fn flux_take_layer_keyframe(layer: u32) -> u32;
+    fn flux_layer_count() -> u32;
+    fn flux_layer_rate_bps(layer: u32) -> u32;
 }
 
 /// The start bitrate (kbps) for video senders negotiated from now on (0: libwebrtc's own),
@@ -48,6 +52,40 @@ pub fn primed_state() -> (u32, bool) {
     // SAFETY: an atomic load.
     let state = unsafe { flux_primed_state() };
     (state >> 1, state & 1 != 0)
+}
+
+/// The lower simulcast layer's access unit for the frame this thread hands in next
+/// (`NativeVideoSource::capture_encoded_frame` right after, on the same thread): it goes out on
+/// the simulcast stream below the frame's own. Copied; an empty `data` clears it.
+pub fn set_lower_layer(data: &[u8], keyframe: bool, width: u32, height: u32) {
+    // SAFETY: the bytes are copied before this returns.
+    unsafe { flux_set_lower_layer(data.as_ptr(), data.len(), keyframe, width, height) }
+}
+
+/// The lower layer and the top one, for [`take_layer_keyframe`] and [`layer_rate_bps`] (whatever
+/// their order among the publication's simulcast streams).
+pub const LOWER_LAYER: u32 = 0;
+pub const TOP_LAYER: u32 = 1;
+
+/// Whether layer `layer` ([`LOWER_LAYER`]; the top layer's go through the source) needed a
+/// keyframe since the last call, and whether at once (its reference chain broke):
+/// `(asked, urgent)`.
+pub fn take_layer_keyframe(layer: u32) -> (bool, bool) {
+    // SAFETY: an atomic exchange.
+    let bits = unsafe { flux_take_layer_keyframe(layer) };
+    (bits & 1 != 0, bits & 2 != 0)
+}
+
+/// The simulcast streams the pass-through sends (0 before it is set up, 1 for one layer).
+pub fn layer_count() -> u32 {
+    // SAFETY: an atomic load.
+    unsafe { flux_layer_count() }
+}
+
+/// Layer `layer`'s bitrate from WebRTC's allocation, bits a second (0: not sent).
+pub fn layer_rate_bps(layer: u32) -> u32 {
+    // SAFETY: an atomic load.
+    unsafe { flux_layer_rate_bps(layer) }
 }
 
 /// Sets field trial `key` to `value` (libwebrtc's format; empty clears it) for peer

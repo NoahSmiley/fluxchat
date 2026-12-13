@@ -8,6 +8,9 @@ import { Badge, IconButton } from "@/components/ui/index.js";
 import { PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { OwnStreamPreview } from "./OwnStreamPreview.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
+import { STREAM_VOLUME_DEFAULT } from "@/stores/voice/settings.js";
+import { StreamVolume } from "./StreamVolume.js";
+import { useStreamReadout } from "./useStreamReadout.js";
 import { formatVideoStats, useVideoStats, videoStatsDetail } from "./useVideoStats.js";
 import { popOutStream, stopWatching } from "./watchActions.js";
 
@@ -17,6 +20,25 @@ interface StreamTileProps {
   /** Who publishes it in the screen room: the member, or `<userId>-stream` (native). */
   identity: string;
   username: string;
+}
+
+/** The watched stream's own volume and mute, kept per streamer (the call's volume is over it). */
+export function WatchedStreamVolume({ participantId, name, side }: { participantId: string; name: string; side?: "top" | "bottom" }) {
+  const { level, setStreamVolume, setStreamMuted } = useVoiceStore(useShallow((s) => ({
+    level: s.streamVolumes[participantId] ?? STREAM_VOLUME_DEFAULT,
+    setStreamVolume: s.setStreamVolume,
+    setStreamMuted: s.setStreamMuted,
+  })));
+  return (
+    <StreamVolume
+      name={name}
+      volume={level.volume}
+      muted={level.muted}
+      side={side}
+      onVolume={(v) => setStreamVolume(participantId, v)}
+      onMuted={(m) => setStreamMuted(participantId, m)}
+    />
+  );
 }
 
 /** The watched stream's controls: theatre mode, its own window (someone else's stream), Stop watching. */
@@ -87,6 +109,7 @@ function VideoStreamTile({ participantId, identity, username: accountName }: Str
   })));
   const publication = useScreenShareVideo(videoRef, room, identity);
   const stats = useVideoStats(videoRef, true, publication?.track ?? null);
+  const target = useStreamReadout(room, participantId, stats);
 
   return (
     <div className="stream-tile">
@@ -98,10 +121,11 @@ function VideoStreamTile({ participantId, identity, username: accountName }: Str
         </span>
         <div className="stream-chip stream-tile-actions">
           {stats && (
-            <span className="stream-tile-stats" title={videoStatsDetail(stats)}>
-              {formatVideoStats(stats)}
+            <span className="stream-tile-stats" title={videoStatsDetail(stats, target)}>
+              {formatVideoStats(stats, target)}
             </span>
           )}
+          <WatchedStreamVolume participantId={participantId} name={username} />
           <TileActions popout={username} />
         </div>
       </div>

@@ -17,6 +17,8 @@ import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { Badge, Button, IconButton, Spinner } from "@/components/ui/index.js";
 import { formatVideoStats, useVideoStats, videoStatsDetail } from "@/components/voice/useVideoStats.js";
+import { useStreamReadout } from "@/components/voice/useStreamReadout.js";
+import { StreamVolume } from "@/components/voice/StreamVolume.js";
 
 const CLOSE_AFTER_END_MS = 2000;
 
@@ -110,6 +112,17 @@ export function PopoutScreenShareView() {
   const retry = useRef<(() => void) | null>(null);
   const live = phase === "live";
   const stats = useVideoStats(videoRef, live, publication?.track ?? null);
+  // The connection it watches on, and whose stream: for the streamer's target and our report.
+  const [viewerRoom, setViewerRoom] = useState<Room | null>(null);
+  const [sharerId, setSharerId] = useState<string | null>(null);
+  const target = useStreamReadout(live ? viewerRoom : null, sharerId, stats);
+  // The stream's volume, played in the main window, which says what it is.
+  const [streamVolume, setStreamVolume] = useState<{ volume: number; muted: boolean } | null>(null);
+  const changeVolume = (change: { volume?: number; muted?: boolean }) => {
+    if (!sharerId) return;
+    setStreamVolume((v) => ({ volume: 1, muted: false, ...v, ...change }));
+    sendCommand({ type: "stream-volume", userId: sharerId, ...change });
+  };
   useWindowTitle(sharerName);
 
   useEffect(() => {
@@ -151,6 +164,7 @@ export function PopoutScreenShareView() {
       shownTrack = null;
       room?.disconnect();
       room = null;
+      setViewerRoom(null);
       setPublication(null);
     };
 
@@ -189,7 +203,10 @@ export function PopoutScreenShareView() {
         // This window watches too: streamers pick a codec it decodes.
         void reportDecoders(next);
         hasWatched = true;
-        if (room === next) stopFollowing = followVerifiedScreenShare(next, identity, frames, show);
+        if (room === next) {
+          setViewerRoom(next);
+          stopFollowing = followVerifiedScreenShare(next, identity, frames, show);
+        }
       } catch (err) {
         setPhase("failed");
         dbg("voice", "Popout screen share connection failed", err);
@@ -217,7 +234,10 @@ export function PopoutScreenShareView() {
       if (message.type !== "voice-state") return;
       const {
         connectedChannelId: channelId, selfId, screenSharerParticipantId: member, screenSharerIdentity: identity, screenSharerUsername,
+        screenSharerStreamVolume,
       } = message;
+      setSharerId(member);
+      setStreamVolume(screenSharerStreamVolume ?? null);
 
       if (!channelId || !member || !identity || !selfId) {
         disconnect();
@@ -258,7 +278,16 @@ export function PopoutScreenShareView() {
             {fullscreen && <span className="popout-viewer-name">{sharerName ? `${sharerName}'s screen` : "Screen share"}</span>}
           </div>
           <div className="popout-viewer-end">
-            {live && stats && <span className="popout-viewer-stats" title={videoStatsDetail(stats)}>{formatVideoStats(stats)}</span>}
+            {live && stats && <span className="popout-viewer-stats" title={videoStatsDetail(stats, target)}>{formatVideoStats(stats, target)}</span>}
+            {live && streamVolume && (
+              <StreamVolume
+                name={sharerName ?? "this stream"}
+                volume={streamVolume.volume}
+                muted={streamVolume.muted}
+                onVolume={(volume) => changeVolume({ volume })}
+                onMuted={(muted) => changeVolume({ muted })}
+              />
+            )}
             <IconButton
               label={fullscreen ? "Exit full screen" : "Full screen"}
               icon={fullscreen ? <Minimize /> : <Maximize />}

@@ -20,11 +20,13 @@ const ARROWS: Record<string, boolean> = { ArrowUp: true, ArrowRight: true, Arrow
  * (or at the pointer, right-clicked) and when they are right-clicked in the sidebar's room card. Dragging moves a point at a time; the arrow keys too
  * at the quiet end, then 5 at a time (Page Up and Down move 20).
  */
-export function PersonVolume({ username, volume, onChange }: {
+export function PersonVolume({ username, volume, onChange, label = `Volume for ${username}` }: {
   username: string;
   /** 0..2, 1 as they send it. */
   volume: number;
   onChange: (volume: number) => void;
+  /** What it is the volume of (their voice, unless said: "Stream volume for maya"). */
+  label?: string;
 }) {
   const percent = Math.round(volume * 100);
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -35,9 +37,9 @@ export function PersonVolume({ username, volume, onChange }: {
   }
   return (
     <div className="call-volume-popover">
-      <span className="call-volume-label">Volume for {username}</span>
+      <span className="call-volume-label">{label}</span>
       <Slider
-        aria-label={`Volume for ${username}`}
+        aria-label={label}
         min={0}
         max={200}
         step={1}

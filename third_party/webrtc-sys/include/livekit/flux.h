@@ -25,6 +25,7 @@
 
 #include <cstdint>
 
+#include <optional>
 #include <vector>
 
 #include "api/audio_codecs/audio_encoder_factory.h"
@@ -33,6 +34,7 @@
 #include "api/neteq/neteq_factory.h"
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
+#include "api/video/encoded_image.h"
 
 namespace livekit_ffi {
 
@@ -101,6 +103,31 @@ void RequestUrgentKeyframe();
 // pass-through with a rate, and only then its first keyframe.
 void NotePrimed(bool sending);
 
+// Simulcast for the pre-encoded stream (docs/STREAMING.md, "Layers"): the
+// capture side encodes a lower layer of each picture too, and hands it in with
+// the top layer's access unit (flux_set_lower_layer, then the frame itself on
+// the same thread). The pass-through, told of the simulcast streams by
+// WebRTC, sends each on its own stream, and reports per stream what the
+// capture side needs: keyframes asked for and each stream's bitrate.
+struct LowerLayer {
+  webrtc::scoped_refptr<webrtc::EncodedImageBuffer> payload;
+  bool keyframe = false;
+  int width = 0;
+  int height = 0;
+};
+// The lower layer set on this thread for its next frame, if any (taken).
+std::optional<LowerLayer> TakeLowerLayer();
+// The layers, by role: the stream carrying each frame's own payload and the
+// one carrying its lower layer (whatever their order among the streams).
+constexpr int kLowerLayer = 0;
+constexpr int kTopLayer = 1;
+// Layer `layer` needs a keyframe; `urgent` when its reference chain broke (no
+// spacing between keyframes then).
+void RequestLayerKeyframe(int layer, bool urgent);
+// The streams the pass-through was set up with, and each layer's bitrate.
+void NoteLayers(int count);
+void NoteLayerRate(int layer, uint32_t bps);
+
 }  // namespace flux
 }  // namespace livekit_ffi
 
@@ -126,6 +153,21 @@ bool flux_take_urgent_keyframe();
 // Empty access units the pass-through took so far (NotePrimed), shifted left by
 // one, with bit 0 set when it had a rate above zero for the latest.
 uint32_t flux_primed_state();
+
+// The lower simulcast layer's access unit for the frame this thread hands in
+// next (copied). See TakeLowerLayer.
+void flux_set_lower_layer(const uint8_t* data,
+                          size_t len,
+                          bool keyframe,
+                          uint32_t width,
+                          uint32_t height);
+// Whether layer `layer` (kLowerLayer, kTopLayer) needed a keyframe since the
+// last call: bit 0 asked for, bit 1 urgent (its chain broke).
+uint32_t flux_take_layer_keyframe(uint32_t layer);
+// The simulcast streams the pass-through sends (0 before it is set up, 1 for
+// one layer), and layer `layer`'s bitrate in bits a second.
+uint32_t flux_layer_count();
+uint32_t flux_layer_rate_bps(uint32_t layer);
 
 // Claims the remote audio clock for one caller: true for the first claim,
 // false while another holds it. While claimed, remote audio advances only
