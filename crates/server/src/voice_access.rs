@@ -29,6 +29,9 @@
 //! connects to LiveKit before it tells the gateway it joined). Rooms that aren't a voice
 //! channel's are left alone, and nobody is swept in the first [`STARTUP_GRACE`] after a start,
 //! while the clients tell the new gateway where they are.
+//!
+//! With several voice servers (crate::voice_servers) each is swept by itself, so one that is down
+//! holds up no other, and someone entitled to a call is so only on the server the call is on.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -37,8 +40,8 @@ use std::time::{Duration, Instant};
 use livekit_api::services::room::RoomClient;
 use livekit_api::services::{ServiceError, TwirpError, TwirpErrorCode};
 
-use crate::config::Config;
 use crate::routes::voice::{screen_room, stream_identity, viewer_identity};
+use crate::voice_servers::{VoiceServer, VoiceServers};
 use crate::ws::gateway::GatewayState;
 
 /// How long a voice token lets its holder connect.
@@ -99,6 +102,9 @@ const SCREEN_SUFFIX: &str = ":screen";
 const ISSUE_WAITS_AT_MOST: Duration = Duration::from_secs(10);
 /// The longest one RemoveParticipant may take before the removal goes on without it.
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
+/// The longest one sweep of a voice server may take: one that stops answering is tried again on
+/// the next.
+const SWEEP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// When each user was last issued a token for each call, and last left it.
 #[derive(Clone)]
@@ -118,8 +124,10 @@ impl Default for VoiceAccess {
 struct Inner {
     /// By (channel id, user id).
     calls: HashMap<(String, String), Access>,
-    /// (room, identity) not entitled on the last sweep.
-    suspects: HashSet<(String, String)>,
+    /// By voice server, (room, identity) not entitled on its last sweep.
+    suspects: HashMap<String, HashSet<(String, String)>>,
+    /// When anyone was last issued a token for each call that was then being placed.
+    placed: HashMap<String, Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -220,9 +228,31 @@ impl VoiceAccess {
         }
     }
 
+    /// A call in `channel_id` was just placed for someone about to get a token for it.
+    pub fn note_issued(&self, channel_id: &str) {
+        self.lock().placed.insert(channel_id.to_string(), Instant::now());
+    }
+
+    /// Whether anyone was issued a token for `channel_id`'s call that recently.
+    pub fn issued_within(&self, channel_id: &str, within: Duration) -> bool {
+        let inner = self.lock();
+        let recent = |at: &Instant| at.elapsed() < within;
+        inner.placed.get(channel_id).is_some_and(recent)
+            || inner
+                .calls
+                .iter()
+                .any(|((channel, _), access)| channel == channel_id && access.issued.as_ref().is_some_and(recent))
+    }
+
+    /// Just after a start, while the clients tell the new gateway where they are.
+    pub fn starting(&self) -> bool {
+        self.started.elapsed() < self.timing.startup_grace
+    }
+
     /// Drops what no longer matters: tokens long expired, with no leave since.
     fn prune(&self) {
         let mut inner = self.lock();
+        inner.placed.retain(|_, at| at.elapsed() < self.timing.token_ttl);
         inner.calls.retain(|_, access| {
             let last = access.issued.max(access.left);
             last.is_some_and(|t| t.elapsed() < self.timing.token_ttl * 2)
@@ -272,18 +302,6 @@ pub fn http_url(livekit_url: &str) -> String {
     }
 }
 
-/// LiveKit's RoomService with the server's key, if it has one.
-pub fn room_client(config: &Config) -> Option<RoomClient> {
-    if config.livekit_api_key.is_empty() || config.livekit_api_secret.is_empty() {
-        return None;
-    }
-    Some(RoomClient::with_api_key(
-        &http_url(config.livekit_api()),
-        &config.livekit_api_key,
-        &config.livekit_api_secret,
-    ))
-}
-
 fn not_found(e: &ServiceError) -> bool {
     matches!(e, ServiceError::Twirp(TwirpError::Twirp(e)) if e.code == TwirpErrorCode::NOT_FOUND)
 }
@@ -311,14 +329,14 @@ fn identities(channel_id: &str, user_id: &str) -> [(String, String); 4] {
 /// are back, the identities not yet removed are left alone; a session the leave was meant to end
 /// and that is still there is then the sweep's to judge.
 pub fn left_call(
-    config: &Config,
+    servers: &VoiceServers,
     gateway: &Arc<GatewayState>,
     access: &VoiceAccess,
     channel_id: &str,
     user_id: &str,
 ) {
     let generation = access.left(channel_id, user_id);
-    let Some(client) = room_client(config) else {
+    let Some(client) = servers.of_call(channel_id).client() else {
         return;
     };
     let (gateway, access) = (gateway.clone(), access.clone());
@@ -363,8 +381,10 @@ async fn remove(client: &RoomClient, room: &str, identity: &str, why: &str) -> b
 }
 
 /// A voice channel was deleted: its LiveKit rooms go, with everyone in them.
-pub fn channel_deleted(config: &Config, channel_id: &str) {
-    let Some(client) = room_client(config) else {
+pub fn channel_deleted(servers: &VoiceServers, channel_id: &str) {
+    let client = servers.of_call(channel_id).client();
+    servers.forget(channel_id);
+    let Some(client) = client else {
         return;
     };
     let channel_id = channel_id.to_string();
@@ -379,10 +399,12 @@ pub fn channel_deleted(config: &Config, channel_id: &str) {
     });
 }
 
-/// One look at LiveKit's rooms: removes everyone not entitled now who wasn't on the last look
-/// either. Returns who was removed, as (room, identity).
+/// One look at the rooms of the LiveKit `client` reaches, `server_id`'s: removes everyone not
+/// entitled now who wasn't on the last look either. Returns who was removed, as (room, identity).
 pub async fn sweep(
     client: &RoomClient,
+    server_id: &str,
+    servers: &VoiceServers,
     gateway: &GatewayState,
     access: &VoiceAccess,
     voice_channels: &HashSet<String>,
@@ -403,11 +425,17 @@ pub async fn sweep(
         };
         for participant in participants {
             let user_id = user_of(&participant.identity);
-            if entitled(gateway, access, channel_id, user_id).await {
+            if servers.may_be_on(channel_id, server_id)
+                && entitled(gateway, access, channel_id, user_id).await
+            {
                 continue;
             }
             let key = (room.name.clone(), participant.identity.clone());
-            let seen_before = access.lock().suspects.contains(&key);
+            let seen_before = access
+                .lock()
+                .suspects
+                .get(server_id)
+                .is_some_and(|suspects| suspects.contains(&key));
             if !seen_before {
                 suspects.insert(key);
                 continue;
@@ -416,7 +444,9 @@ pub async fn sweep(
             // check and the call.
             let turn = access.turn(channel_id, user_id);
             let _turn = turn.lock().await;
-            if entitled(gateway, access, channel_id, user_id).await {
+            if servers.may_be_on(channel_id, server_id)
+                && entitled(gateway, access, channel_id, user_id).await
+            {
                 continue;
             }
             if remove(client, &room.name, &participant.identity, "not in its call").await {
@@ -424,13 +454,20 @@ pub async fn sweep(
             }
         }
     }
-    access.lock().suspects = suspects;
+    access.lock().suspects.insert(server_id.to_string(), suspects);
     Ok(removed)
 }
 
-/// Sweeps LiveKit's rooms every [`SWEEP_EVERY`], from [`STARTUP_GRACE`] after the start on.
+/// Sweeps every voice server's rooms every [`SWEEP_EVERY`], from [`STARTUP_GRACE`] after the
+/// start on.
 pub fn spawn_sweeper(state: Arc<crate::AppState>) {
-    let Some(client) = room_client(&state.config) else {
+    for server in state.voice_servers.all() {
+        sweep_server(state.clone(), server.clone());
+    }
+}
+
+fn sweep_server(state: Arc<crate::AppState>, server: VoiceServer) {
+    let Some(client) = server.client() else {
         return;
     };
     tokio::spawn(async move {
@@ -451,17 +488,19 @@ pub fn spawn_sweeper(state: Arc<crate::AppState>) {
                         continue;
                     }
                 };
-            match sweep(
+            let look = sweep(
                 &client,
+                &server.id,
+                &state.voice_servers,
                 &state.gateway,
                 &state.voice_access,
                 &voice_channels,
-            )
-            .await
-            {
+            );
+            match tokio::time::timeout(SWEEP_TIMEOUT, look).await {
                 // Each removal is logged as it is made.
-                Ok(_) => {}
-                Err(e) => tracing::warn!("Checking who is in LiveKit's rooms: {e}"),
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => tracing::warn!("Checking who is in {}'s LiveKit rooms: {e}", server.id),
+                Err(_) => tracing::warn!("Checking who is in {}'s LiveKit rooms: no answer in time", server.id),
             }
         }
     });

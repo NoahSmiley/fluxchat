@@ -143,7 +143,8 @@ extension APIClient {
     /// LiveKit access to the call in a voice channel or room. A locked room the person may not
     /// enter answers 403 ("This room is locked. Knock to get in.").
     public func voiceToken(channelId: String) async throws -> VoiceToken {
-        struct Body: Encodable { let channelId: String }
-        return try await request("POST", "/api/voice/token", body: Body(channelId: channelId))
+        // The phone reaches any voice server; the desktop app names the ones it was built with.
+        struct Body: Encodable { let channelId: String; let voiceHosts: [String] }
+        return try await request("POST", "/api/voice/token", body: Body(channelId: channelId, voiceHosts: ["*"]))
     }
 }

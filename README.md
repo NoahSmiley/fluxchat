@@ -133,6 +133,8 @@ both installers, unsigned, as artifacts of the Build workflow's run.
 
 - choose a new LiveKit key pair (the development pair is public in this repository);
 - set `LIVEKIT_URL` to the address clients use to reach LiveKit, for example `ws://192.168.0.93:7880`;
+- to let calls run on other machines too, list their LiveKits in `VOICE_SERVERS` (`.env.example`;
+  `docs/ARCHITECTURE.md`, "Voice servers");
 - set `ATHION_APP_SECRET` to the value Athion has as `IDE_APP_SECRET_FLUX`: without it nobody can set
   up, change or remove DM keys (Athion confirms those only when Flux's server asks with it), and
   Athion counts every sign-in against the server's one address (30 a minute) instead of Flux's own

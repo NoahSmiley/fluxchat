@@ -131,7 +131,7 @@ pub async fn set_voice_moderation(
             })
             .await;
         if let Err(e) =
-            voice_moderation::tell_livekit(&state.config, &channel_id, &target_user_id, after).await
+            voice_moderation::tell_livekit(&state.voice_servers, &channel_id, &target_user_id, after).await
         {
             tracing::error!("Telling LiveKit of {target_user_id}'s server mute in {channel_id}: {e}");
             failed = Some(e);

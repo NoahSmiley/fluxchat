@@ -423,18 +423,21 @@ mod tests {
     use crate::reach::tests::policy;
 
     #[test]
-    fn release_builds_reach_only_the_servers_livekit() {
+    fn release_builds_reach_only_the_voice_servers() {
         let csp = policy("csp");
         for url in [
             "wss://flux.athion.me",
             "wss://flux.athion.me/",
             "wss://flux.athion.me:443",
             "wss://flux.athion.me/rtc",
+            "wss://flux.trevorkerney.dev",
         ] {
             assert!(livekit_allowed(url, &csp), "{url}");
         }
         for url in [
             "ws://flux.athion.me",
+            "ws://flux.trevorkerney.dev",
+            "wss://trevorkerney.dev",
             "https://flux.athion.me",
             "wss://flux.athion.me:8443",
             "wss://flux.athion.me.evil.example",

@@ -60,6 +60,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // request that carries one logs its peer, to check this against (crate::limits).
     tracing::info!("TRUSTED_PROXIES: {:?}", state.config.trusted_proxies);
 
+    // Which voice server each call is on: its people stay there across a restart.
+    state.voice_servers.restore(&state.db).await?;
+    let voice_servers: Vec<&str> = state.voice_servers.all().iter().map(|s| s.id.as_str()).collect();
+    tracing::info!("Voice servers: {}", voice_servers.join(", "));
+
     // Room music: the queues and timelines that outlived the restart, then its background work.
     state.music.youtube.log_version().await;
     let rooms = state.music.rooms.load().await?;

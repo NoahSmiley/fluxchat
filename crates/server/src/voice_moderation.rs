@@ -15,7 +15,7 @@ use livekit_api::services::{ServiceError, TwirpError, TwirpErrorCode};
 use livekit_protocol::{ParticipantPermission, TrackSource};
 use sqlx::SqlitePool;
 
-use crate::config::Config;
+use crate::voice_servers::VoiceServers;
 
 /// A member's server mute and deafen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,15 +62,16 @@ pub fn permission(moderation: Moderation) -> ParticipantPermission {
     }
 }
 
-/// Tells LiveKit what `identity` may do in `room` now. Someone LiveKit doesn't have in the room
-/// (their app hasn't connected, or has left) gets it with their next token instead.
+/// Tells the LiveKit `room`'s call is on (a voice room, named after its channel) what `identity`
+/// may do there now. Someone LiveKit doesn't have in the room (their app hasn't connected, or has
+/// left) gets it with their next token instead.
 pub async fn tell_livekit(
-    config: &Config,
+    servers: &VoiceServers,
     room: &str,
     identity: &str,
     moderation: Moderation,
 ) -> Result<(), String> {
-    let Some(client) = crate::voice_access::room_client(config) else {
+    let Some(client) = servers.of_call(room).client() else {
         return Err("LiveKit isn't configured".into());
     };
     let options = UpdateParticipantOptions {

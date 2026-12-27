@@ -2,7 +2,8 @@
 //! same upload as voice and music, so while one is, lossless listeners get Opus. LiveKit knows:
 //! a voice room's screen room (`<channel>:screen`) with someone publishing in it. The server asks
 //! LiveKit's room service (`ListRooms`, with a token allowed only to list rooms) every few
-//! seconds while music plays.
+//! seconds while music plays. Only the first voice server is asked, the one on this server's
+//! upload: a share on another (crate::voice_servers) takes nothing from the music.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

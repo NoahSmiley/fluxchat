@@ -222,9 +222,10 @@ fn server_events() {
         encode(ServerEvent::ChannelUpdate {
             channel_id: s("c1"),
             name: None,
-            bitrate: None
+            bitrate: None,
+            voice_server: None
         }),
-        json!({"type": "channel_update", "channelId": "c1", "bitrate": null})
+        json!({"type": "channel_update", "channelId": "c1", "bitrate": null, "voiceServer": null})
     );
     assert_eq!(
         encode(ServerEvent::ProfileUpdate {
@@ -252,9 +253,10 @@ fn server_events() {
         encode(ServerEvent::ServerUpdated {
             server_id: s("s1"),
             name: s("n"),
-            thread_cleanup: true
+            thread_cleanup: true,
+            voice_server: Some(s("trevor"))
         }),
-        json!({"type": "server_updated", "serverId": "s1", "name": "n", "threadCleanup": true})
+        json!({"type": "server_updated", "serverId": "s1", "name": "n", "threadCleanup": true, "voiceServer": "trevor"})
     );
     assert_eq!(
         encode(ServerEvent::MemberRoleUpdated {
@@ -329,11 +331,18 @@ fn server_events() {
         creator_id: Some(s("u1")),
         is_locked: 0,
         created_at: s("t0"),
+        voice_server: Some(s("trevor")),
     };
     assert_eq!(
         encode(ServerEvent::RoomCreated { channel }),
         json!({"type": "room_created", "channel": {"id": "r1", "serverId": "s1", "name": "Room", "type": "voice", "bitrate": null,
-               "parentId": null, "position": 2, "isRoom": 1, "creatorId": "u1", "isLocked": 0, "createdAt": "t0"}})
+               "parentId": null, "position": 2, "isRoom": 1, "creatorId": "u1", "isLocked": 0, "createdAt": "t0", "voiceServer": "trevor"}})
+    );
+    assert_eq!(
+        encode(ServerEvent::VoiceServerChanged {
+            channel_id: s("r1")
+        }),
+        json!({"type": "voice_server_changed", "channelId": "r1"})
     );
     assert_eq!(
         encode(ServerEvent::RoomDeleted {

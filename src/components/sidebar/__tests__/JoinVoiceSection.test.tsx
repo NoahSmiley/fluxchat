@@ -3,11 +3,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Channel, MemberWithUser } from "@/types/shared.js";
 
-const mocks = vi.hoisted(() => ({ send: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  send: vi.fn(),
+  getVoiceServers: vi.fn(async (): Promise<object[]> => []),
+  updateChannel: vi.fn(async (_serverId: string, _channelId: string, _update: object) => ({})),
+}));
 vi.mock("@/lib/api/index.js", () => ({
   inviteToRoom: vi.fn(async () => {}),
   moveUserToRoom: vi.fn(async () => {}),
   setVoiceModeration: vi.fn(async () => {}),
+  getVoiceServers: mocks.getVoiceServers,
+  updateChannel: mocks.updateChannel,
 }));
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: mocks.send } }));
 
@@ -234,6 +240,45 @@ describe("right-clicking someone in a room", () => {
     expect(actions).toContain("Server mute");
     expect(actions).toContain("Server deafen");
     expect(actions).toContain("Move to");
+  });
+});
+
+describe("a room's voice server", () => {
+  const menu = () => [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+  const item = (text: string) => menu().find((i) => i.textContent?.includes(text));
+  const open = async (admin: boolean, creatorId = "someone") => {
+    overlay = { kind: "roomMenu", x: 0, y: 0, room: room("r2", "Room 2", { creatorId }) };
+    await showOverlay(admin);
+  };
+
+  it("is for admins to choose, once there is more than one", async () => {
+    await open(true);
+    expect(item("Delete room")).toBeDefined();
+    expect(item("Voice server")).toBeUndefined();
+
+    mocks.getVoiceServers.mockResolvedValue([{ id: "noah", name: "Noah's", up: true }, { id: "trevor", name: "Trevor's", up: false }]);
+    overlay = null;
+    await showOverlay(true);
+    await open(true);
+    expect(item("Voice server")?.textContent).toContain("Voice server: default");
+    await act(async () => click(item("Voice server")!));
+    expect(item("Default (Noah's)")).toBeDefined();
+    await act(async () => click(item("Trevor's (not answering)")!));
+    expect(mocks.updateChannel).toHaveBeenCalledWith("srv", "r2", { voiceServer: "trevor" });
+    expect(useChatStore.getState().channels.find((c) => c.id === "r2")?.voiceServer).toBe("trevor");
+
+    // Whoever runs the room changes the rest of it, not this.
+    await open(false, "me");
+    expect(item("Delete room")).toBeDefined();
+    expect(item("Voice server")).toBeUndefined();
+  });
+
+  it("goes back as it was when the server refuses", async () => {
+    mocks.updateChannel.mockRejectedValueOnce(new Error("Only admins choose the voice server"));
+    await open(true);
+    await act(async () => click(item("Voice server")!));
+    await act(async () => click(item("Trevor's (not answering)")!));
+    expect(useChatStore.getState().channels.find((c) => c.id === "r2")?.voiceServer).toBeUndefined();
   });
 });
 

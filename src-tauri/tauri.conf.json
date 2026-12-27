@@ -56,7 +56,9 @@
           "ipc:",
           "http://ipc.localhost",
           "https://flux.athion.me",
-          "wss://flux.athion.me"
+          "wss://flux.athion.me",
+          "https://flux.trevorkerney.dev",
+          "wss://flux.trevorkerney.dev"
         ],
         "worker-src": [
           "'self'",

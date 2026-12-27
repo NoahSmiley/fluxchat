@@ -1,4 +1,5 @@
-import { post } from "./base.js";
+import { VOICE_HOSTS } from "@/lib/voiceHosts.js";
+import { get, post } from "./base.js";
 
 export interface VoiceTokenResponse {
   /** The voice room (the channel): microphones only. */
@@ -24,4 +25,17 @@ export interface VoiceTokenResponse {
  * both pairs then point at the screen room. `stream` adds the native stream publisher's token.
  */
 export const getVoiceToken = (channelId: string, { viewer = false, stream = false } = {}) =>
-  post<VoiceTokenResponse>("/voice/token", { channelId, ...(viewer && { viewer: true }), ...(stream && { stream: true }) });
+  post<VoiceTokenResponse>("/voice/token", {
+    channelId, voiceHosts: VOICE_HOSTS, ...(viewer && { viewer: true }), ...(stream && { stream: true }),
+  });
+
+/** A voice server calls can be on (docs/ARCHITECTURE.md, "Voice servers"). */
+export interface VoiceServer {
+  id: string;
+  name: string;
+  /** It answers right now. */
+  up: boolean;
+}
+
+/** The voice servers there are, the one used when nobody chose first. */
+export const getVoiceServers = () => get<VoiceServer[]>("/voice/servers");

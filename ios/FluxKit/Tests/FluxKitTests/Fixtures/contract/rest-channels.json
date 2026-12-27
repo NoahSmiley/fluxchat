@@ -10,7 +10,8 @@
     "parentId": null,
     "position": 0,
     "serverId": "00000000-0000-4000-8000-000000000003",
-    "type": "text"
+    "type": "text",
+    "voiceServer": null
   },
   {
     "bitrate": null,
@@ -23,7 +24,8 @@
     "parentId": "00000000-0000-4000-8000-000000000006",
     "position": 0,
     "serverId": "00000000-0000-4000-8000-000000000003",
-    "type": "text"
+    "type": "text",
+    "voiceServer": null
   },
   {
     "bitrate": null,
@@ -36,7 +38,8 @@
     "parentId": null,
     "position": 1,
     "serverId": "00000000-0000-4000-8000-000000000003",
-    "type": "category"
+    "type": "category",
+    "voiceServer": null
   },
   {
     "bitrate": null,
@@ -49,6 +52,7 @@
     "parentId": null,
     "position": 2,
     "serverId": "00000000-0000-4000-8000-000000000003",
-    "type": "voice"
+    "type": "voice",
+    "voiceServer": null
   }
 ]

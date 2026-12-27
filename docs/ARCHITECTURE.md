@@ -336,7 +336,7 @@ runtime, with these capabilities) that pop-outs and players' frames are refused.
 | `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images and the picker's sprite sheets, which ship with the app (`public/emoji`, `public/emoji-sprites`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
 | `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, room music. |
 | `font-src` | `'self' data:` | The bundled fonts. |
-| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows). |
+| `connect-src` | `'self' ipc: http://ipc.localhost`, the server and the other voice servers over https and wss | The API, the gateway and LiveKit (`/rtc`, on the server's name and on each of `src/lib/voiceHosts.ts`), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows). |
 | `worker-src` | `'self' blob:` | LiveKit's frame encryption worker. |
 | `frame-src` | the players' hosts | The chat's YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
 | `object-src`, `base-uri`, `form-action` | `'none'`, `'self'`, `'none'` | Nothing else. |
@@ -922,6 +922,36 @@ takes the seat back in its place in line, unannounced; with `resume: true` on th
 call's encryption leaf too, so nothing re-keys. With no rejoin, they leave as they did at once before.
 A connection whose session was signed out leaves at once. `docs/E2EE.md` ("How a change happens") has
 the rules.
+
+**Voice servers.** Calls can run on more than one LiveKit, in different homes perhaps, each with its
+own key pair and upload (`crates/server/src/voice_servers.rs`). The first is the one beside the server
+(`LIVEKIT_*`), the others are listed in `VOICE_SERVERS`; with only the first, none of this does
+anything. Owners and admins choose one for a room (its right-click menu; `channels.voice_server`) and
+a default for the community (Server settings, Overview; `servers.voice_server`); whoever runs a room
+can't. Nobody else sees a difference: `POST /api/voice/token` answers with the address and a token
+signed with that server's key.
+
+- *One call, one server.* Everyone in a call must be on the same LiveKit, so a call is placed when its
+  first person asks for a token and stays there until it is empty (`channels.voice_on` keeps where,
+  across a restart). A new default is for calls that start after it. A new choice for a room moves the
+  call in it: the gateway sends everyone `voice_server_changed`, and the app connects again with a new
+  token, keeping its mute and deafen, unannounced (`followVoiceServer`,
+  `src/stores/voice/session.ts`). It is a second or two of silence, and a stream ends. The call's
+  encryption group starts afresh.
+- *One that is down* is passed over: before placing a call the server asks the chosen LiveKit's API
+  (two seconds at most, an answer kept ten), then the others in their order. It moves no call that is
+  going on: when a voice server dies, those in the call are disconnected and join again elsewhere.
+- *Which ones an app reaches.* The desktop app connects only to addresses it was built with (its
+  Content Security Policy), and names them in the token request (`voiceHosts`,
+  `src/lib/voiceHosts.ts`); an app that names none reaches the first only. A call such an app starts
+  goes where it can reach; one already elsewhere refuses it with "Update Flux to join". So a new voice
+  server needs an app release that names it before anyone chooses it.
+- *Who may be in.* Each LiveKit is swept by itself, and being in a call counts only on the server the
+  call is on, so after a move whoever stayed behind is removed within a minute.
+- *What the other server holds.* Only LiveKit and its key pair: no accounts, messages or files. Calls
+  are end-to-end encrypted, so it relays what it can't hear. It does see the addresses of the people
+  who connect. Whoever has its key pair can let anyone into its LiveKit rooms, where they are neither
+  heard nor shown, not being in the call's encryption group.
 
 **Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
 or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss, plus

@@ -23,6 +23,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::models::{Server, ServerWithRole};
+use crate::voice_servers;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
@@ -32,6 +33,9 @@ pub struct UpdateServerRequest {
     name: Option<String>,
     /// Clean up old threads automatically (crate::threads::clean_up).
     thread_cleanup: Option<bool>,
+    /// The voice server calls go on by default (crate::voice_servers), by id; null: the first.
+    #[serde(default, deserialize_with = "crate::routes::users::present")]
+    voice_server: Option<serde_json::Value>,
 }
 
 /// GET /api/servers
@@ -40,7 +44,7 @@ pub async fn list_servers(
     user: AuthUser,
 ) -> AppResult<Json<Vec<ServerWithRole>>> {
     let servers = sqlx::query_as(
-        "SELECT s.id, s.name, s.owner_id, s.created_at, s.thread_cleanup, m.role
+        "SELECT s.id, s.name, s.owner_id, s.created_at, s.thread_cleanup, s.voice_server, m.role
          FROM memberships m
          JOIN servers s ON s.id = m.server_id
          WHERE m.user_id = ?",
@@ -53,7 +57,8 @@ pub async fn list_servers(
 
 /// PATCH /api/servers/{serverId}
 ///
-/// Admins rename the server and turn cleaning up old threads on or off; each change is recorded.
+/// Admins rename the server, turn cleaning up old threads on or off, and choose the voice server
+/// calls go on by default; each change is recorded. A call going on stays where it is.
 pub async fn update_server(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -89,6 +94,22 @@ pub async fn update_server(
         audit::change(&mut changes, "threadCleanup", server.thread_cleanup, on);
         server.thread_cleanup = on;
     }
+    if let Some(choice) = crate::routes::users::nullable_text(&body.voice_server) {
+        let servers = &state.voice_servers;
+        let choice = voice_servers::chosen(servers, choice)?;
+        sqlx::query("UPDATE servers SET voice_server = ? WHERE id = ?")
+            .bind(&choice)
+            .bind(&server_id)
+            .execute(&state.db)
+            .await?;
+        audit::change(
+            &mut changes,
+            "voiceServer",
+            voice_servers::name_of(servers, server.voice_server.as_deref()),
+            voice_servers::name_of(servers, choice.as_deref()),
+        );
+        server.voice_server = choice;
+    }
     if !changes.is_empty() {
         let target = Target::new("server", &server_id, &old_name);
         let action = Action::ServerUpdate;
@@ -109,6 +130,7 @@ pub async fn update_server(
             server_id,
             name: server.name.clone(),
             thread_cleanup: server.thread_cleanup,
+            voice_server: server.voice_server.clone(),
         })
         .await;
     Ok(Json(server))

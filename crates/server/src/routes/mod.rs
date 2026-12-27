@@ -158,6 +158,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(keys::list_key_shares).post(keys::share_keys),
         )
         .route("/voice/token", post(voice::get_token))
+        .route("/voice/servers", get(voice::list_voice_servers))
         .route(
             "/upload",
             post(files::upload).layer(DefaultBodyLimit::max(upload_limit)),

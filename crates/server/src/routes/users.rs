@@ -41,12 +41,12 @@ pub struct UpdateUserRequest {
 }
 
 /// Keeps an explicit `null` as `Some(Value::Null)`.
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+pub(super) fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
 
 /// A nullable text field: `null` clears it, a string sets it, anything else is ignored.
-fn nullable_text(value: &Option<Value>) -> Option<Option<&str>> {
+pub(super) fn nullable_text(value: &Option<Value>) -> Option<Option<&str>> {
     match value.as_ref()? {
         Value::Null => Some(None),
         Value::String(s) => Some(Some(s)),

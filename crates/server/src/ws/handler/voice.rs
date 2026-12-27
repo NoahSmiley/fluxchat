@@ -181,7 +181,7 @@ async fn sound_urls(state: &AppState, user_id: &str) -> (Option<String>, Option<
 /// (crate::voice_access), unless they are back by then.
 pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: LeftVoice) {
     crate::voice_access::left_call(
-        &state.config,
+        &state.voice_servers,
         &state.gateway,
         &state.voice_access,
         &left.channel_id,

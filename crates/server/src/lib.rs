@@ -24,6 +24,7 @@ pub mod threads;
 pub mod validation;
 pub mod voice_access;
 pub mod voice_moderation;
+pub mod voice_servers;
 pub mod ws;
 
 use std::sync::Arc;
@@ -67,6 +68,8 @@ pub struct AppState {
     pub push: push::Push,
     /// Who may be in the calls' LiveKit rooms (crate::voice_access).
     pub voice_access: voice_access::VoiceAccess,
+    /// The voice servers calls can be on, and where each call is (crate::voice_servers).
+    pub voice_servers: Arc<voice_servers::VoiceServers>,
 }
 
 impl AppState {
@@ -83,6 +86,10 @@ impl AppState {
             gifs.clone(),
         ));
         let voice_timing = config.voice_timing;
+        let voice_servers = Arc::new(voice_servers::VoiceServers::new(
+            config.first_voice_server(),
+            config.voice_servers.clone(),
+        ));
         Ok(Self {
             music: music::Music::new(http.clone(), db.clone(), &config),
             db,
@@ -99,6 +106,7 @@ impl AppState {
             limits: limits::Limits::default(),
             sent_nonces: sending::Nonces::default(),
             voice_access: voice_access::VoiceAccess::new(voice_timing),
+            voice_servers,
         })
     }
 }

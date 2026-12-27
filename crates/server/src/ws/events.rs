@@ -297,6 +297,8 @@ pub enum ServerEvent {
         name: String,
         /// Old threads are cleaned up automatically.
         thread_cleanup: bool,
+        /// The voice server calls go on by default (crate::voice_servers); null: the first.
+        voice_server: Option<String>,
     },
     MemberJoined {
         server_id: String,
@@ -326,6 +328,13 @@ pub enum ServerEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         bitrate: Option<i64>,
+        /// The voice server admins chose for its calls (crate::voice_servers); null: the default.
+        voice_server: Option<String>,
+    },
+    /// The call in this channel moved to another voice server: everyone in it asks for new tokens
+    /// and joins again there (crate::voice_servers).
+    VoiceServerChanged {
+        channel_id: String,
     },
     /// Sent for every new channel, not only rooms.
     RoomCreated {

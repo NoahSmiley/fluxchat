@@ -5,7 +5,7 @@ import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { updateLobbyMusic } from "./lobby.js";
 import { noteRename, syncScreenSharers } from "./participants.js";
-import { activeSession, initNativeVoice, noteOccupants, reannounceVoiceState } from "./session.js";
+import { activeSession, followVoiceServer, initNativeVoice, noteOccupants, reannounceVoiceState } from "./session.js";
 import type { VoiceState, VoiceStore } from "./types.js";
 
 type VoiceStateEvent = Extract<WSServerEvent, { type: "voice_state" }>;
@@ -79,6 +79,9 @@ export function initVoiceEvents(store: VoiceStore) {
   gateway.onConnect(reannounceVoiceState);
 
   if (isPopout()) return;
+  gateway.on((event) => {
+    if (event.type === "voice_server_changed") void followVoiceServer(store, event.channelId);
+  });
   initNativeVoice(store);
   store.subscribe((state, prev) => {
     if (

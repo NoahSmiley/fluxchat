@@ -85,6 +85,11 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "dm_device_claims" ADD COLUMN proven INTEGER NOT NULL DEFAULT 0"#,
     // Per-server nicknames (routes::servers::set_nickname).
     r#"ALTER TABLE "memberships" ADD COLUMN nickname TEXT"#,
+    // Several voice servers (crate::voice_servers): the community's default, a channel's own
+    // choice, and where its latest call was placed.
+    r#"ALTER TABLE "servers" ADD COLUMN voice_server TEXT"#,
+    r#"ALTER TABLE "channels" ADD COLUMN voice_server TEXT"#,
+    r#"ALTER TABLE "channels" ADD COLUMN voice_on TEXT"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

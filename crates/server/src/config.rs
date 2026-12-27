@@ -22,6 +22,12 @@ pub struct Config {
     /// handed to clients) may carry only the media and signalling paths. `LIVEKIT_API_URL`;
     /// empty means `livekit_url` (see [`Config::livekit_api`]).
     pub livekit_api_url: String,
+    /// What the database and admins call that LiveKit among the voice servers
+    /// (crate::voice_servers): `LIVEKIT_ID` and `LIVEKIT_NAME`.
+    pub livekit_id: String,
+    pub livekit_name: String,
+    /// The voice servers besides it (`VOICE_SERVERS`).
+    pub voice_servers: Vec<crate::voice_servers::VoiceServer>,
     pub upload_dir: String,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
@@ -174,6 +180,9 @@ impl Default for Config {
             livekit_api_secret: String::new(),
             livekit_url: "ws://localhost:7880".into(),
             livekit_api_url: String::new(),
+            livekit_id: "main".into(),
+            livekit_name: "Main".into(),
+            voice_servers: Vec::new(),
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
@@ -225,6 +234,14 @@ impl Config {
         let voice_timing = crate::voice_access::Timing::from_env(
             crate::routes::auth::is_test_deployment(&auth_secret),
         );
+        let livekit_id = non_empty("LIVEKIT_ID").unwrap_or(defaults.livekit_id);
+        if !crate::voice_servers::is_id(&livekit_id) {
+            return Err("LIVEKIT_ID must be 1-32 of a-z, 0-9 and -".into());
+        }
+        let voice_servers = match non_empty("VOICE_SERVERS") {
+            Some(json) => crate::voice_servers::parse(&json, &livekit_id)?,
+            None => defaults.voice_servers,
+        };
         Ok(Self {
             host: string("HOST", defaults.host),
             port,
@@ -238,6 +255,9 @@ impl Config {
             livekit_api_secret: string("LIVEKIT_API_SECRET", defaults.livekit_api_secret),
             livekit_url: string("LIVEKIT_URL", defaults.livekit_url),
             livekit_api_url: string("LIVEKIT_API_URL", defaults.livekit_api_url),
+            livekit_id,
+            livekit_name: non_empty("LIVEKIT_NAME").unwrap_or(defaults.livekit_name),
+            voice_servers,
             upload_dir: string("UPLOAD_DIR", defaults.upload_dir),
             max_upload_bytes: parsed("MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
             room_cleanup_delay_secs: parsed(
@@ -324,6 +344,19 @@ impl Config {
             &self.livekit_url
         } else {
             &self.livekit_api_url
+        }
+    }
+
+    /// The LiveKit next to this server, as the first of the voice servers.
+    pub fn first_voice_server(&self) -> crate::voice_servers::VoiceServer {
+        crate::voice_servers::VoiceServer {
+            id: self.livekit_id.clone(),
+            name: self.livekit_name.clone(),
+            url: self.livekit_url.clone(),
+            api_url: self.livekit_api_url.clone(),
+            api_key: self.livekit_api_key.clone(),
+            api_secret: self.livekit_api_secret.clone(),
+            stream_upload_kbps: self.stream_upload_kbps,
         }
     }
 }

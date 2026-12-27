@@ -272,7 +272,8 @@ Remote members' copies all go out through the home's upload, which the publisher
 never sees: its path to the server is the LAN. One stream at 1440p60 (20 Mbps) to two remote
 members is 40 Mbps, more than a 37 to 40 Mbps upload has.
 
-So the server has a budget for streams, `STREAM_UPLOAD_KBPS` (24,000 by default, 0 for none; it
+So the server has a budget for streams, `STREAM_UPLOAD_KBPS` (24,000 by default, 0 for none; each
+other voice server has its own, `docs/ARCHITECTURE.md`, "Voice servers"; it
 comes with the stream token as `streamUploadKbps`), and the streamer's app holds each copy to it
 over the copies: `uploadCapKbps` in `src/stores/voice/native-stream.ts`, sent with `stream_start`
 and again through `stream_set_upload_cap` as members come, go and start or stop watching (after

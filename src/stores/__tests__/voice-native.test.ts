@@ -710,6 +710,85 @@ describe("push to talk", () => {
   });
 });
 
+describe("a call that moves to another voice server", () => {
+  const moved = (channelId = "ch1") => mocks.gatewayHandlers.forEach((h) => h({ type: "voice_server_changed", channelId }));
+  const there = () => mocks.getVoiceToken.mockResolvedValue({ token: "voice-2", url: "wss://lk2", screenToken: "screen-2", screenUrl: "wss://lk2" });
+
+  it("is joined again there, still muted, with nobody told and no sound", async () => {
+    await join();
+    useVoiceStore.getState().toggleMute();
+    mocks.send.mockClear();
+    mocks.playPresenceSound.mockClear();
+    there();
+    moved();
+    // As far as the page shows, we never left.
+    expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: "ch1", isMuted: true, localIdentity: "me" });
+    // The old connection's end arrives late: it isn't the new one's.
+    emit({ type: "connection", state: "disconnected" });
+    await vi.waitFor(() => expect(calls("voice_join")).toHaveLength(2));
+    await flush();
+    expect(calls("voice_join")[1]).toMatchObject({ request: { url: "wss://lk2", token: "voice-2", muted: true, deafened: false } });
+    expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: "ch1", isMuted: true, connectionError: null });
+    expect(voiceStateUpdates()).toEqual([]);
+    expect(mocks.playPresenceSound).not.toHaveBeenCalled();
+    // The screen room is the new server's, and the call's encryption starts afresh.
+    expect(FakeRoom.created).toHaveLength(2);
+    await vi.waitFor(() => expect(FakeCallE2EE.created).toHaveLength(2));
+    // From here on a disconnect is this connection's.
+    emit({ type: "connection", state: "disconnected" });
+    expect(useVoiceStore.getState().connectedChannelId).toBeNull();
+  });
+
+  it("keeps the deafen, and what was pressed on the way", async () => {
+    await join();
+    useVoiceStore.getState().toggleDeafen();
+    there();
+    let connect!: () => void;
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command !== "voice_join") return undefined;
+      await new Promise<void>((resolve) => (connect = resolve));
+      return { identity: "me", name: "Me" };
+    });
+    moved();
+    await vi.waitFor(() => expect(calls("voice_join")).toHaveLength(2));
+    expect(calls("voice_join")[1]).toMatchObject({ request: { muted: true, deafened: true } });
+    useVoiceStore.getState().toggleDeafen();
+    mocks.invoke.mockClear();
+    connect();
+    await vi.waitFor(() => expect(calls("voice_set_deafened")).toEqual([{ deafened: false }]));
+    expect(calls("voice_set_muted")).toEqual([{ muted: false }]);
+    expect(useVoiceStore.getState()).toMatchObject({ isMuted: false, isDeafened: false });
+  });
+
+  it("leaves the call, saying why, when this app can't follow", async () => {
+    await join();
+    mocks.getVoiceToken.mockRejectedValue(new Error("Update Flux to join."));
+    moved();
+    await vi.waitFor(() => expect(useVoiceStore.getState().connectionError).toBe("Update Flux to join."));
+    expect(useVoiceStore.getState().connectedChannelId).toBeNull();
+    expect(voiceStateUpdates()).toEqual(["join:ch1", "leave:ch1"]);
+  });
+
+  it("starts a join on its way over, and leaves other calls alone", async () => {
+    await join();
+    moved("ch2");
+    await flush();
+    expect(calls("voice_join")).toHaveLength(1);
+    leaveAndReset();
+    mocks.invoke.mockClear();
+
+    let first!: (value: object) => void;
+    mocks.getVoiceToken.mockImplementationOnce(() => new Promise((resolve) => (first = resolve)));
+    const joining = useVoiceStore.getState().joinVoiceChannel("ch1");
+    there();
+    moved();
+    first({ token: "voice-t", url: "wss://lk", screenToken: null, screenUrl: null });
+    await joining;
+    await vi.waitFor(() => expect(useVoiceStore.getState().connectedChannelId).toBe("ch1"));
+    expect(calls("voice_join")).toMatchObject([{ request: { url: "wss://lk2" } }]);
+  });
+});
+
 describe("server mute and deafen", () => {
   const gatewayEvent = (event: object) => mocks.gatewayHandlers.forEach((handler) => handler(event));
   const occupants = (me: object, bob: object = {}) => gatewayEvent({

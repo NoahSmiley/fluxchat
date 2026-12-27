@@ -6,6 +6,7 @@ import { readFileSync } from "fs";
 import { resolve } from "path";
 import { describe, expect, it } from "vitest";
 import { emojiImageUrl } from "@/lib/emoji.js";
+import { VOICE_HOSTS } from "@/lib/voiceHosts.js";
 
 type Policy = Record<string, string | string[]>;
 const root = resolve(__dirname, "../../..");
@@ -55,8 +56,12 @@ describe("the Content Security Policy", () => {
     expect(sources(csp, "media-src")).toEqual(expect.arrayContaining(["'self'", "blob:", server]));
   });
 
-  it("connects to the server and its gateway (LiveKit is on the same name) and Tauri's IPC, nothing else", () => {
-    expect(new Set(sources(csp, "connect-src"))).toEqual(new Set(["'self'", "ipc:", "http://ipc.localhost", server, gateway]));
+  it("connects to the server and its gateway, the voice servers (one is on the same name) and Tauri's IPC, nothing else", () => {
+    // LiveKit's client also asks over https why a connection was refused.
+    const voice = VOICE_HOSTS.flatMap((host) => [host, host.replace(/^wss:/, "https:")]);
+    expect(VOICE_HOSTS).toContain(gateway);
+    expect(VOICE_HOSTS.every((host) => /^wss:\/\/[a-z0-9.-]+$/.test(host))).toBe(true);
+    expect(new Set(sources(csp, "connect-src"))).toEqual(new Set(["'self'", "ipc:", "http://ipc.localhost", server, gateway, ...voice]));
   });
 
   it("is sent by the dev server in development, which Tauri can't do with devUrl, with the ports in use", async () => {

@@ -80,6 +80,11 @@ function editClauses(entry: AuditEntry): Clause[] {
     const verb = locked.to ? "locked" : "unlocked";
     clauses.push({ full: [`${verb} `, ...subject], short: [`${verb} it`] });
   }
+  const voiceServer = changeOf<string | null>(details, "voiceServer");
+  if (voiceServer) {
+    const to: Part = voiceServer.to ? { name: voiceServer.to } : "the default";
+    clauses.push({ full: ["set the voice server of ", ...subject, " to ", to], short: ["set its voice server to ", to] });
+  }
   const volume = changeOf<number>(details, "volume");
   if (volume) {
     const percent = `${Math.round(volume.to * 100)}%`;
@@ -179,6 +184,8 @@ export function describe(entry: AuditEntry): Part[] {
       if (name) return [actor, " renamed the server ", { name: name.from }, " to ", { name: name.to }];
       const cleanup = changeOf<boolean>(details, "threadCleanup");
       if (cleanup) return [actor, cleanup.to ? " turned on" : " turned off", " automatic thread cleanup"];
+      const voice = changeOf<string | null>(details, "voiceServer");
+      if (voice) return [actor, " set the default voice server to ", voice.to ? { name: voice.to } : "the first one"];
       return [actor, " changed the server's settings"];
     }
     default:

@@ -7,7 +7,8 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { leftServer } from "@/stores/chat/moderation.js";
 import { setThreadCleanup } from "@/stores/chat/threads.js";
 import { useUIStore } from "@/stores/ui.js";
-import { Button, Input } from "@/components/ui/index.js";
+import { chosenVoiceServer, setDefaultVoiceServer, useVoiceServers } from "@/stores/voiceServers.js";
+import { Button, Input, Select } from "@/components/ui/index.js";
 import { SettingsError, SettingsRow, SettingsSection, ToggleRow, useEscapeToCancel } from "./SettingsSection.js";
 
 const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
@@ -26,6 +27,8 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
   const [error, setError] = useState("");
   const editRef = useRef<HTMLDivElement>(null);
   const nameId = useId();
+  const voiceServers = useVoiceServers();
+  const voiceServer = chosenVoiceServer(voiceServers, server.voiceServer);
   useEscapeToCancel(nameDraft !== null, editRef, () => setNameDraft(null));
 
   async function saveName() {
@@ -98,6 +101,28 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
           }}
         />
       </SettingsSection>
+
+      {voiceServer && (
+        <SettingsSection label="Voice">
+          <SettingsRow
+            label="Voice server"
+            description={`Where calls and streams run, unless a room has its own choice (right-click the room). Calls going on stay where they are.${isAdmin ? "" : ` Now ${voiceServer.name}.`}`}
+          >
+            {isAdmin && (
+              <Select
+                aria-label="Voice server"
+                width={180}
+                value={voiceServer.id}
+                onChange={(id) => {
+                  setError("");
+                  setDefaultVoiceServer(server.id, id).catch(() => setError("Couldn't change the voice server. Try again."));
+                }}
+                options={voiceServers.map((s) => ({ value: s.id, label: s.name, ...(!s.up && { description: "Not answering right now" }) }))}
+              />
+            )}
+          </SettingsRow>
+        </SettingsSection>
+      )}
 
       {!isOwner && (
         <SettingsSection label="Membership">

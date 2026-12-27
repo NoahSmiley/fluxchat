@@ -69,6 +69,12 @@ group("audit log sentences", () => {
     [entry("sound_delete", ["sound", "horn"]), "noah deleted the sound horn"],
     [entry("server_update", ["server", "flux"], { name: { from: "flux", to: "friends" } }), "noah renamed the server flux to friends"],
     [entry("server_update", ["server", "flux"], { threadCleanup: { from: true, to: false } }), "noah turned off automatic thread cleanup"],
+    [entry("server_update", ["server", "flux"], { voiceServer: { from: null, to: "Trevor's" } }), "noah set the default voice server to Trevor's"],
+    [entry("channel_update", ["room", "Late night"], { voiceServer: { from: null, to: "Trevor's" } }), "noah set the voice server of the room Late night to Trevor's"],
+    [
+      entry("channel_update", ["room", "a"], { name: { from: "a", to: "b" }, voiceServer: { from: "Trevor's", to: null } }),
+      "noah renamed the room a to b and set its voice server to the default",
+    ],
     [entry("server_update", ["server", "flux"], { threadCleanup: { from: false, to: true } }), "noah turned on automatic thread cleanup"],
     // From a server newer than the app.
     [entry("something_new", ["thing", "x"]), "noah made a change"],

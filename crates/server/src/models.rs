@@ -298,6 +298,8 @@ pub struct Server {
     pub created_at: String,
     /// Old threads are cleaned up automatically (crate::threads::clean_up); admins turn it off.
     pub thread_cleanup: bool,
+    /// The voice server calls go on by default (crate::voice_servers); null: the first.
+    pub voice_server: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -308,6 +310,7 @@ pub struct ServerWithRole {
     pub owner_id: String,
     pub created_at: String,
     pub thread_cleanup: bool,
+    pub voice_server: Option<String>,
     pub role: String,
 }
 
@@ -331,6 +334,8 @@ pub struct Channel {
     pub creator_id: Option<String>,
     pub is_locked: i64,
     pub created_at: String,
+    /// The voice server admins chose for its calls (crate::voice_servers); null: the default.
+    pub voice_server: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

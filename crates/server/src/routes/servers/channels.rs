@@ -13,6 +13,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::models::Channel;
+use crate::voice_servers;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
@@ -38,6 +39,10 @@ pub struct UpdateChannelRequest {
     name: Option<String>,
     bitrate: Option<i64>,
     is_locked: Option<bool>,
+    /// The voice server its calls go on (crate::voice_servers), by id; null: the default. Admins
+    /// only, a room's runner included.
+    #[serde(default, deserialize_with = "crate::routes::users::present")]
+    voice_server: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -232,20 +237,34 @@ pub async fn update_channel(
             "Bitrate can only be set on voice channels",
         ));
     }
+    let voice_server = match crate::routes::users::nullable_text(&body.voice_server) {
+        None => None,
+        Some(_) if !role.as_deref().is_some_and(membership::is_admin) => {
+            return Err(AppError::forbidden("Only admins choose the voice server"));
+        }
+        Some(_) if channel.channel_type != "voice" => {
+            return Err(AppError::bad_request("Only voice channels have a voice server"));
+        }
+        Some(choice) => Some(voice_servers::chosen(&state.voice_servers, choice)?),
+    };
 
     let updated: Channel = sqlx::query_as(
         "UPDATE channels SET name = COALESCE(?, name), bitrate = COALESCE(?, bitrate),
-           is_locked = COALESCE(?, is_locked) WHERE id = ? RETURNING *",
+           is_locked = COALESCE(?, is_locked),
+           voice_server = CASE WHEN ? THEN ? ELSE voice_server END WHERE id = ? RETURNING *",
     )
     .bind(body.name.as_deref().map(str::trim))
     .bind(body.bitrate)
     .bind(body.is_locked)
+    .bind(voice_server.is_some())
+    .bind(voice_server.flatten())
     .bind(&channel_id)
     .fetch_one(&state.db)
     .await?;
     // A room's runner changes it freely; an admin changing a room someone else runs is recorded.
+    // The voice server is an admin's choice whoever runs the room, so it always is.
+    let mut changes = audit::Changes::new();
     if !audit::runs_room(&channel, &user.id) {
-        let mut changes = audit::Changes::new();
         audit::change(&mut changes, "name", &*channel.name, &*updated.name);
         audit::change(&mut changes, "bitrate", channel.bitrate, updated.bitrate);
         audit::change(
@@ -254,17 +273,23 @@ pub async fn update_channel(
             channel.is_locked == 1,
             updated.is_locked == 1,
         );
-        if !changes.is_empty() {
-            audit::record(
-                &state.db,
-                &server_id,
-                &user.id,
-                Action::ChannelUpdate,
-                Target::channel(&channel),
-                Some(changes.into()),
-            )
-            .await;
-        }
+    }
+    audit::change(
+        &mut changes,
+        "voiceServer",
+        voice_servers::name_of(&state.voice_servers, channel.voice_server.as_deref()),
+        voice_servers::name_of(&state.voice_servers, updated.voice_server.as_deref()),
+    );
+    if !changes.is_empty() {
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::ChannelUpdate,
+            Target::channel(&channel),
+            Some(changes.into()),
+        )
+        .await;
     }
 
     state
@@ -273,8 +298,13 @@ pub async fn update_channel(
             channel_id: updated.id.clone(),
             name: (updated.name != channel.name).then(|| updated.name.clone()),
             bitrate: updated.bitrate,
+            voice_server: updated.voice_server.clone(),
         })
         .await;
+    // Its call, if there is one, goes to the new choice with everyone in it.
+    if updated.voice_server != channel.voice_server {
+        voice_servers::follow_choice(&state, &updated).await?;
+    }
 
     if updated.is_locked != channel.is_locked {
         if updated.is_locked == 1 {
@@ -339,7 +369,7 @@ pub async fn delete_channel(
         // call, including stale entries left behind by WebSocket reconnect races,
         // and LiveKit's rooms for it with everyone still in them.
         state.gateway.clear_voice_channel(&channel_id).await;
-        crate::voice_access::channel_deleted(&state.config, &channel_id);
+        crate::voice_access::channel_deleted(&state.voice_servers, &channel_id);
     }
 
     state

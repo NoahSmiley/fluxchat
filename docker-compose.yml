@@ -28,6 +28,10 @@ services:
       # Where the server itself calls LiveKit's API: inside the compose network, not the public
       # address (whose proxy may route only media and signalling there). Empty: LIVEKIT_URL.
       LIVEKIT_API_URL: ${LIVEKIT_API_URL:-http://livekit:7880}
+      # What that LiveKit is called among the voice servers, and the others, as JSON (.env.example).
+      LIVEKIT_ID: ${LIVEKIT_ID:-main}
+      LIVEKIT_NAME: ${LIVEKIT_NAME:-Main}
+      VOICE_SERVERS: ${VOICE_SERVERS:-}
       # Room music from the owner's library (.env.example): without both, rooms play YouTube only.
       JELLYFIN_URL: ${JELLYFIN_URL:-}
       JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}

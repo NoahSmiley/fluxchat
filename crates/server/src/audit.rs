@@ -50,7 +50,7 @@ pub enum Action {
     /// category it was made in, if any.
     ChannelCreate,
     /// `details`: what changed, each as `{ "from", "to" }`: `name`, `bitrate` (bits per second),
-    /// `locked`. A thread's (target `thread`, see [`record_thread`]) also has `channel`, the
+    /// `locked`, `voiceServer` (by name, null for the default). A thread's (target `thread`, see [`record_thread`]) also has `channel`, the
     /// channel it is in.
     ChannelUpdate,
     /// `details`: `channels`, the names of the channels a deleted category took with it, or a
@@ -78,7 +78,8 @@ pub enum Action {
     /// `details`: what changed, each as `{ "from", "to" }`: `name`, `emoji`, `volume` (0 to 1).
     SoundUpdate,
     SoundDelete,
-    /// `details`: what changed, each as `{ "from", "to" }`: `name`, `threadCleanup` (true or false).
+    /// `details`: what changed, each as `{ "from", "to" }`: `name`, `threadCleanup` (true or false),
+    /// `voiceServer` (by name, null for none chosen).
     ServerUpdate,
 }
 

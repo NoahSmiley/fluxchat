@@ -52,6 +52,8 @@ class VoiceSession {
   mic = { transmitting: false, serverMuted: false, serverDeafened: false };
   /** A moderator's mute and deafen of us as the gateway says (kept until lifted, in every call). */
   moderation = { muted: false, deafened: false };
+  /** The engine is in the call. Until then its events may be the last call's, going. */
+  joined = false;
   disposed = false;
   readonly workers: Worker[] = [];
   /** Frame keys for the screen room. */
@@ -275,7 +277,7 @@ export function refreshParticipants(store: VoiceStore) {
  * Voice through the native engine; the webview joins only the screen room, at the same time, and
  * the call counts as joined once the engine is in (connectScreenRoom).
  */
-async function join(store: VoiceStore, session: VoiceSession, channelId: string) {
+async function join(store: VoiceStore, session: VoiceSession, channelId: string, { muted, deafened }: { muted: boolean; deafened: boolean }) {
   // Who we are is who we signed in as, never what the server's token says (docs/E2EE.md,
   // "Whose connection it is"): the call's encryption is ours under this id, and every room
   // must have us under it.
@@ -292,20 +294,18 @@ async function join(store: VoiceStore, session: VoiceSession, channelId: string)
   chatStore ??= (await import("@/stores/chat/store.js")).useChatStore;
   const bitrate = chatStore.getState().channels.find((c) => c.id === channelId)?.bitrate ?? DEFAULT_BITRATE;
   const { audioSettings, participantVolumes } = store.getState();
-  // Every call starts unmuted; push to talk (sent with the settings) holds the microphone back
-  // until its key is held.
-  const muted = false;
   await nativeVoice.configure(nativeSettings(audioSettings));
   // The engine refuses any other identity, at connect and after every reconnect.
   const { identity, name } = await nativeVoice.join({
-    url, token, expectedIdentity: selfId, bitrate, dtx: audioSettings.dtx, muted, deafened: false, volumes: participantVolumes,
+    url, token, expectedIdentity: selfId, bitrate, dtx: audioSettings.dtx, muted, deafened, volumes: participantVolumes,
   });
   if (session.disposed) return null;
   if (identity !== selfId) {
     nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
     throw new Error(`The server connected this client as ${identity}, not as you`);
   }
-  return { identity: selfId, name, muted };
+  session.joined = true;
+  return { identity: selfId, name };
 }
 
 export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
@@ -317,10 +317,12 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
   store.setState({ ...(switching && disconnectedState()), connecting: true, connectionError: null });
 
   try {
-    const joined = await join(store, session, channelId);
+    // Every call starts unmuted; push to talk (sent with the settings) holds the microphone back
+    // until its key is held.
+    const joined = await join(store, session, channelId, { muted: false, deafened: false });
     if (!joined || session.disposed) return;
 
-    const { identity, name, muted } = joined;
+    const { identity, name } = joined;
     const channelParticipants = { ...store.getState().channelParticipants };
     if (announcedChannelId && channelParticipants[announcedChannelId]) {
       channelParticipants[announcedChannelId] = channelParticipants[announcedChannelId].filter((p) => p.userId !== identity);
@@ -335,7 +337,7 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
       screenRoom: session.screenReady ? session.screenRoom : null,
       connectedChannelId: channelId,
       localIdentity: identity,
-      isMuted: muted,
+      isMuted: false,
       ...session.mic,
       channelParticipants,
     });
@@ -357,6 +359,52 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
       ...disconnectedState(),
       connectionError: err instanceof Error ? err.message : typeof err === "string" ? err : "Failed to connect to voice",
     });
+  }
+}
+
+/**
+ * The call we're in moved to another voice server (`voice_server_changed`): in again there. To the
+ * gateway and the others we never left, so nothing is announced, no sound plays and the room's
+ * music plays on. Our mute and deafen hold throughout; a stream of ours ends.
+ */
+export async function followVoiceServer(store: VoiceStore, channelId: string) {
+  const before = active;
+  if (before?.channelId !== channelId) return;
+  dbg("voice", "The call moved to another voice server");
+  active = null;
+  before.dispose();
+  // Still on the way in: from the start, with a token that leads there.
+  if (store.getState().connectedChannelId !== channelId) return joinVoiceChannel(store, channelId);
+
+  const session = new VoiceSession(channelId, store);
+  session.mutedBeforeDeafen = before.mutedBeforeDeafen;
+  session.moderation = before.moderation;
+  active = session;
+  store.setState({
+    screenRoom: null, isScreenSharing: false, ...NO_STREAMS,
+    transmitting: false, heldKeys: { talk: 0, mute: 0 }, speakingUserIds: new Set<string>(),
+    e2ee: null, e2eeNewKeys: [], e2eeFlags: [], e2eeUnreadable: new Set<string>(),
+  });
+
+  try {
+    const { isMuted: muted, isDeafened: deafened } = store.getState();
+    const joined = await join(store, session, channelId, { muted, deafened });
+    if (!joined || session.disposed) return;
+    // Pressed meanwhile.
+    const now = store.getState();
+    if (now.isMuted !== muted) session.setMicrophoneMuted(now.isMuted);
+    if (now.isDeafened !== deafened) session.setDeafened(now.isDeafened);
+    store.setState({ transmitting: session.mic.transmitting });
+    syncModeration(store, session);
+    refreshParticipants(store);
+    syncScreenSharers(store);
+    updateLobbyMusic(store);
+    session.startEncryption(joined.identity);
+  } catch (err) {
+    if (session.disposed) return;
+    dbg("voice", "Following the call to its new voice server failed", err);
+    leaveVoiceChannel(store, { playSound: false });
+    store.setState({ connectionError: err instanceof Error ? err.message : typeof err === "string" ? err : "Failed to connect to voice" });
   }
 }
 
@@ -465,7 +513,7 @@ const UNREADABLE_STATES: ReadonlySet<NativeEncryptionState> = new Set(["decrypti
 
 function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
   const session = active;
-  const connected = !!session && store.getState().connectedChannelId === session.channelId;
+  const connected = !!session?.joined && store.getState().connectedChannelId === session.channelId;
   switch (event.type) {
     case "participants":
       if (!session) return;
@@ -531,7 +579,7 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
 function streamContext(store: VoiceStore): StreamContext | null {
   const session = active;
   const { connectedChannelId, localIdentity } = store.getState();
-  if (!session || session.disposed || connectedChannelId !== session.channelId || !localIdentity) return null;
+  if (!session?.joined || session.disposed || connectedChannelId !== session.channelId || !localIdentity) return null;
   return {
     channelId: session.channelId,
     selfId: localIdentity,

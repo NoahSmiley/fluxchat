@@ -5,6 +5,8 @@ export interface Server {
   createdAt: string;
   /** Old threads are cleaned up automatically (docs/ARCHITECTURE.md, "Threads"). Older servers send none. */
   threadCleanup?: boolean;
+  /** The voice server calls go on by default, by id; null: the first. Older servers send none. */
+  voiceServer?: string | null;
 }
 
 export interface ServerWithRole extends Server {
@@ -32,6 +34,7 @@ export type MemberRole = "owner" | "admin" | "member";
 export interface UpdateServerRequest {
   name?: string;
   threadCleanup?: boolean;
+  voiceServer?: string | null;
 }
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
@@ -176,6 +179,8 @@ export interface Channel {
   creatorId: string | null;
   isLocked: boolean;
   createdAt: string;
+  /** The voice server admins chose for its calls, by id; null: the default. Older servers send none. */
+  voiceServer?: string | null;
 }
 
 export type ChannelType = "text" | "voice" | "category";
@@ -232,6 +237,8 @@ export interface UpdateChannelRequest {
   name?: string;
   bitrate?: number | null;
   isLocked?: boolean;
+  /** Admins only; null: the community's default. */
+  voiceServer?: string | null;
 }
 
 export interface Attachment {
@@ -626,11 +633,13 @@ export type WSServerEvent =
   | { type: "presence"; userId: string; status: PresenceStatus }
   | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
-  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean }
+  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean; voiceServer?: string | null }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   /** Someone's nickname in a server was set, changed or cleared (null), by them or an admin. */
   | { type: "member_nickname_updated"; serverId: string; userId: string; nickname: string | null }
-  | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
+  | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null; voiceServer?: string | null }
+  /** The call in this channel moved to another voice server: whoever is in it connects again. */
+  | { type: "voice_server_changed"; channelId: string }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null }
   | { type: "voice_state"; channelId: string; participants: VoiceParticipant[] }
   | { type: "reaction_add"; messageId: string; userId: string; emoji: string }

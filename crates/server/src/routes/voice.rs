@@ -7,6 +7,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::models::Channel;
+use crate::voice_servers::{self, Reach};
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -18,9 +19,12 @@ pub struct VoiceTokenRequest {
     /// The desktop app's native stream publisher (docs/STREAMING.md) also needs a token: it
     /// joins the screen room as `<userId>-stream`.
     stream: Option<bool>,
+    /// The voice servers this app can connect to, by address (`wss://host`), or `*` for any
+    /// (crate::voice_servers). Apps from before there were several don't say.
+    voice_hosts: Option<Vec<String>>,
 }
 
-/// Two rooms per voice channel, both on the self-hosted LiveKit server:
+/// Two rooms per voice channel, both on the voice server its call is on (crate::voice_servers):
 ///
 /// * the voice room, named after the channel: microphones only. The desktop app's native
 ///   voice engine, the iOS app and the browser client's voice connection join it;
@@ -118,8 +122,8 @@ pub async fn get_token(
         return Err(AppError::forbidden("This room is locked. Knock to get in."));
     }
 
-    let config = &state.config;
-    if config.livekit_api_key.is_empty() || config.livekit_api_secret.is_empty() {
+    let server = voice_servers::place(&state, &channel, &Reach::of(body.voice_hosts)).await?;
+    if server.api_key.is_empty() || server.api_secret.is_empty() {
         return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "LiveKit not configured. Set LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env",
@@ -128,8 +132,8 @@ pub async fn get_token(
     let sign = |who: &Participant| {
         let ttl = state.voice_access.timing().token_ttl;
         livekit_token(
-            &config.livekit_api_key,
-            &config.livekit_api_secret,
+            &server.api_key,
+            &server.api_secret,
             ttl,
             who,
         )
@@ -159,9 +163,9 @@ pub async fn get_token(
         })?;
         return Ok(Json(VoiceTokenResponse {
             screen_token: token.clone(),
-            screen_url: config.livekit_url.clone(),
+            screen_url: server.url.clone(),
             token,
-            url: config.livekit_url.clone(),
+            url: server.url.clone(),
             stream_token: None,
             stream_upload_kbps: None,
         }));
@@ -197,14 +201,39 @@ pub async fn get_token(
     };
     let stream_upload_kbps = stream_token
         .as_ref()
-        .and(Some(config.stream_upload_kbps))
+        .and(Some(server.stream_upload_kbps))
         .filter(|&kbps| kbps > 0);
     Ok(Json(VoiceTokenResponse {
         token,
-        url: config.livekit_url.clone(),
+        url: server.url.clone(),
         screen_token,
-        screen_url: config.livekit_url.clone(),
+        screen_url: server.url.clone(),
         stream_token,
         stream_upload_kbps,
     }))
+}
+
+/// A voice server as the apps list it, for admins to choose from.
+#[derive(Serialize)]
+pub struct VoiceServerView {
+    id: String,
+    name: String,
+    /// It answered this server within the last few seconds.
+    up: bool,
+}
+
+/// GET /api/voice/servers: the voice servers, the first the one used when nobody chose.
+pub async fn list_voice_servers(
+    State(state): State<Arc<AppState>>,
+    _user: AuthUser,
+) -> Json<Vec<VoiceServerView>> {
+    let servers = &state.voice_servers;
+    let views = servers.all().iter().map(|server| async move {
+        VoiceServerView {
+            id: server.id.clone(),
+            name: server.name.clone(),
+            up: servers.answers(server).await,
+        }
+    });
+    Json(futures::future::join_all(views).await)
 }

@@ -6,6 +6,8 @@ import { useAuthStore } from "@/stores/auth.js";
 import { markChannelsRead, useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { chosenVoiceServer, setRoomVoiceServer, useVoiceServers } from "@/stores/voiceServers.js";
+import type { VoiceServer } from "@/lib/api/voice.js";
 import { ContextMenu, MenuList, Popover, type MenuEntry } from "@/components/ui/index.js";
 import { PersonVolume } from "@/components/voice/PersonVolume.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
@@ -155,6 +157,24 @@ function roomMenuItems(room: Channel, serverId: string, actions: { rename: () =>
   ];
 }
 
+/** Which voice server a room's calls are on, for admins, when there is more than one. */
+function voiceServerItem(room: Channel, serverId: string, servers: VoiceServer[], defaultId: string | null | undefined, close: () => void): MenuEntry {
+  const own = servers.find((s) => s.id === room.voiceServer);
+  const fallback = chosenVoiceServer(servers, defaultId);
+  const choose = (id: string | null) => () => {
+    close();
+    if (id === (own?.id ?? null)) return;
+    setRoomVoiceServer(serverId, room.id, id).catch((e) => dbg("ui", "Choosing the voice server failed", e));
+  };
+  return {
+    label: `Voice server: ${own?.name ?? "default"}`,
+    submenu: [
+      { label: `Default (${fallback?.name})`, checked: !own, onClick: choose(null) },
+      ...servers.map((s) => ({ label: s.up ? s.name : `${s.name} (not answering)`, checked: own?.id === s.id, onClick: choose(s.id) })),
+    ],
+  };
+}
+
 /** Right-click on the channel list: create a channel or a room, and mark everything read. */
 function SidebarMenu({ overlay, serverId, isOwnerOrAdmin, open }: {
   overlay: Extract<SidebarOverlay, { kind: "sidebarMenu" }>;
@@ -199,6 +219,8 @@ export function ChannelSidebarMenus({
   const selfId = useAuthStore((s) => s.user?.id);
   const rooms = useChatStore(useShallow((s) => s.channels.filter((c) => c.isRoom)));
   const channelParticipants = useVoiceStore((s) => s.channelParticipants);
+  const voiceServers = useVoiceServers(isOwnerOrAdmin && overlay?.kind === "roomMenu");
+  const defaultVoiceServer = useChatStore((s) => s.servers.find((sv) => sv.id === serverId)?.voiceServer);
   const close = () => open(null);
   if (!overlay) return null;
 
@@ -222,6 +244,8 @@ export function ChannelSidebarMenus({
       }];
       if (room.creatorId === selfId || isOwnerOrAdmin) {
         items.push({ type: "separator" }, ...roomMenuItems(room, serverId, { rename: () => onRenameRoom(room.id), close }));
+        // Before the separator above Delete.
+        if (isOwnerOrAdmin && voiceServers.length > 0) items.splice(-2, 0, voiceServerItem(room, serverId, voiceServers, defaultVoiceServer, close));
       }
       return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
     }
