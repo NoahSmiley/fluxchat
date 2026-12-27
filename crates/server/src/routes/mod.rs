@@ -9,6 +9,7 @@ pub mod lobby;
 pub mod messages;
 pub mod music;
 pub mod notification_settings;
+pub mod peer_copy;
 pub mod peer_music;
 pub mod push;
 pub mod read_states;
@@ -169,6 +170,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/upload",
             post(files::upload).layer(DefaultBodyLimit::max(upload_limit)),
         )
+        .route("/files/servers", get(files::servers::list))
         .route("/files/{id}/{filename}", get(files::serve_file))
         .route("/profile-images/{name}", get(files::serve_profile_image))
         .route("/lobby-music.mp3", get(lobby::lobby_music))
@@ -274,8 +276,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/servers/{serverId}/audit-log", get(audit_log::list));
 
-    // What the main server asks of this one, by its key (crate::peers).
+    // What the main server asks of this one, and the copies of main, by their keys (crate::peers).
     let peer_routes = Router::new()
+        .route("/copy/changes", post(peer_copy::changes))
+        .route("/copy/page", post(peer_copy::page))
         .route("/music/sync", post(peer_music::sync))
         .route("/music/search", post(peer_music::search))
         .route("/music/youtube", post(peer_music::youtube))

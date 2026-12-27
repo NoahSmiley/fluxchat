@@ -1,4 +1,5 @@
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::SqliteConnection;
 use std::path::Path;
 
 /// Changes made after their table first shipped, applied in order to bring older
@@ -93,6 +94,8 @@ const UPGRADES: &[&str] = &[
     // Several servers' music (crate::music::remote): the community's default, a channel's own.
     r#"ALTER TABLE "servers" ADD COLUMN music_server TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN music_server TEXT"#,
+    // Which server sends the uploads people open (routes::files::servers).
+    r#"ALTER TABLE "servers" ADD COLUMN file_server TEXT"#,
     // Signing in takes a username however its letters are cased (accounts::find_login), so two may
     // not differ only there. A database that already has such a pair keeps it, with a warning.
     r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_user_username_any_case ON "user"(LOWER(username))"#,
@@ -205,9 +208,48 @@ pub async fn delete_channel(pool: &SqlitePool, channel_id: &str) -> sqlx::Result
     tx.commit().await
 }
 
+/// Removes a message from the search index. FTS5 finds rows quickly only through MATCH or the
+/// rowid, so `WHERE message_id = ?` alone reads every indexed message (about 50 ms at 500,000
+/// messages, with the write lock held). Matching the id as a phrase in its own column finds the
+/// row through the index, and the equality keeps exactly that row.
+pub async fn unindex_message(conn: &mut SqliteConnection, message_id: &str) -> sqlx::Result<()> {
+    let query = match id_phrase(message_id) {
+        Some(phrase) => {
+            sqlx::query("DELETE FROM messages_fts WHERE messages_fts MATCH ? AND message_id = ?")
+                .bind(phrase)
+        }
+        None => sqlx::query("DELETE FROM messages_fts WHERE message_id = ?"),
+    };
+    query.bind(message_id).execute(conn).await?;
+    Ok(())
+}
+
+/// An FTS5 query for `id` as a phrase in the message_id column, or `None` when the id has no
+/// word characters for the index to hold.
+fn id_phrase(id: &str) -> Option<String> {
+    id.chars()
+        .any(char::is_alphanumeric)
+        .then(|| format!("message_id:\"{}\"", id.replace('"', "\"\"")))
+}
+
 /// Whether an upgrade failed only because the database already has it: the
 /// column it adds is there, or the column it drops is gone.
 fn already_applied(statement: &str, error: &str) -> bool {
     error.starts_with("duplicate column name")
         || (statement.contains(" DROP COLUMN ") && error.starts_with("no such column"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::id_phrase;
+
+    #[test]
+    fn id_phrase_quotes_the_id_for_its_column() {
+        assert_eq!(
+            id_phrase("6f1c2a3b-4e5d").as_deref(),
+            Some(r#"message_id:"6f1c2a3b-4e5d""#)
+        );
+        assert_eq!(id_phrase(r#"a"b"#).as_deref(), Some(r#"message_id:"a""b""#));
+        assert_eq!(id_phrase("--"), None);
+    }
 }

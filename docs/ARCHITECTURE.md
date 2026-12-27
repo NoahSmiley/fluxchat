@@ -895,11 +895,48 @@ names the main one; the same on all of them, and changed by hand. Two servers th
 main would each take messages the other never sees, so nobody but the people who run them sets it.
 
 - *A server that isn't main* refuses everything a client asks (421, `reason: "not-main"`, with main's
-  address), except the music's audio and covers, which clients come for with an address main gave them.
-  It makes no accounts, runs no timers of the community's and removes nobody from calls: it can't know
-  who is in one.
+  address), except the music's audio and covers and uploads, which clients come for with an address main
+  gave them. It makes no accounts, runs no timers of the community's and removes nobody from calls: it
+  can't know who is in one.
 - *Between servers* every request (`POST /api/peer/...`) carries the key the two share, over https (or
-  on one machine). Only main is answered.
+  on one machine). Main asks for music, the others ask main for its data.
+
+**The live copy.** Every server that isn't main keeps main's whole database and all its uploads, a
+fraction of a second behind (`crates/server/src/live_copy/`), so that it can be made main when that one
+is gone. It starts on its own once `PEERS` and `MAIN_SERVER` are set.
+
+- *The database.* On main, triggers on every table note which row changed (`copy_log`: the table and
+  the primary key, nothing of the content). A copy asks for the changes since the note it has
+  (`copy_position`), main holds the request up to ten seconds until there are some, and answers with
+  those rows as they are now, all read in one transaction. The copy writes them in one transaction,
+  foreign keys off: what main's cascades removed is noted row by row. The search index is made anew from
+  the messages. `music_loudness` stays each server's own.
+- *A full copy* is taken by a new server, and by one whose place in the log is gone: after 200,000 notes
+  (`KEPT`), after main ran without `PEERS`, after a backup was put back on main (each note carries a
+  random mark, so this shows), and when a table is added. It gathers beside the old copy and takes its
+  place at the end. What was there is first saved as `<database>.before-copy-<time>`; nothing deletes
+  those files.
+- *A main with no accounts is not copied* over a copy that has some: a main that lost its disk would
+  otherwise empty its only copy.
+- *Uploads* are fetched one at a time, newest first, at `COPY_FILES_KBPS`, and go on where they stopped.
+  An attachment is checked by its length, a profile image by its SHA-256. Main's caches (embed images,
+  scaled photos, music) are not copied, as they can be made again.
+- *Who sends uploads.* Main, unless admins choose another (Server settings, Overview;
+  `servers.file_server`). Then `GET /api/files/...` on main answers 302 to that server for each file it
+  said it holds, while it is there. When it goes away main notices within 15 seconds and sends them
+  itself; a redirect is kept for a minute at most, so a picture may fail to load that long. Requests
+  from scripts (with an `Origin`) are always answered by main.
+- *Both must run the same version.* Their tables are compared at each request, and a copy that differs
+  stops until it is updated, then goes on. Admins see how each copy stands in Server settings, Overview.
+- *What this trusts.* The other server holds everything main does, live sign-ins included, and so does
+  whoever has the key. DMs stay sealed, as on main.
+- *Making a copy main* is done by hand for now. Stop main (or be sure it is off and stays off), set
+  `MAIN_SERVER` to the new one on both, start the new one, then the old one, which becomes its copy.
+  What the old one took in and never passed on is only in its `before-copy` file. Two servers that both
+  run as main go separate ways, and nothing puts them together again. The apps still have one address
+  built in, so they find the new main only once that name points at it.
+- *Tested* by `crates/server/tests/live_copy_test.rs`, and with two real server processes, one killed
+  and the other taking over, by `scripts/live-copy-test/run.mjs`.
 
 **Voice servers.** Calls can run on more than one LiveKit, in different homes perhaps, each with its
 own key pair and upload (`crates/server/src/voice_servers.rs`). The first is the one beside the server

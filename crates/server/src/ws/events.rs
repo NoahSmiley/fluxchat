@@ -301,6 +301,8 @@ pub enum ServerEvent {
         voice_server: Option<String>,
         /// The server rooms' music comes from by default (crate::music::remote); null: this one.
         music_server: Option<String>,
+        /// The server that sends the uploads people open (routes::files::servers); null: this one.
+        file_server: Option<String>,
     },
     MemberJoined {
         server_id: String,

@@ -7,6 +7,7 @@ vi.mock("@/lib/api/index.js", async (importOriginal) => ({
   updateServer: vi.fn(),
   getVoiceServers: vi.fn(),
   getMusicServers: vi.fn(),
+  getFileServers: vi.fn(),
   getThreads: vi.fn(async () => ({ items: [], hasMore: false, cursor: null })),
 }));
 const handlers = vi.hoisted(() => [] as ((event: object) => void)[]);
@@ -26,7 +27,8 @@ import { container, render, setupRender } from "@/test/render.js";
 setupRender();
 
 const BOTH = [{ id: "noah", name: "Noah's", up: true }, { id: "trevor", name: "Trevor's", up: true }];
-const JOBS = [["voiceServer", "Voice server", "voice server"], ["musicServer", "Music server", "music server"]] as const;
+const JOBS = [["voiceServer", "Voice server", "voice server"], ["musicServer", "Music server", "music server"],
+  ["fileServer", "Image and file server", "image and file server"]] as const;
 const INITIAL = useChatStore.getState();
 
 function Overview() {
@@ -47,6 +49,33 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: "u0", email: "noah@test.com", username: "noah" } });
   vi.mocked(api.getVoiceServers).mockResolvedValue(BOTH);
   vi.mocked(api.getMusicServers).mockResolvedValue(BOTH);
+  vi.mocked(api.getFileServers).mockResolvedValue(BOTH);
+});
+
+describe("The live copies", () => {
+  const copyOf = (standing: "current" | "catchingUp" | "otherVersion" | "away", filesToCome = 0) =>
+    vi.mocked(api.getFileServers).mockResolvedValue([BOTH[0], { ...BOTH[1], copy: { standing, filesToCome } }]);
+  const server = (role: MemberRole): ServerWithRole => ({ id: "s1", name: "flux", ownerId: "u0", createdAt: "2026-12-01", role });
+
+  it.each([
+    ["current", 0, "Has every message, account and setting."],
+    ["current", 1, "Has every message, account and setting. 1 file is still on the way."],
+    ["current", 12, "Has every message, account and setting. 12 files are still on the way."],
+    ["catchingUp", 3, "Catching up."],
+    ["otherVersion", 0, "Stopped: it runs another version of Flux than Noah's."],
+    ["away", 0, "Not answering right now, so it's missing what is new."],
+  ] as const)("say how they stand: %s, %i files to come", async (standing, files, words) => {
+    copyOf(standing, files);
+    await show(server("admin"));
+    const row = [...container.querySelectorAll(".settings-row")].find((r) => r.textContent?.startsWith("Copy on Trevor's"));
+    expect(row?.textContent).toBe(`Copy on Trevor's${words}`);
+  });
+
+  it("are the admins' business only", async () => {
+    copyOf("current");
+    await show(server("member"));
+    expect(container.textContent).not.toContain("Copy on");
+  });
 });
 
 describe.each(JOBS)("The community's %s", (job, label, words) => {
@@ -90,7 +119,8 @@ describe.each(JOBS)("The community's %s", (job, label, words) => {
   });
 
   it("isn't there with only one", async () => {
-    vi.mocked(job === "voiceServer" ? api.getVoiceServers : api.getMusicServers).mockResolvedValue([BOTH[0]]);
+    const list = { voiceServer: api.getVoiceServers, musicServer: api.getMusicServers, fileServer: api.getFileServers }[job];
+    vi.mocked(list).mockResolvedValue([BOTH[0]]);
     await show(server("admin"));
     expect(container.textContent).not.toContain(label);
     expect(container.textContent).toContain(JOBS.find(([other]) => other !== job)![1]);

@@ -302,6 +302,8 @@ pub struct Server {
     pub voice_server: Option<String>,
     /// The server rooms' music comes from by default (crate::music::remote); null: this one.
     pub music_server: Option<String>,
+    /// The server that sends the uploads people open (routes::files::servers); null: this one.
+    pub file_server: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -314,6 +316,7 @@ pub struct ServerWithRole {
     pub thread_cleanup: bool,
     pub voice_server: Option<String>,
     pub music_server: Option<String>,
+    pub file_server: Option<String>,
     pub role: String,
 }
 

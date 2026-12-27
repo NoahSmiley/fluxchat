@@ -1,8 +1,9 @@
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqlitePool;
 use std::sync::Arc;
 
 use super::Connection;
 use crate::audit;
+use crate::db::unindex_message;
 use crate::membership;
 use crate::routes::stickers;
 use crate::sending::{self, unfurl_in_background, Outgoing, Sent};
@@ -26,30 +27,6 @@ async fn message_origin(
         .bind(message_id)
         .fetch_optional(db)
         .await
-}
-
-/// Removes a message from the search index. FTS5 finds rows quickly only through MATCH or the
-/// rowid, so `WHERE message_id = ?` alone reads every indexed message (about 50 ms at 500,000
-/// messages, with the write lock held). Matching the id as a phrase in its own column finds the
-/// row through the index, and the equality keeps exactly that row.
-async fn unindex_message(conn: &mut SqliteConnection, message_id: &str) -> sqlx::Result<()> {
-    let query = match id_phrase(message_id) {
-        Some(phrase) => {
-            sqlx::query("DELETE FROM messages_fts WHERE messages_fts MATCH ? AND message_id = ?")
-                .bind(phrase)
-        }
-        None => sqlx::query("DELETE FROM messages_fts WHERE message_id = ?"),
-    };
-    query.bind(message_id).execute(conn).await?;
-    Ok(())
-}
-
-/// An FTS5 query for `id` as a phrase in the message_id column, or `None` when the id has no
-/// word characters for the index to hold.
-fn id_phrase(id: &str) -> Option<String> {
-    id.chars()
-        .any(char::is_alphanumeric)
-        .then(|| format!("message_id:\"{}\"", id.replace('"', "\"\"")))
 }
 
 // Stickers: a message that is one must be one of the channel's server's (routes::stickers).
@@ -349,19 +326,4 @@ pub(super) async fn remove_reaction(
         .broadcast_channel(&channel_id, &event, None)
         .await;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::id_phrase;
-
-    #[test]
-    fn id_phrase_quotes_the_id_for_its_column() {
-        assert_eq!(
-            id_phrase("6f1c2a3b-4e5d").as_deref(),
-            Some(r#"message_id:"6f1c2a3b-4e5d""#)
-        );
-        assert_eq!(id_phrase(r#"a"b"#).as_deref(), Some(r#"message_id:"a""b""#));
-        assert_eq!(id_phrase("--"), None);
-    }
 }

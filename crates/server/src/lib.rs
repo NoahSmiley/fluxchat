@@ -10,6 +10,7 @@ pub mod embeds;
 pub mod error;
 pub mod gifs;
 pub mod limits;
+pub mod live_copy;
 pub mod membership;
 pub mod models;
 pub mod music;
@@ -71,6 +72,8 @@ pub struct AppState {
     pub voice_access: voice_access::VoiceAccess,
     /// The other Flux servers, and which one is main (crate::peers).
     pub peers: peers::Peers,
+    /// How the others' live copies stand (crate::live_copy).
+    pub copies: live_copy::Copies,
     /// The voice servers calls can be on, and where each call is (crate::voice_servers).
     pub voice_servers: Arc<voice_servers::VoiceServers>,
 }
@@ -95,6 +98,7 @@ impl AppState {
         ));
         Ok(Self {
             peers: peers::Peers::new(config.peers.clone(), config.main_server.clone()),
+            copies: live_copy::Copies::default(),
             music: music::Music::new(http.clone(), db.clone(), &config),
             db,
             gateway: Arc::new(GatewayState::new(config.e2ee)),

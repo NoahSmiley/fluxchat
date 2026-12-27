@@ -33,6 +33,9 @@ pub struct Config {
     /// The voice servers besides it (`VOICE_SERVERS`).
     pub voice_servers: Vec<crate::voice_servers::VoiceServer>,
     pub upload_dir: String,
+    /// How fast a server that isn't main fetches main's uploads for its copy (crate::live_copy), in
+    /// kbps (`COPY_FILES_KBPS`; 0: as fast as it goes).
+    pub copy_files_kbps: u32,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
     /// Threads: how long one goes without a message before it is archived (crate::threads).
@@ -176,6 +179,7 @@ impl Default for Config {
             main_server: None,
             voice_servers: Vec::new(),
             upload_dir: "./uploads".into(),
+            copy_files_kbps: 20_000,
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
             thread_archive_after_secs: 3 * 86_400,
@@ -257,6 +261,7 @@ impl Config {
             main_server,
             voice_servers,
             upload_dir: string("UPLOAD_DIR", defaults.upload_dir),
+            copy_files_kbps: parsed("COPY_FILES_KBPS", defaults.copy_files_kbps),
             max_upload_bytes: parsed("MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
             room_cleanup_delay_secs: parsed(
                 "ROOM_CLEANUP_DELAY_SECS",

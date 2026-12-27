@@ -5,6 +5,7 @@ import type {
   UpdateChannelRequest, UpdateServerRequest, UserProfile
 } from "@/types/shared.js";
 import type { AuditLogPage } from "@/types/shared.js";
+import type { ServerChoice } from "./voice.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
 
@@ -180,6 +181,9 @@ export function uploadFile(file: File, onProgress?: (pct: number) => void): Prom
     xhr.send(body);
   });
 }
+
+/** The servers that can send uploads, main first (used when nobody chose), and their live copies of it. */
+export const getFileServers = () => get<ServerChoice[]>("/files/servers");
 
 export function getFileUrl(id: string, filename: string): string {
   return `${API_BASE}/files/${id}/${encodeURIComponent(filename)}`;

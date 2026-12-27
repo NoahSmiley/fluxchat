@@ -316,6 +316,7 @@ gateway.on((event) => {
           ...(event.threadCleanup !== undefined && { threadCleanup: event.threadCleanup }),
           ...(event.voiceServer !== undefined && { voiceServer: event.voiceServer }),
           ...(event.musicServer !== undefined && { musicServer: event.musicServer }),
+          ...(event.fileServer !== undefined && { fileServer: event.fileServer }),
         }
         : sv)),
     }));

@@ -927,10 +927,10 @@ pub async fn list_music_servers(State(state): State<Arc<AppState>>, _user: AuthU
     Json(std::iter::once(own).chain(others).collect())
 }
 
-/// A choice of music server from a request: `null` clears it, an id must be one there is.
+/// A choice of a server, for music or files, from a request: `null` clears it, an id must be one there is.
 pub fn chosen_server(state: &AppState, id: Option<&str>) -> AppResult<Option<String>> {
     match id {
-        Some(id) if id != state.music.own && state.music.remote(id).is_none() => Err(AppError::bad_request("No such music server")),
+        Some(id) if id != state.music.own && state.music.remote(id).is_none() => Err(AppError::bad_request("No such server")),
         id => Ok(id.map(String::from)),
     }
 }

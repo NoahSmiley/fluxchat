@@ -118,7 +118,7 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
 function ServerJobs({ server, isAdmin, setError }: { server: ServerWithRole; isAdmin: boolean; setError: (error: string) => void }) {
   const voice = useServersFor("voiceServer");
   const music = useServersFor("musicServer");
-  if (voice.length === 0 && music.length === 0) return null;
+  const files = useServersFor("fileServer");
 
   function row(job: Job, label: string, servers: ServerChoice[], what: string) {
     const chosen = chosenServer(servers, server[job]);
@@ -141,9 +141,34 @@ function ServerJobs({ server, isAdmin, setError }: { server: ServerWithRole; isA
     );
   }
   return (
-    <SettingsSection label="Rooms">
-      {row("voiceServer", "Voice server", voice, "Where calls and streams run, unless a room has its own choice (right-click the room). Calls going on stay where they are.")}
-      {row("musicServer", "Music server", music, "Whose library rooms search and play, unless a room has its own choice. Tracks already queued stay.")}
-    </SettingsSection>
+    <>
+      {(voice.length > 0 || music.length > 0) && (
+        <SettingsSection label="Rooms">
+          {row("voiceServer", "Voice server", voice, "Where calls and streams run, unless a room has its own choice (right-click the room). Calls going on stay where they are.")}
+          {row("musicServer", "Music server", music, "Whose library rooms search and play, unless a room has its own choice. Tracks already queued stay.")}
+        </SettingsSection>
+      )}
+      {files.length > 0 && (
+        <SettingsSection label="Servers">
+          {row("fileServer", "Image and file server", files, `Which one sends the images and files people open. ${files[0].name} gets every upload first, and sends those the other doesn't have yet.`)}
+          {isAdmin && files.map((s) => s.copy && (
+            <SettingsRow key={s.id} label={`Copy on ${s.name}`} description={describeCopy(s.copy, files[0].name)} />
+          ))}
+        </SettingsSection>
+      )}
+    </>
   );
+}
+
+/** How a server's live copy of the main one stands. */
+function describeCopy({ standing, filesToCome }: NonNullable<ServerChoice["copy"]>, main: string): string {
+  switch (standing) {
+    case "away": return "Not answering right now, so it's missing what is new.";
+    case "otherVersion": return `Stopped: it runs another version of Flux than ${main}.`;
+    case "catchingUp": return "Catching up.";
+    case "current": {
+      const files = filesToCome === 0 ? "" : ` ${filesToCome === 1 ? "1 file is" : `${filesToCome} files are`} still on the way.`;
+      return `Has every message, account and setting.${files}`;
+    }
+  }
 }

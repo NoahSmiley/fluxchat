@@ -256,9 +256,10 @@ fn server_events() {
             name: s("n"),
             thread_cleanup: true,
             voice_server: Some(s("trevor")),
-            music_server: None
+            music_server: None,
+            file_server: Some(s("trevor"))
         }),
-        json!({"type": "server_updated", "serverId": "s1", "name": "n", "threadCleanup": true, "voiceServer": "trevor", "musicServer": null})
+        json!({"type": "server_updated", "serverId": "s1", "name": "n", "threadCleanup": true, "voiceServer": "trevor", "musicServer": null, "fileServer": "trevor"})
     );
     assert_eq!(
         encode(ServerEvent::MemberRoleUpdated {

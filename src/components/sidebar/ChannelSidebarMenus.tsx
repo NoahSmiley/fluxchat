@@ -6,7 +6,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { markChannelsRead, useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { chosenServer, setRoomServer, useServersFor, type Job } from "@/stores/serverChoices.js";
+import { chosenServer, setRoomServer, useServersFor, type RoomJob } from "@/stores/serverChoices.js";
 import type { ServerChoice } from "@/lib/api/voice.js";
 import { ContextMenu, MenuList, Popover, type MenuEntry } from "@/components/ui/index.js";
 import { PersonVolume } from "@/components/voice/PersonVolume.js";
@@ -158,7 +158,7 @@ function roomMenuItems(room: Channel, serverId: string, actions: { rename: () =>
 }
 
 /** Which server does a job for a room (its calls, its music), for admins, when there is more than one. */
-function serverItem(job: Job, label: string, room: Channel, serverId: string, servers: ServerChoice[], defaultId: string | null | undefined, close: () => void): MenuEntry {
+function serverItem(job: RoomJob, label: string, room: Channel, serverId: string, servers: ServerChoice[], defaultId: string | null | undefined, close: () => void): MenuEntry {
   const own = servers.find((s) => s.id === room[job]);
   const fallback = chosenServer(servers, defaultId);
   const choose = (id: string | null) => () => {

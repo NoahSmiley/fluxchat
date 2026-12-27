@@ -202,6 +202,8 @@ export function describe(entry: AuditEntry): Part[] {
       if (voice) return [actor, " set the default voice server to ", voice.to ? { name: voice.to } : "the first one"];
       const music = changeOf<string | null>(details, "musicServer");
       if (music) return [actor, " set the default music server to ", music.to ? { name: music.to } : "the first one"];
+      const files = changeOf<string | null>(details, "fileServer");
+      if (files) return [actor, " set the image and file server to ", files.to ? { name: files.to } : "the first one"];
       return [actor, " changed the server's settings"];
     }
     default:

@@ -107,9 +107,11 @@ CREATE TABLE IF NOT EXISTS "servers" (
     thread_cleanup INTEGER NOT NULL DEFAULT 1,
     -- The voice server its calls go on unless a channel has its own choice: an id of
     -- crate::voice_servers, or NULL for the first. The same for the server its rooms' music
-    -- comes from (crate::music::remote).
+    -- comes from (crate::music::remote), and the one that sends the uploads people open
+    -- (routes::files::servers).
     voice_server TEXT,
-    music_server TEXT
+    music_server TEXT,
+    file_server TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "channels" (
@@ -540,4 +542,20 @@ CREATE TABLE IF NOT EXISTS "setup_passes" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     pass_hash TEXT NOT NULL,
     expires_at TEXT NOT NULL
+);
+
+-- The live copies (crate::live_copy). On main, which rows changed: triggers write it, only while
+-- there are other servers to tell. key is a JSON array of the row's primary key. mark is random, so
+-- a copy notices a log that isn't the one it was following.
+CREATE TABLE IF NOT EXISTS "copy_log" (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    mark TEXT NOT NULL DEFAULT (lower(hex(randomblob(8)))),
+    tbl TEXT NOT NULL,
+    key TEXT NOT NULL
+);
+
+-- On a copy, the last entry of main's log it has. Empty on main, and before the first full copy.
+CREATE TABLE IF NOT EXISTS "copy_position" (
+    seq INTEGER NOT NULL,
+    mark TEXT NOT NULL
 )

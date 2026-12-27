@@ -1,11 +1,12 @@
 mod preview;
+pub mod servers;
 
 pub(crate) use preview::harden;
 pub use preview::{embed_media, link_preview};
 
 use axum::{
     body::Body,
-    extract::{multipart::Field, Multipart, Path, Query, State},
+    extract::{multipart::Field, Multipart, OriginalUri, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -325,10 +326,13 @@ fn scaled_path(upload_dir: &str, id: &str, width: u32) -> PathBuf {
 /// Answers a `Range` of one span of bytes with just those bytes (206): players
 /// built on AVFoundation (the iPhone app, and WebKit on a Mac) stream video only
 /// from servers that do.
+///
+/// Sent on (302) to the server admins chose for this, when it holds the file (`servers::elsewhere`).
 pub async fn serve_file(
     State(state): State<Arc<AppState>>,
     Path((id, _filename)): Path<(String, String)>,
     Query(query): Query<FileQuery>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> AppResult<Response> {
     let attachment: Attachment = sqlx::query_as("SELECT * FROM attachments WHERE id = ?")
@@ -336,6 +340,11 @@ pub async fn serve_file(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::not_found("File not found"))?;
+    if let Some(there) = servers::elsewhere(&state, &headers, &id, &uri).await {
+        // For a minute only: that server may go away.
+        let headers = [(header::LOCATION, there), (header::CACHE_CONTROL, "private, max-age=60".to_string())];
+        return Ok((StatusCode::FOUND, headers).into_response());
+    }
 
     let not_on_disk = || AppError::not_found("File not found on disk");
     let upload_dir = &state.config.upload_dir;

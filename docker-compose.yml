@@ -30,6 +30,7 @@ services:
       SERVER_NAME: ${SERVER_NAME:-Main}
       PEERS: ${PEERS:-}
       MAIN_SERVER: ${MAIN_SERVER:-}
+      COPY_FILES_KBPS: ${COPY_FILES_KBPS:-20000}
       VOICE_SERVERS: ${VOICE_SERVERS:-}
       # Room music from the owner's library (.env.example): without both, rooms play YouTube only.
       JELLYFIN_URL: ${JELLYFIN_URL:-}

@@ -1,8 +1,9 @@
 //! The other Flux servers, each in a home of its own, that run this community together
 //! (docs/ARCHITECTURE.md, "Several servers"). Every one of them runs this same program and can do
 //! every job. One is main (`MAIN_SERVER`): it alone signs people in and holds the chat, the rooms
-//! and the permissions. The others do what main asks of them, and answer clients only where main
-//! sent them (the music's audio and covers): everything else is refused ([`only_main`]).
+//! and the permissions. The others do what main asks of them, keep a live copy of what it holds
+//! (crate::live_copy), and answer clients only where main sent them (the music's audio and covers,
+//! uploads): everything else is refused ([`only_main`]).
 //!
 //! Servers know each other by `PEERS`, each pair by a key of its own, which every request between
 //! them carries (over https).
@@ -98,6 +99,8 @@ pub enum PeerError {
     Unreachable(String),
 }
 
+impl std::error::Error for PeerError {}
+
 impl std::fmt::Display for PeerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -158,14 +161,21 @@ impl Peers {
         &self.list
     }
 
+    pub fn get(&self, id: &str) -> Option<&Peer> {
+        self.list.iter().find(|peer| peer.id == id)
+    }
+
     /// The main server, when it isn't this one.
     pub fn main(&self) -> Option<&Peer> {
-        let main = self.main.as_deref()?;
-        self.list.iter().find(|peer| peer.id == main)
+        self.get(self.main.as_deref()?)
     }
 
     /// Whose key a request carries.
-    fn caller(&self, headers: &HeaderMap) -> Option<&Peer> {
+    fn caller(&self, headers: &HeaderMap) -> Result<&Peer, AppError> {
+        self.known_by_key(headers).ok_or_else(|| AppError::unauthorized("Not one of this server's peers"))
+    }
+
+    fn known_by_key(&self, headers: &HeaderMap) -> Option<&Peer> {
         let given = headers
             .get(header::AUTHORIZATION)?
             .to_str()
@@ -179,17 +189,14 @@ impl Peers {
     }
 }
 
-/// The main server asking this one for something: the only caller of `/api/peer`.
+/// The main server asking this one for something.
 pub struct FromMain(pub Peer);
 
 impl FromRequestParts<Arc<AppState>> for FromMain {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> Result<Self, AppError> {
-        let caller = state
-            .peers
-            .caller(&parts.headers)
-            .ok_or_else(|| AppError::unauthorized("Not one of this server's peers"))?;
+        let caller = state.peers.caller(&parts.headers)?;
         match state.peers.main() {
             Some(main) if main.id == caller.id => Ok(Self(caller.clone())),
             _ => Err(AppError::new(
@@ -200,9 +207,25 @@ impl FromRequestParts<Arc<AppState>> for FromMain {
     }
 }
 
+/// Another server asking this one, which is main, for what its copy lacks (crate::live_copy).
+pub struct FromCopy(pub Peer);
+
+impl FromRequestParts<Arc<AppState>> for FromCopy {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> Result<Self, AppError> {
+        let caller = state.peers.caller(&parts.headers)?;
+        match state.peers.main() {
+            None => Ok(Self(caller.clone())),
+            Some(_) => Err(AppError::new(StatusCode::MISDIRECTED_REQUEST, "This server isn't main")),
+        }
+    }
+}
+
 /// What a server that isn't main answers: main itself, and the clients main sends to it with an
-/// address of its own (`/api/music/stream`, `/api/music/art`).
-const ANSWERED_BY_ANY: &[&str] = &["/api/peer/", "/api/music/stream/", "/api/music/art/"];
+/// address of its own: `/api/music/stream`, `/api/music/art`, and uploads, whose addresses can't be
+/// guessed (routes::files).
+const ANSWERED_BY_ANY: &[&str] = &["/api/peer/", "/api/music/stream/", "/api/music/art/", "/api/files/", "/api/profile-images/"];
 
 /// Refuses everything else while another server is main: nothing may be written here that main
 /// doesn't know of.
@@ -262,7 +285,7 @@ mod tests {
         let with = |value: &str| {
             let mut headers = HeaderMap::new();
             headers.insert(header::AUTHORIZATION, value.parse().unwrap());
-            peers.caller(&headers).map(|peer| peer.id.clone())
+            peers.known_by_key(&headers).map(|peer| peer.id.clone())
         };
         assert_eq!(with(&format!("Bearer {KEY}")).as_deref(), Some("trevor"));
         assert_eq!(with(&format!("Bearer {KEY}x")), None);

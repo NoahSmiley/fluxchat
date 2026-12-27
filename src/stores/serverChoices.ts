@@ -6,14 +6,21 @@ import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/index.js";
 
 /**
- * What admins choose a machine for, by the field that holds the choice: where calls run, and where
- * a room's music comes from (docs/ARCHITECTURE.md, "Voice servers", "Room music").
+ * What admins choose a machine for, by the field that holds the choice: where calls run, where a
+ * room's music comes from, and which one sends uploads (docs/ARCHITECTURE.md, "Voice servers",
+ * "Room music", "The live copy"). Uploads have no choice per room.
  */
-export type Job = "voiceServer" | "musicServer";
+export type Job = "voiceServer" | "musicServer" | "fileServer";
+export type RoomJob = Exclude<Job, "fileServer">;
 
 /** The servers there are for each, as last heard; empty until then, and from servers before them. */
-const useLists = create<Record<Job, ServerChoice[]>>(() => ({ voiceServer: [], musicServer: [] }));
-const ask = (job: Job) => (job === "voiceServer" ? api.getVoiceServers() : api.getMusicServers());
+const useLists = create<Record<Job, ServerChoice[]>>(() => ({ voiceServer: [], musicServer: [], fileServer: [] }));
+const ask = (job: Job) => LISTS[job]();
+const LISTS: Record<Job, () => Promise<ServerChoice[]>> = {
+  voiceServer: () => api.getVoiceServers(),
+  musicServer: () => api.getMusicServers(),
+  fileServer: () => api.getFileServers(),
+};
 
 /**
  * The servers to choose from, the first the one used when nobody chose, asked for again each time
@@ -57,7 +64,7 @@ export async function setDefaultServer(serverId: string, job: Job, choice: strin
 }
 
 /** Admins choose a room's own, null for the default. A call in it moves; queued music stays. */
-export async function setRoomServer(serverId: string, channelId: string, job: Job, choice: string | null): Promise<void> {
+export async function setRoomServer(serverId: string, channelId: string, job: RoomJob, choice: string | null): Promise<void> {
   const put = (value: string | null | undefined) => useChatStore.setState((s) => ({
     channels: s.channels.map((c) => (c.id === channelId ? { ...c, [job]: value } : c)),
   }));

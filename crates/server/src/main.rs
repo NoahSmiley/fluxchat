@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use flux_server::{account_codes, audit, config::Config, db, music, polls, profile_images, routes, AppState};
+use flux_server::{account_codes, audit, config::Config, db, live_copy, music, polls, profile_images, routes, AppState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,20 +22,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = db::connect(&config.database_path)
         .await
         .map_err(|e| format!("opening database {}: {e}", config.database_path))?;
-    // Avatars and headers from before they were files, once (crate::profile_images).
-    profile_images::migrate(&db, &config.upload_dir)
+    // Everything about the community is main's to do (crate::peers). On any other server the database
+    // is a copy of main's: nothing here may write to it but the copying (crate::live_copy).
+    let is_main = config.main_server.is_none();
+    live_copy::log::prepare(&db, is_main, is_main && !config.peers.is_empty())
         .await
-        .map_err(|e| format!("moving avatars and headers into files: {e}"))?;
+        .map_err(|e| format!("readying the database for its copies: {e}"))?;
+    if is_main {
+        // Avatars and headers from before they were files, once (crate::profile_images).
+        profile_images::migrate(&db, &config.upload_dir)
+            .await
+            .map_err(|e| format!("moving avatars and headers into files: {e}"))?;
+    }
     tracing::info!("Database ready at {}", config.database_path);
 
     // `flux-server password-code <username>`: a code that sets that account's password, for
     // whoever runs the server (crate::account_codes). It works beside a running server.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
+        if !is_main {
+            return Err("this server isn't main: run it on the one that is".into());
+        }
         return command(&db, &args).await;
     }
-    // Everything about the community is main's to do (crate::peers).
-    let is_main = config.main_server.is_none();
     // While nobody can sign in, the way in for the owner is in the log.
     let first = if is_main { account_codes::first(&mut *db.acquire().await?).await? } else { None };
     if let Some((code, first)) = first {
@@ -47,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Image attachments from before their sizes were recorded get them, in the background.
-    {
+    if is_main {
         let (db, upload_dir) = (db.clone(), config.upload_dir.clone());
         tokio::spawn(async move {
             match routes::files::fill_in_image_sizes(&db, &upload_dir).await {
@@ -60,16 +69,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Room cleanup timers live in memory, so rooms left over from the previous
     // run would never be cleaned up.
-    let stale_rooms = sqlx::query("DELETE FROM channels WHERE is_room = 1")
-        .execute(&db)
-        .await?
-        .rows_affected();
+    let stale_rooms = if is_main {
+        sqlx::query("DELETE FROM channels WHERE is_room = 1").execute(&db).await?.rows_affected()
+    } else {
+        0
+    };
     if stale_rooms > 0 {
         tracing::info!("Removed {stale_rooms} stale room(s)");
     }
 
     // Audit log entries are kept for 90 days: swept now and every few hours.
-    audit::spawn_sweeper(db.clone());
+    if is_main {
+        audit::spawn_sweeper(db.clone());
+        live_copy::log::spawn_pruner(db.clone());
+    }
 
     let addr = format!("{}:{}", config.host, config.port);
     let cors = flux_server::cors::layer(&config.cors_origins);
@@ -84,13 +97,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("TRUSTED_PROXIES: {:?}", state.config.trusted_proxies);
 
     // Which voice server each call is on: its people stay there across a restart.
-    state.voice_servers.restore(&state.db).await?;
+    if is_main {
+        state.voice_servers.restore(&state.db).await?;
+    }
     let voice_servers: Vec<&str> = state.voice_servers.all().iter().map(|s| s.id.as_str()).collect();
     tracing::info!("Voice servers: {}", voice_servers.join(", "));
 
     // Room music: the queues and timelines that outlived the restart, then its background work.
     state.music.youtube.log_version().await;
-    let rooms = state.music.rooms.load().await?;
+    let rooms = if is_main { state.music.rooms.load().await? } else { 0 };
     if rooms > 0 {
         tracing::info!("Music in {rooms} room(s)");
     }
@@ -124,6 +139,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if removed > 0 {
                 tracing::info!("Removed {removed} cached embed image(s)");
             }
+            if !is_main {
+                continue;
+            }
             match flux_server::auth::prune_expired_sessions(&db).await {
                 Ok(0) => {}
                 Ok(pruned) => tracing::info!("Removed {pruned} ended session(s)"),
@@ -138,6 +156,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // (crate::voice_access). Only main knows who is in one: any other server would take
         // everyone out.
         flux_server::voice_access::spawn_sweeper(state.clone());
+    } else {
+        // Main's database and uploads, copied as they change.
+        tokio::spawn(live_copy::follow::follow(state.clone()));
     }
     let app = routes::build_router(state)
         .layer(cors)

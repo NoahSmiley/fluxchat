@@ -29,12 +29,14 @@ export const getVoiceToken = (channelId: string, { viewer = false, stream = fals
     channelId, voiceHosts: VOICE_HOSTS, ...(viewer && { viewer: true }), ...(stream && { stream: true }),
   });
 
-/** A server admins can choose for a job: calls (docs/ARCHITECTURE.md, "Voice servers") or music. */
+/** A server admins can choose for a job: calls (docs/ARCHITECTURE.md, "Voice servers") music or files. */
 export interface ServerChoice {
   id: string;
   name: string;
   /** It answers right now. */
   up: boolean;
+  /** Of the file servers, those that aren't main: how their live copy of it stands. */
+  copy?: { standing: "current" | "catchingUp" | "otherVersion" | "away"; filesToCome: number };
 }
 
 /** The voice servers there are, the one used when nobody chose first. */

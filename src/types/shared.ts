@@ -9,6 +9,8 @@ export interface Server {
   voiceServer?: string | null;
   /** The server rooms' music comes from by default, by id; null: the first. Older servers send none. */
   musicServer?: string | null;
+  /** The server that sends the uploads people open, by id; null: the first. Older servers send none. */
+  fileServer?: string | null;
 }
 
 export interface ServerWithRole extends Server {
@@ -38,6 +40,7 @@ export interface UpdateServerRequest {
   threadCleanup?: boolean;
   voiceServer?: string | null;
   musicServer?: string | null;
+  fileServer?: string | null;
 }
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
@@ -667,7 +670,7 @@ export type WSServerEvent =
   | { type: "presence"; userId: string; status: PresenceStatus }
   | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
-  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean; voiceServer?: string | null; musicServer?: string | null }
+  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean; voiceServer?: string | null; musicServer?: string | null; fileServer?: string | null }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   /** Someone's nickname in a server was set, changed or cleared (null), by them or an admin. */
   | { type: "member_nickname_updated"; serverId: string; userId: string; nickname: string | null }

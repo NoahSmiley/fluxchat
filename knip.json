@@ -6,6 +6,7 @@
     "scripts/installer-art/**",
     "scripts/sif-forger/**",
     "scripts/voice-move-test/**",
+    "scripts/live-copy-test/**",
     "scripts/launcher.mjs",
     "scripts/twemoji.mjs",
     "src/lib/e2ee/pkg/**"

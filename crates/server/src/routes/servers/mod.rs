@@ -39,6 +39,9 @@ pub struct UpdateServerRequest {
     /// The server rooms' music comes from by default (crate::music::remote), by id; null: this one.
     #[serde(default, deserialize_with = "crate::routes::users::present")]
     music_server: Option<serde_json::Value>,
+    /// The server that sends the uploads people open (routes::files::servers), by id; null: this one.
+    #[serde(default, deserialize_with = "crate::routes::users::present")]
+    file_server: Option<serde_json::Value>,
 }
 
 /// GET /api/servers
@@ -47,7 +50,7 @@ pub async fn list_servers(
     user: AuthUser,
 ) -> AppResult<Json<Vec<ServerWithRole>>> {
     let servers = sqlx::query_as(
-        "SELECT s.id, s.name, s.owner_id, s.created_at, s.thread_cleanup, s.voice_server, s.music_server, m.role
+        "SELECT s.id, s.name, s.owner_id, s.created_at, s.thread_cleanup, s.voice_server, s.music_server, s.file_server, m.role
          FROM memberships m
          JOIN servers s ON s.id = m.server_id
          WHERE m.user_id = ?",
@@ -61,8 +64,8 @@ pub async fn list_servers(
 /// PATCH /api/servers/{serverId}
 ///
 /// Admins rename the server, turn cleaning up old threads on or off, and choose the voice server
-/// calls go on by default and the one music comes from; each change is recorded. A call going on
-/// stays where it is, and so do tracks already queued.
+/// calls go on by default, the one music comes from and the one uploads are sent by; each change is
+/// recorded. A call going on stays where it is, and so do tracks already queued.
 pub async fn update_server(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -131,6 +134,21 @@ pub async fn update_server(
         new_music = choice != server.music_server;
         server.music_server = choice;
     }
+    if let Some(choice) = crate::routes::users::nullable_text(&body.file_server) {
+        let choice = crate::routes::music::chosen_server(&state, choice)?;
+        sqlx::query("UPDATE servers SET file_server = ? WHERE id = ?")
+            .bind(&choice)
+            .bind(&server_id)
+            .execute(&state.db)
+            .await?;
+        audit::change(
+            &mut changes,
+            "fileServer",
+            crate::routes::music::server_name(&state, server.file_server.as_deref()),
+            crate::routes::music::server_name(&state, choice.as_deref()),
+        );
+        server.file_server = choice;
+    }
     if !changes.is_empty() {
         let target = Target::new("server", &server_id, &old_name);
         let action = Action::ServerUpdate;
@@ -161,6 +179,7 @@ pub async fn update_server(
             thread_cleanup: server.thread_cleanup,
             voice_server: server.voice_server.clone(),
             music_server: server.music_server.clone(),
+            file_server: server.file_server.clone(),
         })
         .await;
     Ok(Json(server))
