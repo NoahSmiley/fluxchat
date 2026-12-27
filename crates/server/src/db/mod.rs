@@ -105,7 +105,7 @@ const UPGRADES: &[&str] = &[
 /// idempotent by failing, and some are too slow to repeat at every start, so `PRAGMA
 /// user_version` counts the ones a database has had: each runs once (over nothing, in a new
 /// database). Append only.
-const REPAIRS: &[&str] = &[
+pub(crate) const REPAIRS: &[&str] = &[
     // Deleted channels left their messages in the search index, which no foreign key reaches
     // (delete_channel now removes them). Search never showed them, but they took space and
     // time. About a second at 500,000 messages.

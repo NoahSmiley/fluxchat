@@ -54,6 +54,7 @@ pub fn parse(json: &str, own_id: &str) -> Result<Vec<Peer>, String> {
         )
     })?;
     let mut ids = vec![own_id.to_string()];
+    let mut keys = Vec::new();
     for (n, peer) in peers.iter_mut().enumerate() {
         let n = n + 1;
         if !is_id(&peer.id) {
@@ -71,6 +72,10 @@ pub fn parse(json: &str, own_id: &str) -> Result<Vec<Peer>, String> {
         if peer.key.len() < KEY_LENGTH {
             return Err(format!("PEERS, {}: key must be at least {KEY_LENGTH} characters", peer.id));
         }
+        if keys.contains(&peer.key) {
+            return Err(format!("PEERS, {}: key is another server's too, and each pair needs its own", peer.id));
+        }
+        keys.push(peer.key.clone());
         peer.url = peer.url.trim_end_matches('/').to_string();
         ids.push(peer.id.clone());
     }
@@ -232,7 +237,8 @@ const ANSWERED_BY_ANY: &[&str] = &["/api/peer/", "/api/music/stream/", "/api/mus
 pub async fn only_main(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     match state.peers.main() {
-        Some(main) if !ANSWERED_BY_ANY.iter().any(|allowed| path.starts_with(allowed)) => (
+        // The list of file servers takes a sign-in, which may write to the session: main's to answer.
+        Some(main) if path == "/api/files/servers" || !ANSWERED_BY_ANY.iter().any(|allowed| path.starts_with(allowed)) => (
             StatusCode::MISDIRECTED_REQUEST,
             Json(json!({ "error": "Another server is main right now", "reason": "not-main", "main": main.url })),
         )
@@ -267,6 +273,9 @@ mod tests {
             assert!(said.contains(wrong), "{said}");
             assert!(!said.contains(KEY) && !said.contains("short-key"), "{said}");
         }
+        let peer = |id: &str| json!({ "id": id, "name": "T", "url": "https://a.example", "key": KEY });
+        let said = parse(&json!([peer("trevor"), peer("third")]).to_string(), "noah").err().unwrap();
+        assert!(said.contains("third: key is another server's too") && !said.contains(KEY), "{said}");
     }
 
     #[test]

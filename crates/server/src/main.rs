@@ -156,6 +156,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // (crate::voice_access). Only main knows who is in one: any other server would take
         // everyone out.
         flux_server::voice_access::spawn_sweeper(state.clone());
+        if !state.peers.all().is_empty() {
+            tokio::spawn(live_copy::files::fetch_back(state.clone()));
+        }
     } else {
         // Main's database and uploads, copied as they change.
         tokio::spawn(live_copy::follow::follow(state.clone()));

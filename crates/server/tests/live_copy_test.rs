@@ -73,7 +73,9 @@ async fn node(id: &str, port: u16, dir: &Path, other: (&str, u16), main: bool) -
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     let app = routes::build_router(state.clone());
     let mut running = vec![tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })];
-    if !main {
+    if main {
+        running.push(tokio::spawn(live_copy::files::fetch_back(state.clone())));
+    } else {
         running.push(tokio::spawn(live_copy::follow::follow(state.clone())));
     }
     Node { base: format!("http://127.0.0.1:{port}"), pool, state, dir: dir.into(), running }
@@ -96,7 +98,7 @@ async fn ports() -> (u16, u16) {
 async fn dump(pool: &SqlitePool) -> Vec<(String, Vec<String>)> {
     let mut db = pool.acquire().await.unwrap();
     let mut all = Vec::new();
-    for table in live_copy::tables(&mut db).await.unwrap() {
+    for table in live_copy::copied(&mut db).await.unwrap().tables {
         let columns: Vec<String> = table.columns.iter().map(|c| format!("quote(\"{c}\")")).collect();
         let sql = format!("SELECT {} FROM \"{}\" ORDER BY 1", columns.join(" || '|' || "), table.name);
         all.push((table.name, sqlx::query_scalar(&sql).fetch_all(&mut *db).await.unwrap()));
@@ -429,13 +431,14 @@ async fn uploads_are_copied_and_sent_by_the_server_admins_chose() {
     assert_eq!(std::fs::read_dir(dir.join("uploads/copying")).unwrap().count(), 0);
     // Anything else there is main's to answer.
     assert_eq!(copy.get("/api/servers").await.status(), 421);
+    assert_eq!(copy.get("/api/files/servers").await.status(), 421);
 
     // Nobody chose: main sends them.
     let file = format!("/api/files/{early}/early.txt?w=5");
     eventually("the copy stands well", || async {
         home.file_servers().await == json!([
             { "id": "noah", "name": "noah's", "up": true },
-            { "id": "trevor", "name": "trevor's", "up": true, "copy": { "standing": "current", "filesToCome": 0 } },
+            { "id": "trevor", "name": "trevor's", "up": true, "copy": { "standing": "current", "filesToCome": 1 } },
         ])
     })
     .await;
@@ -461,6 +464,56 @@ async fn uploads_are_copied_and_sent_by_the_server_admins_chose() {
     let late = home.upload("late.txt", "text/plain", b"late".to_vec()).await;
     assert_eq!(home.main.get(&format!("/api/files/{late}/late.txt")).await.status(), 200);
     eventually("the new one is copied", || async { copy.get(&format!("/api/files/{late}/x")).await.status() == 200 }).await;
+}
+
+/// Main went away before its copy had every upload. The copy, now main, sends people to the old one
+/// for them once that is back, and fetches them.
+#[tokio::test]
+async fn a_new_main_gets_back_what_only_the_old_one_has() {
+    let mut home = home().await;
+    let id = home.upload("a.txt", "text/plain", b"only here".to_vec()).await;
+    let (_, me) = home.patch("/users/me", json!({ "image": PIXEL })).await;
+    let picture = me["image"].as_str().unwrap().replace(&home.main.base, "");
+    let dir = a_dir();
+    let mut copy = home.copy_in(&dir).await;
+    same(&home.main, &copy).await;
+    let has_both = |node: &Node| node.uploads().join(format!("{id}.txt")).exists() && node.uploads().join(&picture["/api/".len()..]).exists();
+    eventually("both files are copied", || async { has_both(&copy) }).await;
+    home.main.stop().await;
+    copy.stop().await;
+    copy.pool.close().await;
+    std::fs::remove_dir_all(dir.join("uploads")).unwrap();
+
+    let trevors = node("trevor", home.ports.1, &dir, ("noah", home.ports.0), true).await;
+    assert!(!has_both(&trevors));
+    let _noahs = node("noah", home.ports.0, &home.main.dir, ("trevor", home.ports.1), false).await;
+    let file = format!("{}/api/files/{id}/a.txt", trevors.base);
+    eventually("it can be opened", || async { reqwest::get(&file).await.unwrap().text().await.unwrap() == "only here" }).await;
+    for _ in 0..30 {
+        if has_both(&trevors) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    panic!("they were never fetched back");
+}
+
+/// What only an old database has is left out, and a pair of rows main allows and a copy wouldn't
+/// stops the copying rather than losing one.
+#[tokio::test]
+async fn an_old_main_is_copied_but_not_one_that_allows_what_a_copy_does_not() {
+    let home = home().await;
+    run(&home.main.pool, "CREATE TABLE economy (id TEXT PRIMARY KEY, coins INTEGER); INSERT INTO economy VALUES ('a', 1); ALTER TABLE soundboard_sounds ADD COLUMN image_attachment_id TEXT").await;
+    let copy = home.copy_in(&a_dir()).await;
+    same(&home.main, &copy).await;
+
+    let home = self::home().await;
+    run(&home.main.pool, "DROP INDEX idx_user_username_any_case").await;
+    common::create_test_user(&home.main.pool, "Owner").await;
+    let copy = home.copy_in(&a_dir()).await;
+    eventually("main says they differ", || async { home.main.state.copies.standing("trevor").0 == Standing::OtherVersion }).await;
+    let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM \"user\"").fetch_one(&copy.pool).await.unwrap();
+    assert_eq!(people, 0);
 }
 
 #[tokio::test]

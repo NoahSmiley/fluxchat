@@ -1,6 +1,9 @@
 //! The uploads a copy keeps: attachments (emoji, stickers and sounds are attachments too), avatars
 //! and profile headers. The copied database says which there are; those missing are fetched from
 //! main one at a time, newest first, at `COPY_FILES_KBPS` so calls from the same house don't suffer.
+//!
+//! Main does the same the other way round ([`fetch_back`]): one that was a copy until its main went
+//! away may lack uploads which that server still has.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,6 +26,8 @@ const TELL_AT_ONCE: usize = 10_000;
 /// How often it looks without being told to, and how soon after main didn't answer.
 const LOOK_EVERY: Duration = Duration::from_secs(600);
 const RETRY: Duration = Duration::from_secs(30);
+/// How often main looks for uploads it lacks.
+const BACK_EVERY: Duration = if cfg!(debug_assertions) { Duration::from_secs(5) } else { Duration::from_secs(300) };
 /// A file main doesn't have is asked for again after this long.
 const ASK_AGAIN: Duration = Duration::from_secs(6 * 3600);
 /// A download that stands still this long is over, and goes on from there later.
@@ -103,14 +108,14 @@ impl Wanted {
     }
 
     fn is_here(&self) -> bool {
-        std::fs::metadata(&self.path).is_ok_and(|file| self.size.is_none_or(|size| file.len() == size))
+        std::fs::metadata(&self.path).is_ok_and(|file| self.size.map_or(file.len() > 0, |size| file.len() == size))
     }
 }
 
 enum Trouble {
-    /// Main doesn't have it, or not as its database says.
+    /// That server doesn't have it, or not as the database says.
     NotThere(String),
-    /// Main or this server's disk: nothing else would work either.
+    /// That server or this one's disk: nothing else would work either.
     Stop(String),
 }
 
@@ -142,6 +147,7 @@ pub async fn fetch(app: Arc<AppState>, main: Peer, files: Arc<Files>) {
 
 async fn round(app: &AppState, main: &Peer, files: &Files, not_there: &mut HashMap<String, Instant>) -> Result<(), String> {
     let wanted = missing(app, files).await.map_err(|e| e.to_string())?;
+    let mut lacking = wanted.len();
     not_there.retain(|_, asked| asked.elapsed() < ASK_AGAIN);
     let mut wanted: Vec<Wanted> = wanted.into_iter().filter(|file| !not_there.contains_key(&file.id)).collect();
     wanted.reverse();
@@ -149,7 +155,7 @@ async fn round(app: &AppState, main: &Peer, files: &Files, not_there: &mut HashM
         tracing::info!("{} files of {} to copy", wanted.len(), main.id);
     }
     loop {
-        files.known.lock().unwrap().missing = wanted.len();
+        files.known.lock().unwrap().missing = lacking;
         // Newer ones came meanwhile: they go first.
         if files.news.load(Ordering::Relaxed) {
             files.wake.notify_one();
@@ -159,13 +165,54 @@ async fn round(app: &AppState, main: &Peer, files: &Files, not_there: &mut HashM
             return Ok(());
         };
         match download(app, main, &file).await {
-            Ok(()) if file.size.is_some() => files.hold(&file.id),
-            Ok(()) => {}
+            Ok(()) => {
+                lacking -= 1;
+                if file.size.is_some() {
+                    files.hold(&file.id);
+                }
+            }
             Err(Trouble::NotThere(why)) => {
                 tracing::warn!("The file {} of {}: {why}", file.id, main.id);
                 not_there.insert(file.id, Instant::now());
             }
             Err(Trouble::Stop(why)) => return Err(why),
+        }
+    }
+}
+
+/// On main: gets back from the copies what it lacks and they have, for as long as the server runs.
+pub async fn fetch_back(app: Arc<AppState>) {
+    let files = Files::default();
+    let mut not_there: HashMap<(String, String), Instant> = HashMap::new();
+    loop {
+        // Often enough for a copy that comes back, seldom enough for a disk with many files.
+        tokio::time::sleep(BACK_EVERY).await;
+        let wanted = match missing(&app, &files).await {
+            Ok(wanted) => wanted,
+            Err(e) => {
+                tracing::warn!("Looking for uploads this server lacks: {e}");
+                continue;
+            }
+        };
+        not_there.retain(|_, asked| asked.elapsed() < ASK_AGAIN);
+        for peer in app.peers.all() {
+            for file in wanted.iter().filter(|file| !file.is_here()) {
+                let asked = (peer.id.clone(), file.id.clone());
+                let has = if file.size.is_some() { app.copies.holds(&peer.id, &file.id) } else { app.copies.is_there(&peer.id) };
+                if !has || not_there.contains_key(&asked) {
+                    continue;
+                }
+                match download(&app, peer, file).await {
+                    Ok(()) => tracing::info!("Got the file {} back from {}", file.id, peer.id),
+                    Err(Trouble::NotThere(_)) => {
+                        not_there.insert(asked, Instant::now());
+                    }
+                    Err(Trouble::Stop(why)) => {
+                        tracing::warn!("Getting files back from {}: {why}", peer.id);
+                        break;
+                    }
+                }
+            }
         }
     }
 }
@@ -225,8 +272,8 @@ async fn download(app: &AppState, main: &Peer, file: &Wanted) -> Result<(), Trou
     let mut out = match answer.status() {
         StatusCode::PARTIAL_CONTENT if have > 0 => tokio::fs::OpenOptions::new().append(true).open(&partial).await.map_err(disk)?,
         StatusCode::OK => tokio::fs::File::create(&partial).await.map_err(disk)?,
-        StatusCode::NOT_FOUND => return Err(Trouble::NotThere("main doesn't have it".into())),
-        status => return Err(Trouble::Stop(format!("main answered {status}"))),
+        StatusCode::NOT_FOUND => return Err(Trouble::NotThere("not there".into())),
+        status => return Err(Trouble::Stop(format!("the answer was {status}"))),
     };
     let (begun, mut bytes) = (Instant::now(), 0u64);
     while let Some(chunk) = tokio::time::timeout(STALLED, answer.chunk()).await.map_err(|_| Trouble::Stop("it stands still".into()))?.map_err(network)? {
@@ -237,11 +284,13 @@ async fn download(app: &AppState, main: &Peer, file: &Wanted) -> Result<(), Trou
             tokio::time::sleep(Duration::from_millis(due).saturating_sub(begun.elapsed())).await;
         }
     }
+    // On the disk for certain before it counts as here.
     out.flush().await.map_err(disk)?;
+    out.sync_all().await.map_err(disk)?;
     drop(out);
     if !is_whole(&partial, file).await.map_err(disk)? {
         let _ = tokio::fs::remove_file(&partial).await;
-        return Err(Trouble::NotThere("it isn't what main's database says".into()));
+        return Err(Trouble::NotThere("it isn't what the database says".into()));
     }
     tokio::fs::rename(&partial, &file.path).await.map_err(disk)
 }

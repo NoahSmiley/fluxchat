@@ -926,8 +926,11 @@ is gone. It starts on its own once `PEERS` and `MAIN_SERVER` are set.
   said it holds, while it is there. When it goes away main notices within 15 seconds and sends them
   itself; a redirect is kept for a minute at most, so a picture may fail to load that long. Requests
   from scripts (with an `Origin`) are always answered by main.
-- *Both must run the same version.* Their tables are compared at each request, and a copy that differs
-  stops until it is updated, then goes on. Admins see how each copy stands in Server settings, Overview.
+- *Files the main one lacks* and a copy holds are sent from there, whoever was chosen, and fetched back
+  (`fetch_back`): a server made main in a hurry may not have had all of them yet.
+- *Both must run the same version.* Their tables, unique indexes and data repairs are compared at each
+  request, and a copy that differs stops until it is updated, then goes on. Tables and columns only an
+  old database has are left out. Admins see how each copy stands in Server settings, Overview.
 - *What this trusts.* The other server holds everything main does, live sign-ins included, and so does
   whoever has the key. DMs stay sealed, as on main.
 - *Making a copy main* is done by hand for now. Stop main (or be sure it is off and stays off), set

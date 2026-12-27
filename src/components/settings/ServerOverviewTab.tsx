@@ -164,10 +164,10 @@ function ServerJobs({ server, isAdmin, setError }: { server: ServerWithRole; isA
 function describeCopy({ standing, filesToCome }: NonNullable<ServerChoice["copy"]>, main: string): string {
   switch (standing) {
     case "away": return "Not answering right now, so it's missing what is new.";
-    case "otherVersion": return `Stopped: it runs another version of Flux than ${main}.`;
+    case "otherVersion": return `Stopped: its database differs from the one on ${main}. Both must run the same version of Flux.`;
     case "catchingUp": return "Catching up.";
     case "current": {
-      const files = filesToCome === 0 ? "" : ` ${filesToCome === 1 ? "1 file is" : `${filesToCome} files are`} still on the way.`;
+      const files = filesToCome === 0 ? "" : ` ${filesToCome === 1 ? "1 file isn't" : `${filesToCome} files aren't`} copied yet.`;
       return `Has every message, account and setting.${files}`;
     }
   }

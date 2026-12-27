@@ -7,12 +7,16 @@ use std::time::Duration;
 use sqlx::{ConnectOptions, Connection, SqliteConnection};
 
 use super::files::{self, Files};
-use super::{bind_all, shape, tables, Answer, Ask, Cell, Change, Page, PageAsk, Position, Table, HOLD};
-use crate::peers::Peer;
+use super::{bind_all, copied, Answer, Ask, Cell, Change, Copied, Page, PageAsk, Position, Table, HOLD};
+use crate::peers::{Peer, PeerError};
 use crate::AppState;
 
 /// After a question that went wrong.
 const RETRY: Duration = Duration::from_secs(3);
+/// After a full copy that failed: twice as long each time, up to this.
+const RETRY_FULL: Duration = Duration::from_secs(600);
+/// How often a page of a full copy is asked for before giving up on all of it.
+const PAGE_TRIES: u32 = 10;
 /// For the answer to arrive, over what main may hold it: megabytes over somebody's home upload.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 
@@ -26,12 +30,18 @@ pub async fn follow(app: Arc<AppState>) {
     let files = Arc::new(Files::default());
     tokio::spawn(files::fetch(app.clone(), main.clone(), files.clone()));
     let mut said: Option<String> = None;
+    let mut wait = RETRY;
     loop {
+        let mut in_full = false;
         let failed = match Follower::open(&app, &main, &files).await {
             Ok(mut follower) => loop {
-                match follower.step().await {
-                    Ok(()) if said.take().is_some() => tracing::info!("Copying {} again", main.id),
-                    Ok(()) => {}
+                match follower.step(&mut in_full).await {
+                    Ok(()) => {
+                        wait = RETRY;
+                        if said.take().is_some() {
+                            tracing::info!("Copying {} again", main.id);
+                        }
+                    }
                     Err(e) => break e,
                 }
             },
@@ -42,7 +52,9 @@ pub async fn follow(app: Arc<AppState>) {
             tracing::warn!("Copying {}: {failed}", main.id);
         }
         said = Some(failed);
-        tokio::time::sleep(RETRY).await;
+        tokio::time::sleep(wait).await;
+        // Main's upload is somebody's home line: it isn't kept busy with copies that come to nothing.
+        wait = if in_full { (wait * 2).min(RETRY_FULL) } else { RETRY };
     }
 }
 
@@ -60,12 +72,12 @@ struct Follower<'a> {
 impl<'a> Follower<'a> {
     async fn open(app: &'a AppState, main: &'a Peer, files: &'a Files) -> Result<Self, Failure> {
         let mut db = app.db.connect_options().as_ref().clone().foreign_keys(false).connect().await?;
-        let tables = tables(&mut db).await?;
-        Ok(Self { app, main, files, db, shape: shape(&tables), tables })
+        let Copied { tables, shape } = copied(&mut db).await?;
+        Ok(Self { app, main, files, db, shape, tables })
     }
 
-    /// One question to main, and what its answer asks for.
-    async fn step(&mut self) -> Result<(), Failure> {
+    /// One question to main, and what its answer asks for. `in_full` is true while that is everything.
+    async fn step(&mut self, in_full: &mut bool) -> Result<(), Failure> {
         let from: Option<Position> = sqlx::query_as("SELECT seq, mark FROM copy_position").fetch_optional(&mut self.db).await?;
         let told = self.files.to_tell();
         let sent = told.held.len();
@@ -74,7 +86,9 @@ impl<'a> Follower<'a> {
         self.files.told(sent);
         match answer {
             Answer::StartOver { at } => {
+                *in_full = true;
                 self.take_everything(&at).await?;
+                *in_full = false;
                 self.files.look();
             }
             Answer::Changes { changed, at, tell_files } => {
@@ -127,7 +141,7 @@ impl<'a> Follower<'a> {
             let mut after = None;
             loop {
                 let ask = PageAsk { shape: self.shape.clone(), table: table.name.clone(), after };
-                let page: Page = self.main.call(&self.app.http, "copy/page", &ask, ANSWER_WITHIN).await?;
+                let page = self.page(&ask).await?;
                 let mut tx = self.db.begin().await?;
                 for row in &page.rows {
                     insert(&mut tx, &gathering, table, row).await?;
@@ -140,8 +154,34 @@ impl<'a> Follower<'a> {
                 }
             }
         }
-        self.keep_what_was_here().await?;
+        let aside = self.keep_what_was_here().await?;
+        let taken = self.put_in_place(at).await;
+        if let (Err(_), Some(aside)) = (&taken, aside) {
+            // Nothing was replaced, so it is only a second copy of what is still here.
+            let _ = tokio::fs::remove_file(aside).await;
+        }
+        taken?;
+        for table in &self.tables {
+            sqlx::query(&format!("DROP TABLE temp.\"copying_{}\"", table.name)).execute(&mut self.db).await?;
+        }
+        tracing::info!("Copied {count} rows of {}", self.main.id);
+        Ok(())
+    }
 
+    /// A line that drops for a moment doesn't cost what came before.
+    async fn page(&self, ask: &PageAsk) -> Result<Page, PeerError> {
+        let mut tries = 1;
+        loop {
+            match self.main.call(&self.app.http, "copy/page", ask, ANSWER_WITHIN).await {
+                Err(PeerError::Unreachable(_)) if tries < PAGE_TRIES => tries += 1,
+                answer => return answer,
+            }
+            tokio::time::sleep(RETRY).await;
+        }
+    }
+
+    /// What was gathered takes the place of what was here, at once.
+    async fn put_in_place(&mut self, at: &Position) -> Result<(), Failure> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         for table in &self.tables {
             let (name, columns) = (&table.name, table.columns_sql());
@@ -155,25 +195,21 @@ impl<'a> Follower<'a> {
             .await?;
         }
         sqlx::query("DELETE FROM messages_fts").execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO messages_fts (message_id, plaintext) SELECT id, content FROM messages ORDER BY rowid")
+        sqlx::query("INSERT INTO messages_fts (message_id, plaintext) SELECT id, content FROM messages ORDER BY created_at, rowid")
             .execute(&mut *tx)
             .await?;
         stand_at(&mut tx, at).await?;
         tx.commit().await?;
-        for table in &self.tables {
-            sqlx::query(&format!("DROP TABLE temp.\"copying_{}\"", table.name)).execute(&mut self.db).await?;
-        }
-        tracing::info!("Copied {count} rows of {}", self.main.id);
         Ok(())
     }
 
     /// Before main's data takes the place of what this server has: that is put aside in a file of
     /// its own. And it stays where it is when main has no accounts at all, as after losing its disk:
     /// then this is the copy that matters.
-    async fn keep_what_was_here(&mut self) -> Result<(), Failure> {
+    async fn keep_what_was_here(&mut self) -> Result<Option<PathBuf>, Failure> {
         let ours: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM main."user""#).fetch_one(&mut self.db).await?;
         if ours == 0 {
-            return Ok(());
+            return Ok(None);
         }
         let theirs: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM temp."copying_user""#).fetch_one(&mut self.db).await?;
         if theirs == 0 {
@@ -186,7 +222,7 @@ impl<'a> Follower<'a> {
         let aside = PathBuf::from(format!("{}.before-copy-{now}", self.app.config.database_path));
         sqlx::query("VACUUM INTO ?").bind(aside.to_string_lossy()).execute(&mut self.db).await?;
         tracing::warn!("What this server had is kept in {}", aside.display());
-        Ok(())
+        Ok(Some(aside))
     }
 }
 

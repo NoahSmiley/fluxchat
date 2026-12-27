@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::auth::AuthUser;
 use crate::live_copy::Standing;
+use crate::peers::Peer;
 use crate::AppState;
 
 #[derive(Serialize)]
@@ -29,7 +30,7 @@ pub struct FileServerView {
 #[serde(rename_all = "camelCase")]
 struct CopyView {
     standing: Standing,
-    /// Uploads it has yet to fetch.
+    /// Uploads it lacks.
     files_to_come: usize,
 }
 
@@ -54,6 +55,16 @@ fn reachable(state: &AppState, id: &str) -> bool {
     state.music.remote(id).is_some_and(|remote| remote.up())
 }
 
+/// The address of attachment `id` on any server that holds it, for when this one lacks it.
+pub fn anywhere(state: &AppState, id: &str, uri: &Uri) -> Option<String> {
+    let has = |peer: &&Peer| state.copies.holds(&peer.id, id) && reachable(state, &peer.id);
+    state.peers.all().iter().find(has).map(|peer| at(peer, uri))
+}
+
+fn at(peer: &Peer, uri: &Uri) -> String {
+    format!("{}{}", peer.url, uri.path_and_query().map_or("", |path| path.as_str()))
+}
+
 /// The address of attachment `id` on the server admins chose, when it holds the file and is there.
 /// Not for a script's request (one with an `Origin`): browsers strip that from one sent on to
 /// another host, which would then be refused.
@@ -70,5 +81,5 @@ pub async fn elsewhere(state: &AppState, headers: &HeaderMap, id: &str, uri: &Ur
         });
     let peer = state.peers.get(&chosen?)?;
     let there = state.copies.holds(&peer.id, id) && reachable(state, &peer.id);
-    there.then(|| format!("{}{}", peer.url, uri.path_and_query().map_or("", |path| path.as_str())))
+    there.then(|| at(peer, uri))
 }

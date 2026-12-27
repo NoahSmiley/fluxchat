@@ -59,10 +59,10 @@ describe("The live copies", () => {
 
   it.each([
     ["current", 0, "Has every message, account and setting."],
-    ["current", 1, "Has every message, account and setting. 1 file is still on the way."],
-    ["current", 12, "Has every message, account and setting. 12 files are still on the way."],
+    ["current", 1, "Has every message, account and setting. 1 file isn't copied yet."],
+    ["current", 12, "Has every message, account and setting. 12 files aren't copied yet."],
     ["catchingUp", 3, "Catching up."],
-    ["otherVersion", 0, "Stopped: it runs another version of Flux than Noah's."],
+    ["otherVersion", 0, "Stopped: its database differs from the one on Noah's. Both must run the same version of Flux."],
     ["away", 0, "Not answering right now, so it's missing what is new."],
   ] as const)("say how they stand: %s, %i files to come", async (standing, files, words) => {
     copyOf(standing, files);

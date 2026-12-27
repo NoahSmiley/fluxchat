@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::sqlite::{SqliteArguments, SqliteRow};
+use sqlx::sqlite::{SqliteArguments, SqlitePoolOptions, SqliteRow};
 use sqlx::{query::Query, Decode, Row, Sqlite, SqliteConnection, SqlitePool, TypeInfo, ValueRef};
 use tokio::sync::OnceCell;
 
@@ -57,15 +57,56 @@ impl Table {
     }
 }
 
-/// The tables that are copied, by name.
-pub async fn tables(db: &mut SqliteConnection) -> sqlx::Result<Vec<Table>> {
-    let columns: Vec<(String, String, i64)> = sqlx::query_as(
+/// What a database holds: each table's columns with their place in its key, and the unique indexes
+/// made after their tables.
+struct Layout {
+    columns: Vec<(String, String, i64)>,
+    unique: Vec<String>,
+}
+
+async fn layout(db: &mut SqliteConnection) -> sqlx::Result<Layout> {
+    let columns = sqlx::query_as(
         "SELECT m.name, c.name, c.pk FROM sqlite_master m JOIN pragma_table_info(m.name) c
          WHERE m.type = 'table' AND m.name NOT GLOB 'sqlite_*' AND m.name NOT GLOB 'messages_fts*'
          ORDER BY m.name, c.name",
     )
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
+    let unique = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'index' AND sql LIKE 'CREATE UNIQUE %' ORDER BY name")
+        .fetch_all(db)
+        .await?;
+    Ok(Layout { columns, unique })
+}
+
+/// The layout this version of Flux gives a new database. An older one may hold more (tables and
+/// columns long unused), which isn't copied.
+async fn known() -> sqlx::Result<Layout> {
+    let new = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await?;
+    crate::db::migrate(&new).await?;
+    let known = layout(&mut *new.acquire().await?).await;
+    known
+}
+
+/// What is copied, and what the other server must have the same of.
+pub struct Copied {
+    /// By name.
+    pub tables: Vec<Table>,
+    /// The tables and their columns, the unique indexes (a pair of rows that main allows and the copy
+    /// doesn't would lose one of them there), and how many data repairs this version knows.
+    shape: String,
+}
+
+pub async fn copied(db: &mut SqliteConnection) -> sqlx::Result<Copied> {
+    let (known, here) = (known().await?, layout(db).await?);
+    let columns = here.columns.into_iter().filter(|column| known.columns.contains(column));
+    let tables = group(columns);
+    let mut all: Vec<String> = tables.iter().map(|t| format!("{}({})", t.name, t.columns.join(","))).collect();
+    all.extend(here.unique.into_iter().filter(|index| known.unique.contains(index)));
+    all.push(crate::db::REPAIRS.len().to_string());
+    Ok(Copied { tables, shape: format!("{:x}", Sha256::digest(all.join(";"))) })
+}
+
+fn group(columns: impl Iterator<Item = (String, String, i64)>) -> Vec<Table> {
     let mut tables: Vec<(Table, Vec<(i64, String)>)> = Vec::new();
     for (table, column, key) in columns {
         if NOT_COPIED.contains(&table.as_str()) {
@@ -80,20 +121,14 @@ pub async fn tables(db: &mut SqliteConnection) -> sqlx::Result<Vec<Table>> {
         }
         last.columns.push(column);
     }
-    Ok(tables
+    tables
         .into_iter()
         .map(|(table, mut keys)| {
             keys.sort();
             Table { key: keys.into_iter().map(|(_, column)| column).collect(), ..table }
         })
         .filter(|table| !table.key.is_empty())
-        .collect())
-}
-
-/// What two servers must agree on to copy: the tables and their columns.
-fn shape(tables: &[Table]) -> String {
-    let all: Vec<String> = tables.iter().map(|t| format!("{}({})", t.name, t.columns.join(","))).collect();
-    format!("{:x}", Sha256::digest(all.join(";")))
+        .collect()
 }
 
 /// A value of the database on its way, exactly as SQLite holds it.
@@ -181,7 +216,7 @@ pub struct FilesTold {
     pub anew: bool,
     /// Attachment ids it hadn't told of.
     pub held: Vec<String>,
-    /// How many are still to come.
+    /// How many it lacks, those main itself doesn't have included.
     pub missing: usize,
 }
 
@@ -251,14 +286,14 @@ fn lately(at: Option<Instant>) -> bool {
 /// What main knows of the copies, by server id.
 #[derive(Default)]
 pub struct Copies {
-    tables: OnceCell<Vec<Table>>,
+    copied: OnceCell<Copied>,
     heard: Mutex<HashMap<String, Heard>>,
 }
 
 impl Copies {
     /// They don't change while the server runs.
-    async fn tables(&self, db: &SqlitePool) -> sqlx::Result<&Vec<Table>> {
-        self.tables.get_or_try_init(|| async { tables(&mut *db.acquire().await?).await }).await
+    async fn copied(&self, db: &SqlitePool) -> sqlx::Result<&Copied> {
+        self.copied.get_or_try_init(|| async { copied(&mut *db.acquire().await?).await }).await
     }
 
     fn note<T>(&self, id: &str, note: impl FnOnce(&mut Heard) -> T) -> T {
@@ -298,6 +333,10 @@ impl Copies {
             Standing::CatchingUp
         };
         (standing, heard.missing)
+    }
+
+    pub fn is_there(&self, id: &str) -> bool {
+        self.heard.lock().unwrap().get(id).is_some_and(|heard| lately(heard.at))
     }
 
     /// Whether that server, there right now, holds this attachment.

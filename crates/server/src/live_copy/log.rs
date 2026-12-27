@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use futures::TryStreamExt;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use super::{bind_all, read_row, shape, tables, Answer, Ask, Cell, Change, Copies, Page, PageAsk, Position, Table, ANSWER_BYTES, HOLD};
+use super::{bind_all, copied, read_row, Answer, Ask, Cell, Change, Copied, Copies, Page, PageAsk, Position, Table, ANSWER_BYTES, HOLD};
 use crate::error::{AppError, AppResult};
 
 /// How soon a change is noticed.
@@ -26,7 +26,7 @@ const KEPT: i64 = 200_000;
 /// and with it every copy.
 pub async fn prepare(db: &SqlitePool, is_main: bool, logging: bool) -> sqlx::Result<()> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let wanted = if logging { triggers(&tables(&mut tx).await?) } else { Vec::new() };
+    let wanted = if logging { triggers(&copied(&mut tx).await?.tables) } else { Vec::new() };
     let there: Vec<(String, String)> =
         sqlx::query_as("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'copy_*' ORDER BY name")
             .fetch_all(&mut *tx)
@@ -98,19 +98,19 @@ pub async fn prune(db: &SqlitePool, kept: i64) -> sqlx::Result<()> {
         .map(|_| ())
 }
 
-fn same_shape<'a>(copies: &Copies, id: &str, tables: &'a [Table], theirs: &str) -> AppResult<&'a [Table]> {
-    let same = shape(tables) == theirs;
+fn same_shape<'a>(copies: &Copies, id: &str, ours: &'a Copied, theirs: &str) -> AppResult<&'a [Table]> {
+    let same = ours.shape == theirs;
     copies.note(id, |heard| heard.other_version = !same);
     if same {
-        Ok(tables)
+        Ok(&ours.tables)
     } else {
-        Err(AppError::new(StatusCode::CONFLICT, "Main runs another version of Flux: both must be the same to copy"))
+        Err(AppError::new(StatusCode::CONFLICT, "Main's database is laid out differently. Both must run the same version of Flux, and the log of neither may say that a schema upgrade failed"))
     }
 }
 
 /// What changed since the copy `id` last heard, waiting for it up to [`HOLD`].
 pub async fn changes(db: &SqlitePool, copies: &Copies, id: &str, ask: Ask) -> AppResult<Answer> {
-    let tables = same_shape(copies, id, copies.tables(db).await?, &ask.shape)?;
+    let tables = same_shape(copies, id, copies.copied(db).await?, &ask.shape)?;
     let tell_files = copies.told_of_files(id, &ask.files);
     let until = Instant::now() + HOLD;
     loop {
@@ -170,7 +170,7 @@ async fn read_changes(db: &mut SqliteConnection, tables: &[Table], from: &Positi
 
 /// A stretch of a table, for a copy that takes everything.
 pub async fn page(db: &SqlitePool, copies: &Copies, id: &str, ask: &PageAsk) -> AppResult<Page> {
-    let tables = same_shape(copies, id, copies.tables(db).await?, &ask.shape)?;
+    let tables = same_shape(copies, id, copies.copied(db).await?, &ask.shape)?;
     let table = tables.iter().find(|t| t.name == ask.table).ok_or_else(|| AppError::bad_request("No such table"))?;
     let sql = format!("SELECT rowid, {} FROM \"{}\" WHERE rowid > ? ORDER BY rowid LIMIT ?", table.columns_sql(), table.name);
     let mut found = sqlx::query(&sql).bind(ask.after.unwrap_or(i64::MIN)).bind(ROWS).fetch(db);

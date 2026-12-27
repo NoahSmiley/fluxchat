@@ -340,15 +340,19 @@ pub async fn serve_file(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::not_found("File not found"))?;
-    if let Some(there) = servers::elsewhere(&state, &headers, &id, &uri).await {
+    let upload_dir = &state.config.upload_dir;
+    let mut path = stored_path(upload_dir, &id, &attachment.filename);
+    let there = match servers::elsewhere(&state, &headers, &id, &uri).await {
+        None if !tokio::fs::try_exists(&path).await.unwrap_or(false) => servers::anywhere(&state, &id, &uri),
+        there => there,
+    };
+    if let Some(there) = there {
         // For a minute only: that server may go away.
         let headers = [(header::LOCATION, there), (header::CACHE_CONTROL, "private, max-age=60".to_string())];
         return Ok((StatusCode::FOUND, headers).into_response());
     }
 
     let not_on_disk = || AppError::not_found("File not found on disk");
-    let upload_dir = &state.config.upload_dir;
-    let mut path = stored_path(upload_dir, &id, &attachment.filename);
     let mut content_type = attachment.content_type.clone();
     if let Some(w) = query.w.filter(|_| scalable(&attachment.content_type)) {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {

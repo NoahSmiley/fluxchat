@@ -179,7 +179,7 @@ impl Default for Config {
             main_server: None,
             voice_servers: Vec::new(),
             upload_dir: "./uploads".into(),
-            copy_files_kbps: 20_000,
+            copy_files_kbps: 10_000,
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
             thread_archive_after_secs: 3 * 86_400,
