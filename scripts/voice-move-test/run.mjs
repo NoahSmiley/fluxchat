@@ -254,7 +254,7 @@ async function main() {
   start("server", serverPath, [], {
     HOST: "127.0.0.1", PORT: String(port), PUBLIC_URL: base, DATABASE_PATH: join(out, "flux.db"), UPLOAD_DIR: join(out, "uploads"),
     BETTER_AUTH_SECRET: "test-voice-move", CORS_ORIGINS: `http://127.0.0.1:${annPort},http://127.0.0.1:${bobPort}`,
-    LIVEKIT_ID: "home", LIVEKIT_NAME: "Home", LIVEKIT_URL: home.url, LIVEKIT_API_URL: "", LIVEKIT_API_KEY: home.key, LIVEKIT_API_SECRET: home.secret,
+    SERVER_ID: "home", SERVER_NAME: "Home", LIVEKIT_URL: home.url, LIVEKIT_API_URL: "", LIVEKIT_API_KEY: home.key, LIVEKIT_API_SECRET: home.secret,
     VOICE_SERVERS: JSON.stringify([{ id: "away", name: "Away", url: away.url, apiKey: away.key, apiSecret: away.secret }]),
     JELLYFIN_URL: "", JELLYFIN_TOKEN: "", YT_DLP: "no-yt-dlp-here", RUST_LOG: "info",
   });

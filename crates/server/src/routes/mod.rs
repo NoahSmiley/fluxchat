@@ -9,6 +9,7 @@ pub mod lobby;
 pub mod messages;
 pub mod music;
 pub mod notification_settings;
+pub mod peer_music;
 pub mod push;
 pub mod read_states;
 pub mod servers;
@@ -174,6 +175,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/link-preview", get(files::link_preview))
         .route("/embed-media/{id}", get(files::embed_media))
         .route("/music/clock", get(music::clock))
+        .route("/music/servers", get(music::list_music_servers))
         .route("/music/rooms/{channelId}", get(music::room))
         .route("/music/rooms/{channelId}/search", get(music::search_library))
         .route("/music/rooms/{channelId}/youtube", get(music::search_youtube))
@@ -272,12 +274,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/servers/{serverId}/audit-log", get(audit_log::list));
 
+    // What the main server asks of this one, by its key (crate::peers).
+    let peer_routes = Router::new()
+        .route("/music/sync", post(peer_music::sync))
+        .route("/music/search", post(peer_music::search))
+        .route("/music/youtube", post(peer_music::youtube))
+        .route("/music/entry", post(peer_music::entry))
+        .route("/music/stream", post(peer_music::stream))
+        .route("/music/request", post(peer_music::request));
+
     Router::new()
         .nest("/api/auth", auth_routes)
+        .nest("/api/peer", peer_routes)
         .nest("/api", api_routes)
         // Added before /gateway, so the WebSocket upgrade passes untouched.
         .layer(json_compression())
         .route("/gateway", get(ws::handler::ws_handler))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::peers::only_main))
         .with_state(state)
 }

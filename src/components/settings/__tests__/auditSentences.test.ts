@@ -77,6 +77,8 @@ group("audit log sentences", () => {
     [entry("server_update", ["server", "flux"], { threadCleanup: { from: true, to: false } }), "noah turned off automatic thread cleanup"],
     [entry("server_update", ["server", "flux"], { voiceServer: { from: null, to: "Trevor's" } }), "noah set the default voice server to Trevor's"],
     [entry("channel_update", ["room", "Late night"], { voiceServer: { from: null, to: "Trevor's" } }), "noah set the voice server of the room Late night to Trevor's"],
+    [entry("server_update", ["server", "flux"], { musicServer: { from: "Trevor's", to: null } }), "noah set the default music server to the first one"],
+    [entry("channel_update", ["room", "Late night"], { musicServer: { from: null, to: "Trevor's" } }), "noah set the music server of the room Late night to Trevor's"],
     [
       entry("channel_update", ["room", "a"], { name: { from: "a", to: "b" }, voiceServer: { from: "Trevor's", to: null } }),
       "noah renamed the room a to b and set its voice server to the default",

@@ -6,6 +6,7 @@ import type { Channel, MemberWithUser } from "@/types/shared.js";
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   getVoiceServers: vi.fn(async (): Promise<object[]> => []),
+  getMusicServers: vi.fn(async (): Promise<object[]> => []),
   updateChannel: vi.fn(async (_serverId: string, _channelId: string, _update: object) => ({})),
 }));
 vi.mock("@/lib/api/index.js", () => ({
@@ -13,6 +14,7 @@ vi.mock("@/lib/api/index.js", () => ({
   moveUserToRoom: vi.fn(async () => {}),
   setVoiceModeration: vi.fn(async () => {}),
   getVoiceServers: mocks.getVoiceServers,
+  getMusicServers: mocks.getMusicServers,
   updateChannel: mocks.updateChannel,
 }));
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: mocks.send } }));
@@ -271,6 +273,18 @@ describe("a room's voice server", () => {
     await open(false, "me");
     expect(item("Delete room")).toBeDefined();
     expect(item("Voice server")).toBeUndefined();
+  });
+
+  it("is chosen apart from where its music comes from", async () => {
+    mocks.getMusicServers.mockResolvedValue([{ id: "noah", name: "Noah's", up: true }, { id: "trevor", name: "Trevor's", up: true }]);
+    overlay = null;
+    await showOverlay(true);
+    await open(true);
+    await act(async () => click(item("Music from: default")!));
+    await act(async () => click(item("Trevor's")!));
+    expect(mocks.updateChannel).toHaveBeenLastCalledWith("srv", "r2", { musicServer: "trevor" });
+    const changed = useChatStore.getState().channels.find((c) => c.id === "r2");
+    expect([changed?.musicServer, changed?.voiceServer]).toEqual(["trevor", undefined]);
   });
 
   it("goes back as it was when the server refuses", async () => {

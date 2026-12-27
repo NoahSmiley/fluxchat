@@ -42,18 +42,20 @@ describe("the Content Security Policy", () => {
     }
   });
 
-  it("loads images and media from the server, emoji from the app itself, and YouTube's thumbnails", () => {
+  it("loads images and media from the servers, emoji from the app itself, and YouTube's thumbnails", () => {
     // The emoji images ship with the app (public/emoji): 'self' covers them, and no emoji host is
     // allowed, in release or in development.
     const app = "http://app.test";
     expect(new URL(emojiImageUrl("1f600"), app).origin).toBe(app);
-    // Room music's covers come from the server; YouTube videos' thumbnails from YouTube.
+    // Room music and its covers come from any of the servers; YouTube videos' thumbnails from YouTube.
+    const servers = VOICE_HOSTS.map((host) => host.replace(/^wss:/, "https:"));
+    expect(servers).toContain(server);
     const artwork = ["https://i.ytimg.com"];
-    expect(new Set(sources(csp, "img-src"))).toEqual(new Set(["'self'", "data:", "blob:", server, ...artwork]));
+    expect(new Set(sources(csp, "img-src"))).toEqual(new Set(["'self'", "data:", "blob:", ...servers, ...artwork]));
     expect(new Set(sources(devCsp, "img-src"))).toEqual(
       new Set(["'self'", "data:", "blob:", "http://localhost:3001", "http://127.0.0.1:3001", ...artwork]),
     );
-    expect(sources(csp, "media-src")).toEqual(expect.arrayContaining(["'self'", "blob:", server]));
+    expect(new Set(sources(csp, "media-src"))).toEqual(new Set(["'self'", "blob:", ...servers]));
   });
 
   it("connects to the server and its gateway, the voice servers (one is on the same name) and Tauri's IPC, nothing else", () => {

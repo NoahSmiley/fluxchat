@@ -1,11 +1,15 @@
 import type { LibraryTrack, RoomMusic, StreamGrant, YouTubeVideo } from "@/types/shared.js";
 import { del, get, post } from "./base.js";
+import type { ServerChoice } from "./voice.js";
 
 const room = (channelId: string) => `/music/rooms/${channelId}`;
 const q = (query: string) => `?q=${encodeURIComponent(query)}`;
 
 /** The server's clock, for measuring ours against it. */
 export const getMusicClock = () => get<{ now: number }>("/music/clock");
+
+/** The servers rooms can have their music from, the one used when nobody chose first. */
+export const getMusicServers = () => get<ServerChoice[]>("/music/servers");
 
 export const getRoomMusic = (channelId: string) => get<RoomMusic>(room(channelId));
 

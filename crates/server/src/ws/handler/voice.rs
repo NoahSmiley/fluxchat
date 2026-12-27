@@ -148,10 +148,10 @@ async fn join(
     state.gateway.broadcast_all(&joined).await;
 
     // The room's music, so whoever joins starts it where everyone else is.
-    let music = state.music.rooms.get(channel_id).await;
+    let room = state.music.rooms.get(channel_id).await;
     let music = ServerEvent::MusicState {
         channel_id: channel_id.to_string(),
-        state: Box::new(state.music.view(&music)),
+        state: Box::new(crate::music::room_view(state, channel_id, &room).await),
     };
     state.gateway.send_to(conn.id, &music).await;
     Ok(())

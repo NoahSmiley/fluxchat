@@ -43,6 +43,10 @@ pub struct UpdateChannelRequest {
     /// only, a room's runner included.
     #[serde(default, deserialize_with = "crate::routes::users::present")]
     voice_server: Option<serde_json::Value>,
+    /// The server its music comes from (crate::music::remote), by id; null: the default. Admins
+    /// only, too.
+    #[serde(default, deserialize_with = "crate::routes::users::present")]
+    music_server: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -247,22 +251,35 @@ pub async fn update_channel(
         }
         Some(choice) => Some(voice_servers::chosen(&state.voice_servers, choice)?),
     };
+    let music_server = match crate::routes::users::nullable_text(&body.music_server) {
+        None => None,
+        Some(_) if !role.as_deref().is_some_and(membership::is_admin) => {
+            return Err(AppError::forbidden("Only admins choose the music server"));
+        }
+        Some(_) if channel.channel_type != "voice" => {
+            return Err(AppError::bad_request("Only voice channels have music"));
+        }
+        Some(choice) => Some(crate::routes::music::chosen_server(&state, choice)?),
+    };
 
     let updated: Channel = sqlx::query_as(
         "UPDATE channels SET name = COALESCE(?, name), bitrate = COALESCE(?, bitrate),
            is_locked = COALESCE(?, is_locked),
-           voice_server = CASE WHEN ? THEN ? ELSE voice_server END WHERE id = ? RETURNING *",
+           voice_server = CASE WHEN ? THEN ? ELSE voice_server END,
+           music_server = CASE WHEN ? THEN ? ELSE music_server END WHERE id = ? RETURNING *",
     )
     .bind(body.name.as_deref().map(str::trim))
     .bind(body.bitrate)
     .bind(body.is_locked)
     .bind(voice_server.is_some())
     .bind(voice_server.flatten())
+    .bind(music_server.is_some())
+    .bind(music_server.flatten())
     .bind(&channel_id)
     .fetch_one(&state.db)
     .await?;
     // A room's runner changes it freely; an admin changing a room someone else runs is recorded.
-    // The voice server is an admin's choice whoever runs the room, so it always is.
+    // The voice and music servers are an admin's choice whoever runs the room, so they always are.
     let mut changes = audit::Changes::new();
     if !audit::runs_room(&channel, &user.id) {
         audit::change(&mut changes, "name", &*channel.name, &*updated.name);
@@ -279,6 +296,12 @@ pub async fn update_channel(
         "voiceServer",
         voice_servers::name_of(&state.voice_servers, channel.voice_server.as_deref()),
         voice_servers::name_of(&state.voice_servers, updated.voice_server.as_deref()),
+    );
+    audit::change(
+        &mut changes,
+        "musicServer",
+        crate::routes::music::server_name(&state, channel.music_server.as_deref()),
+        crate::routes::music::server_name(&state, updated.music_server.as_deref()),
     );
     if !changes.is_empty() {
         audit::record(
@@ -299,8 +322,12 @@ pub async fn update_channel(
             name: (updated.name != channel.name).then(|| updated.name.clone()),
             bitrate: updated.bitrate,
             voice_server: updated.voice_server.clone(),
+            music_server: updated.music_server.clone(),
         })
         .await;
+    if updated.music_server != channel.music_server {
+        crate::music::remote::choice_changed(&state, std::slice::from_ref(&updated.id)).await;
+    }
     // Its call, if there is one, goes to the new choice with everyone in it.
     if updated.voice_server != channel.voice_server {
         voice_servers::follow_choice(&state, &updated).await?;

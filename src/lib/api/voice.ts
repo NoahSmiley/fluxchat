@@ -29,8 +29,8 @@ export const getVoiceToken = (channelId: string, { viewer = false, stream = fals
     channelId, voiceHosts: VOICE_HOSTS, ...(viewer && { viewer: true }), ...(stream && { stream: true }),
   });
 
-/** A voice server calls can be on (docs/ARCHITECTURE.md, "Voice servers"). */
-export interface VoiceServer {
+/** A server admins can choose for a job: calls (docs/ARCHITECTURE.md, "Voice servers") or music. */
+export interface ServerChoice {
   id: string;
   name: string;
   /** It answers right now. */
@@ -38,4 +38,4 @@ export interface VoiceServer {
 }
 
 /** The voice servers there are, the one used when nobody chose first. */
-export const getVoiceServers = () => get<VoiceServer[]>("/voice/servers");
+export const getVoiceServers = () => get<ServerChoice[]>("/voice/servers");

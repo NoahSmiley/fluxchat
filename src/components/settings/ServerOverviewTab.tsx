@@ -1,13 +1,14 @@
 import { useId, useRef, useState } from "react";
 import type { ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
+import type { ServerChoice } from "@/lib/api/voice.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { displayName } from "@/lib/names.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { leftServer } from "@/stores/chat/moderation.js";
 import { setThreadCleanup } from "@/stores/chat/threads.js";
 import { useUIStore } from "@/stores/ui.js";
-import { chosenVoiceServer, setDefaultVoiceServer, useVoiceServers } from "@/stores/voiceServers.js";
+import { chosenServer, setDefaultServer, useServersFor, type Job } from "@/stores/serverChoices.js";
 import { Button, Input, Select } from "@/components/ui/index.js";
 import { SettingsError, SettingsRow, SettingsSection, ToggleRow, useEscapeToCancel } from "./SettingsSection.js";
 
@@ -27,8 +28,6 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
   const [error, setError] = useState("");
   const editRef = useRef<HTMLDivElement>(null);
   const nameId = useId();
-  const voiceServers = useVoiceServers();
-  const voiceServer = chosenVoiceServer(voiceServers, server.voiceServer);
   useEscapeToCancel(nameDraft !== null, editRef, () => setNameDraft(null));
 
   async function saveName() {
@@ -102,27 +101,7 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
         />
       </SettingsSection>
 
-      {voiceServer && (
-        <SettingsSection label="Voice">
-          <SettingsRow
-            label="Voice server"
-            description={`Where calls and streams run, unless a room has its own choice (right-click the room). Calls going on stay where they are.${isAdmin ? "" : ` Now ${voiceServer.name}.`}`}
-          >
-            {isAdmin && (
-              <Select
-                aria-label="Voice server"
-                width={180}
-                value={voiceServer.id}
-                onChange={(id) => {
-                  setError("");
-                  setDefaultVoiceServer(server.id, id).catch(() => setError("Couldn't change the voice server. Try again."));
-                }}
-                options={voiceServers.map((s) => ({ value: s.id, label: s.name, ...(!s.up && { description: "Not answering right now" }) }))}
-              />
-            )}
-          </SettingsRow>
-        </SettingsSection>
-      )}
+      <ServerJobs server={server} isAdmin={isAdmin} setError={setError} />
 
       {!isOwner && (
         <SettingsSection label="Membership">
@@ -132,5 +111,39 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
         </SettingsSection>
       )}
     </>
+  );
+}
+
+/** Which server does what by default, once there are several to choose from. */
+function ServerJobs({ server, isAdmin, setError }: { server: ServerWithRole; isAdmin: boolean; setError: (error: string) => void }) {
+  const voice = useServersFor("voiceServer");
+  const music = useServersFor("musicServer");
+  if (voice.length === 0 && music.length === 0) return null;
+
+  function row(job: Job, label: string, servers: ServerChoice[], what: string) {
+    const chosen = chosenServer(servers, server[job]);
+    if (!chosen) return null;
+    return (
+      <SettingsRow label={label} description={`${what}${isAdmin ? "" : ` Now ${chosen.name}.`}`}>
+        {isAdmin && (
+          <Select
+            aria-label={label}
+            width={180}
+            value={chosen.id}
+            onChange={(id) => {
+              setError("");
+              setDefaultServer(server.id, job, id).catch(() => setError(`Couldn't change the ${label.toLowerCase()}. Try again.`));
+            }}
+            options={servers.map((s) => ({ value: s.id, label: s.name, ...(!s.up && { description: "Not answering right now" }) }))}
+          />
+        )}
+      </SettingsRow>
+    );
+  }
+  return (
+    <SettingsSection label="Rooms">
+      {row("voiceServer", "Voice server", voice, "Where calls and streams run, unless a room has its own choice (right-click the room). Calls going on stay where they are.")}
+      {row("musicServer", "Music server", music, "Whose library rooms search and play, unless a room has its own choice. Tracks already queued stay.")}
+    </SettingsSection>
   );
 }

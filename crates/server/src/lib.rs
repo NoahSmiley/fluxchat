@@ -14,6 +14,7 @@ pub mod membership;
 pub mod models;
 pub mod music;
 pub mod notification_settings;
+pub mod peers;
 pub mod polls;
 pub mod profile_images;
 pub mod push;
@@ -68,6 +69,8 @@ pub struct AppState {
     pub push: push::Push,
     /// Who may be in the calls' LiveKit rooms (crate::voice_access).
     pub voice_access: voice_access::VoiceAccess,
+    /// The other Flux servers, and which one is main (crate::peers).
+    pub peers: peers::Peers,
     /// The voice servers calls can be on, and where each call is (crate::voice_servers).
     pub voice_servers: Arc<voice_servers::VoiceServers>,
 }
@@ -91,6 +94,7 @@ impl AppState {
             config.voice_servers.clone(),
         ));
         Ok(Self {
+            peers: peers::Peers::new(config.peers.clone(), config.main_server.clone()),
             music: music::Music::new(http.clone(), db.clone(), &config),
             db,
             gateway: Arc::new(GatewayState::new(config.e2ee)),

@@ -11,6 +11,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -83,7 +84,7 @@ fn file_bytes() -> Vec<u8> {
 }
 
 fn authorized(headers: &HeaderMap) -> bool {
-    headers.get("X-Emby-Token").and_then(|v| v.to_str().ok()) == Some(TOKEN)
+    headers.get("authorization").and_then(|v| v.to_str().ok()) == Some(format!("MediaBrowser Token=\"{TOKEN}\"").as_str())
 }
 
 fn note(seen: &Shared, path: &str, query: &HashMap<String, String>) {
@@ -338,6 +339,7 @@ struct World {
     /// name -> (user id, token)
     people: HashMap<&'static str, (String, String)>,
     dir: std::path::PathBuf,
+    cut: Arc<AtomicBool>,
 }
 
 impl World {
@@ -427,6 +429,18 @@ async fn world_with_copies(budget_kbps: u32) -> World {
 }
 
 async fn world_of(budget_kbps: u32, copies: bool, unread: Option<fn(&mut Seen)>) -> World {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    world_at(listener, budget_kbps, copies, unread, |_| {}).await
+}
+
+/// The same behind `listener`, its config as `set_up` leaves it.
+async fn world_at(
+    listener: tokio::net::TcpListener,
+    budget_kbps: u32,
+    copies: bool,
+    unread: Option<fn(&mut Seen)>,
+    set_up: impl FnOnce(&mut flux_server::config::Config),
+) -> World {
     let (services, seen) = fake_services().await;
     let dir = std::env::temp_dir().join(format!("flux-music-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -440,7 +454,7 @@ async fn world_of(budget_kbps: u32, copies: bool, unread: Option<fn(&mut Seen)>)
         std::fs::set_permissions(&yt_dlp, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let config = flux_server::config::Config {
+    let mut config = flux_server::config::Config {
         upload_dir: dir.join("uploads").to_string_lossy().into(),
         jellyfin_url: Some(services.clone()),
         jellyfin_token: Some(TOKEN.into()),
@@ -455,6 +469,7 @@ async fn world_of(budget_kbps: u32, copies: bool, unread: Option<fn(&mut Seen)>)
         public_url: "http://flux.test".into(),
         ..common::test_config()
     };
+    set_up(&mut config);
     let pool = common::setup_test_db().await;
     let state = common::test_state(pool.clone(), config);
     match unread {
@@ -467,8 +482,15 @@ async fn world_of(budget_kbps: u32, copies: bool, unread: Option<fn(&mut Seen)>)
     }
     state.music.ffmpeg.check().await;
     flux_server::music::start(state.clone());
-    let app = flux_server::routes::build_router(state.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // A server that is `cut` off answers nothing of its own.
+    let cut = Arc::new(AtomicBool::new(false));
+    let app = flux_server::routes::build_router(state.clone()).layer(axum::middleware::from_fn({
+        let cut = cut.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let cut = cut.load(Ordering::Relaxed);
+            async move { if cut { StatusCode::BAD_GATEWAY.into_response() } else { next.run(request).await } }
+        }
+    }));
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
@@ -481,7 +503,7 @@ async fn world_of(budget_kbps: u32, copies: bool, unread: Option<fn(&mut Seen)>)
         common::add_member(&pool, &people[name].0, &server_id, "member").await;
     }
     let voice = common::create_voice_channel(&pool, &server_id, "Lounge").await;
-    World { base, pool, state, seen, voice, people, dir }
+    World { base, pool, state, seen, voice, people, dir, cut }
 }
 
 async fn world() -> World {
@@ -1152,4 +1174,266 @@ async fn the_music_outlives_a_restart() {
     let state = rooms.get(&w.voice).await;
     assert_eq!(state.current.unwrap().entry.source_id, "t1");
     assert_eq!(state.queue[0].source_id, "t2");
+}
+
+const PEER_KEY: &str = "the-key-the-two-test-servers-share-0123";
+
+/// Two Flux servers: Noah's, which is main, and Trevor's, each with a Jellyfin of its own.
+async fn two_servers(copies: bool) -> (World, World) {
+    let listener = || tokio::net::TcpListener::bind("127.0.0.1:0");
+    let (noah_at, trevor_at) = (listener().await.unwrap(), listener().await.unwrap());
+    let url = |at: &tokio::net::TcpListener| format!("http://{}", at.local_addr().unwrap());
+    let peer = |id: &str, name: &str, url: String| {
+        flux_server::peers::Peer { id: id.into(), name: name.into(), url, key: PEER_KEY.into() }
+    };
+    let (noah, trevor) = (peer("noah", "Noah's", url(&noah_at)), peer("trevor", "Trevor's", url(&trevor_at)));
+    let trevors = world_at(trevor_at, 10_000, copies, None, |config| {
+        (config.server_id, config.server_name) = ("trevor".into(), "Trevor's".into());
+        config.public_url = trevor.url.clone();
+        config.main_server = Some("noah".into());
+        config.peers = vec![noah];
+    })
+    .await;
+    let noahs = world_at(noah_at, 10_000, copies, None, |config| {
+        (config.server_id, config.server_name) = ("noah".into(), "Noah's".into());
+        config.peers = vec![trevor];
+    })
+    .await;
+    for _ in 0..50 {
+        if noahs.state.music.remotes[0].up() {
+            return (noahs, trevors);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the servers never spoke");
+}
+
+impl World {
+    /// The owner has the room's (or, with `room` false, everyone's) music come from `server`.
+    async fn music_from(&self, room: bool, server: Option<&str>) {
+        let server_id: String = sqlx::query_scalar("SELECT server_id FROM channels WHERE id = ?")
+            .bind(&self.voice)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        let path = if room { format!("/servers/{server_id}/channels/{}", self.voice) } else { format!("/servers/{server_id}") };
+        let (status, answer) = self.call("owner", reqwest::Method::PATCH, &path, Some(json!({ "musicServer": server }))).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["musicServer"], json!(server));
+    }
+
+    fn audio_requests(&self) -> usize {
+        self.seen.lock().unwrap().requests.iter().filter(|r| r.starts_with("/Audio/")).count()
+    }
+}
+
+#[tokio::test]
+async fn a_rooms_music_comes_from_the_server_admins_chose() {
+    let (noah, trevor) = two_servers(true).await;
+    let mut maya = noah.join("maya").await;
+    let sam = noah.join("sam").await;
+    let (_, list) = noah.get("maya", "/music/servers").await;
+    assert_eq!(list, json!([{ "id": "noah", "name": "Noah's", "up": true }, { "id": "trevor", "name": "Trevor's", "up": true }]));
+    let (_, room) = noah.get("maya", &format!("/music/rooms/{}", noah.voice)).await;
+    assert_eq!((&room["server"], &room["library"]), (&json!("noah"), &json!(true)));
+    drain_messages(&mut maya).await;
+    noah.music_from(true, Some("trevor")).await;
+    let told = next_state(&mut maya).await;
+    assert_eq!((&told["server"], &told["library"], &told["requests"]), (&json!("trevor"), &json!(true), &json!(true)), "the room hears of it");
+
+    // Its library is searched, its covers shown, its track played.
+    let (_, found) = noah.get("maya", &format!("/music/rooms/{}/search?q=harder", noah.voice)).await;
+    assert_eq!(found["status"], "ok");
+    assert_eq!(found["tracks"][0]["art"], json!(format!("{}/api/music/art/al1", trevor.base)));
+    let (status, state) = noah.add("maya", "library", "t1", false).await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    let entry = &state["current"]["entry"];
+    assert_eq!((&entry["server"], &entry["addedByName"], &entry["title"]), (&json!("trevor"), &json!("maya"), &json!("Harder, Better, Faster, Stronger")));
+    assert_eq!(entry["art"], json!(format!("{}/api/music/art/al1", trevor.base)));
+    noah.add("maya", "library", "t2", false).await;
+    let room = noah.started("maya").await;
+    let (current, next) = (room["current"]["entry"]["id"].as_str().unwrap(), room["queue"][0]["id"].as_str().unwrap());
+    // Measured there at -10 LUFS: 4 dB down.
+    assert_eq!(room["current"]["entry"]["gain"], json!(-4.0));
+
+    // Each listener streams it from there; this server's Jellyfin gives nothing.
+    let (status, given) = noah.stream_url("sam", current, "opus").await;
+    assert_eq!((status, &given["codec"]), (StatusCode::OK, &json!("opus")), "{given}");
+    let url = given["url"].as_str().unwrap().to_string();
+    assert!(url.starts_with(&format!("{}/api/music/stream/", trevor.base)), "{url}");
+    let (status, range, body) = fetch(&noah, &url, Some("bytes=1000-1999")).await;
+    assert_eq!((status, range.as_deref(), body.len()), (206, Some("bytes 1000-1999/2000000"), 1000));
+    assert_eq!((noah.audio_requests(), trevor.audio_requests() > 0), (0, true));
+    // The next one: its first seconds; the rest once it is up.
+    let (_, given) = noah.stream_url("sam", next, "lossless").await;
+    assert_eq!(given["codec"], "flac");
+    let next_url = given["url"].as_str().unwrap().to_string();
+    assert_eq!(fetch(&noah, &next_url, Some("bytes=0-")).await.1.as_deref(), Some("bytes 0-262143/2000000"));
+    let rest = tokio::spawn(reqwest::Client::new().get(&next_url).header("range", "bytes=300000-300099").send());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!rest.is_finished(), "it waits while the track is next");
+    noah.control("maya", json!({ "action": "skip" })).await;
+    assert_eq!(rest.await.unwrap().unwrap().status(), 206);
+    assert_eq!(fetch(&noah, &url, Some("bytes=0-99")).await.0, 410, "the skipped one is over");
+
+    // Only for those in the room, and only as signed.
+    let mut forged = next_url.clone();
+    forged.pop();
+    assert_eq!(fetch(&noah, &forged, None).await.0, 401);
+    drop(sam);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(fetch(&noah, &next_url, Some("bytes=0-99")).await.0, 403, "who left hears no more");
+}
+
+#[tokio::test]
+async fn a_queue_keeps_its_tracks_when_the_choice_changes() {
+    let (noah, trevor) = two_servers(false).await;
+    let _maya = noah.join("maya").await;
+    noah.music_from(false, Some("trevor")).await;
+    let (_, state) = noah.add("maya", "library", "t1", false).await;
+    assert_eq!(state["current"]["entry"]["server"], "trevor", "the community's default");
+    noah.music_from(true, Some("noah")).await;
+    let (_, state) = noah.add("maya", "library", "t2", false).await;
+    assert_eq!((&state["server"], &state["queue"][0]["server"]), (&json!("noah"), &json!("noah")), "the room's own choice wins");
+    noah.music_from(true, None).await;
+    let (_, state) = noah.add("maya", "youtube", "okokokokoko", false).await;
+    assert_eq!(state["queue"][1]["server"], "trevor");
+
+    // Each plays from where it was added.
+    noah.started("maya").await;
+    for server in [&trevor, &noah, &trevor] {
+        let mut room = json!(null);
+        for _ in 0..100 {
+            room = noah.get("maya", &format!("/music/rooms/{}", noah.voice)).await.1;
+            if room["current"]["startedAt"].is_i64() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let (status, given) = noah.stream_url("maya", room["current"]["entry"]["id"].as_str().unwrap(), "opus").await;
+        assert_eq!(status, StatusCode::OK, "{given}");
+        let url = given["url"].as_str().unwrap();
+        let own = if std::ptr::eq(server, &noah) { "http://flux.test" } else { trevor.base.as_str() };
+        assert!(url.starts_with(own), "{url}");
+        assert_eq!(fetch(&noah, url, Some("bytes=0-99")).await.0, 206);
+        noah.control("maya", json!({ "action": "skip" })).await;
+    }
+}
+
+#[tokio::test]
+async fn a_music_server_that_is_away_says_so_and_its_music_pauses() {
+    let (noah, trevor) = two_servers(false).await;
+    let mut maya = noah.join("maya").await;
+    noah.music_from(true, Some("trevor")).await;
+    noah.add("maya", "library", "t1", false).await;
+    let current = noah.started("maya").await["current"]["entry"]["id"].as_str().unwrap().to_string();
+
+    // Its library fails a listener: main pauses the room, as it does for its own.
+    let (_, given) = noah.stream_url("maya", &current, "lossless").await;
+    trevor.seen.lock().unwrap().audio_down = true;
+    assert_eq!(fetch(&noah, given["url"].as_str().unwrap(), Some("bytes=0-99")).await.0, 502);
+    let paused = |state: &Value, why: &str| state["notice"]["text"] == why && state["current"]["pausedAt"].is_i64();
+    let mut states = Vec::new();
+    while !states.last().is_some_and(|s| paused(s, "Paused: the library isn't answering")) {
+        assert!(states.len() < 20, "{states:?}");
+        states.push(next_state(&mut maya).await);
+    }
+    trevor.seen.lock().unwrap().audio_down = false;
+    let (_, state) = noah.control("maya", json!({ "action": "play" })).await;
+    assert!(state["current"]["startedAt"].is_i64());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(noah.state.music.rooms.get(&noah.voice).await.is_playing(), "said once, not for good");
+
+    // The whole server is away: nothing new comes from it, and after a while the room pauses.
+    trevor.cut.store(true, Ordering::Relaxed);
+    let (_, found) = noah.get("maya", &format!("/music/rooms/{}/search?q=harder", noah.voice)).await;
+    assert_eq!(found["status"], "unavailable");
+    let (status, said) = noah.add("maya", "library", "t2", false).await;
+    assert_eq!((status, &said["error"]), (StatusCode::BAD_GATEWAY, &json!("The music server Trevor's isn't answering")));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, list) = noah.get("maya", "/music/servers").await;
+    assert_eq!(list[1]["up"], false);
+    assert!(noah.state.music.rooms.get(&noah.voice).await.is_playing(), "its listeners may still reach it");
+    tokio::time::sleep(Duration::from_secs(24)).await;
+    let state = noah.state.music.rooms.get(&noah.voice).await;
+    assert!(!state.is_playing());
+    // The room's other server still plays.
+    noah.music_from(true, Some("noah")).await;
+    let (_, state) = noah.add("maya", "library", "t3", true).await;
+    assert!(state["current"]["startedAt"].is_i64(), "{state}");
+    // Back, it answers again within seconds.
+    trevor.cut.store(false, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(noah.state.music.remotes[0].up());
+}
+
+#[tokio::test]
+async fn a_screen_share_and_the_upload_count_on_the_server_that_plays() {
+    let (noah, trevor) = two_servers(true).await;
+    let mut maya = noah.join("maya").await;
+    noah.music_from(true, Some("trevor")).await;
+    noah.add("maya", "library", "t1", false).await;
+    let entry = noah.started("maya").await["current"]["entry"]["id"].as_str().unwrap().to_string();
+    let (_, given) = noah.stream_url("maya", &entry, "lossless").await;
+    assert_eq!(given["quality"], "lossless");
+    // A share on main's own upload takes nothing from Trevor's; one on Trevor's does.
+    noah.seen.lock().unwrap().sharing = true;
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    let (_, room) = noah.get("maya", &format!("/music/rooms/{}", noah.voice)).await;
+    assert_eq!(room["share"], false);
+    drain_messages(&mut maya).await;
+    trevor.seen.lock().unwrap().sharing = true;
+    let mut told = false;
+    for _ in 0..70 {
+        let (_, room) = noah.get("maya", &format!("/music/rooms/{}", noah.voice)).await;
+        told = room["share"] == true;
+        if told {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(told);
+    let (_, given) = noah.stream_url("maya", &entry, "lossless").await;
+    assert_eq!((&given["quality"], &given["reason"]), (&json!("opus"), &json!("share")));
+}
+
+#[tokio::test]
+async fn a_server_that_isnt_main_answers_only_main() {
+    let (noah, trevor) = two_servers(false).await;
+    let http = reqwest::Client::new();
+    // Nothing of the community is done there, by anyone.
+    for path in ["/api/servers", "/api/auth/get-session", "/gateway?token=x", "/api/music/clock", "/api/upload"] {
+        let answer = http.get(format!("{}{path}", trevor.base)).bearer_auth(trevor.token("owner")).send().await.unwrap();
+        assert_eq!(answer.status(), 421, "{path}");
+        let said: Value = answer.json().await.unwrap();
+        assert_eq!((&said["reason"], &said["main"]), (&json!("not-main"), &json!(noah.base)), "{path}");
+    }
+    // What main asks takes main's key.
+    let ask = |base: &str, key: &str| http.post(format!("{base}/api/peer/music/search")).bearer_auth(key).json(&json!({ "q": "harder" })).send();
+    let answer = ask(&trevor.base, PEER_KEY).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    assert_eq!(ask(&trevor.base, trevor.token("owner")).await.unwrap().status(), 401);
+    assert_eq!(ask(&trevor.base, "").await.unwrap().status(), 401);
+    assert_eq!(http.post(format!("{}/api/peer/music/sync", trevor.base)).json(&json!({ "rooms": [] })).send().await.unwrap().status(), 401);
+    // Main itself takes no orders, not even with a key.
+    assert_eq!(ask(&noah.base, PEER_KEY).await.unwrap().status(), 421);
+}
+
+#[tokio::test]
+async fn only_admins_choose_the_music_server_and_only_one_there_is() {
+    let (noah, _trevor) = two_servers(false).await;
+    let server_id: String = sqlx::query_scalar("SELECT server_id FROM channels WHERE id = ?").bind(&noah.voice).fetch_one(&noah.pool).await.unwrap();
+    let patch = |name: &'static str, path: String, server: Value| {
+        let noah = &noah;
+        async move { noah.call(name, reqwest::Method::PATCH, &path, Some(json!({ "musicServer": server }))).await.0 }
+    };
+    let (room, community) = (format!("/servers/{server_id}/channels/{}", noah.voice), format!("/servers/{server_id}"));
+    for path in [&room, &community] {
+        assert_eq!(patch("maya", path.clone(), json!("trevor")).await, StatusCode::FORBIDDEN);
+        assert_eq!(patch("owner", path.clone(), json!("nobody")).await, StatusCode::BAD_REQUEST);
+        assert_eq!(patch("owner", path.clone(), json!("trevor")).await, StatusCode::OK);
+    }
+    let details: Vec<String> = sqlx::query_scalar("SELECT details FROM audit_log ORDER BY rowid").fetch_all(&noah.pool).await.unwrap();
+    let change = json!({ "musicServer": { "from": null, "to": "Trevor's" } });
+    assert!(details.iter().filter(|d| serde_json::from_str::<Value>(d).unwrap() == change).count() == 2, "{details:?}");
 }

@@ -134,7 +134,8 @@ both installers, unsigned, as artifacts of the Build workflow's run.
 - choose a new LiveKit key pair (the development pair is public in this repository);
 - set `LIVEKIT_URL` to the address clients use to reach LiveKit, for example `ws://192.168.0.93:7880`;
 - to let calls run on other machines too, list their LiveKits in `VOICE_SERVERS` (`.env.example`;
-  `docs/ARCHITECTURE.md`, "Voice servers");
+  `docs/ARCHITECTURE.md`, "Voice servers"); to let a second Flux server in another home share the work,
+  list it in `PEERS` (`docs/ARCHITECTURE.md`, "Several servers");
 - read the owner's code from the log of the first start (`docker compose logs server`), and make the
   owner's account with it. If the owner forgets their password, `docker compose exec server ./flux-server
   password-code <username>` prints a code to choose a new one; admins make them for members in the app;

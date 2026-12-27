@@ -34,8 +34,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !args.is_empty() {
         return command(&db, &args).await;
     }
+    // Everything about the community is main's to do (crate::peers).
+    let is_main = config.main_server.is_none();
     // While nobody can sign in, the way in for the owner is in the log.
-    if let Some((code, first)) = account_codes::first(&mut *db.acquire().await?).await? {
+    let first = if is_main { account_codes::first(&mut *db.acquire().await?).await? } else { None };
+    if let Some((code, first)) = first {
         let what = match first {
             account_codes::First::Found => "Nobody has an account yet. To make the owner's, enter this code in Flux".to_string(),
             account_codes::First::Owner(name) => format!("Nobody has a password yet. To set {name}'s, enter this code in Flux"),
@@ -71,6 +74,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("{}:{}", config.host, config.port);
     let cors = flux_server::cors::layer(&config.cors_origins);
     let state = Arc::new(AppState::new(db, config)?);
+    if !state.peers.all().is_empty() {
+        let peers: Vec<&str> = state.peers.all().iter().map(|p| p.id.as_str()).collect();
+        let main = state.peers.main().map_or("this one", |main| main.id.as_str());
+        tracing::info!("This server is {}, with {}; main is {main}", state.config.server_id, peers.join(", "));
+    }
     // Which proxies' X-Forwarded-For names the client (besides one on this machine): the first
     // request that carries one logs its peer, to check this against (crate::limits).
     tracing::info!("TRUSTED_PROXIES: {:?}", state.config.trusted_proxies);
@@ -92,10 +100,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     music::start(state.clone());
 
     // Polls end on timers that live in memory: the open ones get theirs again.
-    match polls::resume(&state).await {
-        Ok(0) => {}
-        Ok(open) => tracing::info!("Timing {open} open poll(s)"),
-        Err(e) => tracing::warn!("timing open polls: {e}"),
+    if is_main {
+        match polls::resume(&state).await {
+            Ok(0) => {}
+            Ok(open) => tracing::info!("Timing {open} open poll(s)"),
+            Err(e) => tracing::warn!("timing open polls: {e}"),
+        }
     }
 
     // Embed images nobody has asked for in a month leave the disk; they are
@@ -121,11 +131,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    // Threads without a message for a while are archived (crate::threads).
-    flux_server::threads::spawn_archiver(state.clone());
-    // Whoever is in a call's LiveKit rooms without being in the call is taken out
-    // (crate::voice_access).
-    flux_server::voice_access::spawn_sweeper(state.clone());
+    if is_main {
+        // Threads without a message for a while are archived (crate::threads).
+        flux_server::threads::spawn_archiver(state.clone());
+        // Whoever is in a call's LiveKit rooms without being in the call is taken out
+        // (crate::voice_access). Only main knows who is in one: any other server would take
+        // everyone out.
+        flux_server::voice_access::spawn_sweeper(state.clone());
+    }
     let app = routes::build_router(state)
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(

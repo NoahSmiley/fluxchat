@@ -6,8 +6,8 @@ import { useAuthStore } from "@/stores/auth.js";
 import { markChannelsRead, useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { chosenVoiceServer, setRoomVoiceServer, useVoiceServers } from "@/stores/voiceServers.js";
-import type { VoiceServer } from "@/lib/api/voice.js";
+import { chosenServer, setRoomServer, useServersFor, type Job } from "@/stores/serverChoices.js";
+import type { ServerChoice } from "@/lib/api/voice.js";
 import { ContextMenu, MenuList, Popover, type MenuEntry } from "@/components/ui/index.js";
 import { PersonVolume } from "@/components/voice/PersonVolume.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
@@ -157,17 +157,17 @@ function roomMenuItems(room: Channel, serverId: string, actions: { rename: () =>
   ];
 }
 
-/** Which voice server a room's calls are on, for admins, when there is more than one. */
-function voiceServerItem(room: Channel, serverId: string, servers: VoiceServer[], defaultId: string | null | undefined, close: () => void): MenuEntry {
-  const own = servers.find((s) => s.id === room.voiceServer);
-  const fallback = chosenVoiceServer(servers, defaultId);
+/** Which server does a job for a room (its calls, its music), for admins, when there is more than one. */
+function serverItem(job: Job, label: string, room: Channel, serverId: string, servers: ServerChoice[], defaultId: string | null | undefined, close: () => void): MenuEntry {
+  const own = servers.find((s) => s.id === room[job]);
+  const fallback = chosenServer(servers, defaultId);
   const choose = (id: string | null) => () => {
     close();
     if (id === (own?.id ?? null)) return;
-    setRoomVoiceServer(serverId, room.id, id).catch((e) => dbg("ui", "Choosing the voice server failed", e));
+    setRoomServer(serverId, room.id, job, id).catch((e) => dbg("ui", `Choosing the ${job} failed`, e));
   };
   return {
-    label: `Voice server: ${own?.name ?? "default"}`,
+    label: `${label}: ${own?.name ?? "default"}`,
     submenu: [
       { label: `Default (${fallback?.name})`, checked: !own, onClick: choose(null) },
       ...servers.map((s) => ({ label: s.up ? s.name : `${s.name} (not answering)`, checked: own?.id === s.id, onClick: choose(s.id) })),
@@ -219,8 +219,10 @@ export function ChannelSidebarMenus({
   const selfId = useAuthStore((s) => s.user?.id);
   const rooms = useChatStore(useShallow((s) => s.channels.filter((c) => c.isRoom)));
   const channelParticipants = useVoiceStore((s) => s.channelParticipants);
-  const voiceServers = useVoiceServers(isOwnerOrAdmin && overlay?.kind === "roomMenu");
-  const defaultVoiceServer = useChatStore((s) => s.servers.find((sv) => sv.id === serverId)?.voiceServer);
+  const choosing = isOwnerOrAdmin && overlay?.kind === "roomMenu";
+  const voiceServers = useServersFor("voiceServer", choosing);
+  const musicServers = useServersFor("musicServer", choosing);
+  const community = useChatStore((s) => s.servers.find((sv) => sv.id === serverId));
   const close = () => open(null);
   if (!overlay) return null;
 
@@ -245,7 +247,8 @@ export function ChannelSidebarMenus({
       if (room.creatorId === selfId || isOwnerOrAdmin) {
         items.push({ type: "separator" }, ...roomMenuItems(room, serverId, { rename: () => onRenameRoom(room.id), close }));
         // Before the separator above Delete.
-        if (isOwnerOrAdmin && voiceServers.length > 0) items.splice(-2, 0, voiceServerItem(room, serverId, voiceServers, defaultVoiceServer, close));
+        if (isOwnerOrAdmin && voiceServers.length > 0) items.splice(-2, 0, serverItem("voiceServer", "Voice server", room, serverId, voiceServers, community?.voiceServer, close));
+        if (isOwnerOrAdmin && musicServers.length > 0) items.splice(-2, 0, serverItem("musicServer", "Music from", room, serverId, musicServers, community?.musicServer, close));
       }
       return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
     }

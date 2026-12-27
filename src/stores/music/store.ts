@@ -126,7 +126,13 @@ function reportActivity(room: RoomMusic | null) {
 
 export const useMusicStore = create<MusicState>()((set, get) => {
   function apply(room: RoomMusic) {
+    const { room: before, query } = get();
     set({ room });
+    // Another server's library now: what the last one found can't be added any more.
+    if (before && before.server !== room.server && query.trim()) {
+      set({ library: [] });
+      get().setQuery(query);
+    }
     player?.setState(room);
     reportActivity(room);
   }

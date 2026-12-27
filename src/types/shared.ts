@@ -7,6 +7,8 @@ export interface Server {
   threadCleanup?: boolean;
   /** The voice server calls go on by default, by id; null: the first. Older servers send none. */
   voiceServer?: string | null;
+  /** The server rooms' music comes from by default, by id; null: the first. Older servers send none. */
+  musicServer?: string | null;
 }
 
 export interface ServerWithRole extends Server {
@@ -35,6 +37,7 @@ export interface UpdateServerRequest {
   name?: string;
   threadCleanup?: boolean;
   voiceServer?: string | null;
+  musicServer?: string | null;
 }
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
@@ -207,6 +210,8 @@ export interface Channel {
   createdAt: string;
   /** The voice server admins chose for its calls, by id; null: the default. Older servers send none. */
   voiceServer?: string | null;
+  /** The server admins chose for its music, by id; null: the default. Older servers send none. */
+  musicServer?: string | null;
 }
 
 export type ChannelType = "text" | "voice" | "category";
@@ -263,8 +268,9 @@ export interface UpdateChannelRequest {
   name?: string;
   bitrate?: number | null;
   isLocked?: boolean;
-  /** Admins only; null: the community's default. */
+  /** Admins only, both; null: the community's default. */
   voiceServer?: string | null;
+  musicServer?: string | null;
 }
 
 export interface Attachment {
@@ -511,7 +517,7 @@ export interface MusicEntry {
   quality?: AudioQuality;
   addedBy: string;
   addedByName: string;
-  /** The cover: a library image on the Flux server, or the video's thumbnail. */
+  /** The cover: a library image on the Flux server whose library it is, or the video's thumbnail. */
   art?: string;
   /**
    * Volume matching's gain for the track, in dB, and its album's for album order, as the server
@@ -551,6 +557,8 @@ export interface RoomMusic {
   queue: MusicEntry[];
   notice?: { text: string; at: number };
   serverTime: number;
+  /** The server its searches go to, by id, when there are several. */
+  server?: string;
   /** Admins can ask for a missing album (athion-books is set up). */
   requests: boolean;
   /** The server has a library at all. */
@@ -659,11 +667,11 @@ export type WSServerEvent =
   | { type: "presence"; userId: string; status: PresenceStatus }
   | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
-  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean; voiceServer?: string | null }
+  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean; voiceServer?: string | null; musicServer?: string | null }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   /** Someone's nickname in a server was set, changed or cleared (null), by them or an admin. */
   | { type: "member_nickname_updated"; serverId: string; userId: string; nickname: string | null }
-  | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null; voiceServer?: string | null }
+  | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null; voiceServer?: string | null; musicServer?: string | null }
   /** The call in this channel moved to another voice server: whoever is in it connects again. */
   | { type: "voice_server_changed"; channelId: string }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null }

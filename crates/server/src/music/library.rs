@@ -16,7 +16,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use futures::{StreamExt, TryStreamExt};
-use reqwest::header::{HeaderMap, HeaderValue, RANGE};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, RANGE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -383,8 +383,9 @@ impl Library {
 
     fn headers(&self) -> HeaderMap {
         let mut headers = HeaderMap::new();
-        if let Ok(token) = HeaderValue::from_str(&self.token) {
-            headers.insert("X-Emby-Token", token);
+        // The one form every Jellyfin takes: 12 no longer reads X-Emby-Token unless told to.
+        if let Ok(token) = HeaderValue::from_str(&format!("MediaBrowser Token=\"{}\"", self.token)) {
+            headers.insert(AUTHORIZATION, token);
         }
         headers
     }

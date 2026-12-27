@@ -63,6 +63,25 @@ afterEach(() => {
 });
 
 describe("the music store", () => {
+  it("searches again when the room's music comes from another server", async () => {
+    vi.mocked(api.searchLibrary).mockResolvedValueOnce({ tracks: [track("noahs")], status: "ok" });
+    vi.mocked(api.searchYouTube).mockResolvedValue({ videos: [], library: [], fromLink: false });
+    useMusicStore.getState().attach("vc");
+    emit({ type: "music_state", channelId: "vc", state: { ...playing, current: null, server: "noah" } });
+    useMusicStore.getState().setQuery("song");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(useMusicStore.getState().library.map((t) => t.id)).toEqual(["noahs"]);
+
+    vi.mocked(api.searchLibrary).mockResolvedValueOnce({ tracks: [track("trevors")], status: "ok" });
+    emit({ type: "music_state", channelId: "vc", state: { ...playing, current: null, server: "trevor" } });
+    expect(useMusicStore.getState().library).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(useMusicStore.getState().library.map((t) => t.id)).toEqual(["trevors"]);
+    expect(useMusicStore.getState().query).toBe("song");
+    vi.mocked(api.searchLibrary).mockReset();
+    vi.mocked(api.searchYouTube).mockReset();
+  });
+
   it("follows its room's music, not another room's, and says what we listen to", async () => {
     useMusicStore.getState().attach("vc");
     emit({ type: "music_state", channelId: "other", state: playing });

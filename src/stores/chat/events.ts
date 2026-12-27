@@ -195,8 +195,10 @@ function patchChannel(channelId: string, patch: Partial<Channel>) {
   set((s) => ({ channels: s.channels.map((c) => (c.id === channelId ? { ...c, ...patch } : c)) }));
 }
 
-function handleChannelUpdate({ channelId, name, bitrate, voiceServer }: WSServerEventOf<"channel_update">) {
-  patchChannel(channelId, { ...(name != null && { name }), bitrate, ...(voiceServer !== undefined && { voiceServer }) });
+function handleChannelUpdate({ channelId, name, bitrate, voiceServer, musicServer }: WSServerEventOf<"channel_update">) {
+  patchChannel(channelId, {
+    ...(name != null && { name }), bitrate, ...(voiceServer !== undefined && { voiceServer }), ...(musicServer !== undefined && { musicServer }),
+  });
   if (bitrate == null) return;
   voiceStore().then((voice) => {
     if (voice.connectedChannelId === channelId) voice.applyBitrate(bitrate);
@@ -313,6 +315,7 @@ gateway.on((event) => {
           ...sv, name: event.name,
           ...(event.threadCleanup !== undefined && { threadCleanup: event.threadCleanup }),
           ...(event.voiceServer !== undefined && { voiceServer: event.voiceServer }),
+          ...(event.musicServer !== undefined && { musicServer: event.musicServer }),
         }
         : sv)),
     }));

@@ -42,8 +42,8 @@ fn config(noah: &str, trevor: &str) -> Config {
         livekit_url: noah.into(),
         livekit_api_key: "noah-key".into(),
         livekit_api_secret: SECRET.into(),
-        livekit_id: "noah".into(),
-        livekit_name: "Noah's".into(),
+        server_id: "noah".into(),
+        server_name: "Noah's".into(),
         voice_servers: vec![VoiceServer {
             id: "trevor".into(),
             name: "Trevor's".into(),

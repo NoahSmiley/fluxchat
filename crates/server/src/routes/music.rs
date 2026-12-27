@@ -1,6 +1,8 @@
 //! Room music over REST: search, the queue and the controls, for the people in the room; their
 //! own signed stream URLs; covers. Every change is answered with the room's new state and sent
-//! to everyone in the room as `music_state` (crate::music).
+//! to everyone in the room as `music_state` (crate::music). What a room's music comes from may be
+//! another server (crate::music::remote): it is then asked for what this one would do itself, by
+//! the same functions (crate::routes::peer_music).
 
 use axum::{
     body::Body,
@@ -19,11 +21,13 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::music::library::{Quality, Status, Track};
+use crate::music::remote::{self, Remote};
+use crate::music::requests::Filed;
 use crate::music::room::{By, Entry, Readiness, Refusal, RoomState, Source};
 use crate::music::stream::{self, Grant, Paced};
 use crate::music::youtube::{self, FetchState};
 use crate::music::copies::{Kind, OPUS_BITRATE};
-use crate::music::{broadcast, matching, now_ms, Feed, RoomView};
+use crate::music::{broadcast, matching, now_ms, room_view, Feed, RoomView};
 use crate::AppState;
 
 const MAX_QUERY: usize = 200;
@@ -35,6 +39,11 @@ async fn require_listener(state: &AppState, user: &AuthUser, channel_id: &str) -
         Some(_) => Ok(()),
         None => Err(AppError::forbidden("Join the room to play music in it")),
     }
+}
+
+/// The other server the room's music is to come from, if admins chose one.
+async fn chosen_remote<'a>(state: &'a AppState, channel_id: &str) -> AppResult<Option<&'a Arc<Remote>>> {
+    Ok(state.music.remote(&remote::chosen(state, channel_id).await?))
 }
 
 fn query_text(q: Option<&str>) -> AppResult<Option<String>> {
@@ -93,7 +102,7 @@ pub async fn room(
 ) -> AppResult<Json<RoomView>> {
     require_listener(&state, &user, &channel_id).await?;
     let room = state.music.rooms.get(&channel_id).await;
-    Ok(Json(state.music.view(&room)))
+    Ok(Json(room_view(&state, &channel_id, &room).await))
 }
 
 /// GET /api/music/rooms/{channelId}/search?q=: the library's tracks for a search. `status` is
@@ -109,20 +118,29 @@ pub async fn search_library(
     let Some(q) = query_text(query.q.as_deref())? else {
         return Ok(Json(json!({ "tracks": [], "status": "ok" })));
     };
+    if let Some(remote) = chosen_remote(&state, &channel_id).await? {
+        let found = remote.ask("search", &json!({ "q": q })).await;
+        return Ok(Json(found.unwrap_or_else(|_| json!({ "tracks": [], "status": "unavailable" }))));
+    }
+    Ok(Json(library_tracks(&state, &q)))
+}
+
+/// This server's library's tracks for a search.
+pub fn library_tracks(state: &AppState, q: &str) -> Value {
     let Some(library) = &state.music.library else {
-        return Ok(Json(json!({ "tracks": [], "status": "off" })));
+        return json!({ "tracks": [], "status": "off" });
     };
     let index = match library.status() {
         Status::Ready(index) => index,
-        Status::Loading => return Ok(Json(json!({ "tracks": [], "status": "loading" }))),
-        Status::Unavailable => return Ok(Json(json!({ "tracks": [], "status": "unavailable" }))),
+        Status::Loading => return json!({ "tracks": [], "status": "loading" }),
+        Status::Unavailable => return json!({ "tracks": [], "status": "unavailable" }),
     };
     let tracks: Vec<TrackView> = index
-        .search(&q, LIBRARY_RESULTS)
+        .search(q, LIBRARY_RESULTS)
         .into_iter()
-        .map(|t| track_view(&state, t))
+        .map(|t| track_view(state, t))
         .collect();
-    Ok(Json(json!({ "tracks": tracks, "status": "ok" })))
+    json!({ "tracks": tracks, "status": "ok" })
 }
 
 /// GET /api/music/rooms/{channelId}/youtube?q=: YouTube's videos for a search or a pasted link.
@@ -138,8 +156,16 @@ pub async fn search_youtube(
     let Some(q) = query_text(query.q.as_deref())? else {
         return Ok(Json(json!({ "videos": [], "library": [], "fromLink": false })));
     };
+    if let Some(remote) = chosen_remote(&state, &channel_id).await? {
+        return Ok(Json(remote.ask("youtube", &json!({ "q": q })).await?));
+    }
+    Ok(Json(youtube_videos(&state, &q).await?))
+}
+
+/// YouTube's videos for a search as this server finds them, with its library's own copies.
+pub async fn youtube_videos(state: &AppState, q: &str) -> AppResult<Value> {
     let from_link = q.contains("youtube.com/") || q.contains("youtu.be/");
-    let videos = state.music.youtube.search(&q).await.map_err(|e| {
+    let videos = state.music.youtube.search(q).await.map_err(|e| {
         tracing::warn!("YouTube search for \"{q}\": {e}");
         AppError::new(StatusCode::BAD_GATEWAY, "YouTube isn't answering")
     })?;
@@ -155,7 +181,7 @@ pub async fn search_youtube(
             .and_then(|i| i.find(&video.artist, &video.song, video.duration_ms));
         if let Some(track) = in_library {
             if !library.iter().any(|t: &TrackView| t.id == track.id) {
-                library.push(track_view(&state, track));
+                library.push(track_view(state, track));
             }
             if !from_link {
                 continue;
@@ -163,7 +189,7 @@ pub async fn search_youtube(
         }
         shown.push(video);
     }
-    Ok(Json(json!({ "videos": shown, "library": library, "fromLink": from_link })))
+    Ok(json!({ "videos": shown, "library": library, "fromLink": from_link }))
 }
 
 #[derive(Deserialize)]
@@ -186,7 +212,20 @@ fn refusal(r: Refusal) -> AppError {
     )
 }
 
-async fn library_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult<Entry> {
+/// A track or a video as a new entry this server plays, added by nobody yet; a video's audio
+/// begins to be fetched.
+pub async fn new_entry(state: &AppState, source: Source, id: &str) -> AppResult<Entry> {
+    match source {
+        Source::Library => library_entry(state, id).await,
+        Source::Youtube => {
+            let entry = youtube_entry(state, id).await?;
+            drop(state.music.youtube.fetch_again(&entry.source_id));
+            Ok(entry)
+        }
+    }
+}
+
+async fn library_entry(state: &AppState, id: &str) -> AppResult<Entry> {
     let library = state
         .music
         .library
@@ -211,6 +250,7 @@ async fn library_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
     }
     Ok(Entry {
         id: uuid::Uuid::new_v4().to_string(),
+        server: state.music.own.clone(),
         source: Source::Library,
         source_id: track.id.clone(),
         artist: track.artist(),
@@ -223,12 +263,12 @@ async fn library_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
         gain: track.gain,
         album_gain: track.album_id.as_deref().and_then(|album| library.index()?.album_gain(album)),
         album_id: track.album_id.clone(),
-        added_by: user.id.clone(),
-        added_by_name: user.username.clone(),
+        added_by: String::new(),
+        added_by_name: String::new(),
     })
 }
 
-async fn youtube_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult<Entry> {
+async fn youtube_entry(state: &AppState, id: &str) -> AppResult<Entry> {
     if !youtube::valid_id(id) {
         return Err(AppError::bad_request("That isn't a YouTube video"));
     }
@@ -245,6 +285,7 @@ async fn youtube_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
     }
     Ok(Entry {
         id: uuid::Uuid::new_v4().to_string(),
+        server: state.music.own.clone(),
         source: Source::Youtube,
         source_id: video.id.clone(),
         title: matching::clean_title(&video.song),
@@ -257,8 +298,8 @@ async fn youtube_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
         gain: None,
         album_gain: None,
         album_id: None,
-        added_by: user.id.clone(),
-        added_by_name: user.username.clone(),
+        added_by: String::new(),
+        added_by_name: String::new(),
     })
 }
 
@@ -270,7 +311,7 @@ fn by(user: &AuthUser) -> By {
 /// Stores a change to a room's music and tells the room.
 async fn changed(state: &AppState, channel_id: &str, room: &RoomState) -> Json<RoomView> {
     broadcast(state, channel_id, room).await;
-    Json(state.music.view(room))
+    Json(room_view(state, channel_id, room).await)
 }
 
 /// POST /api/music/rooms/{channelId}/queue: adds a library track or a YouTube video, at the end
@@ -282,14 +323,14 @@ pub async fn add(
     Json(body): Json<AddRequest>,
 ) -> AppResult<Json<RoomView>> {
     require_listener(&state, &user, &channel_id).await?;
-    let entry = match body.source {
-        Source::Library => library_entry(&state, &user, &body.id).await?,
-        Source::Youtube => {
-            let entry = youtube_entry(&state, &user, &body.id).await?;
-            drop(state.music.youtube.fetch_again(&entry.source_id));
-            entry
+    let mut entry = match chosen_remote(&state, &channel_id).await? {
+        Some(remote) => {
+            let entry: Entry = remote.ask("entry", &json!({ "source": body.source, "id": body.id })).await?;
+            Entry { id: uuid::Uuid::new_v4().to_string(), server: remote.peer.id.clone(), ..entry }
         }
+        None => new_entry(&state, body.source, &body.id).await?,
     };
+    (entry.added_by, entry.added_by_name) = (user.id.clone(), user.username.clone());
     let readiness = state.music.readiness(&entry);
     let now = now_ms();
     let (added, room) = state
@@ -388,6 +429,18 @@ pub struct StreamRequest {
     can_opus: bool,
 }
 
+/// A listener's request as main passes it on to the server that plays the entry, with the room as
+/// it is now.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestStreamRequest {
+    pub room: crate::music::guests::GuestRoom,
+    pub entry_id: String,
+    pub user_id: String,
+    pub quality: stream::Quality,
+    pub can_opus: bool,
+}
+
 fn yes() -> bool {
     true
 }
@@ -418,29 +471,51 @@ pub async fn stream_url(
     State(state): State<Arc<AppState>>,
     Path(channel_id): Path<String>,
     Json(body): Json<StreamRequest>,
-) -> AppResult<Json<Delivered>> {
+) -> AppResult<Json<Value>> {
     require_listener(&state, &user, &channel_id).await?;
     let room = state.music.rooms.get(&channel_id).await;
     let entry = up_now_or_next(&room, &body.entry_id)
         .ok_or_else(|| AppError::new(StatusCode::CONFLICT, "That track isn't up"))?
         .0
         .clone();
-    let plan = state.music.plan(&entry);
-    let wants_lossless = body.quality == stream::Quality::Lossless || !body.can_opus;
+    if state.music.is_ours(&entry) {
+        let delivered = deliver(&state, channel_id, &entry, user.id, body.quality, body.can_opus);
+        return Ok(Json(json!(delivered)));
+    }
+    let Some(remote) = state.music.remote(&entry.server) else {
+        return Err(AppError::new(StatusCode::BAD_GATEWAY, "The music server that track is from is gone"));
+    };
+    let current = room.current.as_ref().map(|c| c.entry.clone());
+    let next = room.queue.iter().take(2).cloned().collect();
+    let request = GuestStreamRequest {
+        room: remote::guest_room(&state, &channel_id, current, next).await,
+        entry_id: entry.id,
+        user_id: user.id,
+        quality: body.quality,
+        can_opus: body.can_opus,
+    };
+    Ok(Json(remote.ask("stream", &request).await?))
+}
+
+/// What `user_id` gets of one of this server's entries, current or next in `channel_id`, and the
+/// URL for it.
+pub fn deliver(state: &AppState, channel_id: String, entry: &Entry, user_id: String, asked: stream::Quality, can_opus: bool) -> Delivered {
+    let plan = state.music.plan(entry);
+    let wants_lossless = asked == stream::Quality::Lossless || !can_opus;
     let mut quality = if wants_lossless { stream::Quality::Lossless } else { stream::Quality::Opus };
     let mut reason = None;
     if wants_lossless && plan.opus != plan.lossless {
         state.music.on_lossless(&channel_id);
-        if body.can_opus && state.music.share.live() {
+        if can_opus && state.music.share.live() {
             (quality, reason) = (stream::Quality::Opus, Some("share"));
-        } else if !state.music.budget.lossless(&entry.id, &user.id, feed_bitrate(&entry, plan.lossless), !body.can_opus) {
+        } else if !state.music.budget.lossless(&entry.id, &user_id, feed_bitrate(entry, plan.lossless), !can_opus) {
             (quality, reason) = (stream::Quality::Opus, Some("budget"));
         }
     }
     // A copy that couldn't be made: the original file through Jellyfin instead.
     let mut feed = plan.feed(quality);
     if let Feed::Copy(kind) = feed {
-        if matches!(state.music.copy(&entry, kind).map(|rx| rx.borrow().clone()), Some(FetchState::Failed(_))) {
+        if matches!(state.music.copy(entry, kind).map(|rx| rx.borrow().clone()), Some(FetchState::Failed(_))) {
             feed = Feed::Original;
             reason = None;
         }
@@ -456,19 +531,19 @@ pub async fn stream_url(
     let grant = Grant {
         channel_id,
         entry_id: entry.id.clone(),
-        user_id: user.id,
+        user_id,
         quality,
         expires: now_ms() + stream::URL_LIFETIME_MS,
     };
-    Ok(Json(Delivered {
+    Delivered {
         url: state.music.stream_url(&state.music.signer.sign(&grant)),
-        bitrate: feed_bitrate(&entry, feed),
+        bitrate: feed_bitrate(entry, feed),
         codec,
         lossless,
         // What the listener gets: a lossless original in place of a copy that failed is lossless.
         quality: if feed == Feed::Original && lossless { stream::Quality::Lossless } else { quality },
         reason,
-    }))
+    }
 }
 
 /// What a feed of an entry carries, in bits per second: an Opus copy's 256 kbps; a FLAC copy's,
@@ -496,6 +571,24 @@ fn up_now_or_next<'a>(room: &'a RoomState, entry_id: &str) -> Option<(&'a Entry,
     room.next().filter(|e| e.id == entry_id).map(|e| (e, true))
 }
 
+/// What a stream URL is for now, and whether that is only next: refused once its listener left the
+/// room or the entry is no longer up. Of a room of main's, as main last told (crate::music::guests).
+async fn granted(state: &AppState, grant: &Grant) -> Result<(Entry, bool), StatusCode> {
+    let up = if let Some(room) = state.music.guests.get(&grant.channel_id) {
+        if !room.listeners.contains(&grant.user_id) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        room.up(&grant.entry_id).map(|(e, is_next)| (e.clone(), is_next))
+    } else {
+        if state.gateway.voice_connection(&grant.channel_id, &grant.user_id).await.is_none() {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let room = state.music.rooms.get(&grant.channel_id).await;
+        up_now_or_next(&room, &grant.entry_id).map(|(e, is_next)| (e.clone(), is_next))
+    };
+    up.filter(|(entry, _)| state.music.is_ours(entry)).ok_or(StatusCode::GONE)
+}
+
 fn audio_headers(response: &mut Response) {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -513,20 +606,13 @@ pub async fn stream_audio(
         .signer
         .verify(&token, now_ms())
         .ok_or(AppError::Status(StatusCode::UNAUTHORIZED))?;
-    if state.gateway.voice_connection(&grant.channel_id, &grant.user_id).await.is_none() {
-        return Err(AppError::Status(StatusCode::FORBIDDEN));
-    }
-    let room = state.music.rooms.get(&grant.channel_id).await;
-    let Some((entry, mut is_next)) = up_now_or_next(&room, &grant.entry_id) else {
-        return Err(AppError::Status(StatusCode::GONE));
-    };
-    let entry = entry.clone();
+    let (entry, mut is_next) = granted(&state, &grant).await.map_err(AppError::Status)?;
     let range = headers.get(header::RANGE).and_then(|r| r.to_str().ok());
 
     // A preload asking past its first seconds waits until its track is up, rather than failing:
     // a player that buffers ahead then simply has more to play from.
     if is_next && starts_past_head(&state, &entry, grant.quality, range) {
-        if !until_current(&state, &grant.channel_id, &entry.id).await {
+        if !until_current(&state, &grant).await {
             return Err(AppError::Status(StatusCode::GONE));
         }
         is_next = false;
@@ -570,16 +656,15 @@ fn starts_past_head(state: &AppState, entry: &Entry, quality: stream::Quality, r
     stream::parse_range(range, size).is_some_and(|(start, _)| start >= head)
 }
 
-/// Waits until `entry_id` is the room's current track: true then, false once it is neither current
-/// nor next any more, or after [`PRELOAD_WAIT`].
-async fn until_current(state: &AppState, channel_id: &str, entry_id: &str) -> bool {
+/// Waits until the grant's entry is the room's current track: true then, false once it is neither
+/// current nor next any more, its listener is gone, or after [`PRELOAD_WAIT`].
+async fn until_current(state: &AppState, grant: &Grant) -> bool {
     let deadline = tokio::time::Instant::now() + PRELOAD_WAIT;
     while tokio::time::Instant::now() < deadline {
-        let room = state.music.rooms.get(channel_id).await;
-        match up_now_or_next(&room, entry_id) {
-            Some((_, false)) => return true,
-            Some((_, true)) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
-            None => return false,
+        match granted(state, grant).await {
+            Ok((_, false)) => return true,
+            Ok((_, true)) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+            Err(_) => return false,
         }
     }
     false
@@ -650,11 +735,16 @@ async fn ready(mut rx: tokio::sync::watch::Receiver<FetchState>) -> FetchState {
 }
 
 /// Jellyfin failed a stream of the current track: everyone would hit the same wall, so the room
-/// pauses and says why, rather than skipping through a queue the library can't play.
+/// pauses and says why, rather than skipping through a queue the library can't play. A room of
+/// main's is main's to pause: it is told.
 async fn library_down(state: &AppState, grant: &Grant, entry: &Entry, e: reqwest::Error) -> AppError {
     tracing::warn!("Streaming library track {} from Jellyfin: {e}", entry.source_id);
     if e.status().is_some_and(|s| s == reqwest::StatusCode::RANGE_NOT_SATISFIABLE) {
         return AppError::Status(StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+    if state.music.guests.get(&grant.channel_id).is_some() {
+        state.music.guests.note_down(&entry.id);
+        return AppError::Status(StatusCode::BAD_GATEWAY);
     }
     let now = now_ms();
     let paused = state
@@ -781,11 +871,6 @@ pub async fn request_album(
         .fetch_one(&state.db)
         .await?;
     membership::require_admin(&state.db, &user.id, &server_id).await?;
-    let requests = state
-        .music
-        .requests
-        .as_ref()
-        .ok_or_else(|| AppError::not_found("Requests aren't set up on this server"))?;
     let room = state.music.rooms.get(&channel_id).await;
     let entry = room
         .current
@@ -794,20 +879,65 @@ pub async fn request_album(
         .chain(room.queue.iter())
         .find(|e| e.id == body.entry_id && e.source == Source::Youtube)
         .ok_or_else(|| AppError::not_found("That YouTube track isn't in this room"))?;
+    let filed: Filed = match chosen_remote(&state, &channel_id).await? {
+        Some(remote) => remote.ask("request", &json!({ "artist": entry.artist, "title": entry.title })).await?,
+        None => file_request(&state, &entry.artist, &entry.title).await?,
+    };
+    tracing::info!("{} asked for {} by {} ({})", user.username, filed.album, filed.artist, filed.state);
+    Ok(Json(json!(filed)))
+}
+
+/// Asks for a song's album in this server's library.
+pub async fn file_request(state: &AppState, artist: &str, title: &str) -> AppResult<Filed> {
     use crate::music::requests::RequestError;
-    let album = requests.find_album(&entry.artist, &entry.title).await.map_err(|e| match e {
+    let requests = state
+        .music
+        .requests
+        .as_ref()
+        .ok_or_else(|| AppError::not_found("Requests aren't set up on this server"))?;
+    let album = requests.find_album(artist, title).await.map_err(|e| match e {
         RequestError::NotFound => AppError::not_found("MusicBrainz doesn't know this song"),
         RequestError::Refused(why) | RequestError::Unreachable(why) => {
-            tracing::warn!("Finding the album of {}: {why}", entry.title);
+            tracing::warn!("Finding the album of {title}: {why}");
             AppError::new(StatusCode::BAD_GATEWAY, "MusicBrainz isn't answering")
         }
     })?;
-    let filed = requests.file(&album).await.map_err(|e| match e {
+    requests.file(&album).await.map_err(|e| match e {
         RequestError::Refused(why) => AppError::new(StatusCode::BAD_GATEWAY, format!("The library said no: {why}")),
         RequestError::NotFound | RequestError::Unreachable(_) => {
             AppError::new(StatusCode::BAD_GATEWAY, "The library isn't answering")
         }
-    })?;
-    tracing::info!("{} asked for {} by {} ({})", user.username, filed.album, filed.artist, filed.state);
-    Ok(Json(json!(filed)))
+    })
+}
+
+/// A server rooms can have their music from, as the apps list it for admins to choose.
+#[derive(Serialize)]
+pub struct MusicServerView {
+    id: String,
+    name: String,
+    /// It answered this server when last asked.
+    up: bool,
+}
+
+/// GET /api/music/servers: those servers, this one first (used when nobody chose).
+pub async fn list_music_servers(State(state): State<Arc<AppState>>, _user: AuthUser) -> Json<Vec<MusicServerView>> {
+    let music = &state.music;
+    let own = MusicServerView { id: music.own.clone(), name: music.own_name.clone(), up: true };
+    let others = music.remotes.iter().map(|r| MusicServerView { id: r.peer.id.clone(), name: r.peer.name.clone(), up: r.up() });
+    Json(std::iter::once(own).chain(others).collect())
+}
+
+/// A choice of music server from a request: `null` clears it, an id must be one there is.
+pub fn chosen_server(state: &AppState, id: Option<&str>) -> AppResult<Option<String>> {
+    match id {
+        Some(id) if id != state.music.own && state.music.remote(id).is_none() => Err(AppError::bad_request("No such music server")),
+        id => Ok(id.map(String::from)),
+    }
+}
+
+/// A choice by its name, for the audit log.
+pub fn server_name(state: &AppState, id: Option<&str>) -> Option<String> {
+    let id = id?;
+    let name = if id == state.music.own { Some(&state.music.own_name) } else { state.music.remote(id).map(|r| &r.peer.name) };
+    Some(name.map_or(id, |name| name.as_str()).to_string())
 }

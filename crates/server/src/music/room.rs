@@ -46,6 +46,10 @@ impl Source {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub id: String,
+    /// The server it plays from, by id (crate::music::remote): the library it is of, or the one
+    /// that fetches the video. Empty in entries from before there were several: this one.
+    #[serde(default)]
+    pub server: String,
     pub source: Source,
     /// The Jellyfin item id, or the YouTube video id.
     pub source_id: String,
@@ -186,6 +190,11 @@ impl RoomState {
     /// The entry after the current one.
     pub fn next(&self) -> Option<&Entry> {
         self.queue.first()
+    }
+
+    /// The current entry and the next two: what is got ready ahead.
+    pub fn soon(&self) -> impl Iterator<Item = &Entry> {
+        self.current.iter().map(|c| &c.entry).chain(self.queue.iter().take(2))
     }
 
     fn start(entry: Entry, at: i64, readiness: &Readiness, by: Option<By>) -> Current {
@@ -426,6 +435,14 @@ impl Rooms {
         Ok(())
     }
 
+    /// Each room that has something on: its current entry and the next two.
+    pub async fn heads(&self) -> Vec<(String, Option<Entry>, Vec<Entry>)> {
+        let rooms = self.rooms.lock().await;
+        let on = rooms.iter().filter(|(_, s)| s.current.is_some());
+        on.map(|(id, s)| (id.clone(), s.current.as_ref().map(|c| c.entry.clone()), s.queue.iter().take(2).cloned().collect()))
+            .collect()
+    }
+
     /// Channels with a track playing.
     pub async fn playing(&self) -> Vec<String> {
         let rooms = self.rooms.lock().await;
@@ -440,6 +457,7 @@ mod tests {
     fn entry(id: &str, by: &str, seconds: u64) -> Entry {
         Entry {
             id: id.into(),
+            server: String::new(),
             source: Source::Library,
             source_id: format!("item-{id}"),
             title: format!("Song {id}"),

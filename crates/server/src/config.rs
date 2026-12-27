@@ -22,10 +22,14 @@ pub struct Config {
     /// handed to clients) may carry only the media and signalling paths. `LIVEKIT_API_URL`;
     /// empty means `livekit_url` (see [`Config::livekit_api`]).
     pub livekit_api_url: String,
-    /// What the database and admins call that LiveKit among the voice servers
-    /// (crate::voice_servers): `LIVEKIT_ID` and `LIVEKIT_NAME`.
-    pub livekit_id: String,
-    pub livekit_name: String,
+    /// What the database and admins call this server among several, its LiveKit (among the voice
+    /// servers, crate::voice_servers) and its music included: `SERVER_ID` and `SERVER_NAME`.
+    pub server_id: String,
+    pub server_name: String,
+    /// The other Flux servers (`PEERS`, crate::peers), and the one of them that is main
+    /// (`MAIN_SERVER`, by id); None: this one is.
+    pub peers: Vec<crate::peers::Peer>,
+    pub main_server: Option<String>,
     /// The voice servers besides it (`VOICE_SERVERS`).
     pub voice_servers: Vec<crate::voice_servers::VoiceServer>,
     pub upload_dir: String,
@@ -166,8 +170,10 @@ impl Default for Config {
             livekit_api_secret: String::new(),
             livekit_url: "ws://localhost:7880".into(),
             livekit_api_url: String::new(),
-            livekit_id: "main".into(),
-            livekit_name: "Main".into(),
+            server_id: "main".into(),
+            server_name: "Main".into(),
+            peers: Vec::new(),
+            main_server: None,
             voice_servers: Vec::new(),
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
@@ -216,12 +222,20 @@ impl Config {
         let voice_timing = crate::voice_access::Timing::from_env(
             crate::routes::auth::is_test_deployment(&auth_secret),
         );
-        let livekit_id = non_empty("LIVEKIT_ID").unwrap_or(defaults.livekit_id);
-        if !crate::voice_servers::is_id(&livekit_id) {
-            return Err("LIVEKIT_ID must be 1-32 of a-z, 0-9 and -".into());
+        let server_id = non_empty("SERVER_ID").unwrap_or(defaults.server_id);
+        if !crate::voice_servers::is_id(&server_id) {
+            return Err("SERVER_ID must be 1-32 of a-z, 0-9 and -".into());
+        }
+        let peers = match non_empty("PEERS") {
+            Some(json) => crate::peers::parse(&json, &server_id)?,
+            None => defaults.peers,
+        };
+        let main_server = non_empty("MAIN_SERVER").filter(|id| *id != server_id);
+        if main_server.as_ref().is_some_and(|id| !peers.iter().any(|peer| peer.id == *id)) {
+            return Err("MAIN_SERVER must be SERVER_ID or the id of one of PEERS".into());
         }
         let voice_servers = match non_empty("VOICE_SERVERS") {
-            Some(json) => crate::voice_servers::parse(&json, &livekit_id)?,
+            Some(json) => crate::voice_servers::parse(&json, &server_id)?,
             None => defaults.voice_servers,
         };
         Ok(Self {
@@ -237,8 +251,10 @@ impl Config {
             livekit_api_secret: string("LIVEKIT_API_SECRET", defaults.livekit_api_secret),
             livekit_url: string("LIVEKIT_URL", defaults.livekit_url),
             livekit_api_url: string("LIVEKIT_API_URL", defaults.livekit_api_url),
-            livekit_id,
-            livekit_name: non_empty("LIVEKIT_NAME").unwrap_or(defaults.livekit_name),
+            server_id,
+            server_name: non_empty("SERVER_NAME").unwrap_or(defaults.server_name),
+            peers,
+            main_server,
             voice_servers,
             upload_dir: string("UPLOAD_DIR", defaults.upload_dir),
             max_upload_bytes: parsed("MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
@@ -328,8 +344,8 @@ impl Config {
     /// The LiveKit next to this server, as the first of the voice servers.
     pub fn first_voice_server(&self) -> crate::voice_servers::VoiceServer {
         crate::voice_servers::VoiceServer {
-            id: self.livekit_id.clone(),
-            name: self.livekit_name.clone(),
+            id: self.server_id.clone(),
+            name: self.server_name.clone(),
             url: self.livekit_url.clone(),
             api_url: self.livekit_api_url.clone(),
             api_key: self.livekit_api_key.clone(),

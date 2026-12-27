@@ -106,8 +106,10 @@ CREATE TABLE IF NOT EXISTS "servers" (
     -- Old threads are archived and empty ones deleted on their own (crate::threads::clean_up).
     thread_cleanup INTEGER NOT NULL DEFAULT 1,
     -- The voice server its calls go on unless a channel has its own choice: an id of
-    -- crate::voice_servers, or NULL for the first.
-    voice_server TEXT
+    -- crate::voice_servers, or NULL for the first. The same for the server its rooms' music
+    -- comes from (crate::music::remote).
+    voice_server TEXT,
+    music_server TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "channels" (
@@ -125,7 +127,9 @@ CREATE TABLE IF NOT EXISTS "channels" (
     -- The voice server admins chose for its calls (NULL: the community's default), and the one its
     -- latest call was placed on (crate::voice_servers).
     voice_server TEXT,
-    voice_on TEXT
+    voice_on TEXT,
+    -- The server admins chose for its music (NULL: the community's default).
+    music_server TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "messages" (

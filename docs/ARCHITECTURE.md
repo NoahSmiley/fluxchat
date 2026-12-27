@@ -888,6 +888,19 @@ call's encryption leaf too, so nothing re-keys. With no rejoin, they leave as th
 A connection whose session was signed out leaves at once. `docs/E2EE.md` ("How a change happens") has
 the rules.
 
+**Several servers.** A community can be run by several Flux servers, in different homes, each this same
+program and able to do every job (`crates/server/src/peers.rs`). One is main: it signs people in and
+holds the chat, the rooms, the permissions and every queue. `PEERS` lists the others, `MAIN_SERVER`
+names the main one; the same on all of them, and changed by hand. Two servers that both think they are
+main would each take messages the other never sees, so nobody but the people who run them sets it.
+
+- *A server that isn't main* refuses everything a client asks (421, `reason: "not-main"`, with main's
+  address), except the music's audio and covers, which clients come for with an address main gave them.
+  It makes no accounts, runs no timers of the community's and removes nobody from calls: it can't know
+  who is in one.
+- *Between servers* every request (`POST /api/peer/...`) carries the key the two share, over https (or
+  on one machine). Only main is answered.
+
 **Voice servers.** Calls can run on more than one LiveKit, in different homes perhaps, each with its
 own key pair and upload (`crates/server/src/voice_servers.rs`). The first is the one beside the server
 (`LIVEKIT_*`), the others are listed in `VOICE_SERVERS`; with only the first, none of this does
@@ -985,6 +998,20 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
     `UPLOAD_DIR/music-cache/youtube` (2 GB at most, files unplayed for 7 days deleted), trying the
     visionos client first (the default clients make a download wait out an ad); listeners stream that
     copy. The next two YouTube entries are fetched ahead. The server updates `yt-dlp` daily.
+  - *Whose library.* With several Flux servers, admins choose for each room whose music it is (its
+    right-click menu, "Music from"; `channels.music_server`), and a default for the community (Server
+    settings, Overview; `servers.music_server`): that server's library, its YouTube fetches, its
+    ffmpeg and its upload (`crates/server/src/music/remote.rs`). Main keeps the queue and the timeline
+    either way. It passes on each search and each new track (`/api/peer/music/...`), and every
+    second tells the other server what is on in its rooms and who is there (`sync`; four times a
+    second while a track isn't ready, and at once when a room changes), hearing back whether each
+    track is ready, at what gain it plays, and whether a listener found the library down. Listeners
+    stream from the other server directly, by a URL it signs, checked against what main last told it:
+    only to the people in the room, only what is up. An entry says which server it plays from
+    (`server`), so a new choice is for new tracks and the queue plays on as it is. When a music server
+    is away, searches and additions say so, and after 20 seconds out of main's reach a room playing
+    from it pauses with a notice; nothing switches by itself. The lossless budget, and the screen
+    share that suspends it, are those of the server that plays.
   - *The timeline.* The server owns each room's queue and timeline (`music_rooms`, one row per channel,
     going with it): the server time at which the current track's position 0 plays, or the position
     while paused. A library track starts once its Opus copy is made and it is measured (volume

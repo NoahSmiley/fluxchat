@@ -300,6 +300,8 @@ pub struct Server {
     pub thread_cleanup: bool,
     /// The voice server calls go on by default (crate::voice_servers); null: the first.
     pub voice_server: Option<String>,
+    /// The server rooms' music comes from by default (crate::music::remote); null: this one.
+    pub music_server: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -311,6 +313,7 @@ pub struct ServerWithRole {
     pub created_at: String,
     pub thread_cleanup: bool,
     pub voice_server: Option<String>,
+    pub music_server: Option<String>,
     pub role: String,
 }
 
@@ -336,6 +339,8 @@ pub struct Channel {
     pub created_at: String,
     /// The voice server admins chose for its calls (crate::voice_servers); null: the default.
     pub voice_server: Option<String>,
+    /// The server admins chose for its music (crate::music::remote); null: the default.
+    pub music_server: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

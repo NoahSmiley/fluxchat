@@ -90,6 +90,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "servers" ADD COLUMN voice_server TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN voice_server TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN voice_on TEXT"#,
+    // Several servers' music (crate::music::remote): the community's default, a channel's own.
+    r#"ALTER TABLE "servers" ADD COLUMN music_server TEXT"#,
+    r#"ALTER TABLE "channels" ADD COLUMN music_server TEXT"#,
     // Signing in takes a username however its letters are cased (accounts::find_login), so two may
     // not differ only there. A database that already has such a pair keeps it, with a warning.
     r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_user_username_any_case ON "user"(LOWER(username))"#,

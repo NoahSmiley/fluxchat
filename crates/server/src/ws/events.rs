@@ -299,6 +299,8 @@ pub enum ServerEvent {
         thread_cleanup: bool,
         /// The voice server calls go on by default (crate::voice_servers); null: the first.
         voice_server: Option<String>,
+        /// The server rooms' music comes from by default (crate::music::remote); null: this one.
+        music_server: Option<String>,
     },
     MemberJoined {
         server_id: String,
@@ -330,6 +332,8 @@ pub enum ServerEvent {
         bitrate: Option<i64>,
         /// The voice server admins chose for its calls (crate::voice_servers); null: the default.
         voice_server: Option<String>,
+        /// The server admins chose for its music (crate::music::remote); null: the default.
+        music_server: Option<String>,
     },
     /// The call in this channel moved to another voice server: everyone in it asks for new tokens
     /// and joins again there (crate::voice_servers).

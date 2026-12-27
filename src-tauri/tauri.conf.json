@@ -40,12 +40,14 @@
           "data:",
           "blob:",
           "https://flux.athion.me",
+          "https://flux.trevorkerney.dev",
           "https://i.ytimg.com"
         ],
         "media-src": [
           "'self'",
           "blob:",
-          "https://flux.athion.me"
+          "https://flux.athion.me",
+          "https://flux.trevorkerney.dev"
         ],
         "font-src": [
           "'self'",
