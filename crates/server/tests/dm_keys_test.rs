@@ -76,7 +76,7 @@ fn backup(expected: i64, key: &str) -> Value {
     }))
 }
 
-/// A grant for the DM key change `body` is; test deployments hand one out without Athion. Key
+/// A grant for the DM key change `body` is; test deployments hand one out without the password. Key
 /// changes need one (tests/reauth_test.rs); these tests are about the rest, so every write
 /// carries one (none for a body that isn't valid).
 async fn grant(server: &TestServer, token: &str, body: &Value) -> String {

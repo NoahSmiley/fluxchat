@@ -185,6 +185,11 @@ import Testing
         #expect(say(try logged("emoji_create", "emoji", "blob")) == "noah added the emoji :blob:")
         #expect(say(try logged("server_update", "server", "flux", details: #"{"name":{"from":"flux","to":"Athion"}}"#)) == "noah renamed the server flux to Athion")
         #expect(say(try logged("server_update", "server", "flux", details: #"{"threadCleanup":{"from":true,"to":false}}"#)) == "noah turned off automatic thread cleanup")
+        #expect(say(try logged("invite_create", "invite", "Keaton")) == "noah made an invite for Keaton")
+        #expect(say(try logged("invite_create", "invite", nil)) == "noah made an invite")
+        #expect(say(try logged("member_password_code")) == "noah made a code to reset tim's password")
+        #expect(say(try logged("code_cancel", "invite", "tim", details: #"{"kind":"reset"}"#)) == "noah cancelled the password code for tim")
+        #expect(say(try logged("code_cancel", "invite", nil, details: #"{"kind":"invite"}"#)) == "noah cancelled an invite")
         #expect(say(try logged("something_new")) == "noah made a change")
     }
 

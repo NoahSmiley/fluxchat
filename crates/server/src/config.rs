@@ -50,19 +50,9 @@ pub struct Config {
     /// How long a call keeps the seat of a connection that dropped (ws::handler::voice): 15
     /// seconds. Fixed; tests shorten it.
     pub voice_grace: std::time::Duration,
-    pub athion_url: String,
-    /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion checks the Athion
-    /// password (routes::auth::password) and redeems setup codes only for a request carrying it.
-    /// Without it, neither works, so key changes can't be confirmed; signing in on Athion's page
-    /// doesn't need it.
-    pub athion_app_secret: Option<String>,
-    /// How long a fresh confirmation with the Athion password allows a DM key change
+    /// How long a fresh confirmation with the password allows a DM key change
     /// (crate::reauth). Fixed; tests shorten it.
     pub reauth_window: std::time::Duration,
-    /// How long Athion's answer about an account's DM vault (its epoch, and whether it has one)
-    /// is kept before Athion is asked again (routes::auth::password, `vault_status`): 30 seconds.
-    /// Fixed; tests shorten it.
-    pub vault_status_fresh: std::time::Duration,
     /// How often partners may hear a 0.6 upload's DM key change (routes::keys). Fixed; tests
     /// shorten it.
     pub key_announce_every: std::time::Duration,
@@ -77,18 +67,14 @@ pub struct Config {
     /// Proxies besides one on this machine whose `X-Forwarded-For` names the client, for limits
     /// per address (crate::limits::client_address; TRUSTED_PROXIES, comma-separated addresses).
     pub trusted_proxies: Vec<std::net::IpAddr>,
-    /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
-    /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
-    pub sign_in_starts_per_minute: usize,
-    /// Most checks of the Athion password (confirmations of key changes, and the rest:
-    /// routes::auth::password) one computer (a session that said which computer it is) may start
-    /// per minute, or one session that never said (routes::auth::sso, approval_start_allowed).
+    /// Most checks of the password (confirmations of key changes, and the rest:
+    /// routes::auth::password, may_confirm) one computer (a session that said which computer it is)
+    /// may start per minute, or one session that never said.
     pub approval_starts_per_minute: usize,
-    /// Most approvals all of a user's sessions that never said which computer they are (fresh
+    /// Most of them all of a user's sessions that never said which computer they are (fresh
     /// sign-ins, old apps) may start per minute together.
     pub approval_starts_by_others_per_minute: usize,
-    /// Most approvals one user may start per minute in all, to keep Athion's budget for
-    /// everyone...
+    /// Most of them one user may start per minute in all...
     pub approval_starts_per_user_per_minute: usize,
     /// ...except that each computer may start this many a minute whatever the others started, so
     /// no other session holds off the person's own computer (removing one, setting up, starting
@@ -193,16 +179,12 @@ impl Default for Config {
             gateway_ping_every: std::time::Duration::from_secs(30),
             gateway_silence_limit: std::time::Duration::from_secs(75),
             voice_grace: std::time::Duration::from_secs(15),
-            athion_url: "https://www.athion.me".into(),
-            athion_app_secret: None,
             reauth_window: std::time::Duration::from_secs(5 * 60),
-            vault_status_fresh: std::time::Duration::from_secs(30),
             key_announce_every: std::time::Duration::from_secs(2),
             dm_shares_per_minute: 6,
             dm_backup_writes_per_minute: 30,
             dm_backup_refusals_per_minute: 20,
             trusted_proxies: Vec::new(),
-            sign_in_starts_per_minute: 10,
             approval_starts_per_minute: 6,
             approval_starts_by_others_per_minute: 6,
             approval_starts_per_user_per_minute: 30,
@@ -274,10 +256,7 @@ impl Config {
             gateway_ping_every: defaults.gateway_ping_every,
             gateway_silence_limit: defaults.gateway_silence_limit,
             voice_grace: defaults.voice_grace,
-            athion_url: string("ATHION_URL", defaults.athion_url),
-            athion_app_secret: non_empty("ATHION_APP_SECRET"),
             reauth_window: defaults.reauth_window,
-            vault_status_fresh: defaults.vault_status_fresh,
             key_announce_every: defaults.key_announce_every,
             dm_shares_per_minute: defaults.dm_shares_per_minute,
             dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,
@@ -285,7 +264,6 @@ impl Config {
             trusted_proxies: non_empty("TRUSTED_PROXIES")
                 .map(|list| list.split(',').filter_map(|a| a.trim().parse().ok()).collect())
                 .unwrap_or_default(),
-            sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
             approval_starts_per_minute: defaults.approval_starts_per_minute,
             approval_starts_by_others_per_minute: defaults.approval_starts_by_others_per_minute,
             approval_starts_per_user_per_minute: defaults.approval_starts_per_user_per_minute,

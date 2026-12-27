@@ -1,43 +1,40 @@
 //! Review 6 of the DM keys (2026-12-07, cleanup 42ff062a). Each test states what the design
 //! promises and FAILS while the problem is there. Nothing here changes the server. Approvals are
-//! confirmations with the Athion password now (routes/auth/password.rs `confirm`), counted as the
+//! confirmations with the password now (routes/auth/password.rs `confirm`), counted as the
 //! approvals they replace were.
 
 mod common;
 
 use axum::http::StatusCode;
 use axum_test::TestServer;
-use common::athion::{self, Account, Athion};
+use common::accounts::{auth_key, user_with_password};
 use flux_server::config::Config;
 use serde_json::{json, Value};
 
-/// The server with the approval limits as deployed (config.rs), everything else as in tests, on
-/// an Athion where Alice has her password.
-async fn deployed_limits() -> (TestServer, sqlx::SqlitePool, Athion) {
-    let athion = Athion::serve(vec![Account::new("alice")]).await;
+/// The server with the approval limits as deployed (config.rs), everything else as in tests.
+async fn deployed_limits() -> (TestServer, sqlx::SqlitePool) {
     let pool = common::setup_test_db().await;
     let deployed = Config::default();
     let config = Config {
-        athion_url: athion.url.clone(),
         approval_starts_per_minute: deployed.approval_starts_per_minute,
         approval_starts_by_others_per_minute: deployed.approval_starts_by_others_per_minute,
         approval_starts_per_user_per_minute: deployed.approval_starts_per_user_per_minute,
         approval_starts_reserved_per_minute: deployed.approval_starts_reserved_per_minute,
         ..common::test_config()
     };
-    (common::serve(pool.clone(), config), pool, athion)
+    (common::serve(pool.clone(), config), pool)
 }
 
 fn key(n: u64) -> String {
     common::public_key(n)
 }
 
-/// Confirms the change `binding` names with the password of `whose` (common::athion).
+/// Confirms the change `binding` names with the password of `whose` (common::accounts).
 async fn start(server: &TestServer, token: &str, whose: &str, binding: &Value) -> StatusCode {
     server
         .post("/api/auth/password/confirm")
         .authorization_bearer(token.to_string())
-        .json(&json!({ "authKey": athion::auth_key(whose), "binding": binding }))
+        .json(&json!({ "authKey": auth_key(whose), "binding": binding }))
         .await
         .status_code()
 }
@@ -50,8 +47,8 @@ async fn start(server: &TestServer, token: &str, whose: &str, binding: &Value) -
 /// allowed.) Failed then: 429.
 #[tokio::test]
 async fn review6_a_stolen_session_cant_hold_off_setting_up() {
-    let (server, pool, _athion) = deployed_limits().await;
-    let (alice, mac) = common::create_test_user(&pool, "alice").await;
+    let (server, pool) = deployed_limits().await;
+    let (alice, mac) = user_with_password(&pool, "alice").await;
     let thief = flux_server::auth::create_session(&pool, &alice).await.unwrap();
     // Each computer says which computer it is on every start (touch_device), before anything else.
     server.put("/api/users/me/dm-devices/alice-mac-000000").authorization_bearer(&mac).await.assert_status(StatusCode::NO_CONTENT);
@@ -65,13 +62,13 @@ async fn review6_a_stolen_session_cant_hold_off_setting_up() {
 
 /// R6-5. Alice's laptop is stolen; she has no recovery key and no other computer, so she starts
 /// over on a new computer, which is locked (no version seals it): it is "another session". The
-/// thief signs in to Flux in the laptop's browser (one click while Athion is signed in there) and
+/// thief has a session from the laptop that never said which computer it is, and
 /// tries passwords with that session: the other sessions' shared 6 a minute are the thief's,
 /// and Alice's start over, the only way to cut the laptop off, never goes. Failed then: 429.
 #[tokio::test]
 async fn review6_a_stolen_session_cant_hold_off_starting_over() {
-    let (server, pool, _athion) = deployed_limits().await;
-    let (alice, laptop) = common::create_test_user(&pool, "alice").await;
+    let (server, pool) = deployed_limits().await;
+    let (alice, laptop) = user_with_password(&pool, "alice").await;
     // Set up from the laptop, the backup key sealed for it.
     let mut first = common::as_computer(json!({
         "expectedVersion": 0, "publicKey": key(1), "sealedKey": "c2VhbGVk",

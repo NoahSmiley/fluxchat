@@ -5,7 +5,7 @@ import type { DMMessage } from "@/types/shared.js";
 
 vi.mock("../../lib/ws.js", () => ({ gateway: { send: vi.fn(), on: vi.fn(), onConnect: vi.fn() } }));
 vi.mock("../crypto.js", () => ({
-  useCryptoStore: { getState: () => ({ mode: "ready", dmsOpened: vi.fn(), decryptDM: vi.fn(async () => "text") }), subscribe: vi.fn() },
+  useCryptoStore: { getState: () => ({ mode: "ready", decryptDM: vi.fn(async () => "text") }), subscribe: vi.fn() },
 }));
 
 import { newMessages, useDMStore } from "@/stores/dm/store.js";

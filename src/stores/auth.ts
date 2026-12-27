@@ -3,13 +3,13 @@ import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { getStoredToken, setStoredToken } from "@/lib/api/base.js";
 import { dbg } from "@/lib/debug.js";
-import { signInWithCode } from "@/lib/setup-code.js";
-import { needsUpgrade, passwordErrorText, passwordKeys, pinKdf, upgradeSignIn, type PasswordKeys } from "./password.js";
+import type { Kdf } from "@/lib/password/derive.js";
+import { newPasswordKeys, passwordErrorText, passwordKeys, pinKdf, type PasswordKeys } from "./password.js";
 
 /** How long the session check at launch may take before sign-in says the server is out of reach. */
 const SESSION_CHECK_TIMEOUT_MS = 10_000;
 /** Why the sign-in page shows after the server ended this session. */
-export const SESSION_ENDED_TEXT = "You were signed out. If your Athion password changed, sign in with the new one: this computer keeps your messages.";
+export const SESSION_ENDED_TEXT = "You were signed out. If your password changed, sign in with the new one: this computer keeps your messages.";
 /** How long a password sign-in's keys wait for the DM keys to start, at most (src/stores/crypto.ts). */
 const SIGN_IN_KEYS_MS = 5 * 60_000;
 
@@ -19,16 +19,20 @@ interface AuthState {
   error: string | null;
   /** A password is being checked: deriving its keys takes a moment. */
   signingIn: boolean;
-  /** A setup code is being checked. */
-  redeeming: boolean;
+  /** A code is being checked. */
+  checkingCode: boolean;
   initialize: () => Promise<void>;
   /**
-   * Signs in with an email or username and the Athion password (which isn't sent, but once for an
-   * account from before Athion's new scheme, which moves over on the way); whether it did.
+   * Signs in with a username and password (which isn't sent); whether it did.
    */
   passwordSignIn: (login: string, password: string) => Promise<boolean>;
-  /** Signs in with the code someone was given (src/lib/setup-code.ts); whether it did. */
-  redeemCode: (code: string) => Promise<boolean>;
+  /** What the code someone was given is for (it stays unused), or null when it doesn't work. */
+  checkCode: (code: string) => Promise<api.CodePurpose | null>;
+  /**
+   * Uses the code: an account named `username` with this password, or the new password of the
+   * account it is for. Signs in with it; whether it did.
+   */
+  redeemCode: (code: string, purpose: api.CodePurpose, username: string, password: string) => Promise<boolean>;
   /** Clears what the last sign-in said went wrong. */
   clearError: () => void;
   localSignIn: (username: string) => Promise<void>;
@@ -59,112 +63,130 @@ export function takeSignInKeys(userId: string): { keys: PasswordKeys; vault: api
   return held?.userId === userId ? { keys: held.keys, vault: held.vault } : null;
 }
 
-export const useAuthStore = create<AuthState>((set, get) => ({
-  user: null,
-  loading: true,
-  error: null,
-  signingIn: false,
-  redeeming: false,
+export const useAuthStore = create<AuthState>((set, get) => {
+  /** The server signed this app in with the password's keys: the DM keys finish with them, and the cost is pinned. */
+  const signedIn = async (result: { user: SessionUser; vault: api.DmVault }, keys: PasswordKeys, kdf: Kdf, login: string) => {
+    pinKdf(result.user, kdf, login);
+    holdSignInKeys({ userId: result.user.id, keys, vault: result.vault });
+    // It has signed in by now: failing to hear more of the account isn't failing to, and a code is used.
+    const session = await api.getSession().catch(() => null);
+    set({ user: session ?? result.user, signingIn: false });
+  };
 
-  passwordSignIn: async (login, password) => {
-    if (get().signingIn) return false;
-    set({ error: null, signingIn: true });
-    try {
-      let keys = await passwordKeys(login, password);
-      let result: Awaited<ReturnType<typeof api.passwordLogin>>;
+  return {
+    user: null,
+    loading: true,
+    error: null,
+    signingIn: false,
+    checkingCode: false,
+
+    passwordSignIn: async (login, password) => {
+      if (get().signingIn) return false;
+      set({ error: null, signingIn: true });
       try {
-        result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
+        const { kdf, ...keys } = await passwordKeys(login, password);
+        const result = await api.passwordLogin({ login: login.trim(), authKey: keys.authKey });
+        await signedIn(result, keys, kdf, login);
+        return true;
       } catch (err) {
-        if (!needsUpgrade(err)) throw err;
-        // An account from before Athion's new scheme: it moves over now, with this same password,
-        // and signs in with the keys it has from then on (docs/E2EE.md, "An account from before").
-        ({ result, keys } = await upgradeSignIn(login.trim(), password));
+        dbg("auth", "password sign-in failed", err);
+        set({ signingIn: false, error: passwordErrorText(err, "Wrong username or password.") });
+        return false;
       }
-      pinKdf(result.user, keys.kdf, login);
-      const { kdf: _kdf, ...derived } = keys;
-      holdSignInKeys({ userId: result.user.id, keys: derived, vault: result.vault });
-      set({ user: (await api.getSession()) ?? result.user, signingIn: false });
-      return true;
-    } catch (err) {
-      dbg("auth", "password sign-in failed", err);
-      set({ signingIn: false, error: passwordErrorText(err, "Wrong email, username or password.") });
-      return false;
-    }
-  },
+    },
 
-  redeemCode: async (code) => {
-    set({ error: null, redeeming: true });
-    try {
-      await signInWithCode(code);
-      set({ user: await api.getSession(), redeeming: false });
-      return true;
-    } catch (err) {
-      dbg("auth", "setup code failed", err);
-      set({ redeeming: false, error: err instanceof Error ? err.message : "That code didn't work. Try again." });
-      return false;
-    }
-  },
+    checkCode: async (code) => {
+      if (get().checkingCode) return null;
+      set({ error: null, checkingCode: true });
+      try {
+        return await api.checkCode(code);
+      } catch (err) {
+        dbg("auth", "checking a code failed", err);
+        set({ error: passwordErrorText(err) });
+        return null;
+      } finally {
+        set({ checkingCode: false });
+      }
+    },
 
-  clearError: () => set({ error: null }),
+    redeemCode: async (code, purpose, username, password) => {
+      if (get().signingIn) return false;
+      set({ error: null, signingIn: true });
+      try {
+        const { keys, credentials } = await newPasswordKeys(password);
+        const result = purpose.kind === "invite"
+          ? await api.joinWithCode({ code, username: username.trim(), ...credentials })
+          : await api.resetWithCode({ code, ...credentials });
+        await signedIn(result, keys, credentials.kdf, result.user.username);
+        return true;
+      } catch (err) {
+        dbg("auth", "using a code failed", err);
+        set({ signingIn: false, error: passwordErrorText(err) });
+        return false;
+      }
+    },
 
-  // A server that takes the connection but never answers would keep the loading screen up for
-  // good: after SESSION_CHECK_TIMEOUT_MS the app lands on sign-in and says why. A late answer is
-  // dropped, so it can't sign you in from under the sign-in page.
-  initialize: async () => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), SESSION_CHECK_TIMEOUT_MS);
-    });
-    // A session this computer kept that the server no longer takes was ended there (the password
-    // changed): the sign-in page says so. The keys stay on this computer.
-    const hadSession = !!getStoredToken();
-    try {
-      const session = await Promise.race([api.getSession(), timedOut]);
-      if (session === "timeout") dbg("auth", "the session check got no answer");
-      if (session === null && hadSession) setStoredToken(null);
-      set(session === "timeout"
-        ? { user: null, loading: false, error: "Can't reach the server" }
-        : { user: session ?? null, loading: false, ...(session === null && hadSession && { error: SESSION_ENDED_TEXT }) });
-    } catch (err) {
-      dbg("auth", "initialize failed", err);
-      set({ user: null, loading: false, error: "Can't reach the server" });
-    } finally {
-      clearTimeout(timer);
-    }
-  },
+    clearError: () => set({ error: null }),
 
-  localSignIn: async (username) => {
-    set({ error: null });
-    try {
-      await api.localSignIn(username);
-      set({ user: await api.getSession() });
-    } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Local sign-in failed" });
-    }
-  },
+    // A server that takes the connection but never answers would keep the loading screen up for
+    // good: after SESSION_CHECK_TIMEOUT_MS the app lands on sign-in and says why. A late answer is
+    // dropped, so it can't sign you in from under the sign-in page.
+    initialize: async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), SESSION_CHECK_TIMEOUT_MS);
+      });
+      // A session this computer kept that the server no longer takes was ended there (the password
+      // changed): the sign-in page says so. The keys stay on this computer.
+      const hadSession = !!getStoredToken();
+      try {
+        const session = await Promise.race([api.getSession(), timedOut]);
+        if (session === "timeout") dbg("auth", "the session check got no answer");
+        if (session === null && hadSession) setStoredToken(null);
+        set(session === "timeout"
+          ? { user: null, loading: false, error: "Can't reach the server" }
+          : { user: session ?? null, loading: false, ...(session === null && hadSession && { error: SESSION_ENDED_TEXT }) });
+      } catch (err) {
+        dbg("auth", "initialize failed", err);
+        set({ user: null, loading: false, error: "Can't reach the server" });
+      } finally {
+        clearTimeout(timer);
+      }
+    },
 
-  logout: async () => {
-    holdSignInKeys(null);
-    try {
-      await api.signOut();
-    } catch (err) {
-      dbg("auth", "sign-out request failed", err);
-    }
-    set({ user: null });
-  },
+    localSignIn: async (username) => {
+      set({ error: null });
+      try {
+        await api.localSignIn(username);
+        set({ user: await api.getSession() });
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : "Local sign-in failed" });
+      }
+    },
 
-  sessionEnded: () => {
-    holdSignInKeys(null);
-    setStoredToken(null);
-    set({ user: null, error: SESSION_ENDED_TEXT });
-  },
+    logout: async () => {
+      holdSignInKeys(null);
+      try {
+        await api.signOut();
+      } catch (err) {
+        dbg("auth", "sign-out request failed", err);
+      }
+      set({ user: null });
+    },
 
-  updateProfile: async (update) => {
-    // Presence is owned by setMyStatus; don't let the profile response roll it back.
-    const { status: _status, ...profile } = await api.updateUserProfile(update);
-    const { user } = get();
-    if (user) set({ user: { ...user, ...profile } });
-  },
-}));
+    sessionEnded: () => {
+      holdSignInKeys(null);
+      setStoredToken(null);
+      set({ user: null, error: SESSION_ENDED_TEXT });
+    },
+
+    updateProfile: async (update) => {
+      // Presence is owned by setMyStatus; don't let the profile response roll it back.
+      const { status: _status, ...profile } = await api.updateUserProfile(update);
+      const { user } = get();
+      if (user) set({ user: { ...user, ...profile } });
+    },
+  };
+});
 
 useAuthStore.getState().initialize();

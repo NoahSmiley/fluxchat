@@ -51,7 +51,7 @@ export interface DMKeysApi {
   getPublicKeys(userId: string): Promise<PublicKeyHistory>;
   getKeyBackup(version?: number): Promise<{ backup: KeyBackup | null }>;
   listKeyBackups(): Promise<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>;
-  /** `grant`: a fresh Athion approval, which a version that changes the account's key needs. */
+  /** `grant`: a fresh confirmation with the password, which a version that changes the account's key needs. */
   putKeyBackup(write: KeyBackupWrite, grant?: string): Promise<{ version: number; createdAt?: string }>;
   touchDevice(deviceId: string, claim?: DeviceClaim): Promise<void>;
   listDevices(): Promise<DeviceSeen[]>;
@@ -164,12 +164,12 @@ export class DMKeysLocked extends Error {
 }
 
 /**
- * The server wants a fresh Athion approval for this key change (starting over, removing a
+ * The server wants a fresh confirmation for this key change (starting over, removing a
  * computer): there was none, or it ran out (they last five minutes) or was used.
  */
 export class ApprovalNeeded extends Error {
   constructor() {
-    super("Changing your encryption key needs you to approve it in Athion first");
+    super("Changing your encryption key needs your password first");
   }
 }
 
@@ -2250,7 +2250,7 @@ export class DMKeyAccount {
       if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
       const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data, createdAt: backup.createdAt }, false, backup);
       // Replaced by a computer of the account, or the key changed in ways this can't check: an
-      // older vault (one a reset by email replaced). And never back to an account key this computer
+      // older vault (one a password reset replaced). And never back to an account key this computer
       // saw replaced (a removal, starting over): that is a server gone back, which Put mine back
       // mends, not the password.
       const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);

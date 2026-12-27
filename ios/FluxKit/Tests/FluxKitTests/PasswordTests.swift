@@ -132,7 +132,7 @@ import Testing
         }
         // Bits past the 16th byte are dropped, as atob drops them.
         #expect(try Password.saltBytes("AAECAwQFBgcICQoLDA0ODx") == Data(0..<16))
-        #expect(Password.WeakKdf().localizedDescription == "Athion asked for a password check this app doesn't do. Try again later.")
+        #expect(Password.WeakKdf().localizedDescription == "The server asked for a password check this app doesn't do. Try again later.")
         // What Argon2 itself refuses is an error, not a key.
         #expect(throws: Password.Argon2Failed.self) { try Password.argon2Master(password: "x", salt: Data(count: 4), kdf: Self.cheap) }
         #expect(throws: Password.Argon2Failed.self) {

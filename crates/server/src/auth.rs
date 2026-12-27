@@ -104,7 +104,7 @@ pub fn is_expired(expires_at: &str) -> bool {
 }
 
 /// Starts a session for `user_id` and returns its token.
-pub async fn create_session(db: &SqlitePool, user_id: &str) -> sqlx::Result<String> {
+pub async fn create_session(db: impl sqlx::SqliteExecutor<'_>, user_id: &str) -> sqlx::Result<String> {
     let token = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now();
     sqlx::query(

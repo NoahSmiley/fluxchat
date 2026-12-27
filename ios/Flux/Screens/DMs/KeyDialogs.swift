@@ -89,8 +89,8 @@ private struct PasswordInput: View {
     @Binding var password: String
     let invalid: Bool
     let submit: () -> Void
-    /// PasswordField's own "Your Athion password"; none under a "Your password" label (DialogField).
-    var prompt = "Your Athion password"
+    /// PasswordField's own "Your password"; none under a "Your password" label (DialogField).
+    var prompt = "Your password"
     var label = "Password"
     @FocusState private var focused: Bool
 
@@ -134,10 +134,10 @@ struct PasswordSheet: View {
 
     private var text: String {
         switch kind {
-        case .unlock: session.keys.stuck ? stuckText : "Your Athion password. Until this phone is unlocked, you can't send messages from it."
-        case .setUp: "It's your Athion password. With it, any computer you sign in on can read your messages."
+        case .unlock: session.keys.stuck ? stuckText : "Until this phone is unlocked, you can't send messages from it."
+        case .setUp: "With it, any computer you sign in on can read your messages."
         case .reset: resetText
-        case .moving: "It's your Athion password. Your messages then open with it on a new computer, in place of your recovery key."
+        case .moving: "Your messages then open with it on a new computer, in place of your recovery key."
         case .untrusted: "If you started over on another computer, this phone takes your account's new key."
         }
     }

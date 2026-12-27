@@ -24,8 +24,8 @@ describe("the DM keys store", () => {
   });
 
   it("forgets the account's state on signing out", async () => {
-    useCryptoStore.setState({ stuck: true, needsPassword: true, change: { what: { kind: "start-over" }, busy: false, error: null } });
+    useCryptoStore.setState({ stuck: true, passwordChanged: true, change: { what: { kind: "start-over" }, busy: false, error: null } });
     useAuthStore.setState({ user: null });
-    expect(useCryptoStore.getState()).toMatchObject({ mode: "starting", stuck: false, needsPassword: false, change: null, restore: null });
+    expect(useCryptoStore.getState()).toMatchObject({ mode: "starting", stuck: false, passwordChanged: false, change: null, restore: null });
   });
 });

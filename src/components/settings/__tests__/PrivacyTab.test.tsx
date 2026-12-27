@@ -36,12 +36,12 @@ describe("Settings, Privacy", () => {
     expect(openChange).toHaveBeenCalledWith({ kind: "remove", deviceId: "d-old", deviceName: "Old laptop" });
   });
 
-  it("on a ready computer, lets a new computer open the messages after a reset by email: the password moves the keys", async () => {
+  it("on a ready computer, lets a new computer open the messages after the password changed elsewhere: the password moves the keys", async () => {
     const enterPassword = vi.fn(async () => null);
     useCryptoStore.setState({ mode: "ready", alert: null, enterPassword });
     await show();
     expect(text()).toContain("Let a new computer open your messages");
-    expect(text()).toContain("After your password changes or is reset by email, a new computer can't open your messages until you enter the new password on a computer that has them.");
+    expect(text()).toContain("After your password changes on another computer or is reset, a new computer can't open your messages until you enter the new password on a computer that has them.");
     await act(async () => button("Enter password")!.click());
     const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Password"]')!;
     act(() => type(input, "correct horse battery staple"));
@@ -67,7 +67,7 @@ describe("Settings, Privacy", () => {
     const enterPassword = vi.fn(async () => null);
     useCryptoStore.setState({ mode: "ready", onRecoveryKey: true, enterPassword });
     await show();
-    expect(text()).toContain("Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.");
+    expect(text()).toContain("Flux now opens your messages with your password. Enter it once on this computer to finish moving.");
     // One way in, not two.
     expect(text()).not.toContain("Let a new computer open your messages");
     act(() => type(document.querySelector<HTMLInputElement>('input[aria-label="Password"]')!, "correct horse battery staple"));
@@ -75,11 +75,11 @@ describe("Settings, Privacy", () => {
     expect(enterPassword).toHaveBeenCalledWith("correct horse battery staple");
   });
 
-  it("after a reset by email: the new password, right here, and why it matters on this computer", async () => {
+  it("after the password changed elsewhere: the new password, right here, and why it matters on this computer", async () => {
     const enterPassword = vi.fn(async () => null);
-    useCryptoStore.setState({ mode: "ready", resetByEmail: true, enterPassword });
+    useCryptoStore.setState({ mode: "ready", passwordChanged: true, enterPassword });
     await show();
-    expect(text()).toContain("Your Athion password changed (reset by email, or changed on another computer or on athion.me). Enter the new one here: this computer has your messages");
+    expect(text()).toContain("Your password changed (on another computer, or with a code from an admin). Enter the new one here: this computer has your messages");
     expect(text()).toContain("Until then, don't reinstall Flux or clear its data on this computer.");
     // One way in, not two.
     expect(text()).not.toContain("Let a new computer open your messages");

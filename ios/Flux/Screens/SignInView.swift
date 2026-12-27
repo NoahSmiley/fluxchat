@@ -1,15 +1,13 @@
 import FluxDM
 import SwiftUI
 
-/// Sign in, as the desktop does (src/pages/LoginPage.tsx): the mark, one title, and the Athion
-/// password with an email or a username. The password stays on the phone: its keys are worked out
-/// here and only what proves it goes to Athion, and the same keys open the DM keys after. The
-/// desktop's other way in is a setup code; until the phone takes one, its other way is Athion's
-/// own page, in a sign-in sheet. The panel hangs from a fixed point a little above the middle, so
-/// the mark and title stay put while a line comes and goes under them.
+/// Sign in, as the desktop does (src/pages/LoginPage.tsx): the mark, one title, and the username and
+/// password. The password stays on the phone: its keys are worked out here and only what proves it
+/// goes to the server, and the same keys open the DM keys after. Codes (making an account, choosing
+/// a new password) are the desktop app's: a line says so. The panel hangs from a fixed point a little
+/// above the middle, so the mark and title stay put while a line comes and goes under them.
 struct SignInView: View {
     @Environment(AuthModel.self) private var auth
-    @Environment(\.openURL) private var openURL
     @State private var login = ""
     @State private var password = ""
     @FocusState private var field: Field?
@@ -34,19 +32,7 @@ struct SignInView: View {
 
                     // What went wrong slides down into place under the title, and back up as it's
                     // cleared.
-                    if auth.upgrade {
-                        alert {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(PasswordText.upgrade)
-                                    .type(.sm)
-                                    .foregroundStyle(Theme.textPrimary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Button("Open athion.me") { openURL(AppConfig.athionLogin) }
-                                    .buttonStyle(FluxButtonStyle(variant: .secondary, height: 32, fullWidth: false))
-                            }
-                        }
-                        .transition(.row)
-                    } else if let error = auth.error {
+                    if let error = auth.error {
                         alert {
                             Text(error)
                                 .type(.sm)
@@ -57,17 +43,13 @@ struct SignInView: View {
                     }
 
                     passwordForm
-                        .padding(.top, auth.error == nil && !auth.upgrade ? 32 : 16)
+                        .padding(.top, auth.error == nil ? 32 : 16)
 
-                    Button {
-                        auth.clearError()
-                        auth.signInWithAthion()
-                    } label: {
-                        Text("Sign in with Athion")
-                    }
-                    .buttonStyle(FluxButtonStyle(variant: .ghost))
-                    .disabled(auth.signingIn)
-                    .padding(.top, 8)
+                    Text("Have a code? Use it in Flux on a computer, then sign in here.")
+                        .type(.sm)
+                        .foregroundStyle(Theme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
 
                     #if DEBUG
                     localSignIn
@@ -84,18 +66,17 @@ struct SignInView: View {
         .background(Theme.bgPrimary)
     }
 
-    /// The desktop's PasswordSignIn: "Email or username", "Password", Sign in, and while the keys
+    /// The desktop's PasswordSignIn: "Username", "Password", Sign in, and while the keys
     /// are worked out, "Checking your password. This takes a moment."
     private var passwordForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            input(TextField("", text: $login, prompt: Text("Email or username").foregroundStyle(Theme.textMuted)), .login)
+            input(TextField("", text: $login, prompt: Text("Username").foregroundStyle(Theme.textMuted)), .login)
                 .textContentType(.username)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .keyboardType(.emailAddress)
                 .submitLabel(.next)
                 .onSubmit { field = .password }
-                .accessibilityLabel("Email or username")
+                .accessibilityLabel("Username")
                 .accessibilityIdentifier("signin-login")
             input(SecureField("", text: $password, prompt: Text("Password").foregroundStyle(Theme.textMuted)), .password)
                 .textContentType(.password)

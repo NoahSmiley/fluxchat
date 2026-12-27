@@ -1,3 +1,4 @@
+pub mod account_codes;
 pub mod audit_log;
 pub mod auth;
 pub mod dms;
@@ -56,24 +57,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let upload_limit = files::upload_body_limit(state.config.max_upload_bytes);
 
     let auth_routes = Router::new()
-        .route("/sso/initiate", post(auth::sso_initiate))
-        .route("/sso/poll", post(auth::sso_poll))
-        // The Athion password (routes::auth::password): the app derives keys from it and sends
-        // only the authKey Athion checks; an account from before sends the password itself once
-        // to move over (upgrade, confirm-upgrade).
+        // The password (routes::auth::password): the app derives keys from it and sends only the
+        // authKey, never the password.
         .route("/password/prelogin", post(auth::password_prelogin))
         .route("/password/login", post(auth::password_login))
-        .route("/password/upgrade", post(auth::password_upgrade))
         .route("/password/confirm", post(auth::password_confirm))
-        .route("/password/confirm-upgrade", post(auth::password_confirm_upgrade))
         .route("/password/vault", post(auth::password_vault))
         .route("/password/vault-replace", post(auth::password_vault_replace))
         .route("/password/vault-status", get(auth::password_vault_status))
         .route("/password/change", post(auth::password_change))
-        .route("/password/first", post(auth::password_first))
-        .route("/setup-code", post(auth::setup_code_redeem))
-        .route("/setup-code/password", post(auth::setup_code_password))
-        .route("/setup-code/claim", post(auth::setup_code_claim))
+        // One-use codes: an invite makes an account, a reset sets a password (routes::auth::codes).
+        .route("/code/check", post(auth::code_check))
+        .route("/code/join", post(auth::code_join))
+        .route("/code/reset", post(auth::code_reset))
         .route("/test-signup", post(auth::test_signup))
         .route("/test-reauth", post(auth::test_reauth))
         .route("/sign-out", post(auth::sign_out))
@@ -88,6 +84,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(servers::leave_server),
         )
         .route("/members/{userId}/role", patch(servers::update_member_role))
+        .route(
+            "/servers/{serverId}/codes",
+            get(account_codes::list).post(account_codes::invite),
+        )
+        .route("/servers/{serverId}/codes/{codeId}", delete(account_codes::cancel))
+        .route(
+            "/servers/{serverId}/members/{userId}/password-code",
+            post(account_codes::password_code),
+        )
         .route(
             "/servers/{serverId}/channels",
             get(servers::list_channels).post(servers::create_channel),

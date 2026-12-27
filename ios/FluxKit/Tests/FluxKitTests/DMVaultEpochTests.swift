@@ -45,24 +45,24 @@ import Testing
         memory.sawVaultEpoch("alice", 1)
 
         await model.checkVault()
-        #expect(!model.resetByEmail && !model.resetAsk)
+        #expect(!model.passwordChanged && !model.resetAsk)
 
         // Reset by email, or changed elsewhere: the epoch moved on.
         athion.epoch = 2
         await model.checkVault()
-        #expect(model.resetByEmail && model.resetAsk)
+        #expect(model.passwordChanged && model.resetAsk)
         #expect(memory.pinnedKdf(.user("alice")) == Password.issued)
         #expect(memory.pinnedKdf(.login("alice@example.com")) == Password.issued)
 
         // Put off: asked once for that epoch, the notice stays.
         model.resetAsk = false
         await model.checkVault()
-        #expect(model.resetByEmail && !model.resetAsk)
+        #expect(model.passwordChanged && !model.resetAsk)
 
         // A stale answer from the server doesn't hide it.
         athion.epoch = 1
         await model.checkVault()
-        #expect(model.resetByEmail)
+        #expect(model.passwordChanged)
 
         // Moved on again: asked again.
         athion.epoch = 3

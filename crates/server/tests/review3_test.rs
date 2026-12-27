@@ -3,38 +3,10 @@
 
 mod common;
 
-use axum::{
-    http::StatusCode,
-    routing::{get, post},
-    Json, Router,
-};
+use axum::http::StatusCode;
 use axum_test::TestServer;
 use flux_server::config::Config;
 use serde_json::{json, Value};
-
-/// Athion's app sign-in API with the athion-reauth.patch applied, as a code that confirms a change
-/// answers once the person has entered their password for it: polling it says so and hands over a
-/// token for /api/auth/ide/me.
-async fn athion_after_the_password(email: &'static str) -> String {
-    let app = Router::new()
-        .route(
-            "/api/auth/ide/poll",
-            post(|| async {
-                Json(json!({
-                    "status": "complete", "token": "athion-token",
-                    "reauthenticated": true, "reauthenticatedAt": "2026-12-07T00:00:00Z",
-                }))
-            }),
-        )
-        .route(
-            "/api/auth/ide/me",
-            get(move || async move { Json(json!({ "email": email, "displayName": "Alice" })) }),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    url
-}
 
 async fn put_backup(server: &TestServer, token: &str, body: &Value, grant: Option<String>) -> StatusCode {
     let mut req = server.put("/api/users/me/dm-key-backup").authorization_bearer(token);
@@ -117,31 +89,5 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
         (removed, thief_signed_in),
         (StatusCode::OK, false),
         "the removal got {removed}; the stolen laptop's session is still signed in: {thief_signed_in}"
-    );
-}
-
-/// Confirming it's you is not signing in. An app has Athion's page confirm a change; the page
-/// takes the person's password. Whoever else holds that code (it travels in the page's address,
-/// and anyone can make such a code at Athion's open initiate route, with any phrase) redeems it at
-/// Flux's sign-in poll, which doesn't ask what kind of code it was, and gets a Flux session for
-/// the person. (Flux itself starts no such codes since it confirms with the password in the app.)
-#[tokio::test]
-async fn a_password_confirmation_is_not_a_sign_in() {
-    let pool = common::setup_test_db().await;
-    let config = Config {
-        athion_url: athion_after_the_password("alice@test.com").await,
-        ..common::test_config()
-    };
-    let server = common::serve(pool.clone(), config);
-    common::create_test_user(&pool, "alice").await;
-
-    // Alice entered her password on Athion's page. Someone with no Flux session polls the code
-    // where apps sign in.
-    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": "c0de" })).await;
-    let signed_in_as = res.json::<Value>()["user"]["email"].clone();
-    assert_eq!(
-        (res.status_code(), signed_in_as.clone()),
-        (StatusCode::FORBIDDEN, Value::Null),
-        "a re-auth code signed someone in as {signed_in_as}"
     );
 }

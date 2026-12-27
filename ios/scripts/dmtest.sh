@@ -1,7 +1,7 @@
 #!/bin/sh
 # The DM interop test: the iPhone app in a simulator, end to end encrypted direct messages with
 # desktop computers running the desktop's own DM code (ios/scripts/dm-interop: the real
-# src/stores/crypto.ts and src/lib/dm-keys on Node), through a private flux-server and fake Athion
+# src/stores/crypto.ts and src/lib/dm-keys on Node), through a private flux-server
 # on this Mac. The app's UI tests (FluxUITests/DMTests) drive the desktops through the harness's
 # control API (ios/scripts/dm-interop/harness.mjs). Prints failures=0 when all of it passes.
 #
@@ -12,7 +12,7 @@
 #
 # Silent: nothing here plays a sound (the app runs its UI tests with -FluxSilent, the simulator
 # without keyboard clicks or the lock sound). Nothing touches the ports of a development stack or
-# of the voice test: flux-server 5390, the fake Athion 5391, the harness 5392, all on 127.0.0.1.
+# of the voice test: flux-server 5390, the harness 5392, all on 127.0.0.1.
 #
 # FLUX_IOS_BUILD    where builds, results and the stack's data go (default ios/build)
 # FLUX_SIMULATOR    a simulator to use; without it one is made for the run and deleted after
@@ -31,12 +31,9 @@ mode=${1:-test}
 node_modules=${FLUX_NODE_MODULES:-$root/node_modules}
 
 flux_port=5390
-athion_port=5391
 harness_port=5392
-# What the fake Athion knows this server by, as Athion knows Flux's (IDE_APP_SECRET_FLUX).
-app_secret=test-ios-dm-athion-app-secret
 
-for p in $flux_port $athion_port $harness_port; do
+for p in $flux_port $harness_port; do
   if lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null 2>&1; then
     echo "port $p is in use; is another dmtest running?"
     echo "failures=1"
@@ -66,15 +63,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-PORT=$athion_port ATHION_APP_SECRET=$app_secret FLUX_NODE_MODULES=$node_modules \
-  node "$here/fake-athion.mjs" >"$dir/athion.log" 2>&1 &
-pids="$pids $!"
-
-# A `test-` secret turns on test-signup (the phone's sign-in) and test-reauth; the app secret
-# turns on the Athion password's routes, which go to the fake Athion.
+# A `test-` secret turns on test-signup (the phone's sign-in, and the server's owner's) and
+# test-reauth.
 env HOST=127.0.0.1 PORT=$flux_port PUBLIC_URL=http://127.0.0.1:$flux_port \
   DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
-  BETTER_AUTH_SECRET=test-ios-dm ATHION_URL=http://127.0.0.1:$athion_port ATHION_APP_SECRET=$app_secret \
+  BETTER_AUTH_SECRET=test-ios-dm \
   RUST_LOG=${RUST_LOG:-info} "$FLUX_SERVER_BIN" >"$dir/server.log" 2>&1 &
 pids="$pids $!"
 for _ in $(seq 1 50); do
@@ -88,7 +81,7 @@ if ! curl -fsS "http://127.0.0.1:$flux_port/api/auth/get-session" >/dev/null 2>&
   exit 1
 fi
 
-FLUX_SERVER=http://127.0.0.1:$flux_port ATHION_URL=http://127.0.0.1:$athion_port HARNESS_PORT=$harness_port \
+FLUX_SERVER=http://127.0.0.1:$flux_port HARNESS_PORT=$harness_port \
   FLUX_DB="$dir/flux.db" OUT="$dir" FLUX_NODE_MODULES=$node_modules \
   node "$here/dm-interop/harness.mjs" >"$dir/harness.log" 2>&1 &
 pids="$pids $!"
@@ -105,12 +98,12 @@ fi
 
 case "$mode" in
 stack)
-  echo "flux-server http://127.0.0.1:$flux_port, fake Athion http://127.0.0.1:$athion_port, harness http://127.0.0.1:$harness_port (data in $dir)"
+  echo "flux-server http://127.0.0.1:$flux_port, harness http://127.0.0.1:$harness_port (data in $dir)"
   while :; do sleep 3600; done
   ;;
 check)
   echo "== DMs between two desktop peers, through the harness"
-  HARNESS=http://127.0.0.1:$harness_port FLUX_SERVER=http://127.0.0.1:$flux_port ATHION_URL=http://127.0.0.1:$athion_port \
+  HARNESS=http://127.0.0.1:$harness_port FLUX_SERVER=http://127.0.0.1:$flux_port \
     node "$here/dm-interop/check.mjs" 2>&1 | tee "$dir/check.out"
   failures=$(sed -n 's/^failures=//p' "$dir/check.out" | tail -1)
   [ -n "$failures" ] || { echo "failures=1"; failures=1; }

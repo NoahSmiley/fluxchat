@@ -1,18 +1,15 @@
+mod codes;
 mod password;
 mod provision;
 mod session;
-mod setup_code;
-mod sso;
 
+pub use codes::{check as code_check, join as code_join, reset as code_reset, WRONG_PER_HOUR};
 pub use password::{
-    change as password_change, confirm as password_confirm, confirm_upgrade as password_confirm_upgrade,
-    first as password_first, login as password_login, prelogin as password_prelogin, upgrade as password_upgrade,
+    change as password_change, confirm as password_confirm, login as password_login, prelogin as password_prelogin,
     vault as password_vault, vault_replace as password_vault_replace, vault_status as password_vault_status,
-    VaultStatuses,
 };
+pub(crate) use provision::username_owner;
 pub use session::{get_session, sign_out};
-pub use setup_code::{claim as setup_code_claim, password_token as setup_code_password, redeem as setup_code_redeem};
-pub use sso::{sso_initiate, sso_poll};
 
 use axum::{
     extract::State,
@@ -57,7 +54,7 @@ pub(crate) fn is_test_deployment(auth_secret: &str) -> bool {
 
 /// POST /api/auth/test-reauth
 ///
-/// A grant for a DM key change (crate::reauth) without the Athion password (password::confirm),
+/// A grant for a DM key change (crate::reauth) without the password (password::confirm),
 /// for end-to-end tests and local development. Only exists in test deployments, like test-signup.
 pub async fn test_reauth(
     State(state): State<Arc<AppState>>,
@@ -82,7 +79,7 @@ pub async fn test_reauth(
 
 /// POST /api/auth/test-signup
 ///
-/// Signs in (creating the user if needed) without SSO, for end-to-end tests.
+/// Signs in (creating the user if needed) without a password, for end-to-end tests.
 /// Only exists in test deployments.
 pub async fn test_signup(
     State(state): State<Arc<AppState>>,
@@ -95,25 +92,16 @@ pub async fn test_signup(
     let email = body.email.trim().to_lowercase();
     let username = body.username.trim();
 
-    let mut tx = state.db.begin().await?;
-    let user = match provision::find_by_email(&mut tx, &email).await? {
-        Some(user) => user,
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let user_id = match provision::find_by_email(&mut tx, &email).await? {
+        Some(user_id) => user_id,
         None => {
-            let user = provision::create_user(&mut tx, &email, username, username).await?;
-            provision::join_default_server(&mut tx, &user.id).await?;
-            user
+            let user_id = provision::create_user(&mut tx, &email, username).await?;
+            provision::join_server(&mut tx, &user_id, None).await?;
+            user_id
         }
     };
+    let session = provision::start_session(&state, &mut tx, &user_id).await?;
     tx.commit().await?;
-
-    let token = auth::create_session(&state.db, &user.id).await?;
-    Ok(Json(SessionResponse {
-        user: SessionUser {
-            id: user.id,
-            email,
-            username: user.username,
-            image: crate::profile_images::public(&state.config.public_url, user.image),
-        },
-        token,
-    }))
+    Ok(Json(session))
 }

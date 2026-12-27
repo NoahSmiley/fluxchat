@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- What the app sends to Flux's own server and the server keeps with the account: the account's
-     id and email (from Athion sign-in), the messages and reactions people write, and the photos,
+     id, the messages and reactions people write, and the photos,
      videos and files they send. All of it is for the app to work; none of it tracks anyone, and
      nothing goes to anyone else. App Store Connect's privacy answers say the same
      (docs/ARCHITECTURE.md, "TestFlight"). -->

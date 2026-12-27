@@ -15,7 +15,7 @@ import Security
 ///   the app's own defaults yet) deletes what an earlier install left.
 ///
 /// The seed is never sent anywhere. It is read, used to make the call's member, and wiped.
-/// Calls need nothing else of the account's keys: not the Athion password, not the DM vault.
+/// Calls need nothing else of the account's keys: not the password, not the DM vault.
 enum CallIdentity {
     enum Failure: Error {
         case keychain(OSStatus)

@@ -1,3 +1,5 @@
+pub mod account_codes;
+pub mod accounts;
 pub mod audit;
 pub mod auth;
 pub mod config;
@@ -44,7 +46,7 @@ pub struct AppState {
     pub db: sqlx::SqlitePool,
     pub config: Config,
     pub gateway: Arc<GatewayState>,
-    /// Outbound HTTP: Athion SSO, Jellyfin, athion-books and MusicBrainz.
+    /// Outbound HTTP: Jellyfin, athion-books and MusicBrainz.
     pub http: reqwest::Client,
     /// Link embeds and their media proxy.
     pub embeds: Arc<embeds::Unfurler>,
@@ -54,10 +56,8 @@ pub struct AppState {
     pub gifs: Arc<gifs::Gifs>,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
-    /// Grants for DM key changes from fresh confirmations with the Athion password, not yet used.
+    /// Grants for DM key changes from fresh confirmations with the password, not yet used.
     pub reauth: reauth::Grants,
-    /// Athion's latest answers about users' DM vaults, kept a short while (routes::auth::password).
-    pub vault_statuses: routes::auth::VaultStatuses,
     /// When each user's DM key change was last announced (routes::keys).
     pub key_announcements: routes::keys::Announcements,
     /// How often each user has lately done what is limited (crate::limits).
@@ -101,7 +101,6 @@ impl AppState {
             http,
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
             reauth: reauth::Grants::default(),
-            vault_statuses: routes::auth::VaultStatuses::default(),
             key_announcements: routes::keys::Announcements::default(),
             limits: limits::Limits::default(),
             sent_nonces: sending::Nonces::default(),

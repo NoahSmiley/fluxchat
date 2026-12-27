@@ -1,7 +1,8 @@
 // One desktop computer signed in to one account, for the DM interop harness (harness.mjs, which
 // runs each peer as its own Node process, so their globals don't mix). It runs the desktop's own
 // code, bundled with esbuild (bundle.mjs): src/stores/auth.ts signs in with the password
-// (passwordSignIn: prelogin, Argon2id in hash-wasm, POST /api/auth/password/login), src/lib/ws.ts
+// (passwordSignIn: prelogin, Argon2id in hash-wasm, POST /api/auth/password/login) or with a code
+// (redeemCode: POST /api/auth/code/join or reset), src/lib/ws.ts
 // is the gateway (on Node's WebSocket), and src/stores/crypto.ts and src/stores/password.ts are the
 // DM keys' flows (initialize, finishKeys, changeKeys, putVault, withGrant, rejoin, enterPassword,
 // changePassword) over src/lib/dm-keys/account.ts on fake-indexeddb and Node's WebCrypto. What a
@@ -118,13 +119,29 @@ async function deliver(dmChannelId: string, ciphertext: string): Promise<{ id: s
 
 const ops: Record<string, (args: any) => Promise<unknown>> = {
   /** The desktop's sign-in page with the password, then the app's start (MainLayout: the gateway). */
-  async signIn({ email, password }: { email: string; password: string }) {
+  async signIn({ login, password }: { login: string; password: string }) {
     gateway.disconnect();
-    if (!(await useAuthStore.getState().passwordSignIn(email, password))) {
+    if (!(await useAuthStore.getState().passwordSignIn(login, password))) {
       throw new Error(useAuthStore.getState().error ?? "The sign-in failed");
     }
     await connect();
     return who();
+  },
+
+  /**
+   * The sign-in page's "I have a code": looks it up, which must say `purpose`, then uses it with a
+   * username (an invite's) and password, and starts as signing in does.
+   */
+  async useCode({ code, purpose, username, password }: { code: string; purpose: api.CodePurpose; username: string; password: string }) {
+    gateway.disconnect();
+    const auth = useAuthStore.getState();
+    const found = await auth.checkCode(code);
+    if (JSON.stringify(found) !== JSON.stringify(purpose)) throw new Error(`the code is for ${JSON.stringify(found)}, not ${JSON.stringify(purpose)}`);
+    if (!(await auth.redeemCode(code, purpose, username, password))) {
+      throw new Error(useAuthStore.getState().error ?? "The code wasn't taken");
+    }
+    await connect();
+    return { ...who(), epoch: (await api.passwordVaultStatus()).epoch };
   },
 
   /** The connection drops and comes back: everything a reconnect does (the vault's epoch checked). */
@@ -206,7 +223,7 @@ const ops: Record<string, (args: any) => Promise<unknown>> = {
     const session = await api.getSession().catch(() => null);
     return {
       ...who(),
-      mode: s.mode, notices: s.notices, alert: s.alert, joined: s.joined, resetByEmail: s.resetByEmail, stuck: s.stuck, serverBehind: s.serverBehind,
+      mode: s.mode, notices: s.notices, alert: s.alert, joined: s.joined, passwordChanged: s.passwordChanged, stuck: s.stuck, serverBehind: s.serverBehind,
       signedIn: !!useAuthStore.getState().user, sessionValid: !!session, gateway: gateway.getStatus(),
     };
   },

@@ -67,7 +67,7 @@ struct ServerSettingsScreen: View {
                 FormError(message: problem)
 
                 if powers.leave {
-                    FormSection("Membership", footer: "There are no invites, so you can't rejoin.") {
+                    FormSection("Membership", footer: "You can only come back with a new invite, as a new account.") {
                         Button { leaving = true } label: { FormRow(icon: .signOut, "Leave server", tone: Theme.danger) }
                             .buttonStyle(RowButtonStyle())
                             .accessibilityIdentifier("leave-server")
@@ -89,7 +89,7 @@ struct ServerSettingsScreen: View {
                 }
             }
         } message: {
-            Text("There are no invites, so you can't rejoin.")
+            Text("You can only come back with a new invite, as a new account.")
         }
     }
 

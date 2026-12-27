@@ -1,13 +1,12 @@
 // The DM interop test's harness (ios/scripts/dmtest.sh): the "desktop computers" the iPhone app
 // talks to in the simulator. Each desktop peer is one computer signed in to one account, running
-// the desktop's own DM code in a Node process of its own (peer.ts). The accounts are made at the
-// stack's fake Athion (fake-athion.mjs), whose password check the peers and the phone pass by
-// deriving from the same password. Everything is on 127.0.0.1: flux-server FLUX_SERVER (5390),
-// the fake Athion ATHION_URL (5391), this HARNESS_PORT (5392).
+// the desktop's own DM code in a Node process of its own (peer.ts). `host` owns the server (signed in
+// through test-signup, no computer) and invites the others, who make their accounts with the codes
+// as people do. Everything is on 127.0.0.1: flux-server FLUX_SERVER (5390), this HARNESS_PORT (5392).
 //
 // People: `tim` is the phone's account, with a desktop peer `tim-desktop`; `maya` has `maya-desktop`.
-// The phone signs in with a token made through test-signup for tim's email, the same user the
-// peer signs in to with the password (the server knows an account by its email both ways). Where a
+// The phone signs in with a token made through test-signup for tim's `user.email`, the same user the
+// peer signs in to with the password. Where a
 // request names an account, `tim`/`maya` and `tim-desktop`/`maya-desktop` both do.
 //
 // JSON in and out. A refusal by the desktop's code (it wouldn't send, a password didn't work) is
@@ -15,11 +14,11 @@
 // harness can't do is 400 or 404 {error}; 500 for anything else.
 //
 //   GET  /health                 {ok: true}, once the bundles are built
-//   POST /setup                  fresh accounts at Athion, both peers signed in and set up, the DM
+//   POST /setup                  fresh accounts, each made with an invite on its peer and set up, the DM
 //                                tim-maya made, and maya-desktop has sent tim "hello from the
 //                                desktop": {tim: {userId, username, email, password, token},
 //                                maya: {userId, username}, dmChannelId}. Each call starts over with
-//                                new accounts (new emails; the server may suffix the usernames).
+//                                new accounts (tim-2, maya-2 and so on).
 //   GET  /setup                  what the last POST /setup answered (tim's token as made then)
 //   POST /token {peer: "tim"}    a new Flux session token for that account (test-signup): {token}
 //   POST /send {from, to, text}  from "maya-desktop" | "tim-desktop", to "tim" | "maya" | "self" (the
@@ -32,8 +31,10 @@
 //   POST /change-password {peer, newPassword}
 //                                src/stores/crypto.ts changePassword on that peer (it rotates there;
 //                                the account's other sessions end, the phone's too): {ok: true}
-//   POST /reset-by-email {peer, newPassword}
-//                                a reset by email at the fake Athion only: {epoch}
+//   POST /reset {peer, newPassword}
+//                                host makes a password code for that account, and it is used to choose
+//                                the new password: on that peer (tim-desktop), or, for an account (tim),
+//                                on a computer that has none of its keys: {epoch}
 //   POST /enter-password {peer, password}
 //                                src/stores/crypto.ts enterPassword on that peer: {ok: true}
 //   POST /sign-in {peer, password?}
@@ -48,7 +49,7 @@
 //                                that peer accepts the other's key: `keyId`, else the one its key
 //                                change notice shows, else (verified) the one its code is for:
 //                                {accepted, keyId}
-//   GET  /state?peer=            {mode, notices, alert, joined, resetByEmail, stuck, serverBehind,
+//   GET  /state?peer=            {mode, notices, alert, joined, passwordChanged, stuck, serverBehind,
 //                                signedIn, sessionValid, gateway, userId, username, email}: its
 //                                src/stores/crypto.ts state (notices by user id, as the store has
 //                                them; joined: computers announced as added to the account)
@@ -67,14 +68,16 @@
 //                                /texts) of 8 or more UTF-8 bytes is in any column of any row of
 //                                dm_messages, dm_key_shares or dm_key_backups, as its UTF-8, its
 //                                base64 or its base64url (`found` says where)
+//                                And secretsFound: which passwords and codes' digits used so far are
+//                                anywhere in flux.db or its write-ahead log, in those forms
 //   POST /texts {text}           a text the test typed, for /db to look for
 //   POST /quit                   stops the peers and the harness
 //
-//   node harness.mjs   (FLUX_SERVER, ATHION_URL, HARNESS_PORT, FLUX_DB, OUT, FLUX_NODE_MODULES;
+//   node harness.mjs   (FLUX_SERVER, HARNESS_PORT, FLUX_DB, OUT, FLUX_NODE_MODULES;
 //                       PEER_DEBUG=1 puts the desktop's debug log, src/lib/debug.ts, in the peers' output)
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -84,7 +87,6 @@ import { bundle, src } from "./bundle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5390";
-const athion = process.env.ATHION_URL ?? "http://127.0.0.1:5391";
 const port = Number(process.env.HARNESS_PORT ?? 5392);
 const dbPath = process.env.FLUX_DB;
 const out = process.env.OUT ?? mkdtempSync(join(tmpdir(), "flux-dm-"));
@@ -123,9 +125,10 @@ const peerBundle = await bundle({
   define: { "import.meta.env.VITE_SERVER_URL": JSON.stringify(server), "import.meta.env.VITE_API_PORT": '""' },
   stubs: { "@tauri-apps/api/core": join(here, "tauri-stub.ts") },
 });
-const rules = await import(pathToFileURL(await bundle({
-  contents: `export { passwordProblem } from "@/lib/password/rules.js";`,
-  outfile: join(bundles, "rules.mjs"),
+const passwords = await import(pathToFileURL(await bundle({
+  contents: `export { passwordProblem } from "@/lib/password/rules.js";
+    export { derivePasswordKeys, ISSUED_KDF, newSalt } from "@/lib/password/derive.js";`,
+  outfile: join(bundles, "password.mjs"),
 })).href);
 const wasm = join(src, "lib/e2ee/pkg/flux_e2ee_bg.wasm");
 
@@ -199,6 +202,26 @@ let run = 0;
 let current = null;
 /** Every text sent through here or POSTed to /texts: /db looks for them. */
 const texts = new Set();
+/** Every password and code used: none may be in the server's files. */
+const secrets = new Set();
+/** The server's owner, who invites the rest: {token, serverId}, once asked for. */
+let host = null;
+const theHost = () => (host ??= signInHost());
+
+async function signInHost() {
+  const { token } = await call(server, "POST", "/api/auth/test-signup", { email: "host@flux.local", username: "host" });
+  const [community] = await call(server, "GET", "/api/servers", undefined, token);
+  if (community?.role !== "owner") throw new Failure(500, "host doesn't own the server: it isn't a fresh one");
+  return { token, serverId: community.id };
+}
+
+/** A code made by the owner at `path` (under the server's): its digits. */
+async function newCode(path) {
+  const { token, serverId } = await theHost();
+  const { code } = await call(server, "POST", `/api/servers/${serverId}/${path}`, {}, token);
+  secrets.add(code);
+  return code;
+}
 
 function accountName(peer) {
   const name = String(peer ?? "").replace(/-desktop$/, "");
@@ -231,12 +254,12 @@ async function setup() {
   const tag = run === 1 ? "" : `-${run}`;
   const accounts = {};
   for (const name of ["tim", "maya"]) {
-    const email = `${name}${tag}@athion.test`;
+    const username = `${name}${tag}`;
     const password = PASSWORDS[name];
-    const problem = rules.passwordProblem(password, { username: name, email });
+    const problem = passwords.passwordProblem(password, username);
     if (problem) throw new Failure(500, `${name}'s password breaks the rules: ${problem}`);
-    await call(athion, "POST", "/admin/accounts", { email, username: name, displayName: name, password });
-    accounts[name] = { name, email, password };
+    secrets.add(password);
+    accounts[name] = { name, username, password };
   }
   // A computer each, at an address of its own.
   const octet = ((run - 1) % 250) + 1;
@@ -246,14 +269,13 @@ async function setup() {
   ]);
   current = { accounts, peers, dmChannelId: null, answer: null };
   await Promise.all([...peers.values()].map((p) => p.start()));
-  // One after the other: two first sign-ins at once on a fresh database can collide in the server
-  // (SQLite's "database is locked", a 500, as each makes its user).
-  for (const p of peers.values()) {
+  await Promise.all([...peers.values()].map(async (p) => {
     const a = accounts[p.account];
-    const who = await p.call("signIn", { email: a.email, password: a.password });
-    if (who.mode !== "ready") throw new Failure(500, `${p.name} signed in but its DM keys are ${who.mode}`);
-    Object.assign(a, { userId: who.userId, username: who.username });
-  }
+    const who = await p.call("useCode", { code: await newCode("codes"), purpose: { kind: "invite" }, username: a.username, password: a.password });
+    if (who.mode !== "ready") throw new Failure(500, `${p.name} joined but its DM keys are ${who.mode}`);
+    if (who.username !== a.username) throw new Failure(500, `${p.name} joined as ${who.username}, not ${a.username}`);
+    Object.assign(a, { userId: who.userId, email: who.email });
+  }));
   const { tim, maya } = accounts;
   const phone = await call(server, "POST", "/api/auth/test-signup", { email: tim.email, username: tim.username });
   if (phone.user.id !== tim.userId) throw new Failure(500, "the phone's test sign-up isn't the account tim-desktop signed in to");
@@ -326,16 +348,27 @@ async function forge({ kind, dmChannelId, messageId }) {
   throw new Failure(400, `no forgery ${kind} (wrong-key, tampered, copy)`);
 }
 
+/** The ways `text` could be written in a file. */
+function formsOf(text) {
+  const bytes = Buffer.from(text, "utf8");
+  return { utf8: text, base64: bytes.toString("base64").replace(/=+$/, ""), base64url: bytes.toString("base64url") };
+}
+
+/** Which passwords and codes are in the database's files, wherever in them. */
+function secretsInFiles() {
+  const files = [dbPath, `${dbPath}-wal`].filter(existsSync).map((file) => readFileSync(file));
+  return [...secrets].filter((secret) => files.some((file) => Object.values(formsOf(secret)).some((form) => file.includes(form))));
+}
+
 function scanDb() {
   const db = database(true);
   try {
     const tables = Object.fromEntries(["dm_messages", "dm_key_shares", "dm_key_backups"].map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all()]));
     const found = [];
     for (const text of texts) {
-      const bytes = Buffer.from(text, "utf8");
       // Shorter ones turn up in any ciphertext by chance.
-      if (bytes.length < 8) continue;
-      const forms = { utf8: text, base64: bytes.toString("base64").replace(/=+$/, ""), base64url: bytes.toString("base64url") };
+      if (Buffer.byteLength(text) < 8) continue;
+      const forms = formsOf(text);
       for (const [table, rows] of Object.entries(tables)) {
         for (const row of rows) {
           for (const [column, value] of Object.entries(row)) {
@@ -346,7 +379,10 @@ function scanDb() {
       }
     }
     const rows = tables.dm_messages.map((r) => ({ id: r.id, dmChannelId: r.dm_channel_id, senderId: r.sender_id, ciphertext: r.ciphertext }));
-    return { rows, plaintextFound: found.length > 0, found, textsLookedFor: [...texts].filter((t) => Buffer.byteLength(t) >= 8).length };
+    return {
+      rows, plaintextFound: found.length > 0, found, textsLookedFor: [...texts].filter((t) => Buffer.byteLength(t) >= 8).length,
+      secretsFound: secretsInFiles(), secretsLookedFor: secrets.size,
+    };
   } finally {
     db.close();
   }
@@ -388,15 +424,28 @@ const routes = {
   "POST /change-password": async ({ peer: name, newPassword }) => {
     const peer = peerNamed(name);
     const account = current.accounts[peer.account];
+    secrets.add(newPassword);
     const problem = await peer.call("changePassword", { current: account.password, next: newPassword });
     if (problem) throw new Failure(409, problem, "PasswordChange");
     account.password = newPassword;
     return { ok: true };
   },
-  "POST /reset-by-email": async ({ peer, newPassword }) => {
-    const account = current.accounts[accountName(peer)];
+  "POST /reset": async ({ peer: name, newPassword }) => {
+    const account = current.accounts[accountName(name)];
     if (typeof newPassword !== "string") throw new Failure(400, "newPassword");
-    const { epoch } = await call(athion, "POST", "/admin/reset-by-email", { email: account.email, newPassword });
+    secrets.add(newPassword);
+    const code = await newCode(`members/${account.userId}/password-code`);
+    const peer = current.peers.get(name);
+    let epoch;
+    if (peer) {
+      const who = await peer.call("useCode", { code, purpose: { kind: "reset", username: account.username }, username: "", password: newPassword });
+      epoch = who.epoch;
+    } else {
+      const salt = passwords.newSalt();
+      const kdf = { ...passwords.ISSUED_KDF };
+      const { authKey } = await passwords.derivePasswordKeys(newPassword, salt, kdf);
+      epoch = (await call(server, "POST", "/api/auth/code/reset", { code, salt, kdf, authKey })).vault.epoch;
+    }
     account.password = newPassword;
     return { epoch };
   },
@@ -408,7 +457,7 @@ const routes = {
   "POST /sign-in": async ({ peer: name, password }) => {
     const peer = peerNamed(name);
     const account = current.accounts[peer.account];
-    return peer.call("signIn", { email: account.email, password: password ?? account.password });
+    return peer.call("signIn", { login: account.username, password: password ?? account.password });
   },
   "POST /reconnect": async ({ peer }) => peerNamed(peer).call("reconnect"),
   "GET /safety-code": async (_, q) => {
@@ -466,4 +515,4 @@ function quit() {
 process.on("SIGTERM", quit);
 process.on("SIGINT", quit);
 
-http.listen(port, "127.0.0.1", () => log(`harness on http://127.0.0.1:${port}, flux-server ${server}, Athion ${athion}`));
+http.listen(port, "127.0.0.1", () => log(`harness on http://127.0.0.1:${port}, flux-server ${server}`));

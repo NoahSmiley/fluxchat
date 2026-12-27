@@ -6,7 +6,7 @@ import type { WSServerEvent } from "@/types/shared.js";
 
 vi.mock("../../lib/ws.js", () => ({ gateway: { send: vi.fn(), on: vi.fn(), onConnect: vi.fn() } }));
 vi.mock("../crypto.js", () => ({
-  useCryptoStore: { getState: () => ({ mode: "ready", dmsOpened: vi.fn(), encryptDM: vi.fn(async () => "v2:sealed") }), subscribe: vi.fn() },
+  useCryptoStore: { getState: () => ({ mode: "ready", encryptDM: vi.fn(async () => "v2:sealed") }), subscribe: vi.fn() },
 }));
 vi.mock("@/lib/crypto.js", async (original) => ({
   ...(await original<typeof import("@/lib/crypto.js")>()),

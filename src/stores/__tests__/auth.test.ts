@@ -5,15 +5,16 @@ vi.mock("../../lib/api/index.js", () => ({
   getSession: vi.fn(() => Promise.resolve(null)),
   passwordPrelogin: vi.fn(),
   passwordLogin: vi.fn(),
-  passwordUpgrade: vi.fn(),
+  joinWithCode: vi.fn(),
+  resetWithCode: vi.fn(),
   signOut: vi.fn(),
   updateUserProfile: vi.fn(),
   getStoredToken: vi.fn(() => null),
 }));
 
 vi.mock("@/lib/password/derive.js", async (original) => {
-  const { fakeKeys, fakeUpgradeKeys } = await import("./password-fakes.js");
-  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fakeKeys), deriveUpgradeKeys: vi.fn(fakeUpgradeKeys) };
+  const { fakeKeys } = await import("./password-fakes.js");
+  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fakeKeys) };
 });
 
 import { SESSION_ENDED_TEXT, takeSignInKeys, useAuthStore } from "@/stores/auth.js";
@@ -63,38 +64,30 @@ describe("signing in with the password", () => {
 
     expect(await useAuthStore.getState().passwordSignIn("alice", "not it at all")).toBe(false);
 
-    expect(useAuthStore.getState()).toMatchObject({ user: null, signingIn: false, error: "Wrong email, username or password." });
+    expect(useAuthStore.getState()).toMatchObject({ user: null, signingIn: false, error: "Wrong username or password." });
     expect(takeSignInKeys("u1")).toBeNull();
   });
 
-  it("an account from before Athion's new scheme moves over with the same password and signs in, with no extra step", async () => {
-    mockedApi.passwordLogin.mockRejectedValue(new ApiError(409, { error: "Moves over", reason: "upgrade" }));
-    const moved = { dmVault: null, epoch: 1 };
-    mockedApi.passwordUpgrade.mockResolvedValue({ user: alice, token: "t", vault: moved });
+  it.each(["invite", "reset"] as const)("using a code (%s) signs in, and holds the new password's keys for the DM keys", async (kind) => {
+    const call = kind === "invite" ? mockedApi.joinWithCode : mockedApi.resetWithCode;
+    call.mockResolvedValue({ user: alice, token: "t", vault: { dmVault: null, epoch: 2 } });
     mockedApi.getSession.mockResolvedValue(alice);
+    const purpose = kind === "invite" ? { kind } : { kind, username: "alice" };
 
-    expect(await useAuthStore.getState().passwordSignIn(" alice ", PASSWORD)).toBe(true);
+    expect(await useAuthStore.getState().redeemCode("482913057612", purpose, "alice", PASSWORD)).toBe(true);
 
-    expect(useAuthStore.getState()).toMatchObject({ user: alice, signingIn: false, error: null });
-    expect(useAuthStore.getState()).not.toHaveProperty("upgrade");
-    // The password itself, once, with keys derived from it with a new salt at the issued cost.
-    const sent = mockedApi.passwordUpgrade.mock.calls[0][0];
+    const sent = call.mock.calls[0][0];
     const keys = await fakeKeys(PASSWORD, sent.salt);
-    expect(sent).toEqual({ login: "alice", password: PASSWORD, salt: sent.salt, kdf: KDF, authKey: keys.authKey, webKeyHash: sent.webKeyHash });
-    expect(sent.salt).not.toBe(SALT);
-    expect(JSON.stringify(mockedApi.passwordLogin.mock.calls)).not.toContain(PASSWORD);
-    // The DM keys finish with the keys the account has from now on.
-    expect(takeSignInKeys("u1")).toEqual({ keys, vault: moved });
+    expect(sent).toMatchObject({ code: "482913057612", kdf: KDF, authKey: keys.authKey });
+    expect(useAuthStore.getState()).toMatchObject({ user: alice, signingIn: false, error: null });
+    expect(takeSignInKeys("u1")).toEqual({ keys, vault: { dmVault: null, epoch: 2 } });
   });
 
-  it("an account from before with a wrong password is told so plainly, and nothing about athion.me", async () => {
-    mockedApi.passwordLogin.mockRejectedValue(new ApiError(409, { error: "Moves over", reason: "upgrade" }));
-    mockedApi.passwordUpgrade.mockRejectedValue(new ApiError(401, { error: "Wrong email, username or password", reason: "invalid" }));
-
-    expect(await useAuthStore.getState().passwordSignIn("alice", "not it at all")).toBe(false);
-
-    expect(useAuthStore.getState()).toMatchObject({ user: null, signingIn: false, error: "Wrong email, username or password." });
-    expect(takeSignInKeys("u1")).toBeNull();
+  it("a code that worked signs in even when the account can't be asked for after", async () => {
+    mockedApi.joinWithCode.mockResolvedValue({ user: alice, token: "t", vault: { dmVault: null, epoch: 0 } });
+    mockedApi.getSession.mockRejectedValue(new TypeError("Load failed"));
+    expect(await useAuthStore.getState().redeemCode("482913057612", { kind: "invite" }, "alice", PASSWORD)).toBe(true);
+    expect(useAuthStore.getState()).toMatchObject({ user: alice, signingIn: false, error: null });
   });
 
   it("signing out drops keys still held", async () => {

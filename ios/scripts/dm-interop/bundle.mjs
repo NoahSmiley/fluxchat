@@ -1,5 +1,5 @@
 // Bundles the desktop's own TypeScript (src/) for Node with esbuild, as the DM interop scripts run
-// it: dm-vectors.mjs (the formats), fake-athion.mjs (the password's derivation) and the desktop
+// it: dm-vectors.mjs (the formats), harness.mjs (the password's derivation) and the desktop
 // peers (peer.ts, the real stores). `@/` is the repo's src/, as in Vite and vitest. What only Vite
 // gives is given here: `?raw` imports are the file's text, and `import.meta.env.*` is defined by the
 // caller. `stubs` puts a file of ours in place of one import path (what Tauri gives); `expose`

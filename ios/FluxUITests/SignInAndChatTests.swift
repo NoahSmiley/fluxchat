@@ -1,8 +1,8 @@
 import FluxProtocol
 import XCTest
 
-/// The app end to end, against a private dev stack (ios/scripts/devstack.sh): Athion sign-in
-/// through the real sign-in sheet (the fake Athion approves on page load), the channel list,
+/// The app end to end, against a private dev stack (ios/scripts/devstack.sh): signing in
+/// with a username and password (the account made with an invite, as a computer does), the channel list,
 /// history, sending, and another person's message and reactions arriving live. That person,
 /// maya, is driven from here over the same REST and gateway the app uses.
 @MainActor
@@ -10,12 +10,15 @@ final class SignInAndChatTests: XCTestCase {
     let server = URL(string: ProcessInfo.processInfo.environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5250")!
 
     @MainActor
-    func testSignInWithAthionThenChat() async throws {
+    func testSignInWithAPasswordThenChat() async throws {
         let tag = String(UUID().uuidString.prefix(6))
         let maya = try await Peer.signIn("maya", server: server)
         defer { maya.gateway.stop() }
         let general = try await maya.channel(named: "general")
         try await maya.say("Morning, everyone \(tag)", in: general)
+        let name = "rae-\(tag.lowercased())"
+        let password = "marble lantern \(tag) orbit"
+        try await maya.ownerInvites(name, password: password, server: server)
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString]
@@ -23,17 +26,17 @@ final class SignInAndChatTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sign in to Flux"].waitForExistence(timeout: 10))
         keep(app, "1 sign in")
 
-        app.buttons["Sign in with Athion"].tap()
-        // The system asks before a sign-in sheet that shares Safari's cookies ("“Flux” Wants to
-        // Use “127.0.0.1” to Sign In"). Which process draws the question has moved between iOS
-        // versions, so each is looked in.
-        XCTAssertTrue(tapContinue(in: [app, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
-                                       XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")]),
-                      "the system asks to open the sign-in sheet")
+        let login = app.textFields["signin-login"]
+        login.tap()
+        login.typeText(name)
+        let field = app.secureTextFields["signin-password"]
+        field.tap()
+        field.typeText(password)
+        app.buttons["signin-submit"].tap()
 
         // The app opens on Home, which is the chat: the first channel, general, under its bar.
         let channel = app.buttons["channel-menu"]
-        XCTAssertTrue(channel.waitForExistence(timeout: 30), "the sheet closes and Home shows once Athion approves")
+        XCTAssertTrue(channel.waitForExistence(timeout: 60), "the password is taken and Home shows")
         XCTAssertEqual(channel.label, "general", "Home opens on the first channel")
         keep(app, "2 home")
         XCTAssertTrue(app.staticTexts["Morning, everyone \(tag)"].waitForExistence(timeout: 10), "history loads")
@@ -387,21 +390,6 @@ final class SignInAndChatTests: XCTestCase {
         }
     }
 
-    private func tapContinue(in apps: [XCUIApplication], timeout: TimeInterval = 15) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            for candidate in apps {
-                let button = candidate.buttons["Continue"]
-                if button.exists, button.isHittable {
-                    button.tap()
-                    return true
-                }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        }
-        return false
-    }
-
     private func expect(_ element: XCUIElement, label: String, timeout: TimeInterval = 10) async {
         let changed = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
         await fulfillment(of: [changed], timeout: timeout)
@@ -464,6 +452,33 @@ struct Peer {
         var body: [String: Any] = ["name": name, "type": type]
         if let category { body["parentId"] = category.id }
         return try await post("/api/servers/\(community.id)/channels", body, token: signedIn.token)
+    }
+
+    /// An account made with an invite from the server's owner, as the desktop makes one: the
+    /// password's keys are worked out here, and the server gets the one that proves it.
+    func ownerInvites(_ username: String, password: String, server: URL) async throws {
+        let community = try await XCTUnwrap(api.servers().first)
+        let members = try await api.members(serverId: community.id)
+        let owner = try XCTUnwrap(members.first { $0.role == "owner" })
+        let signedIn = try await APIClient(baseURL: server).signInLocally(username: owner.username)
+        let made = try await send("/api/servers/\(community.id)/codes", [:], token: signedIn.token, expecting: 201)
+        let code = try XCTUnwrap(made["code"] as? String)
+        let salt = Password.newSalt()
+        let keys = try Password.derive(password: password, salt: salt, kdf: Password.issued)
+        let kdf: [String: Any] = ["alg": Password.issued.alg, "m": Password.issued.m, "t": Password.issued.t, "p": Password.issued.p]
+        _ = try await send("/api/auth/code/join", ["code": code, "username": username, "salt": salt, "kdf": kdf, "authKey": keys.authKey],
+                           token: nil, expecting: 200)
+    }
+
+    private func send(_ path: String, _ body: [String: Any], token: String?, expecting status: Int) async throws -> [String: Any] {
+        var request = URLRequest(url: api.baseURL.appending(path: path))
+        request.httpMethod = "POST"
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, status, String(decoding: data, as: UTF8.self))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     /// A room of maya's own (any member may open one).

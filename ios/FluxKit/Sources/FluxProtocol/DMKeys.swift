@@ -185,7 +185,7 @@ public struct KeyChange: Codable, Sendable, Equatable {
     }
 }
 
-/// The account's DM vault at Athion: V sealed with the password's unlockKey, or none, and its epoch.
+/// The account's DM vault on the server: V sealed with the password's unlockKey, or none, and its epoch.
 public struct DmVault: Codable, Sendable, Equatable {
     public var dmVault: String?
     /// Goes up when a password changed or reset drops the vault.

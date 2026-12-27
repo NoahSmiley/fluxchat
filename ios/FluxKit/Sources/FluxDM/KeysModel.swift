@@ -32,22 +32,13 @@ public protocol PasswordMemory: Sendable {
 
 /// The words Flux uses when a step with the password failed (src/stores/password.ts).
 public enum PasswordText {
-    public static let upgrade = "Your Athion account needs a one-time upgrade: sign in on athion.me once, then sign in here."
-
-    /// Athion wants the account signed in on athion.me once before the password works here (409 `upgrade`).
-    public static func wantsUpgrade(_ e: Error) -> Bool {
-        let api = e as? APIError
-        return api?.status == 409 && api?.reason == "upgrade"
-    }
-
-    /// `wrong` for a password Athion turned down.
+    /// `wrong` for a password the server turned down.
     public static func error(_ e: Error, wrong: String = "That password isn't right.") -> String {
         let api = e as? APIError
         let status = api?.status
         if status == 401 { return wrong }
-        if status == 409, api?.reason == "upgrade" { return upgrade }
         if status == 429 { return "Too many tries. Wait a few minutes, then try again." }
-        if status == 502 || status == 503 { return "Athion can't be reached right now. Try again in a little while." }
+        if status == 502 || status == 503 { return "The server can't be reached right now. Try again in a little while." }
         if e is Password.WeakKdf || e is Password.VaultError { return e.localizedDescription }
         if e is URLError { return "Can't reach the server. Check your connection and try again." }
         if let api, !api.message.isEmpty { return api.message }
@@ -84,7 +75,7 @@ public final class DMKeysModel {
     /// Bumps whenever keys change, so open conversations decrypt again.
     public private(set) var keysVersion = 0
     /// Ready, and the password was changed or reset since it was last entered here.
-    public private(set) var resetByEmail = false
+    public private(set) var passwordChanged = false
     /// Asking for the new password after a change elsewhere: the dialog is open.
     public var resetAsk = false
     /// Locked, and the password didn't open the account's keys here.
@@ -102,13 +93,13 @@ public final class DMKeysModel {
     public nonisolated let account: DMKeyAccount
     @ObservationIgnored let api: any PasswordAPI
     @ObservationIgnored let memory: any PasswordMemory
-    /// What Athion knows the account by: its email.
+    /// The login that stays when the username changes (`User.email`, which no screen shows).
     @ObservationIgnored let login: String?
     @ObservationIgnored let username: String
     @ObservationIgnored let userId: String
     /// The session ended (a 401 from the vault's status): the app signs out, keeping the keys.
     @ObservationIgnored public var onSessionEnded: (() -> Void)?
-    @ObservationIgnored private var athionEpoch = 0
+    @ObservationIgnored private var serverEpoch = 0
     @ObservationIgnored private var askedResetAt = -1
     @ObservationIgnored private var vaultTimer: Task<Void, Never>?
     @ObservationIgnored private var changeAttempt = 0
@@ -149,7 +140,7 @@ public final class DMKeysModel {
         let next = await account.snapshot()
         snapshot = next
         stuck = stuck && next.mode == .locked
-        resetByEmail = resetByEmail && next.mode == .ready
+        passwordChanged = passwordChanged && next.mode == .ready
         keysVersion += 1
     }
 
@@ -216,16 +207,16 @@ public final class DMKeysModel {
 
     // MARK: The vault's epoch
 
-    /// Whether this phone asks for the new password: it holds the keys, and Athion's vault epoch is
+    /// Whether this phone asks for the new password: it holds the keys, and the server's vault epoch is
     /// past the one the password was last entered at here.
     private func reckonReset() {
-        let behind = mode == .ready && athionEpoch > memory.vaultEpochSeen(userId)
-        if behind, athionEpoch > askedResetAt {
-            askedResetAt = athionEpoch
-            resetByEmail = true
+        let behind = mode == .ready && serverEpoch > memory.vaultEpochSeen(userId)
+        if behind, serverEpoch > askedResetAt {
+            askedResetAt = serverEpoch
+            passwordChanged = true
             resetAsk = true
-        } else if behind != resetByEmail {
-            resetByEmail = behind
+        } else if behind != passwordChanged {
+            passwordChanged = behind
             if !behind { resetAsk = false }
         }
     }
@@ -248,7 +239,7 @@ public final class DMKeysModel {
             return
         }
         guard mode == .ready else { return }
-        athionEpoch = max(athionEpoch, epoch)
+        serverEpoch = max(serverEpoch, epoch)
         reckonReset()
     }
 
@@ -271,7 +262,7 @@ public final class DMKeysModel {
     /// The account's pin and its logins' (src/stores/password.ts pinKeys).
     var pinOwners: [Password.PinOwner] { Password.pinOwners(userId: userId, email: login, username: username) }
 
-    /// Athion took keys derived with `kdf`: a lower cost is refused from now on, for this account and
+    /// The server took keys derived with `kdf`: a lower cost is refused from now on, for this account and
     /// each of its logins.
     func pin(_ kdf: Password.Kdf) {
         for owner in pinOwners { memory.pinKdf(owner, kdf) }
@@ -297,7 +288,7 @@ public final class DMKeysModel {
     /// The password confirms `binding`: a grant for that one change, and the vault.
     func confirmed(_ keys: Password.Keys, _ binding: KeyChange) async throws -> (vault: DmVault, grant: String) {
         let answer = try await api.passwordConfirm(authKey: keys.authKey, binding: binding)
-        guard let grant = answer.grant else { throw DMKeyError.message("Athion didn't confirm the change. Try again.") }
+        guard let grant = answer.grant else { throw DMKeyError.message("The server didn't confirm the change. Try again.") }
         return (answer.vault, grant)
     }
 

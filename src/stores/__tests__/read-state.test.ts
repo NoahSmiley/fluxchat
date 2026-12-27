@@ -30,7 +30,7 @@ vi.mock("../../lib/notifications.js", () => ({
 
 vi.mock("../crypto.js", () => ({
   useCryptoStore: {
-    getState: vi.fn(() => ({ initialize: vi.fn(() => Promise.resolve()), dmsOpened: vi.fn() })),
+    getState: vi.fn(() => ({ initialize: vi.fn(() => Promise.resolve()) })),
     subscribe: vi.fn(),
   },
 }));

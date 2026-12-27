@@ -4,14 +4,14 @@ import type { DMChannel } from "@/types/shared.js";
 import type { KeyNotice } from "@/lib/dm-keys/account.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Spinner } from "@/components/ui/index.js";
-import { CODE_TEXT, CodeField, PasswordDialog, PasswordField } from "./PasswordField.js";
+import { PasswordDialog, PasswordField } from "./PasswordField.js";
 import { RESET_TEXT } from "./PasswordDialogs.js";
 import { SafetyCodeDialog } from "./SafetyCodeDialog.js";
 import "./dm-keys.css";
 
 /**
  * Locked, and the password didn't open the account's keys here: the account has no vault yet, or
- * one no computer has moved its keys to (a 0.7 recovery key, a reset by email). A computer that
+ * one no computer has moved its keys to (a 0.7 recovery key, a password reset). A computer that
  * still has them moves them when the password is entered there.
  */
 export const STUCK_TEXT = "Your messages can be opened on a computer that still has them: open Flux there and enter your password when it "
@@ -22,10 +22,8 @@ const startOver = () => useCryptoStore.getState().openChange({ kind: "start-over
 /** In place of the composer while this computer can't open the account's keys. */
 function LockedPanel() {
   const finishing = useCryptoStore((s) => s.finishing);
-  const needsPassword = useCryptoStore((s) => s.needsPassword);
-  const needsCode = useCryptoStore((s) => s.needsCode);
   const stuck = useCryptoStore((s) => s.stuck);
-  const { enterPassword, openChoosePassword } = useCryptoStore.getState();
+  const { enterPassword } = useCryptoStore.getState();
   let body: ReactNode;
   if (finishing) {
     body = (
@@ -34,35 +32,13 @@ function LockedPanel() {
         Opening your messages
       </p>
     );
-  } else if (needsPassword) {
-    body = (
-      <>
-        <div>
-          <p className="dm-keys-unlock-title">Choose a password to read your messages on this computer</p>
-          <p className="dm-keys-unlock-text">Your Athion password opens your messages on any computer you sign in on. Until then, you can't send messages from this one.</p>
-        </div>
-        <div><Button variant="primary" onClick={openChoosePassword}>Choose a password</Button></div>
-      </>
-    );
-  } else if (needsCode) {
-    // No password, and nothing on this computer to choose one with (joined with a code in 0.7):
-    // the setup code they were sent, then the password.
-    body = (
-      <>
-        <div>
-          <p className="dm-keys-unlock-title">Choose a password to read your messages</p>
-          <p className="dm-keys-unlock-text">{CODE_TEXT}</p>
-        </div>
-        <CodeField />
-      </>
-    );
   } else {
     body = (
       <>
         <div>
           <p className="dm-keys-unlock-title">Enter your password to unlock your messages</p>
           <p className="dm-keys-unlock-text">
-            {stuck ? STUCK_TEXT : "Your Athion password. Until this computer is unlocked, you can't send messages from it."}
+            {stuck ? STUCK_TEXT : "Until this computer is unlocked, you can't send messages from it."}
           </p>
         </div>
         <PasswordField
@@ -96,42 +72,32 @@ function LockedPanel() {
 function PasswordNotice() {
   const mode = useCryptoStore((s) => s.mode);
   const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
-  const resetByEmail = useCryptoStore((s) => s.resetByEmail);
-  const needsPassword = useCryptoStore((s) => s.needsPassword);
-  const needsCode = useCryptoStore((s) => s.needsCode);
+  const passwordChanged = useCryptoStore((s) => s.passwordChanged);
   const later = useCryptoStore((s) => s.askLater);
   // Just signed in with the password: it is setting up or moving with it already.
   const finishing = useCryptoStore((s) => s.finishing);
   const [open, setOpen] = useState(false);
   const setUp = mode === "unset";
-  const reset = mode === "ready" && resetByEmail;
+  const reset = mode === "ready" && passwordChanged;
   if (later || finishing || !(setUp || reset || (mode === "ready" && onRecoveryKey))) return null;
-  const { openChoosePassword, later: putOff } = useCryptoStore.getState();
-  // No password yet: one is chosen (with the setup code first, when this computer has nothing to choose it with).
-  const choose = !reset && (needsPassword || needsCode);
+  const putOff = useCryptoStore.getState().later;
   const text = setUp
-    ? choose
-      ? "Your messages are only on this computer. Choose a password, and any computer you sign in on can read them."
-      : "Your messages are only on this computer. Enter your password once, and any computer you sign in on can read them."
+    ? "Your messages are only on this computer. Enter your password once, and any computer you sign in on can read them."
     : reset
       ? "Your password changed. Enter the new one on this computer so your other computers can open your messages."
-      : choose
-        ? "Flux now opens your messages with your Athion password. Choose one on this computer to finish moving."
-        : "Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving.";
+      : "Flux now opens your messages with your password. Enter it once on this computer to finish moving.";
   return (
     <div className="dm-keys-notice" role="status">
       <KeyRound aria-hidden="true" />
       <span className="dm-keys-notice-text">{text}</span>
       <Button size="sm" variant="ghost" onClick={putOff}>Later</Button>
-      {choose
-        ? <Button size="sm" variant="secondary" onClick={openChoosePassword}>Choose a password</Button>
-        : <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter password</Button>}
+      <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter password</Button>
       <PasswordDialog open={open} onClose={() => setOpen(false)} title="Enter your password" action="Continue">
         {setUp
-          ? "It's your Athion password. With it, any computer you sign in on can read your messages."
+          ? "With it, any computer you sign in on can read your messages."
           : reset
             ? RESET_TEXT
-            : "It's your Athion password. Your messages then open with it on a new computer, in place of your recovery key."}
+            : "Your messages then open with it on a new computer, in place of your recovery key."}
       </PasswordDialog>
     </div>
   );

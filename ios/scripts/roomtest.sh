@@ -107,7 +107,7 @@ done
 
 env HOST=127.0.0.1 PORT=$flux_port PUBLIC_URL=http://127.0.0.1:$flux_port \
   DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
-  BETTER_AUTH_SECRET=test-ios-room ATHION_URL=http://127.0.0.1:5281 \
+  BETTER_AUTH_SECRET=test-ios-room \
   LIVEKIT_URL=ws://127.0.0.1:$lk_port LIVEKIT_API_KEY=$lk_key LIVEKIT_API_SECRET=$lk_secret \
   JELLYFIN_URL=http://127.0.0.1:$jellyfin_port JELLYFIN_TOKEN=room-test-jellyfin-token \
   FFMPEG="$(command -v ffmpeg)" YT_DLP="$dir/yt-dlp" \

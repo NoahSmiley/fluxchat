@@ -77,11 +77,8 @@ impl<'a> ProfileChanges<'a> {
 
         if let Some(username) = body.username.as_deref().map(str::trim) {
             crate::validation::validate_username(username).map_err(AppError::bad_request)?;
-            let owner: Option<String> =
-                sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = ?"#)
-                    .bind(username)
-                    .fetch_optional(db)
-                    .await?;
+            let mut conn = db.acquire().await?;
+            let owner = super::auth::username_owner(&mut conn, username).await?;
             if owner.is_some_and(|id| id != user_id) {
                 return Err(username_taken());
             }

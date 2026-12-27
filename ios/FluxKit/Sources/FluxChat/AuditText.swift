@@ -21,6 +21,7 @@ public enum AuditText {
         ("roles", "Role changes", ["member_role_update"]),
         ("nicknames", "Nicknames", ["member_nickname"]),
         ("removals", "Removals", ["member_remove"]),
+        ("codes", "Invites and password codes", ["invite_create", "member_password_code", "code_cancel"]),
         ("moves", "Room moves", ["member_move"]),
         ("voice", "Server mutes", ["member_voice"]),
         ("channels", "Channels", ["channel_create", "channel_update", "channel_delete", "channel_reorder"]),
@@ -53,6 +54,13 @@ public enum AuditText {
             return [actor, .text(" cleared "), someone, .text("'s nickname")]
         case "member_remove":
             return [actor, .text(" removed "), someone, .text(" from the server")]
+        case "invite_create":
+            return entry.targetName == nil ? [actor, .text(" made an invite")] : [actor, .text(" made an invite for "), someone]
+        case "member_password_code":
+            return [actor, .text(" made a code to reset "), someone, .text("'s password")]
+        case "code_cancel":
+            let what = details["kind"]?.text == "reset" ? "password code" : "invite"
+            return entry.targetName == nil ? [actor, .text(" cancelled an \(what)")] : [actor, .text(" cancelled the \(what) for "), someone]
         case "member_voice":
             func change(_ key: String, _ set: String, _ lifted: String) -> String? {
                 switch details[key]?["to"] {

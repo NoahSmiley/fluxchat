@@ -1,7 +1,7 @@
 import XCTest
 
 /// Direct messages between the phone and desktop computers running the desktop's own DM code
-/// (ios/scripts/dmtest.sh runs it, with its harness and a private server and Athion; without them
+/// (ios/scripts/dmtest.sh runs it, with its harness and a private server; without them
 /// it is skipped). tim is the phone's account, with a desktop of his own (tim-desktop); maya is on
 /// hers (maya-desktop). The phone unlocks with tim's password (a wrong one first), reads and sends,
 /// shows what no key opens as unreadable, writes notes tim's desktop reads, sees maya's key change
@@ -24,7 +24,7 @@ final class DMTests: XCTestCase {
         let tim = setup.tim
         let maya = setup.maya
 
-        // A phone signed in another way than the password (a token, as the browser sign-in gives):
+        // A phone signed in another way than the password (a token the harness made):
         // the account has keys (tim's desktop set it up), this phone none yet.
         var app = launch(token: tim.token!, fresh: true)
         let row = app.buttons["dm-\(maya.username)"]
@@ -125,7 +125,7 @@ final class DMTests: XCTestCase {
         let newPassword = "an entirely different passphrase"
         try await harness.changePassword("tim-desktop", to: newPassword)
         app.buttons["back"].tap()
-        try require(app.buttons["Sign in with Athion"], "the phone is signed out by the change", timeout: 60)
+        try require(app.buttons["signin-submit"], "the phone is signed out by the change", timeout: 60)
         keep(app, "09 signed out by a password change")
         app.terminate()
 
@@ -181,9 +181,9 @@ final class DMTests: XCTestCase {
         app.launchArguments += ["-FluxSilent", "YES", "-FluxServerURL", server, "-FluxSignedOut", "YES", "-FluxTab", "messages"]
         app.launch()
         let login = app.textFields["signin-login"]
-        try require(login, "the sign-in page takes the Athion password", timeout: 20)
+        try require(login, "the sign-in page takes the password", timeout: 20)
         login.tap()
-        login.typeText("tim")
+        login.typeText(tim.username)
         let signInPassword = app.secureTextFields["signin-password"]
         signInPassword.tap()
         signInPassword.typeText(newPassword)

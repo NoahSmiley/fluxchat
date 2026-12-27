@@ -1,15 +1,14 @@
 // The DM harness's own check, without the phone (ios/scripts/dmtest.sh check): the two desktop
 // peers, through the control API the app's UI tests use (harness.mjs), send each other DMs and
 // notes and read them back, compare safety codes, change a password (the other sees the key change,
-// is held from sending until it accepts, then reads and is read), are reset by email and sign in
-// again, enter the password, read forgeries as the desktop shows them (not as genuine), and the
-// server's database holds none of what was said, nor did Athion ever get a password. One line per
-// check, then failures=N.
+// is held from sending until it accepts, then reads and is read), have their passwords reset with a
+// code (elsewhere, and on the computer itself), enter the password, read forgeries as the desktop
+// shows them (not as genuine), and the server's database holds none of what was said, nor any
+// password or code. One line per check, then failures=N.
 //
-//   HARNESS=http://127.0.0.1:5392 FLUX_SERVER=http://127.0.0.1:5390 ATHION_URL=http://127.0.0.1:5391 node check.mjs
+//   HARNESS=http://127.0.0.1:5392 FLUX_SERVER=http://127.0.0.1:5390 node check.mjs
 const harness = process.env.HARNESS ?? "http://127.0.0.1:5392";
 const server = process.env.FLUX_SERVER ?? "http://127.0.0.1:5390";
-const athion = process.env.ATHION_URL ?? "http://127.0.0.1:5391";
 
 const FAILED = "[encrypted message - decryption failed]";
 const COPIED = "[a copy of another message, so it isn't shown]";
@@ -151,18 +150,13 @@ async function main() {
   ok(textOf(wrong.value?.id) === FAILED && maya.userId === forged.find((m) => m.id === wrong.value?.id)?.senderId, "the forgeries are stored as maya's");
   ok(has(forged, tim.userId, toMaya) && has(forged, tim.userId, fromNewKey), "the other messages still read", forged.map((m) => m.text));
 
-  // A reset by email: maya-desktop finds its session ended when it next checks, signs in again with
-  // the new password and rotates; tim sees her key change.
+  // A password code used on a computer with none of her keys: maya-desktop's session ends at once; it
+  // signs in again with the new password and rotates; tim sees her key change.
   const mayasNew = "juniper lighthouse 3 tides";
-  const reset = await post("/reset-by-email", { peer: "maya", newPassword: mayasNew });
-  ok(reset.status === 200 && reset.value?.epoch === 1, "maya's password is reset by email at Athion", reset.value);
-  // The server keeps Athion's answer about the vault for 30 seconds: a check within them of the
-  // last one doesn't see the reset yet. Each reconnect checks again.
-  const ended = await until(async () => {
-    await post("/reconnect", { peer: "maya-desktop" });
-    return state("maya-desktop");
-  }, (s) => s && !s.signedIn, 45_000, 4_000);
-  ok(ended && !ended.signedIn && !ended.sessionValid, "maya-desktop is signed out when it next checks the vault", ended);
+  const reset = await post("/reset", { peer: "maya", newPassword: mayasNew });
+  ok(reset.status === 200 && reset.value?.epoch === 1, "maya's password is reset with a code, on another computer", reset.value);
+  const ended = await until(() => state("maya-desktop"), (s) => s && !s.signedIn);
+  ok(ended && !ended.signedIn && !ended.sessionValid, "maya-desktop is signed out by it", ended);
   const again = await post("/sign-in", { peer: "maya-desktop" });
   ok(again.status === 200 && again.value?.mode === "ready", "maya-desktop signs in again with the new password, ready", again.value);
   const timSees = await until(() => state("tim-desktop"), (s) => s?.notices?.[maya.userId]?.kind === "changed");
@@ -178,16 +172,31 @@ async function main() {
     mayasView.map((m) => m.text));
   ok(has(await messages("maya-desktop", "self"), maya.userId, mayaNote), "and her note");
 
-  const entered = await post("/enter-password", { peer: "tim-desktop", password: timsNew });
+  // A password code used on the computer that has the keys: it carries on, everything readable.
+  const timsLast = "quiet marble otters 58";
+  const here = await post("/reset", { peer: "tim-desktop", newPassword: timsLast });
+  ok(here.status === 200 && here.value?.epoch === 2, "tim resets his password with a code on tim-desktop", here.value);
+  const carried = await until(() => state("tim-desktop"), (s) => s?.mode === "ready" && !s.passwordChanged);
+  ok(carried?.mode === "ready" && carried.sessionValid && !carried.passwordChanged && !carried.stuck, "tim-desktop is ready, and asks nothing more", carried);
+  const afterOwn = await until(() => state("maya-desktop"), (s) => s?.notices?.[tim.userId]?.kind === "changed");
+  ok(afterOwn?.notices?.[tim.userId]?.kind === "changed", "maya-desktop sees tim's key changed again", afterOwn?.notices);
+  ok((await post("/accept", { peer: "maya-desktop", of: "tim" })).value?.accepted === true, "maya-desktop accepts it");
+  const last = "Still me, with yet another password";
+  ok((await send("tim-desktop", "maya", last)).status === 200 && (await readsAs("maya-desktop", "tim", tim.userId, last)), "tim-desktop writes and maya-desktop reads it");
+  const all = await messages("tim-desktop", "maya");
+  ok([toMaya, toTim, fromNewKey, afterReset].every((t) => all.some((m) => m.text === t)), "tim-desktop still reads everything from before", all.map((m) => m.text));
+
+  // One computer may ask for its password to be checked six times a minute: this check has, and waits.
+  const enter = (password) => until(() => post("/enter-password", { peer: "tim-desktop", password }), (r) => !r.value?.error?.startsWith("Too many"), 70_000, 3_000);
+  const entered = await enter(timsLast);
   ok(entered.status === 200, "tim-desktop takes his password entered again", entered.value);
-  const wrongPassword = await post("/enter-password", { peer: "tim-desktop", password: "not the password at all" });
-  ok(wrongPassword.status === 409, "and refuses a wrong one", wrongPassword.value);
+  const wrongPassword = await enter("not the password at all");
+  ok(wrongPassword.status === 409 && wrongPassword.value?.error === "That password isn't right.", "and refuses a wrong one", wrongPassword.value);
   ok((await state("tim-desktop"))?.mode === "ready", "tim-desktop is still ready");
 
   const finalDb = (await get("/db")).value;
   ok(finalDb?.plaintextFound === false && finalDb.textsLookedFor >= 10, "nothing said is in flux.db, in any form", finalDb?.found);
-  const leaks = (await call(athion, "GET", "/admin/leaks")).value?.leaks;
-  ok(Array.isArray(leaks) && leaks.length === 0, "Athion never got a password", leaks);
+  ok(finalDb?.secretsFound?.length === 0 && finalDb.secretsLookedFor >= 9, "nor is any password or code", finalDb?.secretsFound);
 }
 
 try {

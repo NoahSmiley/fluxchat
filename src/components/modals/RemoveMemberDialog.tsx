@@ -11,8 +11,8 @@ export interface RemoveTarget {
 }
 
 /**
- * Asks before an admin removes someone (the owner anyone else, admins members): there is no way
- * back, since there are no invites. Everyone's list, this one included, drops them when the
+ * Asks before an admin removes someone (the owner anyone else, admins members): the only way
+ * back is a new invite, which makes a new account. Everyone's list, this one included, drops them when the
  * server says they left.
  */
 export function RemoveMemberDialog({ target, onClose }: { target: RemoveTarget | null; onClose: () => void }) {
@@ -44,7 +44,7 @@ export function RemoveMemberDialog({ target, onClose }: { target: RemoveTarget |
       onClose={close}
       size="sm"
       title={target ? `Remove ${target.name}` : undefined}
-      description="They leave the server and any room they're in at once. There are no invites, so they can't rejoin."
+      description="They leave the server and any room they're in at once. They can only come back with a new invite, as a new account."
       footer={(
         <>
           <Button variant="ghost" onClick={close}>Cancel</Button>

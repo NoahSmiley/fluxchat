@@ -1,10 +1,10 @@
 import Foundation
 
-// The Athion password through the Flux server (crates/server/src/routes/auth/password.rs,
+// The password at the Flux server (crates/server/src/routes/auth/password.rs,
 // /api/auth/password/*; docs/E2EE.md, "The password"), as the desktop calls it
 // (src/lib/api/password.ts). The password itself never goes anywhere: the app derives its keys
 // (Password.derive) and sends only the authKey, the salt and cost a new one is made with, and the
-// DM vault sealed with the unlockKey, which Athion can't open.
+// DM vault sealed with the unlockKey, which the server can't open.
 
 /// The salt and Argon2 cost to derive a login's keys with: `POST /api/auth/password/prelogin`.
 public struct Prelogin: Decodable, Sendable, Equatable {
@@ -54,7 +54,7 @@ public struct PasswordConfirmed: Decodable, Sendable, Equatable {
     }
 }
 
-/// The account's vault as Athion has it now: its epoch, and whether it holds one (not the vault).
+/// The account's vault as the server has it now: its epoch, and whether it holds one (not the vault).
 public struct VaultStatus: Decodable, Sendable, Equatable {
     /// Above the one this phone last had the password entered at: a password changed or reset.
     public let epoch: Int
@@ -67,16 +67,15 @@ public struct VaultStatus: Decodable, Sendable, Equatable {
 }
 
 extension APIClient {
-    /// The salt and cost for `login` (an email or a username; the desktop trims it first). Athion
-    /// answers a made-up salt for a login it doesn't know.
+    /// The salt and cost for `login` (a username, or `User.email`; the desktop trims it first). The
+    /// server answers a made-up salt for a login it doesn't know.
     public func passwordPrelogin(_ login: String) async throws -> Prelogin {
         struct Body: Encodable, Sendable { let login: String }
         return try await request("POST", "/api/auth/password/prelogin", body: Body(login: login))
     }
 
     /// Signs in with the password's authKey: the session (the caller makes its signed-in client
-    /// from the token) and the account's vault. 401 a wrong login or password, 409 `upgrade` an
-    /// account that hasn't signed in on athion.me since passwords changed there.
+    /// from the token) and the account's vault. 401 a wrong login or password.
     public func passwordLogin(login: String, authKey: String) async throws -> PasswordSignIn {
         struct Body: Encodable, Sendable {
             let login: String
@@ -96,7 +95,7 @@ extension APIClient {
     }
 
     /// Makes the account's vault where it has none, at `epoch`: the epoch. 409 `exists` (another
-    /// computer made one) or `epoch` (a reset by email since).
+    /// computer made one) or `epoch` (the password changed since).
     public func passwordVault(authKey: String, dmVault: String, epoch: Int) async throws -> Int {
         struct Body: Encodable, Sendable {
             let authKey: String
@@ -127,7 +126,7 @@ extension APIClient {
         try await request("GET", "/api/auth/password/vault-status")
     }
 
-    /// A new password: its salt and cost and Flux's authKey, proven by the old one's. Athion drops
+    /// A new password: its salt and cost and its authKey, proven by the old one's. The server drops
     /// the vault and moves its epoch on (the new epoch, answered), and every other session ends.
     public func passwordChange(oldAuthKey: String, salt: String, kdf: Password.Kdf, authKey: String) async throws -> Int {
         struct Body: Encodable, Sendable {

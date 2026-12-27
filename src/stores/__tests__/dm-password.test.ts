@@ -1,8 +1,7 @@
-// The Athion password and the DM keys (docs/E2EE.md, "The password"): signing in with it finishes
+// The password and the DM keys (docs/E2EE.md, "The password"): signing in with it finishes
 // the keys with the same keys, by the account's mode; entering it on a computer signed in without
-// it; key changes confirmed with it; a first password for someone who joined with a code; a new
-// password, which seals the vault again; and a reset by email, which a computer holding the keys
-// learns of and asks the new password for. The account is a stand-in: its own tests are in
+// it; key changes confirmed with it; a new password, which seals the vault again; and a password
+// reset, which a computer holding the keys learns of and asks the new password for. The account is a stand-in: its own tests are in
 // src/lib/dm-keys.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
@@ -11,30 +10,24 @@ import { ApiError } from "@/lib/api/base.js";
 import { ApprovalNeeded, DMKeyAccount, type DMKeyMode } from "@/lib/dm-keys/account.js";
 import { derivePasswordKeys, WeakKdf } from "@/lib/password/derive.js";
 import { passwordKeys, pinKdf } from "@/stores/password.js";
-import { sha256Hex } from "@/lib/setup-code.js";
 import { SESSION_ENDED_TEXT, useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { fakeKeys, KDF, openFor, SALT, vaultFor } from "./password-fakes.js";
 
 vi.mock("@/lib/password/derive.js", async (original) => {
-  const { fakeKeys: fake, fakeUpgradeKeys } = await import("./password-fakes.js");
-  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fake), deriveUpgradeKeys: vi.fn(fakeUpgradeKeys) };
+  const { fakeKeys: fake } = await import("./password-fakes.js");
+  return { ...(await original<typeof import("@/lib/password/derive.js")>()), derivePasswordKeys: vi.fn(fake) };
 });
 vi.mock("@/lib/api/index.js", async (original) => ({
   ...(await original<typeof import("@/lib/api/index.js")>()),
   getSession: vi.fn(async () => null),
   passwordPrelogin: vi.fn(),
   passwordLogin: vi.fn(),
-  passwordUpgrade: vi.fn(),
-  passwordConfirmUpgrade: vi.fn(),
   passwordConfirm: vi.fn(),
   passwordVault: vi.fn(),
   passwordVaultReplace: vi.fn(),
   passwordChange: vi.fn(),
-  passwordFirst: vi.fn(),
   passwordVaultStatus: vi.fn(),
-  setupCodePasswordUsable: vi.fn(),
-  claimSetupCode: vi.fn(),
 }));
 
 const PASSWORD = "correct horse battery staple";
@@ -70,8 +63,8 @@ beforeEach(() => {
   useCryptoStore.getState().reset();
   useCryptoStore.setState(initial, true);
   for (const fn of [
-    api.passwordPrelogin, api.passwordLogin, api.passwordConfirm, api.passwordVault, api.passwordVaultReplace, api.passwordChange, api.passwordFirst,
-    api.passwordVaultStatus, api.setupCodePasswordUsable, api.claimSetupCode, api.passwordUpgrade, api.passwordConfirmUpgrade,
+    api.passwordPrelogin, api.passwordLogin, api.passwordConfirm, api.passwordVault, api.passwordVaultReplace, api.passwordChange,
+    api.passwordVaultStatus,
   ]) {
     vi.mocked(fn).mockReset();
   }
@@ -151,7 +144,7 @@ describe("signing in with the password finishes the DM keys with the same keys",
     expect(useCryptoStore.getState()).toMatchObject({ mode: "locked", stuck: true, finishing: false });
   });
 
-  it("locked, the vault's V doesn't open the latest backup (a reset by email, an unmoved recovery key): stuck", async () => {
+  it("locked, the vault's V doesn't open the latest backup (a password reset, an unmoved recovery key): stuck", async () => {
     mode = "locked";
     unlock.mockResolvedValue({ ok: false, reason: "mismatch" });
     await signInAndStart({ dmVault: await vaultFor(V, PASSWORD), epoch: 2 });
@@ -260,7 +253,7 @@ describe("entering the password on a computer signed in without it", () => {
     useAuthStore.setState({ user: noah });
   });
 
-  it("asks Athion for the salt by the account's email, confirms, and unlocks", async () => {
+  it("asks for the salt by the login that stays when the username changes, confirms, and unlocks", async () => {
     mode = "locked";
     await useCryptoStore.getState().initialize();
     vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: await vaultFor(V, PASSWORD), epoch: 0 } });
@@ -288,84 +281,6 @@ describe("entering the password on a computer signed in without it", () => {
     expect(await useCryptoStore.getState().enterPassword(PASSWORD)).toBeNull();
     const made = vi.mocked(api.passwordVault).mock.calls[0][0];
     expect(anchor).toHaveBeenCalledWith(await openFor(made.dmVault, PASSWORD, SALT));
-  });
-});
-
-describe("an account from before Athion's new scheme (a bcrypt hash there) moves over with the password it has", () => {
-  const upgrade = () => new ApiError(409, { error: "This account moves to Athion's new sign-in with its password", reason: "upgrade" });
-  /** What the app sent to move it over, and the keys the same password has with that salt. */
-  const movedWith = async (calls: { mock: { calls: unknown[][] } }) => {
-    const sent = calls.mock.calls[0][0] as api.UpgradeCredentials;
-    return { sent, keys: await fakeKeys(PASSWORD, sent.salt) };
-  };
-
-  it("signing in: moved over on the way, with no extra screen; the DM keys set up with the keys it has from then on", async () => {
-    vi.mocked(api.passwordLogin).mockRejectedValue(upgrade());
-    vi.mocked(api.passwordUpgrade).mockResolvedValue({ user: noah, token: "session", vault: { dmVault: null, epoch: 1 } });
-    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: null, epoch: 1 }, grant: "grant-setup" });
-    vi.mocked(api.passwordVault).mockResolvedValue({ epoch: 1 });
-    expect(await useAuthStore.getState().passwordSignIn("noah", PASSWORD)).toBe(true);
-    expect(useAuthStore.getState()).toMatchObject({ user: noah, error: null, signingIn: false });
-
-    const { sent, keys } = await movedWith(vi.mocked(api.passwordUpgrade));
-    expect(sent.salt).not.toBe(SALT);
-    expect(sent).toEqual({ login: "noah", password: PASSWORD, salt: sent.salt, kdf: KDF, authKey: keys.authKey, webKeyHash: sent.webKeyHash });
-    expect(sent.webKeyHash).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    // The password went to that one request only.
-    expect(JSON.stringify(vi.mocked(api.passwordLogin).mock.calls)).not.toContain(PASSWORD);
-
-    await useCryptoStore.getState().initialize();
-    expect(confirmations()).toEqual([{ authKey: keys.authKey, binding: { action: "setup", keyId: NEW_KEY } }]);
-    const made = vi.mocked(api.passwordVault).mock.calls[0][0];
-    expect(made.authKey).toBe(keys.authKey);
-    expect(setUp).toHaveBeenCalledWith(await openFor(made.dmVault, PASSWORD, sent.salt), "grant-setup");
-    expect(api.passwordConfirmUpgrade).not.toHaveBeenCalled();
-  });
-
-  it("signing in with a wrong password says so plainly, as for any account", async () => {
-    vi.mocked(api.passwordLogin).mockRejectedValue(upgrade());
-    vi.mocked(api.passwordUpgrade).mockRejectedValue(new ApiError(401, { error: "Wrong email, username or password", reason: "invalid" }));
-    expect(await useAuthStore.getState().passwordSignIn("noah", "not it at all")).toBe(false);
-    expect(useAuthStore.getState()).toMatchObject({ user: null, error: "Wrong email, username or password." });
-  });
-
-  it("entering it on a computer signed in from before: moved over keeping this session, then the keys finish with it", async () => {
-    useAuthStore.setState({ user: noah });
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.passwordConfirm)
-      .mockRejectedValueOnce(upgrade())
-      .mockResolvedValue({ vault: { dmVault: null, epoch: 1 }, grant: "grant-setup" });
-    vi.mocked(api.passwordConfirmUpgrade).mockResolvedValue({ vault: { dmVault: null, epoch: 1 } });
-    vi.mocked(api.passwordVault).mockResolvedValue({ epoch: 1 });
-    expect(await useCryptoStore.getState().enterPassword(PASSWORD)).toBeNull();
-
-    const { sent, keys } = await movedWith(vi.mocked(api.passwordConfirmUpgrade));
-    expect(sent).toEqual({ password: PASSWORD, salt: sent.salt, kdf: KDF, authKey: keys.authKey, webKeyHash: sent.webKeyHash });
-    expect(confirmations()).toEqual([
-      { authKey: await authKey() },
-      { authKey: keys.authKey },
-      { authKey: keys.authKey, binding: { action: "setup", keyId: NEW_KEY } },
-    ]);
-    expect(setUp).toHaveBeenCalled();
-  });
-
-  it("entering a wrong one says so, and nothing moves or unlocks", async () => {
-    useAuthStore.setState({ user: noah });
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.passwordConfirm).mockRejectedValue(upgrade());
-    vi.mocked(api.passwordConfirmUpgrade).mockRejectedValue(new ApiError(401, { error: "Wrong password", reason: "invalid" }));
-    expect(await useCryptoStore.getState().enterPassword("not it at all")).toBe("That password isn't right.");
-    expect(api.passwordConfirm).toHaveBeenCalledTimes(1);
-    expect(setUp).not.toHaveBeenCalled();
-  });
-
-  it("a Flux server that can't move it over yet says to try again, and never to go to athion.me", async () => {
-    vi.mocked(api.passwordLogin).mockRejectedValue(upgrade());
-    vi.mocked(api.passwordUpgrade).mockRejectedValue(new ApiError(404, { error: "not found" }));
-    expect(await useAuthStore.getState().passwordSignIn("noah", PASSWORD)).toBe(false);
-    const said = useAuthStore.getState().error ?? "";
-    expect(said).toBe("Flux couldn't finish signing in this account just now. Try again in a little while.");
-    expect(said).not.toContain("athion.me");
   });
 });
 
@@ -514,153 +429,12 @@ describe("key changes confirmed with the password", () => {
   });
 });
 
-describe("a first password, for someone who joined with a code", () => {
-  const TOKEN = "b".repeat(64);
-  const riley = { id: "u-riley", email: "riley@example.com", username: "RayRayD" };
-
-  beforeEach(() => {
-    localStorage.setItem("flux-setup-code", JSON.stringify({ userId: "u-riley", passwordToken: TOKEN }));
-    useAuthStore.setState({ user: riley });
-    vi.mocked(api.setupCodePasswordUsable).mockResolvedValue({ usable: true });
-  });
-
-  it("is asked for as soon as the DM keys start, while Athion still takes the token", async () => {
-    await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState()).toMatchObject({ needsPassword: true, choosing: true });
-    // Only the commitment: the credential that chooses the password isn't sent before.
-    expect(api.setupCodePasswordUsable).toHaveBeenCalledWith(await sha256Hex(await sha256Hex(TOKEN)));
-  });
-
-  it("refuses a password the rules turn down, sending nothing", async () => {
-    await useCryptoStore.getState().initialize();
-    expect(await useCryptoStore.getState().choosePassword("short")).toMatch(/^Use at least 12 characters/);
-    expect(await useCryptoStore.getState().choosePassword("rayrayd and some more")).toBe("Don't use your name or email in your password.");
-    expect(await useCryptoStore.getState().choosePassword("passwordpassword")).toMatch(/common|pattern/);
-    expect(api.passwordFirst).not.toHaveBeenCalled();
-    expect(derivePasswordKeys).not.toHaveBeenCalled();
-  });
-
-  it("sends the token's hash and the new password's authKey, with a new salt at the issued cost; then sets up with it", async () => {
-    mode = "unset";
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.passwordFirst).mockResolvedValue({});
-    vi.mocked(api.passwordVault).mockResolvedValue({ epoch: 0 });
-    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: null, epoch: 0 }, grant: "grant-setup" });
-    expect(await useCryptoStore.getState().choosePassword(PASSWORD)).toBeNull();
-
-    const first = vi.mocked(api.passwordFirst).mock.calls[0][0];
-    expect(first.passwordToken).toBe(await sha256Hex(TOKEN));
-    expect(first.kdf).toEqual(KDF);
-    expect(first.salt).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    expect(first.authKey).toBe((await fakeKeys(PASSWORD, first.salt)).authKey);
-    // Nothing for athion.me's own sign-in: what Flux relays doesn't set it (it is set there).
-    expect(first).not.toHaveProperty("webKeyHash");
-    // The DM keys straight after, with the same keys: setting up confirmed by that password.
-    expect(confirmations()).toContainEqual({ authKey: first.authKey, binding: { action: "setup", keyId: NEW_KEY } });
-    const made = vi.mocked(api.passwordVault).mock.calls[0][0];
-    expect(setUp).toHaveBeenCalledWith(await openFor(made.dmVault, PASSWORD, first.salt), "grant-setup");
-    expect(useCryptoStore.getState()).toMatchObject({ needsPassword: false, choosing: false });
-    expect(localStorage.getItem("flux-setup-code")).toBeNull();
-  });
-
-  it("an account that has a password already: the token is forgotten, and Flux asks for that password instead", async () => {
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.passwordFirst).mockRejectedValue(new ApiError(409, { error: "has", reason: "has_password" }));
-    expect(await useCryptoStore.getState().choosePassword(PASSWORD)).toMatch(/already has a password/);
-    expect(useCryptoStore.getState().needsPassword).toBe(false);
-    expect(localStorage.getItem("flux-setup-code")).toBeNull();
-  });
-});
-
-describe("a first password with a new setup code, for someone who joined in 0.7 and holds no token", () => {
-  const riley = { id: "u-riley", email: "riley@example.com", username: "RayRayD" };
-  const kept = () => JSON.parse(localStorage.getItem("flux-setup-code") ?? "null") as { userId: string; passwordToken: string } | null;
-
-  beforeEach(() => {
-    useAuthStore.setState({ user: riley });
-    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 0, vault: false, noPassword: true });
-  });
-
-  it("asks for a code when Athion says the account has no password and this computer holds no token, and only then", async () => {
-    await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: true, needsPassword: false, choosing: false });
-
-    // An account with a password (the answer has no noPassword): no code.
-    useCryptoStore.getState().reset();
-    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 0, vault: false });
-    await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState().needsCode).toBe(false);
-
-    // A token from signing in with a code: choosing the password takes over.
-    useCryptoStore.getState().reset();
-    vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 0, vault: false, noPassword: true });
-    localStorage.setItem("flux-setup-code", JSON.stringify({ userId: "u-riley", passwordToken: "b".repeat(64) }));
-    vi.mocked(api.setupCodePasswordUsable).mockResolvedValue({ usable: true });
-    await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: false, needsPassword: true });
-    expect(api.claimSetupCode).not.toHaveBeenCalled();
-  });
-
-  it("a code for this account keeps a new token, sending only its commitment; then the password is chosen with its credential and sets up the DM keys", async () => {
-    mode = "unset";
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.claimSetupCode).mockResolvedValue({ passwordToken: true });
-    expect(await useCryptoStore.getState().enterCode("482913057612")).toBeNull();
-    const token = kept()!.passwordToken;
-    expect(kept()!.userId).toBe("u-riley");
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
-    expect(api.claimSetupCode).toHaveBeenCalledWith({ code: "482913057612", passwordToken: await sha256Hex(await sha256Hex(token)) });
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: false, needsPassword: true, choosing: true });
-
-    vi.mocked(api.passwordFirst).mockResolvedValue({});
-    vi.mocked(api.passwordVault).mockResolvedValue({ epoch: 0 });
-    vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: null, epoch: 0 }, grant: "grant-setup" });
-    expect(await useCryptoStore.getState().choosePassword(PASSWORD)).toBeNull();
-    const first = vi.mocked(api.passwordFirst).mock.calls[0][0];
-    expect(first.passwordToken).toBe(await sha256Hex(token));
-    expect(confirmations()).toContainEqual({ authKey: first.authKey, binding: { action: "setup", keyId: NEW_KEY } });
-    expect(setUp).toHaveBeenCalled();
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: false, needsPassword: false, choosing: false });
-    expect(localStorage.getItem("flux-setup-code")).toBeNull();
-  });
-
-  it("a code Athion turns down (another account's, a used one) says why, keeps nothing, and asks again", async () => {
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.claimSetupCode).mockRejectedValue(new ApiError(404, { error: "That code isn't right. Check it and try again." }));
-    expect(await useCryptoStore.getState().enterCode("555566667777")).toBe("That code isn't right. Check it and try again.");
-    expect(kept()).toBeNull();
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: true, needsPassword: false, choosing: false });
-    vi.mocked(api.claimSetupCode).mockRejectedValue(new TypeError("Failed to fetch"));
-    expect(await useCryptoStore.getState().enterCode("555566667777")).toBe("Can't reach the server. Check your connection and try again.");
-    expect(api.passwordFirst).not.toHaveBeenCalled();
-  });
-
-  it("an account that has a password after all: nothing is kept, and Flux asks for that password", async () => {
-    await useCryptoStore.getState().initialize();
-    vi.mocked(api.claimSetupCode).mockResolvedValue({ passwordToken: false });
-    expect(await useCryptoStore.getState().enterCode("482913057612")).toBe("Your account already has a password. Enter it to unlock your messages.");
-    expect(kept()).toBeNull();
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: false, needsPassword: false, choosing: false });
-  });
-
-  it("a token Athion no longer takes when choosing (410) asks for a new code", async () => {
-    localStorage.setItem("flux-setup-code", JSON.stringify({ userId: "u-riley", passwordToken: "b".repeat(64) }));
-    vi.mocked(api.setupCodePasswordUsable).mockResolvedValue({ usable: true });
-    await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState()).toMatchObject({ needsCode: false, needsPassword: true });
-    vi.mocked(api.passwordFirst).mockRejectedValue(new ApiError(410, { error: "gone", reason: "invalid" }));
-    expect(await useCryptoStore.getState().choosePassword(PASSWORD)).toMatch(/Ask whoever added you for a new code/);
-    await vi.waitFor(() => expect(useCryptoStore.getState().needsCode).toBe(true));
-    expect(useCryptoStore.getState().needsPassword).toBe(false);
-  });
-});
-
 describe("a new password", () => {
   beforeEach(() => {
     useAuthStore.setState({ user: noah });
   });
 
-  it("sends Flux's new key only, no vault: Athion drops it; this computer, holding the keys, gives the account a new key and vault key at once", async () => {
+  it("sends the new key only, no vault: the server drops it; this computer, holding the keys, gives the account a new key and vault key at once", async () => {
     mode = "ready";
     await useCryptoStore.getState().initialize();
     vi.mocked(api.passwordChange).mockResolvedValue({ epoch: 3 });
@@ -681,7 +455,7 @@ describe("a new password", () => {
     expect(made.epoch).toBe(3);
     expect(await openFor(made.dmVault, next, sent.salt)).toBe(NEXT_V);
     expect(anchor).not.toHaveBeenCalled();
-    expect(useCryptoStore.getState().resetByEmail).toBe(false);
+    expect(useCryptoStore.getState().passwordChanged).toBe(false);
   });
 
   it("on a computer without the keys, only the password changes: the computers that have them are asked", async () => {
@@ -696,13 +470,13 @@ describe("a new password", () => {
   it("a wrong current password says so and changes nothing; a new one the rules turn down isn't tried", async () => {
     vi.mocked(api.passwordChange).mockRejectedValueOnce(new ApiError(401, { error: "invalid", reason: "invalid" }));
     expect(await useCryptoStore.getState().changePassword("not it at all", "a new and longer pass phrase")).toBe("Your current password isn't right.");
-    expect(await useCryptoStore.getState().changePassword(PASSWORD, "noah's password")).toBe("Don't use your name or email in your password.");
+    expect(await useCryptoStore.getState().changePassword(PASSWORD, "noah's password")).toBe("Don't use your username in your password.");
     expect(api.passwordChange).toHaveBeenCalledTimes(1);
     expect(api.passwordVault).not.toHaveBeenCalled();
   });
 });
 
-describe("a reset by email, on a computer that has the messages", () => {
+describe("a password changed elsewhere or reset, on a computer that has the messages", () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   beforeEach(() => {
@@ -713,7 +487,7 @@ describe("a reset by email, on a computer that has the messages", () => {
   it("slept through it: asks for the new password when it starts, which gives the account a new key and vault key; then asks no more", async () => {
     vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: false });
     await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: true, resetAsk: true });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: true, resetAsk: true });
     vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: null, epoch: 1 }, grant: "grant-rotate" });
     vi.mocked(api.passwordVault).mockResolvedValue({ epoch: 1 });
     expect(await useCryptoStore.getState().enterPassword(PASSWORD)).toBeNull();
@@ -721,11 +495,11 @@ describe("a reset by email, on a computer that has the messages", () => {
     const made = vi.mocked(api.passwordVault).mock.calls[0][0];
     expect(made.epoch).toBe(1);
     expect(await openFor(made.dmVault, PASSWORD, SALT)).toBe(NEXT_V);
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: false, resetAsk: false });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: false, resetAsk: false });
     // Started again (the same computer), it doesn't ask again.
     useCryptoStore.getState().reset();
     await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState().resetByEmail).toBe(false);
+    expect(useCryptoStore.getState().passwordChanged).toBe(false);
   });
 
   it("signing in with the new password is entering it: no question after", async () => {
@@ -733,14 +507,14 @@ describe("a reset by email, on a computer that has the messages", () => {
     vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 2, vault: true });
     await signInAndStart({ dmVault: await vaultFor(V, PASSWORD), epoch: 2 });
     expect(anchor).toHaveBeenCalledWith(V);
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: false, resetAsk: false });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: false, resetAsk: false });
   });
 
   it("a reset after the password was entered here still asks: the epoch kept is the one it was entered at", async () => {
     useAuthStore.setState({ user: null });
     vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 3, vault: false });
     await signInAndStart({ dmVault: await vaultFor(V, PASSWORD), epoch: 2 });
-    expect(useCryptoStore.getState().resetByEmail).toBe(true);
+    expect(useCryptoStore.getState().passwordChanged).toBe(true);
   });
 
   it("isn't asked of a computer without the keys (nothing of the account's is only there); it checks only that its session lives", async () => {
@@ -748,7 +522,7 @@ describe("a reset by email, on a computer that has the messages", () => {
     vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: false });
     await useCryptoStore.getState().initialize();
     expect(api.passwordVaultStatus).toHaveBeenCalledTimes(1);
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: false, resetAsk: false });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: false, resetAsk: false });
   });
 
   it("a session the server ended (the password changed): signed out here, told why, and the keys stay", async () => {
@@ -761,12 +535,12 @@ describe("a reset by email, on a computer that has the messages", () => {
     expect(deleted).not.toHaveBeenCalled();
   });
 
-  it("no answer about the vault (a server without Athion, no connection) changes nothing", async () => {
+  it("no answer about the vault (no connection, say) changes nothing", async () => {
     vi.mocked(api.passwordVaultStatus).mockRejectedValueOnce(new ApiError(503, { error: "Athion isn't set up" })).mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await useCryptoStore.getState().initialize();
     await useCryptoStore.getState().initialize();
     expect(api.passwordVaultStatus).toHaveBeenCalledTimes(2);
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: false, resetAsk: false });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: false, resetAsk: false });
   });
 
   it("a move that fails goes on asking; the dialog opens once for the reset, the notices stay until it moves", async () => {
@@ -776,20 +550,20 @@ describe("a reset by email, on a computer that has the messages", () => {
     vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: await vaultFor(V, PASSWORD), epoch: 1 } });
     anchor.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     expect(await useCryptoStore.getState().enterPassword(PASSWORD)).toBe("Can't reach the server. Check your connection and try again.");
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: true, resetAsk: false });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: true, resetAsk: false });
     // A reconnect checks again: still asking, without opening the dialog again for the same reset.
     await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: true, resetAsk: false });
+    expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: true, resetAsk: false });
     expect(await useCryptoStore.getState().enterPassword(PASSWORD)).toBeNull();
     expect(anchor).toHaveBeenLastCalledWith(V);
-    expect(useCryptoStore.getState().resetByEmail).toBe(false);
+    expect(useCryptoStore.getState().passwordChanged).toBe(false);
   });
 
   it("a running app checks every ten minutes", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       await useCryptoStore.getState().initialize();
-      expect(useCryptoStore.getState().resetByEmail).toBe(false);
+      expect(useCryptoStore.getState().passwordChanged).toBe(false);
       vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: false });
       vi.advanceTimersByTime(10 * 60_000 - 1);
       await flush();
@@ -797,7 +571,7 @@ describe("a reset by email, on a computer that has the messages", () => {
       vi.advanceTimersByTime(1);
       await flush();
       expect(api.passwordVaultStatus).toHaveBeenCalledTimes(2);
-      expect(useCryptoStore.getState()).toMatchObject({ resetByEmail: true, resetAsk: true });
+      expect(useCryptoStore.getState()).toMatchObject({ passwordChanged: true, resetAsk: true });
       // Signed out: no more checks.
       useCryptoStore.getState().reset();
       vi.advanceTimersByTime(30 * 60_000);
@@ -814,19 +588,19 @@ describe("a reset by email, on a computer that has the messages", () => {
     vi.mocked(api.passwordVaultReplace).mockResolvedValue({ epoch: 1 });
     vi.mocked(api.passwordVaultStatus).mockResolvedValue({ epoch: 1, vault: true });
     await useCryptoStore.getState().initialize();
-    expect(useCryptoStore.getState().resetByEmail).toBe(true);
+    expect(useCryptoStore.getState().passwordChanged).toBe(true);
     vi.mocked(api.passwordConfirm).mockResolvedValue({ vault: { dmVault: await vaultFor(V, PASSWORD), epoch: 1 }, grant: "grant-remove" });
     useCryptoStore.getState().openChange({ kind: "remove", deviceId: "d-old", deviceName: "Old laptop" });
     await useCryptoStore.getState().confirmChange(PASSWORD);
     expect(DMKeyAccount.prototype.removeDevice).toHaveBeenCalledWith("d-old", "grant-remove");
-    expect(useCryptoStore.getState().resetByEmail).toBe(false);
+    expect(useCryptoStore.getState().passwordChanged).toBe(false);
   });
 });
 
 describe("the Argon2 cost kept per login (review 7 and 8 notes)", () => {
   const LOWER = { alg: "argon2id", m: 65536, t: 3, p: 1 } as const;
 
-  it("a cost lower than the one Athion last took for a login is refused, before anything is derived", async () => {
+  it("a cost lower than the one the server last took for a login is refused, before anything is derived", async () => {
     pinKdf("noah", KDF);
     vi.mocked(api.passwordPrelogin).mockResolvedValue({ salt: SALT, kdf: LOWER });
     await expect(passwordKeys("noah", PASSWORD)).rejects.toBeInstanceOf(WeakKdf);

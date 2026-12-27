@@ -61,7 +61,7 @@ function ConfirmForm({ change, formId }: { change: Change; formId: string }) {
 
 /**
  * Removing a computer or starting over: each gives the account a new key, so the person confirms
- * it with their Athion password, here in Flux (docs/E2EE.md, "A fresh sign-in").
+ * it with their password (docs/E2EE.md, "A fresh sign-in").
  */
 export function KeyChangeDialog() {
   const change = useCryptoStore((s) => s.change);

@@ -103,7 +103,7 @@ private struct YouActionsHost: ViewModifier {
             } message: { question in
                 switch question {
                 case .remove:
-                    Text("They leave the server and any room they're in at once. There are no invites, so they can't rejoin.")
+                    Text("They leave the server and any room they're in at once. They can only come back with a new invite, as a new account.")
                 case .deleteRoom:
                     Text("Everyone in it leaves the call. This can't be undone.")
                 }

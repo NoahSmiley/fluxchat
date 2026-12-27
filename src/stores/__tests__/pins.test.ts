@@ -24,7 +24,7 @@ vi.mock("../../lib/notifications.js", () => ({
   shouldNotifyChannel: vi.fn(() => false),
 }));
 vi.mock("../crypto.js", () => ({
-  useCryptoStore: { getState: vi.fn(() => ({ initialize: vi.fn(() => Promise.resolve()), dmsOpened: vi.fn() })), subscribe: vi.fn() },
+  useCryptoStore: { getState: vi.fn(() => ({ initialize: vi.fn(() => Promise.resolve()) })), subscribe: vi.fn() },
 }));
 vi.mock("../voice/store.js", () => ({ useVoiceStore: { getState: () => ({ connectedChannelId: null }) } }));
 

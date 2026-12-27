@@ -1,6 +1,6 @@
 // The account's DM vault (docs/E2EE.md, "The password"): V, 32 random bytes that seal every key
-// backup version's backup key, kept at Athion only sealed with the password's unlockKey, so a
-// password change reseals V and touches nothing at Flux. Athion can't open it; no computer keeps
+// backup version's backup key, kept on the server only sealed with the password's unlockKey, so a
+// password change reseals V and touches no key backup. The server can't open it; no computer keeps
 // V or the unlockKey once it has used them.
 import { fromBase64Url, randomBytes, toBase64Url, utf8 } from "@/lib/dm-keys/primitives.js";
 

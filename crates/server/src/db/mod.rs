@@ -65,7 +65,7 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "messages" ADD COLUMN forward TEXT"#,
     // Spotify's listening sessions and the linked accounts' tokens, replaced by room music
     // (crate::music). The queue goes before the sessions it references; the account table
-    // stays for Athion's links. Repeating the delete finds nothing.
+    // stays for the links of the sign-in before accounts were Flux's own. Repeating the delete finds nothing.
     r#"DROP TABLE IF EXISTS "session_queue""#,
     r#"DROP TABLE IF EXISTS "listening_sessions""#,
     // Server mute and deafen (crate::voice_moderation).
@@ -76,9 +76,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "servers" ADD COLUMN thread_cleanup INTEGER NOT NULL DEFAULT 1"#,
     // The badge each phone was last given (crate::push).
     r#"ALTER TABLE "push_devices" ADD COLUMN badge INTEGER"#,
-    // The newest DM vault epoch learned from Athion (routes::auth::password, take_epoch).
+    // The DM vault's epoch (crate::accounts).
     r#"ALTER TABLE "user" ADD COLUMN vault_epoch INTEGER NOT NULL DEFAULT 0"#,
-    // Sessions that proved the Athion password (routes::auth::password), and which session claimed
+    // Sessions that proved the password (routes::auth::password), and which session claimed
     // each new computer id, proven or not (routes::keys, touch_device).
     r#"ALTER TABLE "session" ADD COLUMN password_proven INTEGER NOT NULL DEFAULT 0"#,
     r#"ALTER TABLE "dm_device_claims" ADD COLUMN session_id TEXT"#,
@@ -90,6 +90,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "servers" ADD COLUMN voice_server TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN voice_server TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN voice_on TEXT"#,
+    // Signing in takes a username however its letters are cased (accounts::find_login), so two may
+    // not differ only there. A database that already has such a pair keeps it, with a warning.
+    r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_user_username_any_case ON "user"(LOWER(username))"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

@@ -1,18 +1,15 @@
-// The Athion password, made into the keys the app uses (docs/E2EE.md, "The password"): Argon2id
-// over the password and the account's salt, then HKDF into Flux's authKey (what Flux's server
-// passes on to Athion, which keeps a slow hash of it) and an unlockKey (which opens the account's
-// DM vault, and never leaves this computer). athion.me's own key (info athion-auth-web-v1) is the
-// website's alone: Flux makes only its hash, once, for an account from before Athion's new scheme
-// moving over with its password (deriveUpgradeKeys), and nothing else Flux relays sets it, so
-// Flux's key signs in to nothing on athion.me. The server serves the salt and the Argon2 cost; this computer refuses a
-// cost below the floor, which would make the authKey it sends cheap to guess the password from.
-// Every label here is part of the format Athion's pages and iOS share.
+// The password, made into the keys the app uses (docs/E2EE.md, "The password"): Argon2id over the
+// password and the account's salt, then HKDF into an authKey (what the server checks, keeping only
+// a hash of it) and an unlockKey (which opens the account's DM vault, and never leaves this
+// computer). The server serves the salt and the Argon2 cost; this computer refuses a cost below
+// the floor, which would make the authKey it sends cheap to guess the password from. Every label
+// here is part of the format the phone app shares, the older name in them included.
 import { argon2id } from "hash-wasm";
 import { fromBase64Url, randomBytes, toBase64Url, utf8 } from "@/lib/dm-keys/primitives.js";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
-/** Argon2id's cost, as Athion's prelogin serves it: memory in KiB, passes, lanes. */
+/** Argon2id's cost, as the server's prelogin serves it: memory in KiB, passes, lanes. */
 export interface Kdf {
   alg: "argon2id";
   m: number;
@@ -29,17 +26,16 @@ const SALT_BYTES = 16;
 
 const FLUX_INFO = "athion-auth-flux-v1";
 const UNLOCK_INFO = "athion-dm-unlock-v1";
-const WEB_INFO = "athion-auth-web-v1";
 
 /** The cost a server served isn't one this computer derives with. */
 export class WeakKdf extends Error {
   constructor() {
-    super("Athion asked for a password check this app doesn't do. Try again later.");
+    super("The server asked for a password check this app doesn't do. Try again later.");
   }
 }
 
 export interface PasswordKeys {
-  /** Flux's key, base64url, 43 characters: what Athion checks for Flux. */
+  /** What the server checks: base64url, 43 characters. */
   authKey: string;
   /** Opens the DM vault. Kept in memory only while it is used. */
   unlockKey: Bytes;
@@ -78,23 +74,8 @@ export async function keysFromMaster(master: Bytes): Promise<PasswordKeys> {
   return { authKey: toBase64Url(await hkdf(master, FLUX_INFO)), unlockKey: await hkdf(master, UNLOCK_INFO) };
 }
 
-/** The password's keys, with the salt and cost Athion keeps for the account; a weak cost is refused. */
+/** The password's keys, with the salt and cost the server keeps for the account; a weak cost is refused. */
 export async function derivePasswordKeys(password: string, salt: string, kdf: unknown): Promise<PasswordKeys> {
   if (!acceptableKdf(kdf)) throw new WeakKdf();
   return keysFromMaster(await argon2Master(password, saltBytes(salt), kdf));
-}
-
-/**
- * For an account from before Athion's new scheme moving over (src/stores/password.ts,
- * upgradeCredentials): the password's keys with a new salt and cost, as derivePasswordKeys makes
- * them, and from the same Argon2 run the hash of athion.me's key (webKeyHash, base64url SHA-256 of
- * it), so the same password signs in on athion.me afterwards. The key itself is dropped here.
- */
-export async function deriveUpgradeKeys(password: string, salt: string, kdf: unknown): Promise<PasswordKeys & { webKeyHash: string }> {
-  if (!acceptableKdf(kdf)) throw new WeakKdf();
-  const master = await argon2Master(password, saltBytes(salt), kdf);
-  const webKey = await hkdf(master, WEB_INFO);
-  const webKeyHash = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", webKey)));
-  webKey.fill(0);
-  return { ...(await keysFromMaster(master)), webKeyHash };
 }

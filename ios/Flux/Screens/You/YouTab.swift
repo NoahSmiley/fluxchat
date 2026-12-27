@@ -77,10 +77,6 @@ struct YouTab: View {
                     }
 
                     FormSection("Account") {
-                        if let email = chat.me.email, !email.isEmpty {
-                            FormRow(icon: nil, "Email") { RowValue(email) }
-                            RowDivider()
-                        }
                         FormLink(icon: nil, label: "About", value: Self.version, id: "about") { AboutScreen() }
                         RowDivider()
                         Button { signingOut = true } label: {
@@ -100,7 +96,7 @@ struct YouTab: View {
             Button("Cancel", role: .cancel) {}
             Button("Sign out", role: .destructive) { Task { await auth.signOut() } }
         } message: {
-            Text("You'll need to sign in with Athion again to use Flux on this phone.")
+            Text("You'll need to sign in again to use Flux on this phone.")
         }
         #if DEBUG
         .navigationDestination(item: $page) { $0.screen }

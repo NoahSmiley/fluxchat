@@ -37,7 +37,6 @@ vi.mock("../crypto.js", () => ({
   useCryptoStore: {
     getState: vi.fn(() => ({
       initialize: vi.fn(() => Promise.resolve()),
-      dmsOpened: vi.fn(),
     })),
     subscribe: vi.fn(),
   },

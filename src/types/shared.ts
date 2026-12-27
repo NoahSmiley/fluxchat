@@ -39,13 +39,39 @@ export interface UpdateServerRequest {
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
 export type AuditAction =
-  | "member_role_update" | "member_nickname" | "member_remove" | "member_move" | "member_voice"
+  | "member_role_update" | "member_nickname" | "member_remove" | "member_move" | "member_voice" | "member_password_code"
+  | "invite_create" | "code_cancel"
   | "channel_create" | "channel_update" | "channel_delete" | "channel_reorder"
   | "message_delete" | "message_pin" | "message_unpin" | "poll_end"
   | "emoji_create" | "emoji_delete"
   | "sticker_create" | "sticker_update" | "sticker_delete"
   | "sound_create" | "sound_update" | "sound_delete"
   | "server_update";
+
+/** A one-use code of a server's, as its admins see it: never its digits, which only making it shows. */
+export interface AccountCode {
+  id: string;
+  /** An invite makes an account; a reset sets a new password for `username`. */
+  kind: "invite" | "reset";
+  /** What the admin wrote to tell an invite from the others. */
+  note: string | null;
+  username: string | null;
+  /** The username of whoever made it. */
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  usedBy: string | null;
+  /** Whether you may cancel it: admins can't cancel a password code they couldn't have made. */
+  mayCancel: boolean;
+}
+
+/** A code just made, digits and all. */
+export interface NewAccountCode {
+  id: string;
+  code: string;
+  expiresAt: string;
+}
 
 export interface AuditActor {
   id: string;
@@ -56,7 +82,7 @@ export interface AuditActor {
 export interface AuditEntry {
   id: number;
   action: AuditAction;
-  /** member, channel, voice_channel, category, room, thread, channels, message, emoji, sticker, sound, server. */
+  /** member, invite, channel, voice_channel, category, room, thread, channels, message, emoji, sticker, sound, server. */
   targetType: string;
   targetId: string | null;
   /** The target's name when it was done (a message's: its author's). */

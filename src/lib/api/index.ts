@@ -9,33 +9,11 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
 
 export { getStoredToken } from "./base.js";
+export * from "./accountCodes.js";
 export * from "./dmKeys.js";
 export * from "./password.js";
 export * from "./voice.js";
 export * from "./music.js";
-
-/**
- * Signs in with a setup code (src/lib/setup-code.ts): the code and the SHA-256 of the app's
- * password token. `passwordToken` says whether Athion kept the token's hash (the account has no
- * password yet).
- */
-export async function redeemSetupCode(body: { code: string; passwordToken: string }) {
-  const result = await post<{ user: SessionUser; token: string; passwordToken: boolean }>("/auth/setup-code", body);
-  setStoredToken(result.token);
-  return result;
-}
-
-/**
- * A setup code typed while signed in (src/lib/setup-code.ts, claimCode), with the commitment to a
- * new password token: Athion spends it only if it is the signed-in account's, and signs nobody in.
- * `passwordToken` says whether Athion kept the commitment (the account has no password).
- */
-export const claimSetupCode = (body: { code: string; passwordToken: string }) =>
-  post<{ passwordToken: boolean }>("/auth/setup-code/claim", body);
-
-/** Whether Athion still takes the app's password token (its SHA-256): only until a password is chosen. */
-export const setupCodePasswordUsable = (passwordToken: string) =>
-  post<{ usable: boolean }>("/auth/setup-code/password", { passwordToken });
 
 /**
  * Development only: signs in through the server's test-signup route, which exists only when the

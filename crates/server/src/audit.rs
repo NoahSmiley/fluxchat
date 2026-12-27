@@ -46,6 +46,14 @@ pub enum Action {
     /// An admin set or cleared someone else's nickname (people changing their own aren't recorded).
     /// `details`: `from` and `to`, each the nickname or null.
     MemberNickname,
+    /// A code that lets a member choose a new password (crate::account_codes): whoever holds it can
+    /// sign in as them.
+    MemberPasswordCode,
+    /// An invite code. Target `invite`, named by its note, if it has one. Never the code.
+    InviteCreate,
+    /// An unused code, cancelled: named by its note, or whose password it was for. `details`:
+    /// `kind`, `invite` or `reset`.
+    CodeCancel,
     /// A channel, voice channel or category (never a room or a thread). `details`: `parent`, the
     /// category it was made in, if any.
     ChannelCreate,
@@ -84,12 +92,15 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 22] = [
+    pub const ALL: [Action; 25] = [
         Action::MemberRoleUpdate,
         Action::MemberRemove,
         Action::MemberMove,
         Action::MemberVoice,
         Action::MemberNickname,
+        Action::MemberPasswordCode,
+        Action::InviteCreate,
+        Action::CodeCancel,
         Action::ChannelCreate,
         Action::ChannelUpdate,
         Action::ChannelDelete,
@@ -116,6 +127,9 @@ impl Action {
             Action::MemberMove => "member_move",
             Action::MemberVoice => "member_voice",
             Action::MemberNickname => "member_nickname",
+            Action::MemberPasswordCode => "member_password_code",
+            Action::InviteCreate => "invite_create",
+            Action::CodeCancel => "code_cancel",
             Action::ChannelCreate => "channel_create",
             Action::ChannelUpdate => "channel_update",
             Action::ChannelDelete => "channel_delete",
@@ -144,7 +158,7 @@ impl Action {
 }
 
 /// What an action was done to: its kind (`member`, `channel`, `voice_channel`, `category`,
-/// `room`, `thread`, `channels`, `message`, `emoji`, `sticker`, `sound`, `server`), its id and its
+/// `room`, `thread`, `channels`, `message`, `emoji`, `sticker`, `sound`, `invite`, `server`), its id and its
 /// name at the time.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {

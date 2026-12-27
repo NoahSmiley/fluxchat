@@ -58,13 +58,13 @@ src-tauri/resources/models` once beforehand.
 
 ### Signing in
 
-The app signs in with the Athion password (an email or username, and the password, whose keys the app
-derives itself), or with a setup code from the owner; the server checks either with Athion (`ATHION_URL`,
-https://www.athion.me by default; docs/ARCHITECTURE.md, "Authentication"). The first account to sign in
-becomes the owner of the community; everyone after joins it.
+The app signs in with a username and password, kept by the server itself (docs/ARCHITECTURE.md,
+"Authentication"). A new server logs a 12-digit code when it starts: on the sign-in page choose "I have
+a code", enter it, and pick a username and password. That account owns the community, and its owner
+and admins invite everyone else from the server's settings, Members.
 
-Without access to Athion, give `BETTER_AUTH_SECRET` a value starting with `test-` (or `e2e-`) and restart
-the server. Development builds (`npm run tauri dev`, `npm run dev`) then show a "Sign in locally" field on
+To skip accounts while developing, give `BETTER_AUTH_SECRET` a value starting with `test-` (or `e2e-`) and
+restart the server. Development builds (`npm run tauri dev`, `npm run dev`) then show a "Sign in locally" field on
 the login screen. Or create a session directly:
 
 ```sh
@@ -135,14 +135,13 @@ both installers, unsigned, as artifacts of the Build workflow's run.
 - set `LIVEKIT_URL` to the address clients use to reach LiveKit, for example `ws://192.168.0.93:7880`;
 - to let calls run on other machines too, list their LiveKits in `VOICE_SERVERS` (`.env.example`;
   `docs/ARCHITECTURE.md`, "Voice servers");
-- set `ATHION_APP_SECRET` to the value Athion has as `IDE_APP_SECRET_FLUX`: without it nobody can set
-  up, change or remove DM keys (Athion confirms those only when Flux's server asks with it), and
-  Athion counts every sign-in against the server's one address (30 a minute) instead of Flux's own
-  budget (300);
+- read the owner's code from the log of the first start (`docker compose logs server`), and make the
+  owner's account with it. If the owner forgets their password, `docker compose exec server ./flux-server
+  password-code <username>` prints a code to choose a new one; admins make them for members in the app;
 - behind a proxy on another host (Caddy), set `TRUSTED_PROXIES` to the address the server sees it
   connect from (Docker with a published port keeps the proxy's own address; the server logs the first
   request with `X-Forwarded-For` and its peer, to check): without it every client behind the proxy
-  shares one budget of 10 sign-ins a minute, which anyone can use up. For flux.athion.me it is
+  shares one budget of 10 sign-ins in 15 minutes, which anyone can use up. For flux.athion.me it is
   `192.168.0.43` (Caddy on CT 109);
 - for room music from the library, set `JELLYFIN_URL` (as the server reaches Jellyfin) and
   `JELLYFIN_TOKEN`, the access token of a Jellyfin user made for Flux: not an administrator, with the

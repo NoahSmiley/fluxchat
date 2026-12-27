@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use flux_server::{audit, config::Config, db, music, polls, profile_images, routes, AppState};
+use flux_server::{account_codes, audit, config::Config, db, music, polls, profile_images, routes, AppState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,6 +27,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("moving avatars and headers into files: {e}"))?;
     tracing::info!("Database ready at {}", config.database_path);
+
+    // `flux-server password-code <username>`: a code that sets that account's password, for
+    // whoever runs the server (crate::account_codes). It works beside a running server.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return command(&db, &args).await;
+    }
+    // While nobody can sign in, the way in for the owner is in the log.
+    if let Some((code, first)) = account_codes::first(&mut *db.acquire().await?).await? {
+        let what = match first {
+            account_codes::First::Found => "Nobody has an account yet. To make the owner's, enter this code in Flux".to_string(),
+            account_codes::First::Owner(name) => format!("Nobody has a password yet. To set {name}'s, enter this code in Flux"),
+        };
+        tracing::warn!("{what}: {} (once, for {} days, until this server next starts)", account_codes::grouped(&code.digits), account_codes::LIFE_DAYS);
+    }
 
     // Image attachments from before their sizes were recorded get them, in the background.
     {
@@ -125,4 +140,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Each request's peer address, for the limits that count per address (crate::limits).
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
+}
+
+/// What this program does with arguments, instead of serving.
+async fn command(db: &sqlx::SqlitePool, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    match args {
+        [command, username] if command == "password-code" => {
+            let (code, name) = account_codes::for_username(&mut *db.acquire().await?, username)
+                .await?
+                .ok_or_else(|| format!("nobody here is called {username}"))?;
+            println!(
+                "{name} can choose a new password with this code in Flux, once, for {} days: {}",
+                account_codes::LIFE_DAYS,
+                account_codes::grouped(&code.digits)
+            );
+            Ok(())
+        }
+        _ => Err("usage: flux-server [password-code <username>]".into()),
+    }
 }

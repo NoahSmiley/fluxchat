@@ -56,9 +56,9 @@ struct PrivacyScreen: View {
 
     private var keysFooter: String {
         // The desktop's Privacy words: "This computer can't read your messages yet. Enter your
-        // Athion password to unlock them."
+        // password to unlock them."
         switch session.keys.mode {
-        case .locked: "This phone can't read your messages yet. Enter your Athion password to unlock them."
+        case .locked: "This phone can't read your messages yet. Enter your password to unlock them."
         default: "Only your computers hold the keys to your direct messages."
         }
     }
@@ -128,7 +128,7 @@ struct AboutScreen: View {
             VStack(spacing: 10) {
                 FluxMark(size: 56)
                 Text("Flux for iPhone").type(.xl, .semibold).foregroundStyle(Theme.textPrimary)
-                Text("Your community's channels, rooms and people, from Athion.")
+                Text("Your community's channels, rooms and people.")
                     .type(.sm)
                     .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)

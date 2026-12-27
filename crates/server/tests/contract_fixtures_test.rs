@@ -10,9 +10,7 @@
 
 mod common;
 
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
-use axum::{Json, Router};
+use common::accounts::new_password;
 use common::apns::{self, MockApns};
 use common::ws_helpers::{send_json, start_server_with, ws_connect, WsStream};
 use flux_server::config::Config;
@@ -37,42 +35,6 @@ fn pixel() -> Vec<u8> {
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../ios/FluxKit/Tests/FluxKitTests/Fixtures/contract")
-}
-
-/// A stand-in for Athion's sign-in API: code `pending` isn't approved yet, any other code signs in
-/// the person it names (`ana` is ana@flux.local).
-async fn fake_athion() -> String {
-    let app = Router::new()
-        .route(
-            "/api/auth/ide/initiate",
-            post(|| async {
-                Json(json!({"code": "a1".repeat(32), "expiresAt": "2030-01-01T00:00:00Z"}))
-            }),
-        )
-        .route(
-            "/api/auth/ide/poll",
-            post(|Json(body): Json<Value>| async move {
-                match body["code"].as_str().unwrap_or_default() {
-                    "pending" => Json(json!({"status": "pending"})),
-                    code => Json(json!({"status": "complete", "token": format!("athion-{code}")})),
-                }
-            }),
-        )
-        .route(
-            "/api/auth/ide/me",
-            get(|headers: HeaderMap| async move {
-                let token = headers["authorization"].to_str().unwrap_or_default();
-                let name = token.trim_start_matches("Bearer athion-").to_string();
-                let display = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
-                Ok::<_, StatusCode>(Json(
-                    json!({"email": format!("{name}@flux.local"), "displayName": display}),
-                ))
-            }),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    url
 }
 
 /// The server's REST API, as the apps call it.
@@ -414,11 +376,9 @@ impl Fixtures {
 
 #[tokio::test]
 async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
-    let athion = fake_athion().await;
     let mock = MockApns::start().await;
     let (key_path, _) = apns::key_file();
     let config = Config {
-        athion_url: athion.clone(),
         livekit_api_key: "fixturekey".into(),
         livekit_api_secret: "fixture-secret-of-at-least-32-characters".into(),
         ..apns::config(&mock, &key_path)
@@ -430,8 +390,8 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
     };
     let mut f = Fixtures::default();
 
-    // Signing in: Athion's flow, then the debug build's local sign-in, which the first person uses
-    // here (and so founds the community).
+    // Signing in: the debug build's local sign-in, which the first person uses here (and so founds
+    // the community).
     let maya = api.sign_up("maya").await;
     f.save("rest-test-signup", maya.clone());
     let (maya_id, maya_token) = (
@@ -447,18 +407,6 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
         "rest-get-session",
         api.get("/api/auth/get-session", &maya_token).await,
     );
-    f.save(
-        "rest-sso-initiate",
-        api.ok(Method::POST, "/api/auth/sso/initiate", None, None)
-            .await,
-    );
-    let pending = json!({"code": "pending"});
-    f.save(
-        "rest-sso-poll-pending",
-        api.ok(Method::POST, "/api/auth/sso/poll", None, Some(pending))
-            .await,
-    );
-
     // The community.
     let servers = api.get("/api/servers", &maya_token).await;
     f.save("rest-servers", servers.clone());
@@ -621,16 +569,17 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
     )
     .await;
     f.save("gateway-profile_update", a.any("profile_update").await);
-    // Someone new signs in through Athion.
-    let ana = api
-        .ok(
-            Method::POST,
-            "/api/auth/sso/poll",
-            None,
-            Some(json!({"code": "ana"})),
-        )
+    // Someone new joins with an invite.
+    let invite = api
+        .ok(Method::POST, &format!("/api/servers/{server_id}/codes"), Some(&maya_token), Some(json!({"note": "for Ana"})))
         .await;
-    f.save("rest-sso-poll", ana.clone());
+    let code = json!({"code": invite["code"]});
+    f.save("rest-code-check", api.ok(Method::POST, "/api/auth/code/check", None, Some(code)).await);
+    let mut join = new_password("ana's password");
+    join["code"] = invite["code"].clone();
+    join["username"] = json!("Ana");
+    let ana = api.ok(Method::POST, "/api/auth/code/join", None, Some(join)).await;
+    f.save("rest-code-join", ana.clone());
     let (ana_id, ana_token) = (
         text(&ana["user"]["id"]).to_string(),
         text(&ana["token"]).to_string(),
@@ -972,8 +921,7 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
     f.save("rest-badge", api.get("/api/me/badge", &phone_token).await);
     std::fs::remove_file(key_path).unwrap();
 
-    let origins = vec![(athion, "https://athion.example".to_string())];
-    let normalizer = Normalizer::new(&f.0, origins);
+    let normalizer = Normalizer::new(&f.0, Vec::new());
     let fixtures =
         f.0.iter()
             .map(|(name, value)| (name.clone(), normalizer.value(value)))

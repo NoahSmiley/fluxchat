@@ -1,5 +1,5 @@
 // The password never leaves this computer (docs/E2EE.md, "The password"): every flow that takes
-// it (signing in, entering it, a key change, a first password, a new password) goes through the
+// it (signing in, entering it, a key change, a new password, a code) goes through the
 // real API client here, and no request carries the password, its unlockKey, the vault key V or
 // the new one a key change makes, in the clear. Only fetch is a stand-in, answering as the Flux server would.
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ vi.mock("@/lib/password/derive.js", async (original) => {
 const PASSWORD = "correct horse battery staple";
 const NEXT = "a new and longer pass phrase";
 const FIRST = "the first one they chose here";
+const RESET = "one chosen with a password code";
 const V = `${"v".repeat(42)}s`;
 /** The vault key a key change makes (prepareKeyChange). */
 const NEXT_V = `${"x".repeat(42)}w`;
@@ -56,8 +57,8 @@ beforeEach(async () => {
     "/auth/password/vault": () => ({ epoch: 0 }),
     "/auth/password/vault-replace": () => ({ epoch: 0 }),
     "/auth/password/change": () => ({ epoch: 1 }),
-    "/auth/password/first": () => ({}),
-    "/auth/setup-code/password": () => ({ usable: true }),
+    "/auth/code/join": () => ({ user: noah, token: "session", vault: { dmVault: null, epoch: 0 } }),
+    "/auth/code/reset": () => ({ user: noah, token: "session", vault: { dmVault: null, epoch: 2 } }),
   });
   vi.spyOn(DMKeyAccount.prototype, "start").mockImplementation(async function (this: DMKeyAccount) {
     this.mode = mode;
@@ -103,22 +104,21 @@ describe("the password stays on this computer", () => {
     // A new password.
     expect(await useCryptoStore.getState().changePassword(PASSWORD, NEXT)).toBeNull();
 
-    // A first password, for someone who joined with a code.
-    localStorage.setItem("flux-setup-code", JSON.stringify({ userId: "u-noah", passwordToken: "b".repeat(64) }));
-    await useCryptoStore.getState().retry();
-    expect(await useCryptoStore.getState().choosePassword(FIRST)).toBeNull();
+    // An account made with an invite, and a password chosen with a password code.
+    expect(await useAuthStore.getState().redeemCode("482913057612", { kind: "invite" }, "noah", FIRST)).toBe(true);
+    expect(await useAuthStore.getState().redeemCode("482913057613", { kind: "reset", username: "noah" }, "noah", RESET)).toBe(true);
 
     const routes = new Set(sent.map(({ url }) => url.replace(/^.*\/api/, "")));
     for (const route of [
       "/auth/password/prelogin", "/auth/password/login", "/auth/password/confirm", "/auth/password/vault", "/auth/password/vault-replace", "/auth/password/change",
-      "/auth/password/first",
+      "/auth/code/join", "/auth/code/reset",
     ]) {
       expect(routes).toContain(route);
     }
     // The new passwords' salts are made here and sent: their unlockKeys follow from them.
     const saltOf = (route: string) => JSON.parse(sent.find(({ url }) => url.endsWith(route))!.body).salt as string;
-    const secrets = [PASSWORD, NEXT, FIRST, V, NEXT_V];
-    for (const [password, salt] of [[PASSWORD, SALT], [NEXT, saltOf("/auth/password/change")], [FIRST, saltOf("/auth/password/first")]]) {
+    const secrets = [PASSWORD, NEXT, FIRST, RESET, V, NEXT_V];
+    for (const [password, salt] of [[PASSWORD, SALT], [NEXT, saltOf("/auth/password/change")], [FIRST, saltOf("/auth/code/join")], [RESET, saltOf("/auth/code/reset")]]) {
       secrets.push(toBase64Url((await fakeKeys(password, salt)).unlockKey));
     }
     for (const { url, body } of sent) {

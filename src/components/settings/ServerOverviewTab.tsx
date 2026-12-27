@@ -126,7 +126,7 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
 
       {!isOwner && (
         <SettingsSection label="Membership">
-          <SettingsRow label="Leave server" description="There are no invites, so you can't rejoin.">
+          <SettingsRow label="Leave server" description="You can only come back with a new invite, as a new account.">
             <Button variant="danger" onClick={leave} loading={leaving}>Leave server</Button>
           </SettingsRow>
         </SettingsSection>

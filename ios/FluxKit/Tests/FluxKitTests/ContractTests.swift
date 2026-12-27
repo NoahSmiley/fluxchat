@@ -207,15 +207,7 @@ import Testing
         let stored = try decoder.decode(StoredNotificationSettings.self, from: Self.data("rest-notification-settings"))
         #expect(stored.stored && stored.settings.mutedChannels.values.contains(4_102_444_800_000))
         _ = try decoder.decode(UploadedFile.self, from: Self.data("rest-upload"))
-        _ = try decoder.decode(SSOLogin.self, from: Self.data("rest-sso-initiate"))
-        // As APIClient.pollSignIn reads it: a status while waiting, then the user and the token.
-        struct Poll: Decodable {
-            let status: String?
-            let user: User?
-            let token: String?
-        }
-        let done = try decoder.decode(Poll.self, from: Self.data("rest-sso-poll"))
-        #expect(done.user != nil && done.token != nil)
-        #expect(try decoder.decode(Poll.self, from: Self.data("rest-sso-poll-pending")).status == "pending")
+        let joined = try decoder.decode(PasswordSignIn.self, from: Self.data("rest-code-join"))
+        #expect(joined.user.username == "Ana" && !joined.token.isEmpty && joined.vault.epoch == 0)
     }
 }

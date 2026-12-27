@@ -2,15 +2,14 @@ import CArgon2
 import CryptoKit
 import Foundation
 
-/// The Athion password's keys and the DM vault, as the Flux app and athion.me make them
+/// The password's keys and the DM vault, as the desktop app makes them
 /// (docs/E2EE.md, "The password"; src/lib/password/derive.ts and vault.ts rule for rule): Argon2id
 /// over the NFKC password and the account's salt gives a 32-byte master; HKDF-SHA-256 with an empty
-/// salt turns it into Flux's authKey (what Flux's server passes on to Athion) and the unlockKey,
-/// which opens the vault Athion keeps (athion.me's own key is the website's alone: no Flux app makes
-/// it). CryptoKit has no Argon2id, so it is the reference C (CArgon2, vendored unchanged); each step
+/// salt turns it into Flux's authKey (which the server checks) and the unlockKey, which
+/// opens the vault the server keeps. CryptoKit has no Argon2id, so it is the reference C (CArgon2, vendored unchanged); each step
 /// is checked against the shared fixtures and vectors the desktop's own code made.
 public enum Password {
-    /// The least cost a client derives with, and the most (Athion's prelogin serves the cost). A
+    /// The least cost a client derives with, and the most (the server's prelogin serves the cost). A
     /// server serving less would make the authKey it receives cheap to guess the password from;
     /// more, a denial of service.
     public static let floor = (m: 65536, t: 3, p: 1)
@@ -19,7 +18,7 @@ public enum Password {
     public static let issued = Kdf(alg: "argon2id", m: 131072, t: 3, p: 1)
     private static let saltLength = 16
 
-    /// Argon2id's cost, as Athion's prelogin serves it: memory in KiB, passes, lanes.
+    /// Argon2id's cost, as the server's prelogin serves it: memory in KiB, passes, lanes.
     public struct Kdf: Codable, Equatable, Sendable {
         public var alg: String
         public var m: Int
@@ -40,9 +39,9 @@ public enum Password {
     }
 
     /// Whose Argon2 cost a pin holds: an account's, by its id (what the phone knows it by once
-    /// signed in, which a server can't move by naming another email), or a login's, for signing
+    /// signed in, which a server can't move by naming another login), or a login's, for signing
     /// in, before the account is known. Neither is forgotten when the password changes: the cost
-    /// Athion issues doesn't.
+    /// a new one gets doesn't.
     public enum PinOwner: Sendable, Hashable {
         case user(String)
         case login(String)
@@ -55,7 +54,7 @@ public enum Password {
         }
     }
 
-    /// A login as Athion and the server match it: the ends trimmed as JavaScript trims, lowercased
+    /// A login as the server matches it: the ends trimmed as JavaScript trims, lowercased
     /// (src/stores/password.ts loginKey).
     public static func loginKey(_ login: String) -> String {
         // JavaScript's white space and line terminators (FluxDM's JS.trim): U+FEFF is one, U+0085 isn't.
@@ -67,7 +66,7 @@ public enum Password {
         return String(String.UnicodeScalarView(scalars)).lowercased()
     }
 
-    /// The pin a cost Athion took moves `pinned` to (src/stores/password.ts pinKdf): the cost no
+    /// The pin a cost the server took moves `pinned` to (src/stores/password.ts pinKdf): the cost no
     /// higher than what this app issues, so a server's made-up success can't pin a cost that locks
     /// the phone out, and each of its parts only ever up.
     public static func raisedPin(_ pinned: Kdf?, _ kdf: Kdf) -> Kdf {
@@ -99,7 +98,7 @@ public enum Password {
     }
 
     public struct Keys: Sendable {
-        /// Flux's key, base64url, no padding: what Athion checks for Flux. It signs in to nothing on athion.me.
+        /// Flux's key, base64url, no padding: what the server checks.
         public let authKey: String
         public let unlockKey: SymmetricKey
     }
@@ -109,7 +108,7 @@ public enum Password {
         public init() {}
 
         public var errorDescription: String? {
-            "Athion asked for a password check this app doesn't do. Try again later."
+            "The server asked for a password check this app doesn't do. Try again later."
         }
     }
 
@@ -123,7 +122,7 @@ public enum Password {
         }
     }
 
-    /// The password's keys, with the salt and cost Athion keeps for the account. A cost outside the
+    /// The password's keys, with the salt and cost the server keeps for the account. A cost outside the
     /// floor and the ceiling (or none), or a salt that isn't 22 base64url characters making 16
     /// bytes, is refused with WeakKdf before anything is derived. At the issued cost it takes
     /// 128 MiB and about a second, synchronously: callers run it off the main actor.
@@ -200,7 +199,7 @@ public enum Password {
         }
     }
 
-    /// V, as base64url, from the vault Athion keeps ("v1." IV "." AES-256-GCM(unlockKey, V)).
+    /// V, as base64url, from the vault the server keeps ("v1." IV "." AES-256-GCM(unlockKey, V)).
     public static func openVault(_ vault: String, unlockKey: SymmetricKey) throws -> String {
         let parts = vault.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == "v1", let iv = fromBase64URL(String(parts[1])), let sealed = fromBase64URL(String(parts[2])),
@@ -213,7 +212,7 @@ public enum Password {
         }
     }
 
-    /// V sealed with the unlockKey, for Athion to keep.
+    /// V sealed with the unlockKey, for the server to keep.
     public static func sealVault(_ vaultKey: String, unlockKey: SymmetricKey) throws -> String {
         guard let v = fromBase64URL(vaultKey), v.count == 32 else { throw VaultError.mismatch }
         let box = try AES.GCM.seal(v, using: unlockKey, authenticating: Data("athion-dm-vault-v1".utf8))

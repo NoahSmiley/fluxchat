@@ -12,7 +12,7 @@ import SwiftUI
 let stuckText = "Your messages can be opened on a computer that still has them: open Flux there and enter your password when it asks (or in Settings, Privacy), then unlock here again. Or start over here: messages none of your computers has are lost."
 
 /// After a password changed elsewhere, on a phone that has the messages.
-let resetText = "Your Athion password changed (reset by email, or changed on another computer or on athion.me). Enter the new one here: this phone has your messages, and moves them to it so your other computers can open them. Until then, don't reinstall Flux or clear its data on this phone."
+let resetText = "Your password changed (on another computer, or with a code from an admin). Enter the new one here: this phone has your messages, and moves them to it so your other computers can open them. Until then, don't reinstall Flux or clear its data on this phone."
 
 struct DMKeysGate<Composer: View>: View {
     let dm: DirectConversation
@@ -114,7 +114,7 @@ struct LockedPanel: View {
                         Text("Enter your password to unlock your messages")
                             .type(.md, .medium)
                             .foregroundStyle(Theme.textPrimary)
-                        Text(keys.stuck ? stuckText : "Your Athion password. Until this phone is unlocked, you can't send messages from it.")
+                        Text(keys.stuck ? stuckText : "Until this phone is unlocked, you can't send messages from it.")
                             .type(.sm)
                             .foregroundStyle(Theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -123,7 +123,7 @@ struct LockedPanel: View {
             }
             if !keys.finishing {
                 HStack(spacing: 8) {
-                    SecureField("", text: $password, prompt: Text("Your Athion password").foregroundStyle(Theme.textMuted))
+                    SecureField("", text: $password, prompt: Text("Your password").foregroundStyle(Theme.textMuted))
                         .textContentType(.password)
                         .type(.md)
                         .foregroundStyle(Theme.textPrimary)
@@ -184,13 +184,13 @@ private struct PasswordNotice: View {
     var body: some View {
         let keys = session.keys
         let setUp = keys.mode == .unset
-        let reset = keys.mode == .ready && keys.resetByEmail
+        let reset = keys.mode == .ready && keys.passwordChanged
         if !keys.askLater, !keys.finishing, setUp || reset || (keys.mode == .ready && keys.snapshot.onRecoveryKey) {
             let text = setUp
                 ? "Your messages are only on this phone. Enter your password once, and any computer you sign in on can read them."
                 : reset
                 ? "Your password changed. Enter the new one on this phone so your other computers can open your messages."
-                : "Flux now opens your messages with your Athion password. Enter it once on this phone to finish moving."
+                : "Flux now opens your messages with your password. Enter it once on this phone to finish moving."
             KeyNoticeCard(icon: .keyRound, text: text) {
                 Button("Later") { keys.askLater = true }.buttonStyle(small(.ghost))
                 Button("Enter password") { open = true }.buttonStyle(small(.secondary)).accessibilityIdentifier("enter-password")

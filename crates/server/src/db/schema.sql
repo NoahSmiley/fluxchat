@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS "user" (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     username TEXT UNIQUE NOT NULL,
+    -- The account's address, which stays when the username changes: "<id>@flux.invalid" since
+    -- accounts are Flux's own. Nothing is ever sent to it, and nobody is asked for a real one.
     email TEXT UNIQUE NOT NULL,
     emailVerified INTEGER NOT NULL DEFAULT 0,
     image TEXT,
@@ -17,9 +19,8 @@ CREATE TABLE IF NOT EXISTS "user" (
     status TEXT NOT NULL DEFAULT 'online',
     intro_sound_attachment_id TEXT,
     exit_sound_attachment_id TEXT,
-    -- The newest epoch of the account's DM vault this server learned from Athion (the times it
-    -- was dropped: password changes, resets by email). When it goes up, the user's sessions end
-    -- (routes::auth::password, take_epoch).
+    -- The epoch of the account's DM vault: the times it was dropped, by a password changed or
+    -- set anew (crate::accounts).
     vault_epoch INTEGER NOT NULL DEFAULT 0
 );
 
@@ -34,12 +35,51 @@ CREATE TABLE IF NOT EXISTS "session" (
     updatedAt TEXT NOT NULL,
     -- The DM computer (docs/E2EE.md, "Computers") this session belongs to, once its app says.
     dm_device_id TEXT,
-    -- 1 once the session proved the Athion password: made by signing in with it or by choosing the
-    -- first one, or Athion took a key from it (routes::auth::password). Sessions from Athion's
-    -- page or a setup code start at 0.
+    -- 1 once the session proved the account's password: made by signing in with it or by choosing
+    -- it, or it confirmed with it since (routes::auth::password).
     password_proven INTEGER NOT NULL DEFAULT 0
 );
 
+-- Each account's password, as crate::accounts keeps it: never the password, nor a key that opens
+-- the vault.
+CREATE TABLE IF NOT EXISTS "credentials" (
+    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    verifier TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    kdf_m INTEGER NOT NULL,
+    kdf_t INTEGER NOT NULL,
+    kdf_p INTEGER NOT NULL,
+    dm_vault TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- One-use codes: invites and password resets (crate::account_codes).
+CREATE TABLE IF NOT EXISTS "account_codes" (
+    id TEXT PRIMARY KEY,
+    hash TEXT UNIQUE NOT NULL,
+    -- "invite" or "reset".
+    kind TEXT NOT NULL,
+    -- The server it is listed in, and an invite joins. NULL for the code that founds the first.
+    server_id TEXT REFERENCES "servers"(id) ON DELETE CASCADE,
+    -- Whose password a reset sets.
+    user_id TEXT REFERENCES "user"(id) ON DELETE CASCADE,
+    note TEXT,
+    -- NULL for the server's own.
+    created_by TEXT REFERENCES "user"(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    used_by TEXT REFERENCES "user"(id) ON DELETE SET NULL
+);
+
+-- Secrets the server makes for itself, kept here so every copy of the database has them.
+CREATE TABLE IF NOT EXISTS "server_secrets" (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Unused since accounts are Flux's own. Kept as older databases have it.
 CREATE TABLE IF NOT EXISTS "account" (
     id TEXT PRIMARY KEY,
     userId TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
@@ -489,7 +529,7 @@ CREATE TABLE IF NOT EXISTS "dm_device_claims" (
 
 -- Unused: nothing reads or writes it any more. It held a setup code's approval for setting up
 -- DM keys (the SHA-256 of a secret only the app that redeemed the code held, for the session the
--- code started), which the Athion password replaced. Kept so the schema stays as databases
+-- code started), which the password replaced. Kept so the schema stays as databases
 -- have it. Its rows go with their sessions.
 CREATE TABLE IF NOT EXISTS "setup_passes" (
     session_id TEXT PRIMARY KEY REFERENCES "session"(id) ON DELETE CASCADE,

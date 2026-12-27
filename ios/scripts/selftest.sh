@@ -5,8 +5,8 @@
 # included: the server pushes through the stack's fake Apple service, which hands them to the
 # simulator. Last, calls with the desktop's encryption (voicetest.sh, its own private LiveKit and
 # server), a call's streams, music and sounds (roomtest.sh, the same), then direct messages
-# with desktop computers running the desktop's own DM code (dmtest.sh, its own private server
-# and Athion). Prints failures=0 when all of it passes.
+# with desktop computers running the desktop's own DM code (dmtest.sh, its own private
+# server). Prints failures=0 when all of it passes.
 #
 #   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/selftest.sh
 #

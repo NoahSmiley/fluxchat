@@ -1,0 +1,21 @@
+/* The digits of a code just made: big enough to read out. */
+.account-code {
+  margin: 0;
+  padding: var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-align: center;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border-radius: var(--radius-md);
+  user-select: all;
+}
+.account-code-note {
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}

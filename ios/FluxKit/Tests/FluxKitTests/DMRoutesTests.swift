@@ -87,9 +87,9 @@ import Testing
         let conflict = await #expect(throws: APIError.self) { try await server.api.putKeyBackup(write, grant: "g") }
         #expect(conflict?.kind == .conflict && conflict?.body?["version"] == .number(4) && conflict?.wantsApproval == false)
 
-        server.answer(409, #"{"error":"Sign in on athion.me once","reason":"upgrade"}"#)
-        let upgrade = await #expect(throws: APIError.self) { try await server.api.passwordLogin(login: "maya", authKey: "k") }
-        #expect(upgrade?.reason == "upgrade" && upgrade?.status == 409)
+        server.answer(401, #"{"error":"Wrong username or password","reason":"invalid"}"#)
+        let wrong = await #expect(throws: APIError.self) { try await server.api.passwordLogin(login: "maya", authKey: "k") }
+        #expect(wrong?.reason == "invalid" && wrong?.status == 401)
 
         // Not JSON: no body, and the status speaks.
         server.answer(502, "Bad Gateway")

@@ -98,7 +98,7 @@ public enum DMKeyError: Error, Hashable, Sendable, LocalizedError {
         switch self {
         case .alreadySetUp: "Your account was just set up on another computer"
         case .locked: "Unlock this phone to send messages"
-        case .approvalNeeded: "Changing your encryption key needs you to approve it in Athion first"
+        case .approvalNeeded: "Changing your encryption key needs your password first"
         case .sendHeld: "Their encryption key changed. Compare codes or accept the new key before sending."
         case .keyOutOfDate: "Your account has a newer encryption key than this phone. Enter your recovery key to send from it again."
         case .notSealed(let behind):

@@ -104,7 +104,6 @@ export const useDMStore = create<DMState>((set, get) => ({
     useChatStore.getState().leaveServerView();
     set({ showingDMs: true });
     get().loadDMChannels();
-    useCryptoStore.getState().dmsOpened();
   },
 
   loadDMChannels: async () => {
@@ -134,7 +133,6 @@ export const useDMStore = create<DMState>((set, get) => ({
     const cached = dmSnapshots.get(dmChannelId);
     set({ showingDMs: true, activeDMChannelId: dmChannelId, dmMessages: [], dmHasMore: false, dmCursor: null, ...cached, loadingDMMessages: !cached });
     gateway.send({ type: "join_dm", dmChannelId });
-    useCryptoStore.getState().dmsOpened();
 
     try {
       const page = await api.getDMMessages(dmChannelId);

@@ -1,8 +1,7 @@
 //! Fresh confirmations for changing an account's DM key (docs/E2EE.md): setting up, removing a
 //! computer, starting over, rotating (a new key, every computer kept). The app says exactly what it will do (the action, the computer it
-//! removes, the id of the new key) and confirms it's the person with their Athion password
-//! (routes::auth::password, `confirm`); once Athion accepts it for this user's account, the
-//! server answers with a grant. A grant is good for that one change, by the session that asked,
+//! removes, the id of the new key) and confirms it's the person with their password
+//! (routes::auth::password, `confirm`); once it is this account's, the server answers with a grant. A grant is good for that one change, by the session that asked,
 //! once, for a few minutes. All of it lives in memory: a restart drops it.
 
 use serde::Deserialize;

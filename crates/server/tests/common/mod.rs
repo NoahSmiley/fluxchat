@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
+pub mod accounts;
 pub mod apns;
-pub mod athion;
 pub mod livekit;
 pub mod ws_helpers;
 
@@ -11,9 +11,6 @@ use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use std::sync::Arc;
 
 pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
-
-/// What Athion knows test deployments by (Config::athion_app_secret).
-pub const ATHION_APP_SECRET: &str = "test-athion-app-secret-0123456789abcdef";
 
 /// A DM public key as the apps send it, base64 of a P-256 JWK: a different point for each `n`.
 /// A public key's id as the apps make it (routes::keys key_id): base64url of SHA-256 over the
@@ -127,7 +124,12 @@ pub async fn setup() -> (TestServer, SqlitePool) {
 
 /// The app on `pool` with `config`, driven in-process.
 pub fn serve(pool: SqlitePool, config: Config) -> TestServer {
-    TestServer::new(routes::build_router(test_state(pool, config))).expect("test server")
+    serve_state(test_state(pool, config))
+}
+
+/// The app on a `state` the test keeps a hold of.
+pub fn serve_state(state: Arc<AppState>) -> TestServer {
+    TestServer::new(routes::build_router(state)).expect("test server")
 }
 
 /// An in-memory database with the server's schema. One connection, because
@@ -148,14 +150,11 @@ pub fn test_config() -> Config {
         upload_dir: UPLOAD_DIR.into(),
         max_upload_bytes: 10 * 1024 * 1024,
         room_cleanup_delay_secs: 2,
-        athion_url: "http://localhost:0".into(),
-        athion_app_secret: Some(ATHION_APP_SECRET.into()),
         // Tests that post many key shares are about what is kept, not how fast; the limit's own
         // test sets it (dm_keys_test.rs).
         dm_shares_per_minute: 1_000,
         dm_backup_writes_per_minute: 1_000,
         dm_backup_refusals_per_minute: 1_000,
-        sign_in_starts_per_minute: 1_000,
         approval_starts_per_minute: 1_000,
         approval_starts_by_others_per_minute: 1_000,
         approval_starts_per_user_per_minute: 1_000,

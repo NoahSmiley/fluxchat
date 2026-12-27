@@ -1,14 +1,10 @@
-import AuthenticationServices
 import FluxDM
 import FluxProtocol
 import Observation
 import UIKit
 import UserNotifications
 
-/// Who is signed in. Sign-in is Athion's, as on the desktop: the server hands out a one-time
-/// code and a page to approve it on, the page opens in a sign-in sheet, and the app polls with
-/// the code every two seconds until the server returns a Flux session. Athion's page ends on
-/// "You can close this tab", so the app closes the sheet itself once the session arrives.
+/// Who is signed in: with a username and password, whose keys are worked out on the phone.
 @MainActor
 @Observable
 final class AuthModel {
@@ -23,12 +19,8 @@ final class AuthModel {
     /// Signing in with the password: its keys are being worked out (a moment, on purpose).
     private(set) var checkingPassword = false
     private(set) var error: String?
-    /// Athion wants the account signed in on athion.me once first (`PasswordText.upgrade`).
-    private(set) var upgrade = false
 
     @ObservationIgnored private let api = APIClient(baseURL: AppConfig.serverURL)
-    @ObservationIgnored private var sheet: WebSignIn?
-    @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var restored = false
 
     var session: Session? {
@@ -71,14 +63,12 @@ final class AuthModel {
         }
     }
 
-    /// The Athion password, with an email or a username, as the desktop signs in
-    /// (src/stores/auth.ts passwordSignIn): the password stays on the phone, its keys are worked
-    /// out here, and only what proves it goes to Athion, through Flux. The same keys then open the
-    /// DM keys, so it isn't asked for twice. A page on athion.me never sees it.
+    /// The username and password, as the desktop signs in (src/stores/auth.ts passwordSignIn): the
+    /// password stays on the phone, its keys are worked out here, and only what proves it goes to
+    /// the server. The same keys then open the DM keys, so it isn't asked for twice.
     func signInWithPassword(_ login: String, _ password: String) async -> Bool {
         guard !signingIn else { return false }
         error = nil
-        upgrade = false
         signingIn = true
         checkingPassword = true
         defer {
@@ -94,7 +84,7 @@ final class AuthModel {
             let salt = prelogin.salt
             let keys = try await Task.detached(priority: .userInitiated) { try Password.derive(password: password, salt: salt, kdf: kdf) }.value
             let result = try await api.passwordLogin(login: trimmed, authKey: keys.authKey)
-            // The account's pin, its email's and username's, and the login as typed (src/stores/auth.ts).
+            // The account's pin, its logins', and the login as typed (src/stores/auth.ts).
             for owner in Password.pinOwners(userId: result.user.id, email: result.user.email, username: result.user.username) + [.login(login)] {
                 memory.pinKdf(owner, kdf)
             }
@@ -102,68 +92,13 @@ final class AuthModel {
             begin(SignedIn(user: user, token: result.token), signInKeys: (keys, result.vault))
             return true
         } catch {
-            if PasswordText.wantsUpgrade(error) {
-                upgrade = true
-            } else {
-                self.error = PasswordText.error(error, wrong: "Wrong email, username or password.")
-            }
+            self.error = PasswordText.error(error, wrong: "Wrong username or password.")
             return false
         }
     }
 
     func clearError() {
         error = nil
-        upgrade = false
-    }
-
-    func signInWithAthion() {
-        guard !signingIn else { return }
-        error = nil
-        upgrade = false
-        signingIn = true
-        polling = Task { await runAthionSignIn() }
-    }
-
-    private func runAthionSignIn() async {
-        defer {
-            signingIn = false
-            sheet?.close()
-            sheet = nil
-            polling = nil
-        }
-        let login: SSOLogin
-        do {
-            login = try await api.startSignIn()
-        } catch {
-            self.error = (error as? APIError)?.message ?? "Can't reach the server"
-            return
-        }
-        guard let url = URL(string: login.loginUrl) else {
-            error = "Couldn't start signing in. Try again."
-            return
-        }
-        let sheet = WebSignIn()
-        self.sheet = sheet
-        // Closing the sheet without finishing ends the sign-in.
-        sheet.open(url) { [weak self] in self?.polling?.cancel() }
-
-        // Every two seconds for ten minutes, as the desktop polls.
-        for _ in 0..<300 {
-            try? await Task.sleep(for: .seconds(2))
-            if Task.isCancelled { return }
-            switch try? await api.pollSignIn(code: login.code) {
-            case .complete(let signedIn)?:
-                begin(signedIn)
-                return
-            case .expired?:
-                error = "The sign-in expired. Try again."
-                return
-            default:
-                // Still waiting, or one poll failed: the next one asks again.
-                continue
-            }
-        }
-        error = "The sign-in timed out. Try again."
     }
 
     #if DEBUG
@@ -206,40 +141,5 @@ final class AuthModel {
         phase = .signedIn(session)
         session.start()
         PushCenter.shared.signedIn(session)
-    }
-}
-
-/// Athion's page in a sign-in sheet that shares Safari's cookies, so someone already signed in
-/// to athion.me in Safari only taps Continue.
-@MainActor
-final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-    private var closing = false
-
-    func open(_ url: URL, onDismiss: @escaping @MainActor () -> Void) {
-        // The page never calls this scheme back; the sheet ends when the person closes it or
-        // when `close` is called.
-        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("flux")) { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                guard let self, !self.closing else { return }
-                onDismiss()
-            }
-        }
-        session.presentationContextProvider = self
-        session.prefersEphemeralWebBrowserSession = false
-        self.session = session
-        session.start()
-    }
-
-    func close() {
-        closing = true
-        session?.cancel()
-        session = nil
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-            .first ?? ASPresentationAnchor()
     }
 }

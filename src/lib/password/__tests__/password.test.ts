@@ -1,35 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { fromBase64Url, toBase64Url } from "@/lib/dm-keys/primitives.js";
-import { acceptableKdf, argon2Master, derivePasswordKeys, deriveUpgradeKeys, ISSUED_KDF, keysFromMaster, newSalt, WeakKdf, type Kdf } from "../derive.js";
+import { acceptableKdf, argon2Master, derivePasswordKeys, ISSUED_KDF, keysFromMaster, newSalt, WeakKdf, type Kdf } from "../derive.js";
 import { passwordProblem } from "../rules.js";
 import { newVaultKey, openVault, sealVault, VaultMismatch } from "../vault.js";
 import vectors from "./vectors.json";
 
 describe("the password's keys", () => {
-  it("are the shared vectors, as Athion's pages and iOS derive them", async () => {
+  it("are the shared vectors, as the phone app derives them", async () => {
     for (const v of vectors) {
       const kdf = v.kdf as Kdf;
       const master = await argon2Master(v.password, fromBase64Url(v.salt), kdf);
       expect(toBase64Url(master)).toBe(v.master);
       const keys = await keysFromMaster(master);
-      // Flux's key is what Flux sends; athion.me's key, or anything made from it, Flux never makes.
       expect({ authKey: keys.authKey, unlockKey: toBase64Url(keys.unlockKey) }).toEqual({ authKey: v.fluxKey, unlockKey: v.unlockKey });
       expect(Object.keys(keys).sort()).toEqual(["authKey", "unlockKey"]);
       // At or above the floor, the checked way gives the same.
       if (acceptableKdf(kdf)) expect((await derivePasswordKeys(v.password, v.salt, kdf)).authKey).toBe(v.fluxKey);
     }
-  });
-
-  it("for an account from before moving over: the same keys, and athion.me's key's hash as Athion's pages make it, never the key", async () => {
-    const v = vectors.find((x) => acceptableKdf(x.kdf) && x.kdf.m === 65536)!;
-    const moved = await deriveUpgradeKeys(v.password, v.salt, v.kdf);
-    expect({ authKey: moved.authKey, unlockKey: toBase64Url(moved.unlockKey), webKeyHash: moved.webKeyHash }).toEqual({
-      authKey: v.fluxKey,
-      unlockKey: v.unlockKey,
-      webKeyHash: v.webKeyHash,
-    });
-    expect(Object.keys(moved).sort()).toEqual(["authKey", "unlockKey", "webKeyHash"]);
-    await expect(deriveUpgradeKeys(v.password, v.salt, { ...ISSUED_KDF, m: 8192 })).rejects.toBeInstanceOf(WeakKdf);
   });
 
   it("refuses a cost below the floor or above the ceiling, and a salt that isn't 16 bytes", async () => {
@@ -75,7 +62,7 @@ describe("the vault", () => {
 });
 
 describe("password rules", () => {
-  const account = { username: "noahsmile", email: "noah.smiley@example.com" };
+  const account = "noahsmile";
   it("takes a long passphrase of its own", () => {
     expect(passwordProblem("lantern orchard quietly 7", account)).toBeNull();
     expect(passwordProblem("Grüße aus dem Garten 42", account)).toBeNull();
@@ -91,9 +78,9 @@ describe("password rules", () => {
     expect(passwordProblem("qwertyuiopasdf", account)).toBe("pattern");
     expect(passwordProblem("9876543210987", account)).toBe("pattern");
     expect(passwordProblem("my noahsmile secret", account)).toBe("personal");
-    expect(passwordProblem("Noah.Smiley rides bikes", account)).toBe("personal");
+    expect(passwordProblem("my noahsmile secret", "noa")).toBeNull();
   });
-  it("counts characters after NFKC, as Athion's pages do", () => {
+  it("counts characters after NFKC", () => {
     // Twelve characters as typed, eleven code points' worth of letters plus a ligature that NFKC splits.
     expect(passwordProblem("ﬁve lanterns", account)).toBeNull();
     expect([..."ﬁve lantern".normalize("NFKC")].length).toBe(12);

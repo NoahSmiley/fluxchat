@@ -50,7 +50,7 @@ const MAX_HISTORY_KEYS: i64 = 256;
 const KEPT_VERSIONS: i64 = 8;
 /// Earlier sealed keys whose newest version is kept besides: none. In 0.7 a recovery key sealed
 /// the backup key, and an older recovery key still opened an older sealed key's versions, so the
-/// newest of each of eight was kept. Now a key from the account's vault (which the Athion
+/// newest of each of eight was kept. Now a key from the account's vault (which the
 /// password opens) seals it, and the 0.7 recovery key's versions go with the rest.
 const KEPT_EARLIER_SEALS: i64 = 0;
 /// Key shares kept per DM and sender, the newest.
@@ -60,7 +60,7 @@ const KEPT_SHARES: i64 = 16;
 /// each session that did (routes::auth::password marks them), which the shared ones can't use up.
 /// Enough for someone setting up all their computers in a day (a Mac, a PC, a laptop, a new one,
 /// and more), few enough that a stolen session can't mint them without end. Guesses at the
-/// password are limited at Athion; this only stops the minting. One the user has, or one sealed in
+/// password are limited there; this only stops the minting. One the user has, or one sealed in
 /// the latest, always works. (A session is one computer, so a proven one in practice claims one.)
 const NEW_DEVICES_PER_DAY: i64 = 10;
 
@@ -510,7 +510,7 @@ pub(crate) async fn bound_device(
     Ok(device.flatten())
 }
 
-pub(crate) async fn sealed_device(
+async fn sealed_device(
     db: &sqlx::SqlitePool,
     user_id: &str,
     session: &str,
@@ -552,7 +552,7 @@ pub(crate) async fn acts_for_keys(db: &sqlx::SqlitePool, user_id: &str, session:
 /// the user's own connections hear `dm_key_backup_changed`.
 ///
 /// Once the account is set up (it has a backup), a version that changes its current key
-/// (starting over, removing a computer) needs a grant from a fresh confirmation with the Athion
+/// (starting over, removing a computer) needs a grant from a fresh confirmation with the
 /// password in `x-flux-reauth` (crate::reauth); without one it is refused with 403 `{"reauth": true}`, so
 /// a stolen session token alone can't change the key. The first backup needs none: until then
 /// the key is 0.6's, which any of the person's installs may replace, and setting up may keep
@@ -707,7 +707,7 @@ async fn write_backup(
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({
-                "error": "Changing your encryption key needs you to confirm it with your Athion password first",
+                "error": "Changing your encryption key needs you to confirm it with your password first",
                 "reauth": true,
             })),
         )
@@ -852,8 +852,8 @@ async fn remove_devices(
 }
 
 /// Signs out every session of the user but `current` (whatever computer, if any, it is; none for
-/// ""), and returns their tokens, whose connections are to be closed. Also when the Athion password
-/// changes (routes::auth::password).
+/// ""), and returns their tokens, whose connections are to be closed. Also when the password
+/// changes (crate::accounts).
 pub(crate) async fn sign_out_others(
     conn: &mut sqlx::SqliteConnection,
     user_id: &str,

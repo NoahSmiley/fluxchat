@@ -59,19 +59,14 @@ function Computers() {
 /** A computer that can't open the account's keys: the password, or, when it didn't open them, starting over. */
 function Locked() {
   const stuck = useCryptoStore((s) => s.stuck);
-  const needsPassword = useCryptoStore((s) => s.needsPassword);
-  const needsCode = useCryptoStore((s) => s.needsCode);
-  const choose = needsPassword || needsCode;
-  const { enterPassword, openChoosePassword, openChange } = useCryptoStore.getState();
+  const { enterPassword, openChange } = useCryptoStore.getState();
   return (
     <SettingsSection label="Direct messages">
       <SettingsRow
         label="This computer can't read your messages yet"
-        description={stuck ? STUCK_TEXT : choose ? "Choose your Athion password to unlock them." : "Enter your Athion password to unlock them."}
-        below={choose ? undefined : <PasswordField action="Unlock" onSubmit={enterPassword} />}
-      >
-        {choose && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
-      </SettingsRow>
+        description={stuck ? STUCK_TEXT : "Enter your password to unlock them."}
+        below={<PasswordField action="Unlock" onSubmit={enterPassword} />}
+      />
       {stuck && (
         <SettingsRow label="Start over" description="A new encryption key for your account. Messages none of your computers has are lost.">
           <Button variant="danger" onClick={() => openChange({ kind: "start-over" })}>Start over</Button>
@@ -105,37 +100,26 @@ function KeysOnServer() {
 
 /**
  * On a computer that has the messages: the password moves the account's keys to it. Once, from a
- * 0.7 recovery key; and after a reset by email, which leaves new computers nothing to open until
- * a computer that has them gets the new password (this one asks once it learns of the reset; the
+ * 0.7 recovery key; and after the password changed elsewhere, which leaves new computers nothing to open until
+ * a computer that has them gets the new password (this one asks once it learns of the change; the
  * row below is there for whenever the person wants to make sure).
  */
 function OpenOnNewComputers() {
   const onRecoveryKey = useCryptoStore((s) => s.onRecoveryKey);
-  const resetByEmail = useCryptoStore((s) => s.resetByEmail);
-  const choose = useCryptoStore((s) => s.needsPassword || s.needsCode);
+  const passwordChanged = useCryptoStore((s) => s.passwordChanged);
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
-  const { enterPassword, openChoosePassword } = useCryptoStore.getState();
-  if (resetByEmail) {
+  const { enterPassword } = useCryptoStore.getState();
+  if (passwordChanged) {
     return (
       <SettingsRow label="Enter your new password" description={RESET_TEXT} below={<PasswordField action="Continue" onSubmit={enterPassword} />} />
-    );
-  }
-  if (onRecoveryKey && choose) {
-    return (
-      <SettingsRow
-        label="Move to your password"
-        description="Flux now opens your messages with your Athion password. Choose one on this computer to finish moving."
-      >
-        <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>
-      </SettingsRow>
     );
   }
   if (onRecoveryKey) {
     return (
       <SettingsRow
         label="Move to your password"
-        description="Flux now opens your messages with your Athion password. Enter it once on this computer to finish moving."
+        description="Flux now opens your messages with your password. Enter it once on this computer to finish moving."
         below={<PasswordField action="Continue" onSubmit={enterPassword} />}
       />
     );
@@ -146,7 +130,7 @@ function OpenOnNewComputers() {
         label="Let a new computer open your messages"
         description={done
           ? "Done. A new computer opens your messages when you sign in on it with your password."
-          : "After your password changes or is reset by email, a new computer can't open your messages until you enter the new password on a computer that has them."}
+          : "After your password changes on another computer or is reset, a new computer can't open your messages until you enter the new password on a computer that has them."}
       >
         <Button onClick={() => setOpen(true)}>Enter password</Button>
       </SettingsRow>
@@ -157,7 +141,7 @@ function OpenOnNewComputers() {
         title="Enter your password"
         action="Continue"
       >
-        Your current Athion password. Your computers that can't open your messages yet can then open them with it.
+        Your computers that can't open your messages yet can then open them with it.
       </PasswordDialog>
     </>
   );
@@ -166,8 +150,7 @@ function OpenOnNewComputers() {
 /** Settings > Privacy: opening the messages with the password, the account's computers, and starting over. */
 export function PrivacyTab() {
   const mode = useCryptoStore((s) => s.mode);
-  const choose = useCryptoStore((s) => s.needsPassword || s.needsCode);
-  const { enterPassword, openChoosePassword } = useCryptoStore.getState();
+  const { enterPassword } = useCryptoStore.getState();
 
   if (mode === "locked") return <Locked />;
   if (mode === "legacy" || mode === "starting") {
@@ -187,13 +170,9 @@ export function PrivacyTab() {
       <SettingsSection label="Direct messages">
         <SettingsRow
           label="Read your messages on other computers"
-          description={choose
-            ? "Your messages are only on this computer. Choose your Athion password, and any computer you sign in on can read them."
-            : "Your messages are only on this computer. Enter your Athion password once, and any computer you sign in on can read them."}
-          below={choose ? undefined : <PasswordField action="Continue" onSubmit={enterPassword} />}
-        >
-          {choose && <Button variant="primary" onClick={openChoosePassword}>Choose a password</Button>}
-        </SettingsRow>
+          description="Your messages are only on this computer. Enter your password once, and any computer you sign in on can read them."
+          below={<PasswordField action="Continue" onSubmit={enterPassword} />}
+        />
       </SettingsSection>
     );
   }

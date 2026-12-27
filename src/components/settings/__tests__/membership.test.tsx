@@ -6,6 +6,7 @@ vi.mock("@/lib/api/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/index.js")>()),
   removeMember: vi.fn(async () => undefined),
   leaveServer: vi.fn(async () => undefined),
+  listAccountCodes: vi.fn(async () => []),
   getDMChannels: vi.fn(async () => []),
 }));
 vi.mock("@/lib/ws.js", () => ({
@@ -58,16 +59,16 @@ describe("Members: removing someone", () => {
     // Nicknames go by removal's rules, and everyone has their own.
     expect(actions()).toEqual({
       noah: ["Nickname"],
-      tim: ["Nickname", "Demote", "Remove"],
-      maya: ["Nickname", "Demote", "Remove"],
-      jordan: ["Nickname", "Promote", "Remove"],
+      tim: ["Nickname", "Reset password", "Demote", "Remove"],
+      maya: ["Nickname", "Reset password", "Demote", "Remove"],
+      jordan: ["Nickname", "Reset password", "Promote", "Remove"],
     });
 
     act(() => root.unmount());
     container.remove();
     useAuthStore.setState({ user: { id: "u1", email: "", username: "tim" } });
     render(<ServerMembersTab server={server("admin")} />);
-    expect(actions()).toEqual({ noah: [], tim: ["Nickname"], maya: ["Demote"], jordan: ["Nickname", "Promote", "Remove"] });
+    expect(actions()).toEqual({ noah: [], tim: ["Nickname"], maya: ["Demote"], jordan: ["Nickname", "Reset password", "Promote", "Remove"] });
   });
 
   it("offers a member nothing to do to anyone but their own nickname", () => {
@@ -76,13 +77,13 @@ describe("Members: removing someone", () => {
     expect(actions()).toEqual({ noah: [], tim: [], maya: [], jordan: ["Nickname"] });
   });
 
-  it("asks first, says they can't come back, and removes them on Remove", async () => {
+  it("asks first, says how they could come back, and removes them on Remove", async () => {
     useAuthStore.setState({ user: { id: "u0", email: "", username: "noah" } });
     render(<ServerMembersTab server={server("owner")} />);
     act(() => rowButton("jordan", "Remove").click());
     expect(api.removeMember).not.toHaveBeenCalled();
     expect(dialog()?.querySelector(".ui-dialog-title")?.textContent).toBe("Remove jordan");
-    expect(dialog()?.textContent).toContain("There are no invites, so they can't rejoin.");
+    expect(dialog()?.textContent).toContain("They can only come back with a new invite, as a new account.");
 
     await act(async () => dialogButton("Remove").click());
     expect(api.removeMember).toHaveBeenCalledWith("s1", "u3");
@@ -99,11 +100,10 @@ describe("Members: removing someone", () => {
 });
 
 describe("Overview: leaving", () => {
-  it("says plainly that there is no way back", () => {
+  it("says plainly how to come back", () => {
     useAuthStore.setState({ user: { id: "u3", email: "", username: "jordan" } });
     render(<ServerOverviewTab server={server("member")} />);
-    expect(container.textContent).toContain("There are no invites, so you can't rejoin.");
-    expect(container.textContent).not.toContain("invite code");
+    expect(container.textContent).toContain("You can only come back with a new invite, as a new account.");
   });
 
   it("drops the server and lands in your direct messages", async () => {

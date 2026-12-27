@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../lib/ws.js", () => ({ gateway: { send: vi.fn(), on: vi.fn(), onConnect: vi.fn() } }));
 vi.mock("../crypto.js", () => ({
-  useCryptoStore: { getState: () => ({ mode: "ready", dmsOpened: vi.fn(), decryptDM: vi.fn(async () => "") }), subscribe: vi.fn() },
+  useCryptoStore: { getState: () => ({ mode: "ready", decryptDM: vi.fn(async () => "") }), subscribe: vi.fn() },
 }));
 
 import { useDMStore } from "@/stores/dm/store.js";

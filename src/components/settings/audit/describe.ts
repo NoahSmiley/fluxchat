@@ -9,6 +9,7 @@ export const ACTION_FILTERS: { value: string; label: string; actions: readonly A
   { value: "roles", label: "Role changes", actions: ["member_role_update"] },
   { value: "nicknames", label: "Nicknames", actions: ["member_nickname"] },
   { value: "removals", label: "Removals", actions: ["member_remove"] },
+  { value: "codes", label: "Invites and password codes", actions: ["invite_create", "member_password_code", "code_cancel"] },
   { value: "moves", label: "Room moves", actions: ["member_move"] },
   { value: "voice", label: "Server mutes", actions: ["member_voice"] },
   { value: "channels", label: "Channels", actions: ["channel_create", "channel_update", "channel_delete", "channel_reorder"] },
@@ -131,6 +132,14 @@ export function describe(entry: AuditEntry): Part[] {
     }
     case "member_remove":
       return [actor, " removed ", someone, " from the server"];
+    case "invite_create":
+      return entry.targetName ? [actor, " made an invite for ", someone] : [actor, " made an invite"];
+    case "member_password_code":
+      return [actor, " made a code to reset ", someone, "'s password"];
+    case "code_cancel": {
+      const what = details.kind === "reset" ? "password code" : "invite";
+      return entry.targetName ? [actor, ` cancelled the ${what} for `, someone] : [actor, ` cancelled an ${what}`];
+    }
     case "member_voice": {
       const change = (key: string, set: string, lifted: string) => {
         const to = (details[key] as { to?: unknown } | undefined)?.to;

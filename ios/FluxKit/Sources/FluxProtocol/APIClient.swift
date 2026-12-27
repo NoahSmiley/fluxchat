@@ -101,26 +101,7 @@ public final class APIClient: Sendable {
         return envelope?.user
     }
 
-    /// Starts Athion sign-in: a one-time code and the page to approve it on.
-    public func startSignIn() async throws -> SSOLogin {
-        try await request("POST", "/api/auth/sso/initiate")
-    }
-
-    public func pollSignIn(code: String) async throws -> SSOPoll {
-        struct Body: Encodable { let code: String }
-        struct Answer: Decodable {
-            let status: String?
-            let user: User?
-            let token: String?
-        }
-        let answer: Answer = try await request("POST", "/api/auth/sso/poll", body: Body(code: code))
-        if let user = answer.user, let token = answer.token {
-            return .complete(SignedIn(user: user, token: token))
-        }
-        return answer.status == "expired" ? .expired : .waiting(answer.status ?? "pending")
-    }
-
-    /// Development servers only (an auth secret starting `test-`): signs in without Athion.
+    /// Development servers only (an auth secret starting `test-`): signs in with only a name.
     public func signInLocally(username: String) async throws -> SignedIn {
         struct Body: Encodable {
             let email: String

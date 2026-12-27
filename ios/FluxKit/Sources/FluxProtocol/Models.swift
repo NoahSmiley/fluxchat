@@ -420,19 +420,6 @@ public struct EmojiFavorites: Decodable, Sendable, Equatable {
     public let customIds: [String]
 }
 
-public struct SSOLogin: Decodable, Sendable, Equatable {
-    public let code: String
-    public let expiresAt: String?
-    public let loginUrl: String
-}
-
-public enum SSOPoll: Sendable, Equatable {
-    /// Still waiting for the person; Athion's status word (`pending`).
-    case waiting(String)
-    case expired
-    case complete(SignedIn)
-}
-
 public struct VoiceParticipant: Decodable, Sendable, Equatable {
     public let userId: String
     public let username: String

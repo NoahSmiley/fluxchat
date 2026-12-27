@@ -12,7 +12,7 @@ vi.mock("@/lib/ws.js", () => ({
 }));
 const { encryptDM } = vi.hoisted(() => ({ encryptDM: vi.fn(async () => "v2:sealed-for-maya") }));
 vi.mock("@/stores/crypto.js", () => ({
-  useCryptoStore: { getState: () => ({ mode: "ready", encryptDM, dmsOpened: vi.fn() }), subscribe: vi.fn() },
+  useCryptoStore: { getState: () => ({ mode: "ready", encryptDM }), subscribe: vi.fn() },
 }));
 
 import { gateway } from "@/lib/ws.js";

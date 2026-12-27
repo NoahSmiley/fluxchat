@@ -745,7 +745,7 @@ final class FakeServer: @unchecked Sendable {
                 throw Self.apiError(403, "Only a computer that holds your backup key can change it")
             }
             if changesKey, !approved {
-                throw Self.apiError(403, "Changing your encryption key needs you to approve it in Athion first", ["reauth": .bool(true)])
+                throw Self.apiError(403, "Changing your encryption key needs your password first", ["reauth": .bool(true)])
             }
             if !removing.isEmpty, !approved { throw Self.apiError(400, "Removing a computer gives the account a new key") }
             if write.signOutOthers == true, !approved { throw Self.apiError(400, "Signing out your other sessions comes with starting over") }

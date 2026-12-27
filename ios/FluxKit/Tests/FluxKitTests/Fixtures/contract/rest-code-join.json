@@ -1,9 +1,13 @@
 {
   "token": "00000000-0000-4000-8000-000000000014",
   "user": {
-    "email": "ana@flux.local",
+    "email": "00000000-0000-4000-8000-000000000015@flux.invalid",
     "id": "00000000-0000-4000-8000-000000000015",
     "image": null,
     "username": "Ana"
+  },
+  "vault": {
+    "dmVault": null,
+    "epoch": 0
   }
 }

@@ -7,14 +7,12 @@ import {
   ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, RejoinNeeded, SendHeld, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
-import { derivePasswordKeys, ISSUED_KDF, newSalt } from "@/lib/password/derive.js";
 import { sawVaultEpoch, vaultEpochSeen } from "@/lib/password/epoch.js";
 import { PASSWORD_PROBLEM_TEXT, passwordProblem } from "@/lib/password/rules.js";
 import { openVault, sealVault } from "@/lib/password/vault.js";
 import { ApiError } from "@/lib/api/base.js";
-import { claimCode, forgetPasswordToken, holdsPasswordToken, passwordTokenHash, passwordTokenUsable } from "@/lib/setup-code.js";
 import { takeSignInKeys, useAuthStore } from "@/stores/auth.js";
-import { passwordErrorText, pinKdf, vaultKey, withPasswordKeys, type PasswordKeys } from "./password.js";
+import { newPasswordKeys, passwordErrorText, passwordKeys, pinKdf, vaultKey, type PasswordKeys } from "./password.js";
 
 /** A key change confirmed in the app with the password (docs/E2EE.md, "A fresh sign-in"). */
 type KeyChangeWhat = { kind: "remove"; deviceId: string; deviceName: string } | { kind: "start-over" };
@@ -39,7 +37,7 @@ interface RestoreState {
 
 /**
  * DM keys (docs/E2EE.md, "Direct messages"): the signed-in account's key ring on this computer,
- * reading and sending, the Athion password that opens it on a new computer, the account's
+ * reading and sending, the password that opens it on a new computer, the account's
  * computers, and other people's key changes. Calls have their own keys (src/lib/e2ee/).
  *
  * The password's keys, and the vault key V they open, are held only while one flow runs (signing
@@ -70,13 +68,13 @@ interface CryptoState {
   /** Ready, but the account's keys still open with a 0.7 recovery key: the password moves them, once. */
   onRecoveryKey: boolean;
   /**
-   * Ready, and the password was changed or reset since it was last entered here (Athion's vault
-   * epoch, through the server, is ahead of this computer's) while this session lived on: the new
+   * Ready, and the password was changed or reset since it was last entered here (the server's
+   * vault epoch is ahead of this computer's) while this session lived on: the new
    * one moves the keys this computer holds to a new vault, before a reinstall could lose them
    * (docs/E2EE.md, "A password changed or reset").
    */
-  resetByEmail: boolean;
-  /** Asking for the new password after a reset by email: the dialog is open. */
+  passwordChanged: boolean;
+  /** Asking for the new password after it changed: the dialog is open. */
   resetAsk: boolean;
   closeResetAsk: () => void;
   /**
@@ -87,23 +85,9 @@ interface CryptoState {
   stuck: boolean;
   /** Finishing the DM keys with the keys of the password just signed in with. */
   finishing: boolean;
-  /** Joined with a setup code and has no password yet: Flux asks for one before anything about DM keys. */
-  needsPassword: boolean;
-  /**
-   * The account has no password (Athion says so through the vault status) and this computer holds
-   * no token to choose one with: it joined with a code in Flux 0.7, before tokens, or its token
-   * stopped working. A new setup code from whoever added them gets one (enterCode).
-   */
-  needsCode: boolean;
-  /** A setup code for the signed-in account; then choosing the password. What went wrong, or null. */
-  enterCode: (code: string) => Promise<string | null>;
-  /** Choosing that first password: the dialog is open. */
-  choosing: boolean;
   /** "Later" on the notice asking for the password (to set up, or to move from a recovery key): until the app starts again. */
   askLater: boolean;
   later: () => void;
-  openChoosePassword: () => void;
-  closeChoosePassword: () => void;
   /** Removing a computer or starting over, confirmed with the password. */
   change: KeyChangeDialog | null;
   openChange: (what: KeyChangeWhat) => void;
@@ -123,16 +107,12 @@ interface CryptoState {
   retry: () => Promise<void>;
   decryptDM: (dmChannelId: string, otherUserId: string, message: Pick<DMMessage, "id" | "senderId" | "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">) => Promise<string>;
   encryptDM: (dmChannelId: string, otherUserId: string, text: string) => Promise<string>;
-  /** DMs were opened: someone who joined with a code and has no password yet is asked to choose one. */
-  dmsOpened: () => void;
 
   /**
    * The password, entered on this computer: unlocks it, sets the account up, or moves its keys to
-   * the password (from a 0.7 recovery key, or after a reset by email). What went wrong, or null.
+   * the password (from a 0.7 recovery key, or after it changed). What went wrong, or null.
    */
   enterPassword: (password: string) => Promise<string | null>;
-  /** A first password, for someone who joined with a code; then their DM keys with it. What went wrong, or null. */
-  choosePassword: (password: string) => Promise<string | null>;
   /** A new password; the vault is sealed again with it. What went wrong, or null. */
   changePassword: (current: string, next: string) => Promise<string | null>;
   devices: () => Promise<AccountDevice[]>;
@@ -167,13 +147,11 @@ const realApi: DMKeysApi = {
 let account: DMKeyAccount | null = null;
 /** How often a running app asks the server for the vault's epoch, besides each start and reconnect. */
 const VAULT_CHECK_MS = 10 * 60_000;
-/** The newest vault epoch Athion reported for the signed-in account. */
-let athionEpoch = 0;
+/** The newest vault epoch the server reported for the signed-in account. */
+let serverEpoch = 0;
 /** The epoch the reset dialog last opened for: once each, until the app starts again. */
 let askedResetAt = -1;
 let vaultTimer: ReturnType<typeof setInterval> | undefined;
-/** Asked this session to choose a first password: not again until the app starts again. */
-let askedToChoose = false;
 let changeAttempt = 0;
 let restoreAttempt = 0;
 
@@ -183,7 +161,7 @@ function errorText(e: unknown): string {
 
 const statusOf = (e: unknown) => (typeof e === "object" && e !== null ? (e as { status?: unknown }).status : undefined);
 
-/** The signed-in person's email (what Athion knows the account by here) and username. */
+/** The signed-in person: `email` is the login that stays when the username changes. */
 function signedIn(): { id: string; email: string; username: string } | null {
   const user = useAuthStore.getState().user;
   return user?.email ? user : null;
@@ -192,7 +170,7 @@ function signedIn(): { id: string; email: string; username: string } | null {
 /** The password confirms `binding` (crates/server reauth): a grant for that one change, and the vault. */
 async function confirmed(keys: PasswordKeys, binding: api.KeyChange): Promise<{ vault: api.DmVault; grant: string }> {
   const { vault, grant } = await api.passwordConfirm({ authKey: keys.authKey, binding });
-  if (!grant) throw new Error("Athion didn't confirm the change. Try again.");
+  if (!grant) throw new Error("The server didn't confirm the change. Try again.");
   return { vault, grant };
 }
 
@@ -245,8 +223,8 @@ async function putVault(a: DMKeyAccount, keys: PasswordKeys, read: api.DmVault, 
  * it, the change, sealed with the new vault key, and then the new vault key put in the vault in
  * place of the old one (which a password that got out, or anyone who once had the vault, would go
  * on opening). In that order a failed change leaves nothing to undo, and no vault key is ever kept
- * on a disk. If the vault can't be put after the change (the app quit, say), the vault Athion
- * holds opens nothing new; the next time the password is entered on a computer that has the keys,
+ * on a disk. If the vault can't be put after the change (the app quit, say), the vault the
+ * server holds opens nothing new; the next time the password is entered on a computer that has the keys,
  * that computer sees so and makes a new one (finishKeys). The vault's epoch.
  */
 async function changeKeys(a: DMKeyAccount, keys: PasswordKeys, binding: api.KeyChange, run: (grant: string) => Promise<string | null>): Promise<number> {
@@ -287,7 +265,7 @@ async function rejoin(a: DMKeyAccount, keys: PasswordKeys, vaultKey: string): Pr
  * Finishes this computer's DM keys with the password's keys and the account's vault, by mode:
  * - unset: sets the account up, its backup sealed with V (from the vault, or a new vault).
  * - locked: opens the vault and unlocks with V. "stuck" with no vault, or one whose V doesn't
- *   open the latest backup (a 0.7 recovery key no computer has moved yet; a reset by email).
+ *   open the latest backup (a 0.7 recovery key no computer has moved yet; a password reset).
  * - ready: where the vault's V seals the latest version, nothing to do but take in a newer
  *   version it didn't (another computer started over, or rotated). Still on a 0.7 recovery key:
  *   the keys move to V (a new vault where there is none), the account key kept. Otherwise the
@@ -353,7 +331,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, joined: [...account!.joined],
       joinedWhile: account!.joinedWhile, lostRemoval: account!.lostRemoval, serverBehind: account!.serverBehind,
       onRecoveryKey: account!.onRecoveryKey, stuck: s.stuck && account!.mode === "locked",
-      resetByEmail: s.resetByEmail && account!.mode === "ready",
+      passwordChanged: s.passwordChanged && account!.mode === "ready",
       keysVersion: s.keysVersion + 1,
     }));
   };
@@ -367,18 +345,18 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
   };
 
   /**
-   * Whether this computer asks for the new password: it holds the account's keys, and Athion's
+   * Whether this computer asks for the new password: it holds the account's keys, and the server's
    * vault epoch is past the one the password was last entered at here. The dialog opens once for
    * each new epoch; the notices ask until it is entered.
    */
   const reckonReset = (a: DMKeyAccount) => {
     if (account !== a) return;
-    const behind = a.mode === "ready" && athionEpoch > vaultEpochSeen(a.userId);
-    if (behind && athionEpoch > askedResetAt) {
-      askedResetAt = athionEpoch;
-      set({ resetByEmail: true, resetAsk: true });
-    } else if (behind !== get().resetByEmail) {
-      set(behind ? { resetByEmail: true } : { resetByEmail: false, resetAsk: false });
+    const behind = a.mode === "ready" && serverEpoch > vaultEpochSeen(a.userId);
+    if (behind && serverEpoch > askedResetAt) {
+      askedResetAt = serverEpoch;
+      set({ passwordChanged: true, resetAsk: true });
+    } else if (behind !== get().passwordChanged) {
+      set(behind ? { passwordChanged: true } : { passwordChanged: false, resetAsk: false });
     }
   };
 
@@ -390,36 +368,25 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
   };
 
   /**
-   * An account with no password whose computer holds no token to choose one with asks for a setup
-   * code. Holding one (just claimed, or from signing in with a code), choosing the password takes over.
-   */
-  const reckonCode = (a: DMKeyAccount, noPassword: boolean) => {
-    const needsCode = noPassword && !holdsPasswordToken(a.userId);
-    if (get().needsCode !== needsCode) set({ needsCode });
-  };
-
-  /**
    * Asks the server for the vault's epoch (on every start and reconnect, and every ten minutes):
-   * a password changed or reset moves it on. A 401 means the session ended (the password changed,
-   * here or on athion.me): this computer is signed out, its keys kept, and asked to sign in again.
+   * a password changed or reset moves it on. A 401 means the session ended (the password changed
+   * elsewhere): this computer is signed out, its keys kept, and asked to sign in again.
    * Unanswered otherwise, nothing changes.
    */
   const checkVault = async (a: DMKeyAccount) => {
     if (a.mode === "starting" || !signedIn()) return;
     let epoch: number;
-    let noPassword: boolean | undefined;
     try {
-      ({ epoch, noPassword } = await api.passwordVaultStatus());
+      ({ epoch } = await api.passwordVaultStatus());
     } catch (e) {
       dbg("crypto", "Checking the vault's epoch failed:", e);
       if (account === a && e instanceof ApiError && e.status === 401) useAuthStore.getState().sessionEnded();
       return;
     }
-    if (account === a) reckonCode(a, noPassword === true);
     if (a.mode !== "ready") return;
     if (account !== a || !Number.isSafeInteger(epoch)) return;
     // The Argon2 cost kept for this account stays: the server reports the epoch (stores/password.ts pinKdf).
-    athionEpoch = Math.max(athionEpoch, epoch);
+    serverEpoch = Math.max(serverEpoch, epoch);
     reckonReset(a);
   };
 
@@ -436,21 +403,6 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     }
   };
 
-  /** Someone who joined with a code: whether Athion still takes their password token, so they choose a password first. */
-  const checkFirstPassword = async (a: DMKeyAccount) => {
-    if (!holdsPasswordToken(a.userId)) {
-      if (get().needsPassword) set({ needsPassword: false });
-      return;
-    }
-    const usable = await passwordTokenUsable(a.userId);
-    if (account !== a) return;
-    set({ needsPassword: usable });
-    if (usable && !askedToChoose) {
-      askedToChoose = true;
-      set({ choosing: true });
-    }
-  };
-
   return {
     mode: "starting",
     keysVersion: 0,
@@ -461,13 +413,10 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     lostRemoval: null,
     serverBehind: false,
     onRecoveryKey: false,
-    resetByEmail: false,
+    passwordChanged: false,
     resetAsk: false,
     stuck: false,
     finishing: false,
-    needsPassword: false,
-    needsCode: false,
-    choosing: false,
     askLater: false,
     change: null,
     restore: null,
@@ -493,8 +442,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
           if (account === a) set({ finishing: false });
         }
       }
-      await checkFirstPassword(a).catch((e) => dbg("crypto", "Checking the password token failed:", e));
-      // A reset by email while this computer slept, or while it ran: it asks for the new password.
+      // A password changed or reset while this computer slept, or while it ran: it asks for the new password.
       clearInterval(vaultTimer);
       vaultTimer = setInterval(() => {
         if (account === a) void checkVault(a);
@@ -504,15 +452,14 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
 
     reset: () => {
       account = null;
-      askedToChoose = false;
-      athionEpoch = 0;
+      serverEpoch = 0;
       askedResetAt = -1;
       clearInterval(vaultTimer);
       changeAttempt++;
       restoreAttempt++;
       set({
         mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, lostRemoval: null, serverBehind: false, onRecoveryKey: false,
-        resetByEmail: false, resetAsk: false, stuck: false, finishing: false, needsPassword: false, needsCode: false, choosing: false, askLater: false,
+        passwordChanged: false, resetAsk: false, stuck: false, finishing: false, askLater: false,
         change: null, restore: null, keysVersion: get().keysVersion + 1,
       });
     },
@@ -536,29 +483,18 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       return a.encrypt(dmChannelId, otherUserId, text);
     },
 
-    dmsOpened: () => {
-      if (get().needsPassword && !askedToChoose) {
-        askedToChoose = true;
-        set({ choosing: true });
-      }
-    },
-
     later: () => set({ askLater: true }),
     closeResetAsk: () => set({ resetAsk: false }),
-    openChoosePassword: () => set({ choosing: true }),
-    closeChoosePassword: () => set({ choosing: false }),
 
     enterPassword: async (password) => {
       const a = current();
       const user = signedIn();
       if (!a || !user) return "You're not signed in.";
       try {
-        // An account from before Athion's new scheme moves over here first (withPasswordKeys).
-        await withPasswordKeys(user, password, async (keys) => {
-          const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
-          pinKdf(user, keys.kdf);
-          await finish(a, keys, vault);
-        });
+        const keys = await passwordKeys(user, password);
+        const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
+        pinKdf(user, keys.kdf);
+        await finish(a, keys, vault);
         return null;
       } catch (e) {
         dbg("crypto", "Entering the password failed:", e);
@@ -566,95 +502,23 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       }
     },
 
-    enterCode: async (code) => {
-      const a = current();
-      const user = signedIn();
-      if (!a || !user) return "You're not signed in.";
-      let kept: boolean;
-      try {
-        kept = await claimCode(user.id, code);
-      } catch (e) {
-        dbg("crypto", "The setup code didn't work:", e);
-        return e instanceof TypeError ? "Can't reach the server. Check your connection and try again." : errorText(e);
-      }
-      if (account !== a) return null;
-      if (!kept) {
-        set({ needsCode: false });
-        return "Your account already has a password. Enter it to unlock your messages.";
-      }
-      // The code proved it's them: on to choosing the password, then the DM keys with it.
-      askedToChoose = true;
-      set({ needsCode: false, needsPassword: true, choosing: true });
-      return null;
-    },
-
-    choosePassword: async (password) => {
-      const a = current();
-      const user = signedIn();
-      if (!user) return "You're not signed in.";
-      const problem = passwordProblem(password, user);
-      if (problem) return PASSWORD_PROBLEM_TEXT[problem];
-      const passwordToken = await passwordTokenHash(user.id);
-      if (!passwordToken) {
-        set({ needsPassword: false });
-        return "This computer can no longer choose your password. Enter the one you chose.";
-      }
-      let keys: PasswordKeys;
-      try {
-        const salt = newSalt();
-        keys = await derivePasswordKeys(password, salt, ISSUED_KDF);
-        await api.passwordFirst({ passwordToken, salt, kdf: ISSUED_KDF, authKey: keys.authKey });
-        pinKdf(user, ISSUED_KDF);
-      } catch (e) {
-        dbg("crypto", "Choosing a password failed:", e);
-        const status = statusOf(e);
-        if (status === 409 || status === 410) {
-          forgetPasswordToken(user.id);
-          set({ needsPassword: false });
-          // Still no password: a new code from whoever added them chooses it (needsCode).
-          if (status === 410 && a) void checkVault(a);
-          return status === 409
-            ? "Your account already has a password. Close this and enter it to unlock your messages."
-            : "This computer can no longer choose your password. Ask whoever added you for a new code.";
-        }
-        return passwordErrorText(e);
-      }
-      forgetPasswordToken(user.id);
-      set({ needsPassword: false });
-      // Then the DM keys, with the same keys: nothing more to type.
-      if (a) {
-        try {
-          const { vault } = await api.passwordConfirm({ authKey: keys.authKey });
-          await finish(a, keys, vault);
-        } catch (e) {
-          dbg("crypto", "Finishing the DM keys with the new password failed:", e);
-        }
-      }
-      set({ choosing: false });
-      return null;
-    },
-
     changePassword: async (currentPassword, next) => {
       const user = signedIn();
       if (!user) return "You're not signed in.";
-      const problem = passwordProblem(next, user);
+      const problem = passwordProblem(next, user.username);
       if (problem) return PASSWORD_PROBLEM_TEXT[problem];
       if (next === currentPassword) return "That's your current password. Choose a new one.";
       const wrong = "Your current password isn't right.";
       let fresh: PasswordKeys;
       let epoch: number;
       try {
-        const salt = newSalt();
-        let made: PasswordKeys | null = null;
-        // Athion drops the vault (V goes with the old password: whoever had it opens nothing
-        // written from now on) and moves its epoch on; the server signs out every other session.
-        // An account from before moves over with the current password first (withPasswordKeys).
-        ({ epoch, fresh } = await withPasswordKeys(user, currentPassword, async (old) => {
-          made ??= await derivePasswordKeys(next, salt, ISSUED_KDF);
-          const changed = await api.passwordChange({ oldAuthKey: old.authKey, salt, kdf: ISSUED_KDF, authKey: made.authKey });
-          return { epoch: changed.epoch, fresh: made };
-        }));
-        pinKdf(user, ISSUED_KDF);
+        // The server drops the vault (V goes with the old password: whoever had it opens nothing
+        // written from now on), moves its epoch on, and signs out every other session.
+        const old = await passwordKeys(user, currentPassword);
+        const { keys, credentials } = await newPasswordKeys(next);
+        ({ epoch } = await api.passwordChange({ oldAuthKey: old.authKey, ...credentials }));
+        fresh = keys;
+        pinKdf(user, credentials.kdf);
       } catch (e) {
         dbg("crypto", "Changing the password failed:", e);
         return passwordErrorText(e, wrong);
@@ -695,19 +559,17 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       set({ change: { ...dialog, busy: true, error: null } });
       try {
         const what = dialog.what;
-        // The change seals the keys with the new vault key, as entering the password does. An
-        // account from before moves over first, at the change's first check (withPasswordKeys).
-        await withPasswordKeys(user, password, async (keys) => {
-          if (what.kind === "remove") {
-            const binding = { action: "remove" as const, deviceId: what.deviceId, keyId: await a.prepareKeyChange() };
-            entered(a, await changeKeys(a, keys, binding, (grant) => a.removeDevice(what.deviceId, grant)));
-          } else {
-            const binding = { action: "start-over" as const, keyId: await a.prepareKeyChange() };
-            entered(a, await changeKeys(a, keys, binding, (grant) => a.startOver(grant)));
-            set({ stuck: false });
-          }
-          pinKdf(user, keys.kdf);
-        });
+        // The change seals the keys with the new vault key, as entering the password does.
+        const keys = await passwordKeys(user, password);
+        if (what.kind === "remove") {
+          const binding = { action: "remove" as const, deviceId: what.deviceId, keyId: await a.prepareKeyChange() };
+          entered(a, await changeKeys(a, keys, binding, (grant) => a.removeDevice(what.deviceId, grant)));
+        } else {
+          const binding = { action: "start-over" as const, keyId: await a.prepareKeyChange() };
+          entered(a, await changeKeys(a, keys, binding, (grant) => a.startOver(grant)));
+          set({ stuck: false });
+        }
+        pinKdf(user, keys.kdf);
         if (still()) set({ change: null });
       } catch (e) {
         dbg("crypto", "Key change failed:", e);
@@ -747,7 +609,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
           if (still()) set({ restore: { step: "ask", password: true, error: "Enter your password to confirm it's you." } });
           return;
         }
-        if (change) await withPasswordKeys(user, password!, (keys) => withGrant(keys, change, (grant) => a.restoreServer(grant)));
+        if (change) await withGrant(await passwordKeys(user, password!), change, (grant) => a.restoreServer(grant));
         else await a.restoreServer();
         if (still()) set({ restore: null });
       } catch (e) {

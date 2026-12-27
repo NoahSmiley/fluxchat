@@ -73,8 +73,8 @@
   margin-top: var(--space-4);
 }
 
-/* The Athion password with an email or a username: two fields as tall as the buttons, then Sign
-   in, and a line under it while the password's keys are worked out (a moment, on purpose). */
+/* The username and password: two fields as tall as the buttons, then Sign in, and a line
+   under it while the password's keys are worked out (a moment, on purpose). */
 .auth-form {
   display: flex;
   flex-direction: column;
@@ -95,6 +95,11 @@
 .auth-progress:empty {
   min-height: 0;
   margin-top: calc(var(--space-3) * -1);
+}
+
+/* What the password means, under the fields that choose one. */
+.auth-form .dm-keys-risks {
+  margin: 0;
 }
 
 /* The code someone was given: one field as tall as the buttons, its digits in groups of four,

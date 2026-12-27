@@ -3,7 +3,7 @@
 ```
  Desktop app ─────────────────┐   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
    ├ webview: web client      │                          │ flux-server  │── uploads/ on disk
-   └ native voice engine      └─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
+   └ native voice engine      └─────────────────────────▶│ Axum, Tokio  │
         │                         WebSocket /gateway     └──────┬───────┘── Jellyfin, yt-dlp
         │                                                       │ signs access tokens
         └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted)
@@ -48,132 +48,97 @@ each listener ("Room music", below).
 
 ## Authentication
 
-Sign-in goes through Athion (`ATHION_URL`), and Flux keeps no passwords. The desktop app and the
-iPhone app sign in with the Athion password, which never leaves the computer or phone ("The Athion
-password", below); the iPhone app also offers Athion's page:
+Accounts are Flux's own, in its database: no other service signs anyone in, there is no email, and
+the server never gets a password. An account has a username (no two alike however their letters are
+cased), and is made only with an invite.
 
-1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
-   it (with a login URL, for 0.6 apps). The client opens Athion's page for the code in the system
-   browser, an address it builds itself (https://www.athion.me unless built for another Athion), and
-   only for a code shaped as Athion makes them (64 hex digits): never an address the server names,
-   which a compromised server could point at a page of its own. The server asks with its app secret
-   (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
-   requests with an app's secret against that app (300 a minute for sign-ins), not against their
-   address (30). So the server lets each address start only 10 sign-ins a minute (behind a proxy on
-   the same machine, or one named in `TRUSTED_PROXIES`, the address the proxy names in
-   `X-Forwarded-For`; another host that reaches the server directly is a client like any other). `TRUSTED_PROXIES` is the proxy's address as the server sees it; in
-   Docker with a published port that is the proxy's own (Docker keeps the source), and the server
-   logs the first request with `X-Forwarded-For` and that address. For flux.athion.me it is
-   192.168.0.43 (Caddy on CT 109).
-2. The client polls `POST /api/auth/sso/poll` with the code every two seconds, for up to ten minutes. The
-   server relays each poll to Athion. Once the user approves, it validates Athion's token against
-   `/api/auth/ide/me`, then finds the user by email or creates one. The very first user also creates the
-   community ("flux", with a `general` channel) and owns it; everyone after joins it as a member.
-3. The server returns a Flux session token valid for 30 days. The client keeps it in `localStorage`
-   (`flux-session-token`) and sends it as a bearer token on REST calls and as `?token=` when it opens
-   the gateway. A session in use slides: a request or gateway sign-in with less than 29 days left
-   extends it to 30 days from then (`auth::authenticate`, so at most one write a day per session).
-   One unused for 30 days ends, and stays refused.
+**Codes** (`src/account_codes.rs`). Twelve digits, good once, for seven days, kept only as a hash
+keyed with a secret of the database's own (`server_secrets`), so the digits show once, when made:
+- **An invite** makes an account in the community as a member. Admins make them (Settings, Members,
+  Create invite: `POST /api/servers/{serverId}/codes {note?}`), 50 unused at most.
+- **A password code** lets someone who forgot their password choose a new one
+  (`POST /api/servers/{serverId}/members/{userId}/password-code`), by removal's rules: the owner
+  makes one for anyone else, admins for members. Making another ends the last. Whoever holds it can
+  sign in as that member, so it is in the audit log; it opens none of their earlier DMs
+  (docs/E2EE.md, "A password changed or reset").
+- **The server's own.** While nobody has a password, each start logs a code: on an empty database it
+  makes the owner's account and the community ("flux", with a `general` channel); on one from before
+  it chooses the owner's password. An owner who forgets theirs gets one on the server itself:
+  `flux-server password-code <username>`, which works beside the running server.
 
-Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
+`GET /api/servers/{serverId}/codes` lists them for admins (without digits; used and expired ones for a
+week), `DELETE .../codes/{codeId}` cancels an unused one, though an admin can't cancel a password code
+only the owner could have made. A code works only while whoever made it still may make it: demoted or
+removed, their open codes stop. A password code also stops once its member changes their password.
 
-**A setup code** is the other way in, with no browser and no password. The owner adds a member on
-athion.me (Admin > Accounts), which makes their Athion account with no password and a code of 12
-digits, shown once, good once for seven days. The sign-in page opens on "Enter your code"; the
-twelfth digit sends it. The client makes a secret of its own, the password token, and sends only
-its SHA-256 with the code: `POST /api/auth/setup-code {code, passwordToken}`. The server takes 5
-tries a minute and 20 an hour per address, then asks Athion with its app secret
-(`POST /api/auth/setup-code/redeem`), which spends the code and names the account (Athion refuses
-every code past 100 failed tries an hour from anywhere, which bounds guessing). The server then signs
-that account in exactly as step 2 does (`routes/auth/provision.rs`, `sign_in`). Athion keeps the
-password token's hash if the account has no password: with it the member chooses their Athion
-password in Flux (`POST /api/auth/password/first`, below), before setting up DM keys, while
-`POST /api/auth/setup-code/password` says Athion still takes it. A code approves no key change. (Apps
-from before sent a `pass` too, which approved setting up: it is ignored, and the `setup_passes`
-table is left unused.)
+On the sign-in page, "I have a code" takes the digits; the twelfth looks the code up
+(`POST /api/auth/code/check {code}`: `{kind: "invite"}`, or `{kind: "reset", username}`), which uses
+nothing up. Then the person chooses a username and password (`POST /api/auth/code/join {code,
+username, salt, kdf, authKey}`) or just the password (`POST /api/auth/code/reset {code, salt, kdf,
+authKey}`), and is signed in as `login` does below. Refusals carry a `reason`: 404 `invalid`, 410
+`used` or `expired`, 409 `username_taken` (the code still works), 429 `busy`. An address (IPv6: its
+/64) may try 10 a minute and 40 an hour, and after 10,000 wrong codes in an hour from everywhere none is
+taken until some are an hour old, which bounds guessing.
 
-Members who joined with a code in 0.7 have no password and no password token. The vault status
-says `noPassword: true` for such an account, and the app asks them for a new code from the owner
-(Admin > Accounts, New code), typed while signed in: `POST /api/auth/setup-code/claim {code,
-passwordToken}` (same limits) asks Athion to spend it for the session's own account only (by its
-email; another account's code is a wrong code, left as it was), keeps the new token's hash, and
-signs nobody in. Then the member chooses their password as above.
+**Sessions.** Signing in returns a token valid for 30 days. The client keeps it in `localStorage`
+(`flux-session-token`) and sends it as a bearer token on REST calls and as `?token=` when it opens
+the gateway. A session in use slides: a request or gateway sign-in with less than 29 days left
+extends it to 30 days from then (`auth::authenticate`, so at most one write a day per session).
+One unused for 30 days ends, and stays refused.
 
-`POST /api/auth/test-signup` creates a user and session without Athion. It only answers when
+`POST /api/auth/test-signup` creates a user and session with no password. It only answers when
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.
 
-**The Athion password.** The app derives everything from it on the computer (Argon2id with the
-account's salt and parameters, then HKDF): Flux's `authKey` (athion.me has a key of its own, which
-the app never makes but to move an account from before over, below: a password set through Flux
-clears athion.me's verifier, which the website sets again through an email link), and the key that opens the account's DM vault, which Athion keeps for
-the app and neither server can open (docs/E2EE.md). The server checks the shape of every field, then relays it to Athion's
-`/api/auth/flux/*` with its app secret (`ATHION_APP_SECRET`, Athion's `IDE_APP_SECRET_FLUX`; 503
-without it, 502 when Athion can't be reached or doesn't take it), in a body it builds from those
-fields alone (`routes/auth/password.rs`), naming the session for every check from one (`session`,
-the SHA-256 of its token) and saying whether its computer is sealed in the latest key backup version
-(`sealed: true`, with `device`, the SHA-256 of the computer's id) and whether the session proved the
-password (`proven: true`: made by signing in with it or by choosing the first password, or Athion
-took a key from it since; kept on the session row, `password_proven`). Athion gives each such
-keyholder its own budget of wrong keys (a sealed computer's by computer, so sessions minted on one
-stolen computer share one), and every other session of the account, with sign-ins, one shared
-budget that never refuses a correct key by itself (review 9, R9-2). Refusals carry a `reason`
-the app acts on (`invalid`, `upgrade`, `busy`, `epoch`, `exists`, `changed`, `has_password`,
-`password_changed`). A login is trimmed as JavaScript trims (Unicode white space but U+0085, and
-U+FEFF) and lowercased, as Athion does. Per-address limits count an IPv6 address by its /64.
+**The password** (`src/accounts.rs`, `src/routes/auth/password.rs`). The app derives everything from
+it on the computer (Argon2id with the account's salt and cost, then HKDF): the `authKey`, which the
+server checks, and the key that opens the account's DM vault, which the server keeps and can't open
+(docs/E2EE.md). The server keeps the salt, the cost, the vault and the SHA-256 of the authKey (table
+`credentials`): enough, since the authKey is 32 bytes out of Argon2id, so each guess at a password
+from a stolen database costs an Argon2id run. A login is the username or `user.email`, trimmed and
+lowercased; that is an address of the server's own making (`<id>@flux.invalid`), which no mail
+reaches and no screen shows: it is what an app signed in to an account derives with, so a changed
+username changes nothing. Refusals carry a `reason` the app acts on (`invalid`, `busy`, `epoch`,
+`exists`, `changed`, `password_changed`).
 
-- `POST /api/auth/password/prelogin {login}`: the salt and Argon2id parameters (only within the floor
-  and ceiling every client keeps to), for any login, so it says nothing of who has an account. 20 a
-  minute per address.
-- `POST /api/auth/password/login {login, authKey}`: signs in as step 2 does, `{user, token, vault}`.
-  10 tries per address in 15 minutes, and 10 wrong ones per login (only those Athion turns down, once
-  the address's limit let them through). The login's 10 never refuse a sign-in by themselves: while
-  they are full, an address that gave one of them is held off before Athion is asked, and any other
-  address is asked as usual, so anonymous wrong guesses can't keep the right password out.
-- `POST /api/auth/password/upgrade {login, password, salt, kdf, authKey, webKeyHash}`: an account
-  from before Athion's scheme (`login` answered 409 `upgrade`) signs in with the password it has and
-  moves over on the way. The one route that carries the password itself: relayed once to Athion's
-  `/api/auth/flux/upgrade` to be checked against its bcrypt hash, never stored or logged, with keys
-  the app derived from it (athion.me's key's hash among them, so the same password signs in there
-  too). Then signs in as `login` does, in the same limits. `POST /api/auth/password/confirm-upgrade`
-  (signed in) does the same for a session from before, keeping it, counted as `confirm`
-  (docs/E2EE.md, "An account from before").
+- `POST /api/auth/password/prelogin {login}`: the salt and cost, for any login (one nobody has gets a
+  salt made from it with a server secret), so it says nothing of who has an account. 20 a minute per
+  address.
+- `POST /api/auth/password/login {login, authKey}`: `{user, token, vault}`. 10 tries per address in
+  15 minutes. 10 wrong ones on one login hold off only the addresses that gave them, never another,
+  so wrong guesses can't keep the right password out.
 - `POST /api/auth/password/confirm {authKey, binding?}` (signed in, as are the rest): the vault, and
-  with `binding` (the key change about to be made) a grant for it, below.
+  with `binding` (the key change about to be made) a grant for it, below. A session may give 20 wrong
+  passwords in 15 minutes.
 - `POST /api/auth/password/vault {authKey, dmVault, epoch}` keeps the account's first vault;
   `POST /api/auth/password/vault-replace {authKey, dmVault, current}` replaces it for a key change (a
   compare and swap on `current`; 409 `changed`); `POST /api/auth/password/change {oldAuthKey, salt,
-  kdf, authKey}` changes the password (Athion drops the vault and moves its epoch on) and signs out
-  every other session of the user; `POST /api/auth/password/first {passwordToken, salt, kdf,
-  authKey}` is a setup code member's first password (`passwordToken` the credential, which Athion
-  checks against the commitment the code's redemption sent). A body with `webKeyHash` is refused.
-- `GET /api/auth/password/vault-status`: `{epoch, vault}` for the session's own account, Athion's
-  answer kept 30 seconds per user in memory (dropped when the vault is kept or changed here); 30 a
-  minute per session, outside the confirmation budgets. The app asks on every start, reconnect and
-  every ten minutes.
+  kdf, authKey}` changes the password and signs out every other session of the user.
+- `GET /api/auth/password/vault-status`: `{epoch, vault}` for the session's own account; 30 a minute
+  per session. The app asks on every start, reconnect and every ten minutes.
 
-**The vault epoch.** The server keeps the newest epoch Athion named for each account
-(`user.vault_epoch`). When an answer names a higher one (a password changed or reset elsewhere), one
-compare-and-raise ends every session of the user but the one that just proved the password,
-closing their connections; vault-status, which proves nothing, ends the asking session too (401
-`password_changed`). Sign-ins that don't use the password (a setup code, Athion's page) ask Athion
-for the epoch first. Every account starts at 0 and Athion's one-time upgrade moves it on, so after
-the deploy every member is signed out once and signs in with the password, which is also when a
-computer's keys move from a 0.7 recovery key (docs/E2EE.md, "A password changed or reset").
+Limits per address count a client by the address its proxy names in `X-Forwarded-For` when the proxy
+is on this machine or named in `TRUSTED_PROXIES`; another host that reaches the server directly is a
+client like any other. `TRUSTED_PROXIES` is the proxy's address as the server sees it; in Docker with
+a published port that is the proxy's own (Docker keeps the source), and the server logs the first
+request with `X-Forwarded-For` and that address.
+
+**The vault epoch** (`user.vault_epoch`) counts the times a new password dropped the vault. A
+password changed ends every other session of the account, one reset with a code all of them, their
+connections closed (docs/E2EE.md, "A password changed or reset").
 
 Changing an account's DM key (setting up, starting over, removing a computer, rotating) needs a
 grant from a fresh confirmation with the password: the app names the change (the action, the
-computer it removes, the new key's id), and once Athion takes the authKey for this user's account (by its email) the
-server gives a grant for that one change by that session, within five minutes. Every check of the
-password from a signed-in session (confirm, vault, change) is counted per computer (a session that
-said which computer it is, sealed in the backup or not yet: 6 a minute each), per session that never
-said (6) and for all of those together (6), with a ceiling of 30 a minute per user that a computer's
-first 2 a minute never wait on: no stolen session holds off the confirmation that removes it, nor
-setting up or starting over. Starting over also signs out every other session of the user; removing a
-computer signs out that computer's. The client sends the grant in the `x-flux-reauth` header, which
-CORS allows. `POST /api/auth/test-reauth` gives one without Athion on test deployments, as
-test-signup does. Sign-in on Athion's page (`/api/auth/sso/poll`) refuses a code Athion says
-confirms a change, so one is never a sign-in.
+computer it removes, the new key's id), and once the authKey is this account's the server gives a
+grant for that one change by that session, within five minutes. Every check of the password from a
+signed-in session (confirm, vault, change) is counted per computer (a session that said which
+computer it is, sealed in the backup or not yet: 6 a minute each), per session that never said (6)
+and for all of those together (6), with a ceiling of 30 a minute per user that a computer's first 2
+a minute never wait on: no stolen session holds off the confirmation that removes it, nor setting up
+or starting over. Starting over also signs out every other session of the user; removing a computer
+signs out that computer's. The client sends the grant in the `x-flux-reauth` header, which CORS
+allows. `POST /api/auth/test-reauth` gives one without the password on test deployments, as
+test-signup does.
 
 ## Web client (`src/`)
 
@@ -813,8 +778,8 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   their connections' subscriptions to its channels are dropped. A subscription is checked when it
   is made and once more right after, so one made during a removal can't outlast it. Then everyone,
   their own connections included, gets `member_left`; their app drops the server, hangs up its call
-  and opens their direct messages. Sign-in never adds an existing account to a server and there
-  are no invites, so nobody who left or was removed can come back on their own.
+  and opens their direct messages. Sign-in never adds an existing account to a server, so
+  someone who left or was removed comes back only with a new invite, as a new account.
 - **Nicknames.** `PUT /api/servers/{serverId}/members/{userId}/nickname` with `{"nickname": ...}`,
   as Discord's: what the server calls someone instead of their username, kept on the membership
   (`memberships.nickname`, so it goes when they leave). Everyone sets their own; admins set or
@@ -863,8 +828,8 @@ every format, is in `docs/E2EE.md`.
 **DM keys.** Each account has one ECDH P-256 DM key, held by every computer it uses, in a key ring that
 also keeps every earlier key (IndexedDB `flux-dm-keys`, a record per user id). The server keeps the
 public keys each user has had (`dm_public_keys`, 256 at most) and each account's ring, sealed with a
-random backup key that the account's vault key seals (opened with the Athion password, kept at
-Athion sealed, `docs/E2EE.md`, "The password"), and each computer's device key too
+random backup key that the account's vault key seals (opened with the password; the server keeps
+it sealed, `docs/E2EE.md`, "The password"), and each computer's device key too
 (`dm_key_backups`, versioned, written only over the version its writer read, the newest eight kept).
 Every version is signed by the computer that wrote it, and a computer takes a new backup key only from
 a version signed by one of the account's computers it trusts. Its own device keys can't be exported
@@ -1149,8 +1114,8 @@ routes answer 404.
 ## iPhone app (`ios/`)
 
 SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bundle `me.athion.flux`,
-its notification extension `me.athion.flux.notifications`, team 8656625Z2P). It has Athion sign-in,
-the channel list with unread and mention counts, history and live messages, formatting, sending,
+its notification extension `me.athion.flux.notifications`, team 8656625Z2P). It has sign-in with
+the username and password (codes are the desktop app's), the channel list with unread and mention counts, history and live messages, formatting, sending,
 uploads, link embeds, replies, editing and deleting, reactions, @ and :emoji: suggestions, search,
 typing, presence, status, notification settings, stickers, forwarded messages, polls, push
 notifications with the app badge, calls (joining a room, talking and listening, watching
@@ -1169,14 +1134,11 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
   ids, tokens and times replaced by fixed ones. With `UPDATE_FIXTURES=1` it writes them; otherwise
   it fails when the server sends anything else, so a change of shape on the server can't reach the
   phone unnoticed.
-- **Sign-in** is the desktop's: the Athion password with an email or a username (`SignInView`,
+- **Sign-in** is the desktop's: the username and password (`SignInView`,
   `AuthModel.signInWithPassword`): prelogin, Argon2id on the phone, `/api/auth/password/login` with
   the authKey only, and the same keys handed to the DM keys, which finish with them without asking
-  again (as the desktop's `takeSignInKeys`, in memory for five minutes, taken once). The desktop's
-  other way in, a setup code, isn't on the phone; Athion's page is, as the second button:
-  - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies
-    (`/api/auth/sso/initiate`, then `/poll` every two seconds). Athion's page ends on "You can close
-    this tab", so the app closes the sheet itself when the poll returns the session.
+  again (as the desktop's `takeSignInKeys`, in memory for five minutes, taken once). Using a code
+  (making an account, choosing a new password) is the desktop app's: the phone doesn't take them.
   - The token is kept in the Keychain with the server it is for, on this device only, readable after
     the first unlock, in a group the notification extension shares (`ios/Shared`).
   - Debug builds also offer Sign in locally.
@@ -1288,9 +1250,8 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     written as `JSON.stringify` writes it (`JSText`), and strings compare as JavaScript compares
     them. Argon2id is the reference C (`CArgon2`, P-H-C/phc-winner-argon2 20190702, checked by
     `ios/scripts/vendor-argon2.sh`).
-  - Signed in with the password, the phone unlocks with the same keys as it signs in. Signed in on
-    Athion's page, it starts locked: the Messages list and a conversation ask for the Athion
-    password, which unlocks the phone as a new computer of the account (the vault, then the newest
+  - Signed in with the password, the phone unlocks with the same keys as it signs in. Otherwise
+    it starts locked: the Messages list and a conversation ask for the password, which unlocks the phone as a new computer of the account (the vault, then the newest
     version V opens). The password is never kept or sent: the keys from it live for one flow.
   - The keys are the desktop's record (`LocalAccount`), kept in the Keychain on this device only,
     readable after the first unlock, in an access group of the app's own (`me.athion.flux.keys`,
@@ -1370,7 +1331,7 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
     team's wildcard profile with `FLUX_ENTITLEMENTS=-wildcard` (the `-wildcard.entitlements` files:
     the Keychain group only), which gets no pushes. Simulators take the full set.
 - **Checking it.** `ios/scripts/selftest.sh` regenerates the project, makes a simulator and starts a
-  private server with a fake Athion and a fake Apple push service on 127.0.0.1:5250 to 5252
+  private server and a fake Apple push service on 127.0.0.1:5250 and 5252
   (`ios/scripts/devstack.sh`). The server pushes to the fake service as to Apple (HTTP/2, provider
   tokens signed with a key made for the run, checked as Apple checks them; a token starting `dead`
   is answered 410), which records each push and hands it to the simulator with `simctl push`. It then
@@ -1412,7 +1373,7 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
   ways. The music and sounds play at volume 0 under `-FluxSilent`, and the music's tap silences
   what it reads.
   Then `ios/scripts/dmtest.sh` runs direct messages: the app in the simulator, through a private
-  flux-server and fake Athion (ports 5390, 5391), with desktop computers in Node beside it (the
+  flux-server (port 5390), with desktop computers in Node beside it (the
   desktop's own `src/stores/crypto.ts`, `src/stores/auth.ts` and `src/lib/dm-keys` on
   fake-indexeddb, one process per computer; `ios/scripts/dm-interop`), which the UI tests drive
   through the harness's control API on 5392. `dmtest.sh check` runs two desktop computers alone.
@@ -1492,5 +1453,6 @@ direct messages and notes to yourself, end-to-end encrypted as on the desktop.
   Message bodies render as HTML, so a script that got past it could still use the DM keys while it
   runs: the device keys can't be exported, but the ring and the backup key can be read.
 - Text channel messages are stored in plaintext on the server, by design.
-- Account creation is open to anyone Athion authenticates.
+- Whoever holds an invite's or a password code's digits can use it: they are as private as wherever an
+  admin sent them, for the week they work.
 - Attachment URLs grant access to whoever holds them.

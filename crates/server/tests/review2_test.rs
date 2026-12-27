@@ -94,7 +94,7 @@ async fn nine_junk_versions_leave_no_version_the_recovery_key_opens() {
 /// R2-4, server side. An account that hasn't set up yet (most accounts right after the update,
 /// and every one that chose Later) is set up by whoever holds a session token: the first version
 /// needs no approval and its key becomes the account's set-up key. After that the owner's own
-/// apps can't put their key back (409), and changing it needs an Athion approval.
+/// apps can't put their key back (409), and changing it needs an approval.
 #[tokio::test]
 async fn a_stolen_session_sets_up_an_account_with_its_own_key() {
     let (server, pool) = common::setup().await;
