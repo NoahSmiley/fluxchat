@@ -171,7 +171,8 @@ mod tests {
         assert_eq!(summary("Summary:\n  Integrated loudness:\n    I:         -9.0 LUFS\n"), None);
     }
 
-    /// An ffmpeg that prints `log` and exits with `code`, as the one on PATH would.
+    /// An ffmpeg that prints `log` and exits with `code`, as the one on PATH would: a shell script.
+    #[cfg(unix)]
     fn fake(log: &str, code: i32) -> (Ffmpeg, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("flux-ffmpeg-{}", uuid::Uuid::new_v4()));
@@ -184,6 +185,7 @@ mod tests {
         (Ffmpeg::new(binary), dir)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_run_that_failed_is_never_taken_for_a_measurement() {
         // ffmpeg 5.1 refusing `framelog=quiet`: the filter failed, its summary said 0 LUFS.

@@ -5,6 +5,9 @@
 //! "makes" copies by writing out what it is fed (and says what it was asked) and measures tracks
 //! as ebur128 would.
 
+// Its yt-dlp and ffmpeg are shell scripts.
+#![cfg(unix)]
+
 mod common;
 
 use std::collections::HashMap;
