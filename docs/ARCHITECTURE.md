@@ -917,6 +917,8 @@ signed with that server's key.
   are end-to-end encrypted, so it relays what it can't hear. It does see the addresses of the people
   who connect. Whoever has its key pair can let anyone into its LiveKit rooms, where they are neither
   heard nor shown, not being in the call's encryption group.
+- *Tested* with two real LiveKits on one computer: `scripts/voice-move-test/run.mjs` moves a call
+  between them, and takes one down.
 
 **Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
 or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss, plus
